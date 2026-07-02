@@ -1,0 +1,12 @@
+packages:
+  - 'scripts-vite/抖音优化'
+
+# pnpm >= 11
+allowBuilds:
+  esbuild: true
+  vue-demi: true
+
+# pnpm < 11
+ignoredBuiltDependencies:
+  - esbuild
+  - vue-demi
