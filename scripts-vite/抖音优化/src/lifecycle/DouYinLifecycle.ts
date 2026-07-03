@@ -7,6 +7,7 @@
  * - feature: cleared when a menu-controlled feature is reloaded or disabled.
  */
 import { log } from "@/env";
+import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { unsafeWindow } from "ViteGM";
 
 export type DouYinLifecycleScope = "global" | "route" | "feature";
@@ -84,19 +85,29 @@ const cleanupEntry = (entry: DouYinLifecycleEntry) => {
   entry.active = false;
   entry.cleanupCount++;
 
-  for (let index = entry.cleanups.length - 1; index >= 0; index--) {
-    const cleanup = entry.cleanups[index];
-    try {
-      cleanup();
-    } catch (error) {
-      entry.lastError = error;
-      log.error("[DouYinLifecycle] cleanup failed", {
-        id: entry.id,
-        scope: entry.scope,
-        error,
-      });
+  DouYinPerformance.measure(
+    `douyin.lifecycle.cleanup.${entry.scope}`,
+    () => {
+      for (let index = entry.cleanups.length - 1; index >= 0; index--) {
+        const cleanup = entry.cleanups[index];
+        try {
+          cleanup();
+        } catch (error) {
+          entry.lastError = error;
+          log.error("[DouYinLifecycle] cleanup failed", {
+            id: entry.id,
+            scope: entry.scope,
+            error,
+          });
+        }
+      }
+    },
+    {
+      id: entry.id,
+      scope: entry.scope,
+      cleanupCount: entry.cleanups.length,
     }
-  }
+  );
   entry.cleanups = [];
 };
 
@@ -130,7 +141,13 @@ export const DouYinLifecycle = {
     }
 
     try {
-      entry.cleanups = toCleanupList(run());
+      entry.cleanups = toCleanupList(
+        DouYinPerformance.measure(`douyin.lifecycle.register.${scope}`, run, () => ({
+          id,
+          scope,
+          activeCleanupCount: entry.cleanups.length,
+        }))
+      );
       entry.active = true;
       entry.lastError = undefined;
     } catch (error) {

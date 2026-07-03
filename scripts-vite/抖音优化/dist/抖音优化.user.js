@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         抖音优化
 // @namespace    https://github.com/ccisnoxx/douyin-opt
-// @version      2026.7.3
+// @version      2026.7.3.15
 // @author       WhiteSevs
 // @description  视频过滤，包括广告、直播或自定义规则，屏蔽登录弹窗、自定义视频清晰度、禁止自动播放、自动进入全屏、双击进入全屏、屏蔽弹幕和礼物特效、手机模式、自定义视频和评论区背景色等
 // @license      GPL-3.0-only
@@ -22414,6 +22414,235 @@
       return this.isIndex(href) && RouterUtil.builder(href).pathnameStartsWith("/hot").r();
     },
   };
+  var SLOW_THRESHOLD_MS = 16;
+  var MAX_RECENT_SLOW_CALLS = 30;
+  var MAX_LONG_TASKS = 30;
+  var durationMap = new Map();
+  var counterMap = new Map();
+  var gaugeMap = new Map();
+  var recentSlowCalls = [];
+  var longTasks = [];
+  var enabled = false;
+  var longTaskObserver;
+  var longTaskSupported;
+  var longTaskUnavailableReason;
+  var nowTime = () => new Date().toISOString();
+  var roundMs = (value) => Math.round(value * 100) / 100;
+  var pushBounded = (list, value, maxLength) => {
+    list.push(value);
+    if (list.length > maxLength) list.splice(0, list.length - maxLength);
+  };
+  var resolveMeta = (meta) => {
+    if (typeof meta !== "function") return meta;
+    try {
+      return meta();
+    } catch {
+      return { metaError: "meta resolver failed" };
+    }
+  };
+  var formatDurationEntry = (entry) => ({
+    ...entry,
+    totalMs: roundMs(entry.totalMs),
+    avgMs: roundMs(entry.count ? entry.totalMs / entry.count : 0),
+    maxMs: roundMs(entry.maxMs),
+    lastMs: roundMs(entry.lastMs),
+  });
+  var isThenable = (value) => {
+    return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
+  };
+  var detectLongTaskSupport = () => {
+    if (typeof longTaskSupported === "boolean") return longTaskSupported;
+    if (typeof PerformanceObserver === "undefined") {
+      longTaskSupported = false;
+      longTaskUnavailableReason = "PerformanceObserver unavailable";
+      return false;
+    }
+    const supportedEntryTypes = PerformanceObserver.supportedEntryTypes;
+    longTaskSupported = Array.isArray(supportedEntryTypes) && supportedEntryTypes.includes("longtask");
+    if (!longTaskSupported) longTaskUnavailableReason = "longtask entry type unavailable";
+    return longTaskSupported;
+  };
+  var stopLongTaskObserver = () => {
+    if (!longTaskObserver) return;
+    longTaskObserver.disconnect();
+    longTaskObserver = void 0;
+  };
+  var startLongTaskObserver = () => {
+    if (longTaskObserver || !detectLongTaskSupport()) return;
+    try {
+      longTaskObserver = new PerformanceObserver((list) => {
+        if (!enabled) return;
+        list.getEntries().forEach((entry) => {
+          if (entry.duration < 50) return;
+          pushBounded(
+            longTasks,
+            {
+              name: entry.name,
+              durationMs: roundMs(entry.duration),
+              startTime: roundMs(entry.startTime),
+              time: nowTime(),
+            },
+            MAX_LONG_TASKS
+          );
+        });
+      });
+      longTaskObserver.observe({ entryTypes: ["longtask"] });
+      longTaskUnavailableReason = void 0;
+    } catch (error) {
+      longTaskSupported = false;
+      longTaskUnavailableReason = error instanceof Error ? error.message : "longtask observer failed";
+      stopLongTaskObserver();
+    }
+  };
+  var DouYinPerformance = {
+    enable() {
+      enabled = true;
+      startLongTaskObserver();
+      return this.snapshot();
+    },
+    disable() {
+      enabled = false;
+      stopLongTaskObserver();
+      return this.snapshot();
+    },
+    isEnabled() {
+      return enabled;
+    },
+    reset() {
+      durationMap.clear();
+      counterMap.clear();
+      gaugeMap.clear();
+      recentSlowCalls.length = 0;
+      longTasks.length = 0;
+      return this.snapshot();
+    },
+    record(key, durationMs, meta) {
+      if (!enabled || !Number.isFinite(durationMs)) return;
+      const resolvedMeta = resolveMeta(meta);
+      const entry = durationMap.get(key) ?? {
+        key,
+        count: 0,
+        totalMs: 0,
+        maxMs: 0,
+        lastMs: 0,
+        slowCount: 0,
+        lastTime: "",
+      };
+      entry.count++;
+      entry.totalMs += durationMs;
+      entry.maxMs = Math.max(entry.maxMs, durationMs);
+      entry.lastMs = durationMs;
+      entry.lastTime = nowTime();
+      entry.lastMeta = resolvedMeta;
+      if (durationMs >= SLOW_THRESHOLD_MS) {
+        entry.slowCount++;
+        pushBounded(
+          recentSlowCalls,
+          {
+            key,
+            durationMs: roundMs(durationMs),
+            time: entry.lastTime,
+            meta: resolvedMeta,
+          },
+          MAX_RECENT_SLOW_CALLS
+        );
+      }
+      durationMap.set(key, entry);
+    },
+    measure(key, fn, meta) {
+      if (!enabled) return fn();
+      const startedAt = performance.now();
+      try {
+        const result = fn();
+        if (isThenable(result))
+          return result.then(
+            (value) => {
+              this.record(key, performance.now() - startedAt, meta);
+              return value;
+            },
+            (error) => {
+              this.record(key, performance.now() - startedAt, () => ({
+                ...resolveMeta(meta),
+                errored: true,
+              }));
+              throw error;
+            }
+          );
+        this.record(key, performance.now() - startedAt, meta);
+        return result;
+      } catch (error) {
+        this.record(key, performance.now() - startedAt, () => ({
+          ...resolveMeta(meta),
+          errored: true,
+        }));
+        throw error;
+      }
+    },
+    increment(key, count = 1, meta) {
+      if (!enabled || !Number.isFinite(count)) return;
+      const entry = counterMap.get(key) ?? {
+        key,
+        count: 0,
+        total: 0,
+        last: 0,
+        lastTime: "",
+      };
+      entry.count++;
+      entry.total += count;
+      entry.last = count;
+      entry.lastTime = nowTime();
+      entry.lastMeta = resolveMeta(meta);
+      counterMap.set(key, entry);
+    },
+    gauge(key, value, meta) {
+      if (!enabled || !Number.isFinite(value)) return;
+      const entry = gaugeMap.get(key) ?? {
+        key,
+        value,
+        max: value,
+        min: value,
+        count: 0,
+        lastTime: "",
+      };
+      entry.value = value;
+      entry.max = Math.max(entry.max, value);
+      entry.min = Math.min(entry.min, value);
+      entry.count++;
+      entry.lastTime = nowTime();
+      entry.lastMeta = resolveMeta(meta);
+      gaugeMap.set(key, entry);
+    },
+    snapshot() {
+      const durations = Array.from(durationMap.values())
+        .map((entry) => formatDurationEntry(entry))
+        .sort((a, b) => b.totalMs - a.totalMs);
+      const counters = Array.from(counterMap.values()).sort((a, b) => b.total - a.total);
+      const gauges = Array.from(gaugeMap.values()).sort((a, b) => b.value - a.value);
+      return {
+        enabled,
+        slowThresholdMs: SLOW_THRESHOLD_MS,
+        durations,
+        counters,
+        gauges,
+        recentSlowCalls: [...recentSlowCalls],
+        longTask: {
+          supported: detectLongTaskSupport(),
+          active: Boolean(longTaskObserver),
+          unavailableReason: longTaskUnavailableReason,
+          count: longTasks.length,
+          recent: [...longTasks],
+        },
+      };
+    },
+    table() {
+      const snapshot = this.snapshot();
+      console.table(snapshot.durations);
+      if (snapshot.counters.length) console.table(snapshot.counters);
+      if (snapshot.gauges.length) console.table(snapshot.gauges);
+      return snapshot;
+    },
+  };
+  Reflect.set(_unsafeWindow, "__DY_PERF__", DouYinPerformance);
   var entryMap = new Map();
   var getEntryKey = (id, scope) => `${scope}:${id}`;
   var toCleanupList = (result) => {
@@ -22439,19 +22668,29 @@
     if (!entry.active) return;
     entry.active = false;
     entry.cleanupCount++;
-    for (let index = entry.cleanups.length - 1; index >= 0; index--) {
-      const cleanup = entry.cleanups[index];
-      try {
-        cleanup();
-      } catch (error) {
-        entry.lastError = error;
-        log.error("[DouYinLifecycle] cleanup failed", {
-          id: entry.id,
-          scope: entry.scope,
-          error,
-        });
+    DouYinPerformance.measure(
+      `douyin.lifecycle.cleanup.${entry.scope}`,
+      () => {
+        for (let index = entry.cleanups.length - 1; index >= 0; index--) {
+          const cleanup = entry.cleanups[index];
+          try {
+            cleanup();
+          } catch (error) {
+            entry.lastError = error;
+            log.error("[DouYinLifecycle] cleanup failed", {
+              id: entry.id,
+              scope: entry.scope,
+              error,
+            });
+          }
+        }
+      },
+      {
+        id: entry.id,
+        scope: entry.scope,
+        cleanupCount: entry.cleanups.length,
       }
-    }
+    );
     entry.cleanups = [];
   };
   var DouYinLifecycle = {
@@ -22473,7 +22712,13 @@
       if (entry.active && option.singleton) return entry;
       if (entry.active) cleanupEntry(entry);
       try {
-        entry.cleanups = toCleanupList(run());
+        entry.cleanups = toCleanupList(
+          DouYinPerformance.measure(`douyin.lifecycle.register.${scope}`, run, () => ({
+            id,
+            scope,
+            activeCleanupCount: entry.cleanups.length,
+          }))
+        );
         entry.active = true;
         entry.lastError = void 0;
       } catch (error) {
@@ -25545,67 +25790,75 @@
       Panel.removeValueChangeListener(listenerId);
     });
     const lockFn = new utils.LockFunction(() => {
-      selectors.forEach((selector) => {
-        const $el = $(`${selector.trim()}:not([${isInjectAttrName}])`);
-        if (!$el) return;
-        $el.setAttribute(isInjectAttrName, "");
-        let timeId = 0;
-        const show = () => {
-          utils.workerClearTimeout(timeId);
-          if (delayTime() === 0) $el.setAttribute(opacityShowAttrName, "");
-          else $el.removeAttribute(opacityHideAttrName);
-        };
-        const hide = (enableDelayTime = false) => {
-          utils.workerClearTimeout(timeId);
-          if (enableDelayTime) {
-            timeId = utils.workerSetTimeout(() => {
-              hide(false);
-            }, delayTime());
-            return;
-          }
-          if (delayTime() === 0) $el.removeAttribute(opacityShowAttrName);
-          else $el.setAttribute(opacityHideAttrName, "");
-        };
-        const showListener = domUtils.on($el, ["mouseenter", "touchstart"], (event) => {
-          show();
-        });
-        const hideListener = domUtils.on($el, ["mouseleave", "touchend", "touchcancel"], (event) => {
-          hide();
-        });
-        const interObserver = new IntersectionObserver(
-          (entries) => {
-            const intersection = entries[0];
-            const intersectionObserverInfo = Reflect.get($el, "data-intersection-observer") || [];
-            if (intersection.isIntersecting) {
+      DouYinPerformance.measure(
+        "player.observer.elementAutoHide.scan",
+        () => {
+          selectors.forEach((selector) => {
+            const $el = $(`${selector.trim()}:not([${isInjectAttrName}])`);
+            if (!$el) return;
+            $el.setAttribute(isInjectAttrName, "");
+            let timeId = 0;
+            const show = () => {
+              utils.workerClearTimeout(timeId);
+              if (delayTime() === 0) $el.setAttribute(opacityShowAttrName, "");
+              else $el.removeAttribute(opacityHideAttrName);
+            };
+            const hide = (enableDelayTime = false) => {
+              utils.workerClearTimeout(timeId);
+              if (enableDelayTime) {
+                timeId = utils.workerSetTimeout(() => {
+                  hide(false);
+                }, delayTime());
+                return;
+              }
+              if (delayTime() === 0) $el.removeAttribute(opacityShowAttrName);
+              else $el.setAttribute(opacityHideAttrName, "");
+            };
+            const showListener = domUtils.on($el, ["mouseenter", "touchstart"], (event) => {
               show();
-              hide(true);
-              intersectionObserverInfo.push({
-                time: utils.formatTime(),
-                message: "进入视图",
-                isIntersecting: intersection.isIntersecting,
-              });
-            } else
-              intersectionObserverInfo.push({
-                time: utils.formatTime(),
-                message: "离开视图",
-                isIntersecting: intersection.isIntersecting,
-              });
-            Reflect.set($el, "data-intersection-observer", intersectionObserverInfo);
-          },
-          {
-            root: null,
-            rootMargin: "0px",
-            threshold: 0.03,
-          }
-        );
-        interObserver.observe($el);
-        result.push(() => {
-          showListener.off();
-          hideListener.off();
-          interObserver.unobserve($el);
-          interObserver.disconnect();
-        });
-      });
+            });
+            const hideListener = domUtils.on($el, ["mouseleave", "touchend", "touchcancel"], (event) => {
+              hide();
+            });
+            const interObserver = new IntersectionObserver(
+              (entries) => {
+                DouYinPerformance.measure("player.observer.elementAutoHide.intersection", () => {
+                  const intersection = entries[0];
+                  const intersectionObserverInfo = Reflect.get($el, "data-intersection-observer") || [];
+                  if (intersection.isIntersecting) {
+                    show();
+                    hide(true);
+                    intersectionObserverInfo.push({
+                      time: utils.formatTime(),
+                      message: "进入视图",
+                      isIntersecting: intersection.isIntersecting,
+                    });
+                  } else
+                    intersectionObserverInfo.push({
+                      time: utils.formatTime(),
+                      message: "离开视图",
+                      isIntersecting: intersection.isIntersecting,
+                    });
+                  Reflect.set($el, "data-intersection-observer", intersectionObserverInfo);
+                });
+              },
+              {
+                root: null,
+                rootMargin: "0px",
+                threshold: 0.03,
+              }
+            );
+            interObserver.observe($el);
+            result.push(() => {
+              showListener.off();
+              hideListener.off();
+              interObserver.unobserve($el);
+              interObserver.disconnect();
+            });
+          });
+        },
+        { selectorCount: selectors.length }
+      );
     });
     const observer = utils.mutationObserver(document.body || document.documentElement, {
       config: {
@@ -25613,8 +25866,10 @@
         childList: true,
       },
       immediate: true,
-      callback: (mutation, observer) => {
-        lockFn.run();
+      callback: () => {
+        DouYinPerformance.measure("dom.observer.player.elementAutoHide.callback", () => {
+          lockFn.run();
+        });
       },
     });
     result.push(() => {
@@ -27557,92 +27812,113 @@
       });
     }
     async checkFilterWithRule(config, ruleDynamicOption) {
-      if (config.videoInfoValue == null) return false;
-      if (config.ruleValue == null) return false;
-      if (Boolean(ruleDynamicOption.isFunctionHandler) && typeof config.ruleValue === "string") {
-        const data = {
-          ruleKey: config.ruleKey,
-          transformAwemeInfo: config.transformAwemeInfo,
-          awemeInfo: config.awemeInfo,
-        };
-        const functionCacheKey = `${config.rule.uuid}:${ruleDynamicOption.ruleValue}`;
-        let handlerFunction;
-        let handlerResult;
-        try {
-          if (this.handlerFunctionMap.has(functionCacheKey))
-            handlerFunction = this.handlerFunctionMap.get(functionCacheKey);
-          else {
-            handlerFunction = utils.createFunction("data", ruleDynamicOption.ruleValue, true).bind({
-              utils,
-              DOMUtils: domUtils$2,
-              httpx,
-              Qmsg: qmsg,
-              pops: __pops__,
-              log,
-              window,
-              unsafeWindow: _unsafeWindow,
+      const matchStartedAt = DouYinPerformance.isEnabled() ? performance.now() : void 0;
+      try {
+        if (config.videoInfoValue == null) return false;
+        if (config.ruleValue == null) return false;
+        if (Boolean(ruleDynamicOption.isFunctionHandler) && typeof config.ruleValue === "string") {
+          const data = {
+            ruleKey: config.ruleKey,
+            transformAwemeInfo: config.transformAwemeInfo,
+            awemeInfo: config.awemeInfo,
+          };
+          const functionCacheKey = `${config.rule.uuid}:${ruleDynamicOption.ruleValue}`;
+          let handlerFunction;
+          let handlerResult;
+          try {
+            if (this.handlerFunctionMap.has(functionCacheKey))
+              handlerFunction = this.handlerFunctionMap.get(functionCacheKey);
+            else {
+              handlerFunction = utils.createFunction("data", ruleDynamicOption.ruleValue, true).bind({
+                utils,
+                DOMUtils: domUtils$2,
+                httpx,
+                Qmsg: qmsg,
+                pops: __pops__,
+                log,
+                window,
+                unsafeWindow: _unsafeWindow,
+              });
+              this.handlerFunctionMap.set(functionCacheKey, handlerFunction);
+            }
+            handlerResult = await DouYinPerformance.measure("filter.rule.customFunction", () => handlerFunction(data), {
+              scopeName: config.scopeName,
+              ruleUuid: config.rule.uuid,
+              ruleName: config.rule.name,
+              ruleKey: config.ruleKey,
             });
-            this.handlerFunctionMap.set(functionCacheKey, handlerFunction);
-          }
-          handlerResult = await handlerFunction(data);
-        } catch (error) {
-          this.recordFunctionRuleError(config, ruleDynamicOption, error);
-          return false;
-        }
-        if (typeof handlerResult !== "boolean") {
-          const error = new TypeError("视频过滤器规则: 函数返回值类型必须为boolean类型");
-          this.recordFunctionRuleError(config, ruleDynamicOption, error, { handlerResult });
-          return false;
-        }
-        return handlerResult;
-      }
-      if (typeof config.videoInfoValue === "string") {
-        if (config.videoInfoValue.match(config.ruleValue)) return true;
-      } else if (typeof config.videoInfoValue === "object") {
-        if (Array.isArray(config.videoInfoValue)) {
-          if (
-            config.videoInfoValue.find((awemeInfoDictValue) => {
-              if (typeof awemeInfoDictValue === "string" && config.ruleValue != null)
-                return Boolean(awemeInfoDictValue.match(config.ruleValue));
-              else return false;
-            })
-          )
-            return true;
-        }
-      } else if (typeof config.videoInfoValue === "number") {
-        if (typeof config.ruleValue === "string") {
-          const ruleValue = config.ruleValue.trim();
-          const compareNumberMatch = ruleValue.match(/(\d+)/);
-          if (!compareNumberMatch) {
-            log.warn("过滤器-解析比较大小的数字失败: ", config);
+          } catch (error) {
+            this.recordFunctionRuleError(config, ruleDynamicOption, error);
             return false;
           }
-          const compareNumber = Number(compareNumberMatch[1]);
-          if (ruleValue.startsWith(">")) {
-            if (ruleValue.startsWith(">=")) {
-              if (config.videoInfoValue >= compareNumber) return true;
-            } else if (config.videoInfoValue > compareNumber) return true;
-          } else if (ruleValue.startsWith("<")) {
-            if (ruleValue.startsWith("<=")) {
-              if (config.videoInfoValue <= compareNumber) return true;
-            } else if (config.videoInfoValue < compareNumber) return true;
-          } else if (ruleValue.startsWith("=")) {
-            if (config.videoInfoValue === compareNumber) return true;
-          } else {
-            log.warn("视频过滤器-未经允许的比较符号: ", config);
+          if (typeof handlerResult !== "boolean") {
+            const error = new TypeError("视频过滤器规则: 函数返回值类型必须为boolean类型");
+            this.recordFunctionRuleError(config, ruleDynamicOption, error, { handlerResult });
             return false;
           }
+          return handlerResult;
         }
-      } else if (typeof config.videoInfoValue === "boolean") {
-        if (typeof config.ruleValue === "string") {
-          const trimRuleValue = config.ruleValue.trim();
-          return config.videoInfoValue.toString() === trimRuleValue;
+        if (typeof config.videoInfoValue === "string") {
+          if (config.videoInfoValue.match(config.ruleValue)) return true;
+        } else if (typeof config.videoInfoValue === "object") {
+          if (Array.isArray(config.videoInfoValue)) {
+            if (
+              config.videoInfoValue.find((awemeInfoDictValue) => {
+                if (typeof awemeInfoDictValue === "string" && config.ruleValue != null)
+                  return Boolean(awemeInfoDictValue.match(config.ruleValue));
+                else return false;
+              })
+            )
+              return true;
+          }
+        } else if (typeof config.videoInfoValue === "number") {
+          if (typeof config.ruleValue === "string") {
+            const ruleValue = config.ruleValue.trim();
+            const compareNumberMatch = ruleValue.match(/(\d+)/);
+            if (!compareNumberMatch) {
+              log.warn("过滤器-解析比较大小的数字失败: ", config);
+              return false;
+            }
+            const compareNumber = Number(compareNumberMatch[1]);
+            if (ruleValue.startsWith(">")) {
+              if (ruleValue.startsWith(">=")) {
+                if (config.videoInfoValue >= compareNumber) return true;
+              } else if (config.videoInfoValue > compareNumber) return true;
+            } else if (ruleValue.startsWith("<")) {
+              if (ruleValue.startsWith("<=")) {
+                if (config.videoInfoValue <= compareNumber) return true;
+              } else if (config.videoInfoValue < compareNumber) return true;
+            } else if (ruleValue.startsWith("=")) {
+              if (config.videoInfoValue === compareNumber) return true;
+            } else {
+              log.warn("视频过滤器-未经允许的比较符号: ", config);
+              return false;
+            }
+          }
+        } else if (typeof config.videoInfoValue === "boolean") {
+          if (typeof config.ruleValue === "string") {
+            const trimRuleValue = config.ruleValue.trim();
+            return config.videoInfoValue.toString() === trimRuleValue;
+          }
         }
+        return false;
+      } finally {
+        if (matchStartedAt != null)
+          DouYinPerformance.record("filter.rule.match", performance.now() - matchStartedAt, {
+            scopeName: config.scopeName,
+            ruleUuid: config.rule.uuid,
+            ruleName: config.rule.name,
+            ruleKey: config.ruleKey,
+            isFunctionHandler: Boolean(ruleDynamicOption.isFunctionHandler),
+          });
       }
-      return false;
     }
     async checkAwemeInfoIsFilter(rules, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName = from) {
-      const transformAwemeInfo = this.transformer.parseAwemeInfoDictData(awemeInfo, from, false);
+      const transformAwemeInfo = DouYinPerformance.measure(
+        `filter.transform.${from}`,
+        () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false),
+        { scopeName }
+      );
       let flag = false;
       let matchedFilterOption = null;
       const matchedFilterOptionList = [];
@@ -28394,10 +28670,14 @@
       addParseButton: void 0,
       __videoFilterRuleStorage: null,
       __filterBase: null,
+      __filterRuleVersion: 0,
+      __filterRuleCache: null,
       get videoFilterRuleStorage() {
         if (this.__videoFilterRuleStorage == null)
           this.__videoFilterRuleStorage = new FilterRuleRepository({
             onRulesChanged: (ruleUuid) => {
+              this.__filterRuleVersion++;
+              this.__filterRuleCache = null;
               if (ruleUuid) this.filterBase.invalidateRule(ruleUuid);
               else this.filterBase.invalidateAllRules();
             },
@@ -28466,31 +28746,47 @@
         });
     },
     getFilterRules(scopeName, useEnableRule = true) {
-      if (!this.$data.enable?.value) return [];
-      const videoFilterRules = this.$data.videoFilterRuleStorage.getAllRule();
-      if (!videoFilterRules.length) return [];
-      videoFilterRules.sort((a, b) => {
-        if (a.data.isFunctionHandler && !b.data.isFunctionHandler) return 1;
-        if (!a.data.isFunctionHandler && b.data.isFunctionHandler) return -1;
-        return 0;
-      });
-      if (typeof scopeName === "string") {
-        const scopeNameList = Array.isArray(scopeName) ? scopeName : [scopeName];
-        return videoFilterRules.filter((it) => {
-          if (typeof useEnableRule === "boolean" && useEnableRule) {
-            if (!it.enable) return false;
-          }
-          return (
-            it.data.scope.includes("all") || scopeNameList.findIndex((item) => it.data.scope.includes(item)) !== -1
-          );
-        });
-      } else
+      const scopeKey = scopeName ?? "all";
+      const rules = DouYinPerformance.measure(`filter.rules.${scopeKey}`, () => {
+        if (!this.$data.enable?.value) return [];
+        let ruleCache = this.$data.__filterRuleCache;
+        if (!ruleCache || ruleCache.version !== this.$data.__filterRuleVersion) {
+          const sortedRules = [...this.$data.videoFilterRuleStorage.getAllRule()].sort((a, b) => {
+            if (a.data.isFunctionHandler && !b.data.isFunctionHandler) return 1;
+            if (!a.data.isFunctionHandler && b.data.isFunctionHandler) return -1;
+            return 0;
+          });
+          ruleCache = {
+            version: this.$data.__filterRuleVersion,
+            sortedRules,
+          };
+          this.$data.__filterRuleCache = ruleCache;
+        }
+        const videoFilterRules = ruleCache.sortedRules;
+        if (!videoFilterRules.length) return [];
+        if (typeof scopeName === "string") {
+          const scopeNameList = Array.isArray(scopeName) ? scopeName : [scopeName];
+          return videoFilterRules.filter((it) => {
+            if (typeof useEnableRule === "boolean" && useEnableRule) {
+              if (!it.enable) return false;
+            }
+            return (
+              it.data.scope.includes("all") || scopeNameList.findIndex((item) => it.data.scope.includes(item)) !== -1
+            );
+          });
+        }
         return videoFilterRules.filter((it) => {
           if (typeof useEnableRule === "boolean" && useEnableRule) {
             if (!it.enable) return false;
           }
           return true;
         });
+      });
+      DouYinPerformance.gauge(`filter.rules.${scopeKey}.count`, rules.length, {
+        scopeName: scopeKey,
+        version: this.$data.__filterRuleVersion,
+      });
+      return rules;
     },
     execFilter() {
       Panel.execMenuOnce(this.$key.ENABLE_KEY, async () => {
@@ -28523,196 +28819,291 @@
               });
               const MAX_LENGTH = window.innerWidth > 768 ? 500 : 250;
               this.trimNetworkAwemeInfoMap(MAX_LENGTH);
+              DouYinPerformance.gauge("filter.cache.networkAwemeInfoMap.size", this.$data.networkAwemeInfoMap.length, {
+                maxLength: MAX_LENGTH,
+              });
             }
           };
+          const parseResponseData = (scopeName, response) => {
+            return DouYinPerformance.measure(
+              `filter.response.${scopeName}.jsonParse`,
+              () => utils.toJSON(response.responseText),
+              { responseLength: typeof response.responseText === "string" ? response.responseText.length : 0 }
+            );
+          };
+          const stringifyResponseData = (scopeName, data) => {
+            return DouYinPerformance.measure(`filter.response.${scopeName}.jsonStringify`, () => JSON.stringify(data));
+          };
+          const recordFilterResponseResult = (scopeName, result) => {
+            DouYinPerformance.increment(`filter.response.${scopeName}.items`, result.count, {
+              filtered: result.filter,
+            });
+            DouYinPerformance.increment(`filter.response.${scopeName}.filtered`, result.filter, {
+              count: result.count,
+            });
+          };
           const xhr_hook_callback_1 = (scopeName, request) => {
-            request.response = async (response) => {
-              const filterRules = this.getFilterRules(scopeName);
-              if (!filterRules.length) return;
-              const data = utils.toJSON(response.responseText);
-              const aweme_list = data.aweme_list;
-              if (Array.isArray(aweme_list)) {
-                const filterInfo = {
-                  filter: 0,
-                  count: aweme_list.length,
-                };
-                for (let index = 0; index < aweme_list.length; index++) {
-                  const awemeInfo = aweme_list[index] || {};
-                  const filterResult = await filterBase.checkAwemeInfoIsFilter(
-                    filterRules,
-                    awemeInfo,
-                    "network",
-                    false,
-                    scopeName
-                  );
-                  checkFilterCallBack(filterResult);
-                  if (filterResult.isFilter) {
-                    filterInfo.filter++;
-                    filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-                    filterBase.removeAweme(aweme_list, index--);
+            request.response = (response) =>
+              DouYinPerformance.measure(
+                `filter.response.${scopeName}.total`,
+                async () => {
+                  const filterRules = this.getFilterRules(scopeName);
+                  if (!filterRules.length) return;
+                  const data = parseResponseData(scopeName, response);
+                  const aweme_list = data.aweme_list;
+                  if (Array.isArray(aweme_list)) {
+                    const filterInfo = {
+                      filter: 0,
+                      count: aweme_list.length,
+                    };
+                    await DouYinPerformance.measure(
+                      `filter.response.${scopeName}.awemeLoop`,
+                      async () => {
+                        for (let index = 0; index < aweme_list.length; index++) {
+                          const awemeInfo = aweme_list[index] || {};
+                          const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                            filterRules,
+                            awemeInfo,
+                            "network",
+                            false,
+                            scopeName
+                          );
+                          checkFilterCallBack(filterResult);
+                          if (filterResult.isFilter) {
+                            filterInfo.filter++;
+                            filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
+                            filterBase.removeAweme(aweme_list, index--);
+                          }
+                        }
+                      },
+                      { count: filterInfo.count }
+                    );
+                    if (filterInfo.filter)
+                      log.info(
+                        `xhr_hook_callback_1 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
+                      );
+                    recordFilterResponseResult(scopeName, filterInfo);
+                    response.responseText = stringifyResponseData(scopeName, data);
                   }
-                }
-                if (filterInfo.filter)
-                  log.info(
-                    `xhr_hook_callback_1 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
-                  );
-                response.responseText = JSON.stringify(data);
-              }
-            };
+                },
+                () => ({
+                  scopeName,
+                  finalUrl: response.finalUrl,
+                })
+              );
           };
           const xhr_hook_callback_2 = (scopeName, request) => {
-            request.response = async (response) => {
-              const filterRules = this.getFilterRules(scopeName);
-              if (!filterRules.length) return;
-              const data = utils.toJSON(response.responseText);
-              const aweme_list = data.data;
-              if (Array.isArray(aweme_list)) {
-                const filterInfo = {
-                  filter: 0,
-                  count: aweme_list.length,
-                };
-                for (let index = 0; index < aweme_list.length; index++) {
-                  const awemeItem = aweme_list[index];
-                  const awemeInfo = awemeItem["aweme"] || {};
-                  if (typeof awemeItem?.["cell_room"] === "object" && awemeItem?.["cell_room"] != null)
-                    awemeInfo["cell_room"] = awemeItem?.["cell_room"];
-                  const filterResult = await filterBase.checkAwemeInfoIsFilter(
-                    filterRules,
-                    awemeInfo,
-                    "network",
-                    false,
-                    scopeName
-                  );
-                  checkFilterCallBack(filterResult);
-                  if (filterResult.isFilter) {
-                    filterInfo.filter++;
-                    filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-                    filterBase.removeAweme(aweme_list, index--);
+            request.response = (response) =>
+              DouYinPerformance.measure(
+                `filter.response.${scopeName}.total`,
+                async () => {
+                  const filterRules = this.getFilterRules(scopeName);
+                  if (!filterRules.length) return;
+                  const data = parseResponseData(scopeName, response);
+                  const aweme_list = data.data;
+                  if (Array.isArray(aweme_list)) {
+                    const filterInfo = {
+                      filter: 0,
+                      count: aweme_list.length,
+                    };
+                    await DouYinPerformance.measure(
+                      `filter.response.${scopeName}.awemeLoop`,
+                      async () => {
+                        for (let index = 0; index < aweme_list.length; index++) {
+                          const awemeItem = aweme_list[index];
+                          const awemeInfo = awemeItem["aweme"] || {};
+                          if (typeof awemeItem?.["cell_room"] === "object" && awemeItem?.["cell_room"] != null)
+                            awemeInfo["cell_room"] = awemeItem?.["cell_room"];
+                          const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                            filterRules,
+                            awemeInfo,
+                            "network",
+                            false,
+                            scopeName
+                          );
+                          checkFilterCallBack(filterResult);
+                          if (filterResult.isFilter) {
+                            filterInfo.filter++;
+                            filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
+                            filterBase.removeAweme(aweme_list, index--);
+                          }
+                        }
+                      },
+                      { count: filterInfo.count }
+                    );
+                    if (filterInfo.filter)
+                      log.info(
+                        `xhr_hook_callback_2 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
+                      );
+                    recordFilterResponseResult(scopeName, filterInfo);
+                    response.responseText = stringifyResponseData(scopeName, data);
                   }
-                }
-                if (filterInfo.filter)
-                  log.info(
-                    `xhr_hook_callback_2 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
-                  );
-                response.responseText = JSON.stringify(data);
-              }
-            };
+                },
+                () => ({
+                  scopeName,
+                  finalUrl: response.finalUrl,
+                })
+              );
           };
           const xhr_hook_callback_3 = (scopeName, request) => {
-            request.response = async (response) => {
-              const filterRules = this.getFilterRules(scopeName);
-              if (!filterRules.length) return;
-              const data = utils.toJSON(response.responseText);
-              const cards = data["cards"];
-              if (Array.isArray(cards)) {
-                const filterInfo = {
-                  filter: 0,
-                  count: cards.length,
-                };
-                for (let index = 0; index < cards.length; index++) {
-                  const awemeItem = cards[index];
-                  const awemeInfo = utils.toJSON(awemeItem?.["aweme"] || "{}");
-                  const filterResult = await filterBase.checkAwemeInfoIsFilter(
-                    filterRules,
-                    awemeInfo,
-                    "network",
-                    false,
-                    scopeName
-                  );
-                  checkFilterCallBack(filterResult);
-                  if (filterResult.isFilter) {
-                    filterInfo.filter++;
-                    filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-                    filterBase.removeAweme(cards, index--);
+            request.response = (response) =>
+              DouYinPerformance.measure(
+                `filter.response.${scopeName}.total`,
+                async () => {
+                  const filterRules = this.getFilterRules(scopeName);
+                  if (!filterRules.length) return;
+                  const data = parseResponseData(scopeName, response);
+                  const cards = data["cards"];
+                  if (Array.isArray(cards)) {
+                    const filterInfo = {
+                      filter: 0,
+                      count: cards.length,
+                    };
+                    await DouYinPerformance.measure(
+                      `filter.response.${scopeName}.awemeLoop`,
+                      async () => {
+                        for (let index = 0; index < cards.length; index++) {
+                          const awemeItem = cards[index];
+                          const awemeInfo = DouYinPerformance.measure(
+                            `filter.response.${scopeName}.jsonParse`,
+                            () => utils.toJSON(awemeItem?.["aweme"] || "{}"),
+                            { nestedField: "cards.aweme" }
+                          );
+                          const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                            filterRules,
+                            awemeInfo,
+                            "network",
+                            false,
+                            scopeName
+                          );
+                          checkFilterCallBack(filterResult);
+                          if (filterResult.isFilter) {
+                            filterInfo.filter++;
+                            filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
+                            filterBase.removeAweme(cards, index--);
+                          }
+                        }
+                      },
+                      { count: filterInfo.count }
+                    );
+                    if (filterInfo.filter)
+                      log.info(
+                        `xhr_hook_callback_3 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
+                      );
+                    recordFilterResponseResult(scopeName, filterInfo);
+                    response.responseText = stringifyResponseData(scopeName, data);
                   }
-                }
-                if (filterInfo.filter)
-                  log.info(
-                    `xhr_hook_callback_3 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
-                  );
-                response.responseText = JSON.stringify(data);
-              }
-            };
+                },
+                () => ({
+                  scopeName,
+                  finalUrl: response.finalUrl,
+                })
+              );
           };
           const xhr_hook_callback_4 = (scopeName, request) => {
-            request.response = async (response) => {
-              const filterRules = this.getFilterRules(scopeName);
-              if (!filterRules.length) return;
-              const data = utils.toJSON(response.responseText);
-              const aweme_list = data["data"];
-              if (Array.isArray(aweme_list)) {
-                const filterInfo = {
-                  filter: 0,
-                  count: aweme_list.length,
-                };
-                for (let index = 0; index < aweme_list.length; index++) {
-                  const awemeItem = aweme_list[index];
-                  const awemeInfo = awemeItem["aweme_info"] || {};
-                  const awemeMixInfo = awemeItem?.["aweme_mix_info"];
-                  if (awemeInfo == null && typeof awemeMixInfo && awemeMixInfo != null) {
-                    const awemeMixInfoItems = awemeMixInfo?.["mix_items"];
-                    if (Array.isArray(awemeMixInfoItems)) {
-                      for (let mixIndex = 0; mixIndex < awemeMixInfoItems.length; mixIndex++) {
-                        const mixItem = awemeMixInfoItems[mixIndex];
-                        const filterResult = await filterBase.checkAwemeInfoIsFilter(
-                          filterRules,
-                          mixItem,
-                          "network",
-                          false,
-                          scopeName
-                        );
-                        checkFilterCallBack(filterResult);
-                        if (filterResult.isFilter) {
-                          filterInfo.filter++;
-                          filterBase.sendDislikeVideo(filterResult.matchedFilterRule, mixItem);
-                          filterBase.removeAweme(awemeMixInfoItems, mixIndex--);
+            request.response = (response) =>
+              DouYinPerformance.measure(
+                `filter.response.${scopeName}.total`,
+                async () => {
+                  const filterRules = this.getFilterRules(scopeName);
+                  if (!filterRules.length) return;
+                  const data = parseResponseData(scopeName, response);
+                  const aweme_list = data["data"];
+                  if (Array.isArray(aweme_list)) {
+                    const filterInfo = {
+                      filter: 0,
+                      count: aweme_list.length,
+                    };
+                    await DouYinPerformance.measure(
+                      `filter.response.${scopeName}.awemeLoop`,
+                      async () => {
+                        for (let index = 0; index < aweme_list.length; index++) {
+                          const awemeItem = aweme_list[index];
+                          const awemeInfo = awemeItem["aweme_info"] || {};
+                          const awemeMixInfo = awemeItem?.["aweme_mix_info"];
+                          if (awemeInfo == null && typeof awemeMixInfo && awemeMixInfo != null) {
+                            const awemeMixInfoItems = awemeMixInfo?.["mix_items"];
+                            if (Array.isArray(awemeMixInfoItems)) {
+                              for (let mixIndex = 0; mixIndex < awemeMixInfoItems.length; mixIndex++) {
+                                const mixItem = awemeMixInfoItems[mixIndex];
+                                const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                                  filterRules,
+                                  mixItem,
+                                  "network",
+                                  false,
+                                  scopeName
+                                );
+                                checkFilterCallBack(filterResult);
+                                if (filterResult.isFilter) {
+                                  filterInfo.filter++;
+                                  filterBase.sendDislikeVideo(filterResult.matchedFilterRule, mixItem);
+                                  filterBase.removeAweme(awemeMixInfoItems, mixIndex--);
+                                }
+                              }
+                              if (awemeMixInfoItems.length === 0) filterBase.removeAweme(aweme_list, index--);
+                            }
+                          } else {
+                            const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                              filterRules,
+                              awemeInfo,
+                              "network",
+                              false,
+                              scopeName
+                            );
+                            checkFilterCallBack(filterResult);
+                            if (filterResult.isFilter) {
+                              filterInfo.filter++;
+                              filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
+                              filterBase.removeAweme(aweme_list, index--);
+                            }
+                          }
                         }
-                      }
-                      if (awemeMixInfoItems.length === 0) filterBase.removeAweme(aweme_list, index--);
-                    }
-                  } else {
-                    const filterResult = await filterBase.checkAwemeInfoIsFilter(
-                      filterRules,
-                      awemeInfo,
-                      "network",
-                      false,
-                      scopeName
+                      },
+                      { count: filterInfo.count }
                     );
-                    checkFilterCallBack(filterResult);
-                    if (filterResult.isFilter) {
-                      filterInfo.filter++;
-                      filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-                      filterBase.removeAweme(aweme_list, index--);
-                    }
+                    if (filterInfo.filter)
+                      log.info(
+                        `xhr_hook_callback_4 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
+                      );
+                    recordFilterResponseResult(scopeName, filterInfo);
+                    response.responseText = stringifyResponseData(scopeName, data);
                   }
-                }
-                if (filterInfo.filter)
-                  log.info(
-                    `xhr_hook_callback_4 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
-                  );
-                response.responseText = JSON.stringify(data);
-              }
-            };
+                },
+                () => ({
+                  scopeName,
+                  finalUrl: response.finalUrl,
+                })
+              );
           };
           const xhr_hook_callback_5 = (scopeName, request) => {
-            request.response = async (response) => {
-              const filterRules = this.getFilterRules(scopeName);
-              if (!filterRules.length) return;
-              const data = utils.toJSON(response.responseText);
-              const awemeInfo = data["aweme_detail"];
-              if (typeof awemeInfo === "object" && awemeInfo != null) {
-                const filterResult = await filterBase.checkAwemeInfoIsFilter(
-                  filterRules,
-                  awemeInfo,
-                  "network",
-                  false,
-                  scopeName
-                );
-                checkFilterCallBack(filterResult);
-                if (filterResult.isFilter) filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-                response.responseText = JSON.stringify(data);
-              }
-            };
+            request.response = (response) =>
+              DouYinPerformance.measure(
+                `filter.response.${scopeName}.total`,
+                async () => {
+                  const filterRules = this.getFilterRules(scopeName);
+                  if (!filterRules.length) return;
+                  const data = parseResponseData(scopeName, response);
+                  const awemeInfo = data["aweme_detail"];
+                  if (typeof awemeInfo === "object" && awemeInfo != null) {
+                    const filterResult = await DouYinPerformance.measure(
+                      `filter.response.${scopeName}.awemeLoop`,
+                      () => filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "network", false, scopeName),
+                      { count: 1 }
+                    );
+                    checkFilterCallBack(filterResult);
+                    if (filterResult.isFilter) filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
+                    recordFilterResponseResult(scopeName, {
+                      count: 1,
+                      filter: filterResult.isFilter ? 1 : 0,
+                    });
+                    response.responseText = stringifyResponseData(scopeName, data);
+                  }
+                },
+                () => ({
+                  scopeName,
+                  finalUrl: response.finalUrl,
+                })
+              );
           };
           const hookResult = DouYinNetWorkHook.ajaxHooker.hook((request) => {
             const url = CommonUtil.fixUrl(request.url);
@@ -28882,40 +29273,48 @@
         });
       };
       const lockFn = new utils.LockFunction(() => {
-        if (DouYinRouter.isLive()) return;
-        $$(".basePlayerContainer xg-right-grid:not(:has(.gm-video-filter-parse-btn))").forEach(($xgRightGrid) => {
-          const $gmFilterParseBtn = createButton();
-          domUtils.on($gmFilterParseBtn, "click", async (event) => {
-            domUtils.preventEvent(event);
-            const $basePlayerContainer = $xgRightGrid.closest(".basePlayerContainer");
-            if (!$basePlayerContainer) {
-              qmsg.error("获取.basePlayerContainer失败");
-              return;
-            }
-            await onClick($basePlayerContainer);
-          });
-          domUtils.prepend($xgRightGrid, $gmFilterParseBtn);
-        });
-        [
-          ...Array.from($$('[data-e2e="feed-live"] xg-right-grid:not(:has(.gm-video-filter-parse-btn))')),
-          ...Array.from(
-            $$('[data-e2e="feed-live"] .douyin-player-controls-right:not(:has(.gm-video-filter-parse-btn))')
-          ),
-        ].forEach(($xgRightGrid) => {
-          if (!utils.isVisible($xgRightGrid, false)) return;
-          const $gmFilterParseBtn = createButton();
-          domUtils.on($gmFilterParseBtn, "click", async (event) => {
-            domUtils.preventEvent(event);
-            const $liveContainer = $xgRightGrid.closest('[data-e2e="feed-live"]');
-            if (!$liveContainer) {
-              qmsg.error(`未找到[data-e2e="feed-live"]`);
-              return;
-            }
-            await onClick($liveContainer);
-          });
-          domUtils.prepend($xgRightGrid, $gmFilterParseBtn);
-        });
+        DouYinPerformance.measure(
+          "filter.parseButton.scan",
+          () => {
+            if (DouYinRouter.isLive()) return;
+            $$(".basePlayerContainer xg-right-grid:not(:has(.gm-video-filter-parse-btn))").forEach(($xgRightGrid) => {
+              const $gmFilterParseBtn = createButton();
+              domUtils.on($gmFilterParseBtn, "click", async (event) => {
+                domUtils.preventEvent(event);
+                const $basePlayerContainer = $xgRightGrid.closest(".basePlayerContainer");
+                if (!$basePlayerContainer) {
+                  qmsg.error("获取.basePlayerContainer失败");
+                  return;
+                }
+                await onClick($basePlayerContainer);
+              });
+              domUtils.prepend($xgRightGrid, $gmFilterParseBtn);
+            });
+            [
+              ...Array.from($$('[data-e2e="feed-live"] xg-right-grid:not(:has(.gm-video-filter-parse-btn))')),
+              ...Array.from(
+                $$('[data-e2e="feed-live"] .douyin-player-controls-right:not(:has(.gm-video-filter-parse-btn))')
+              ),
+            ].forEach(($xgRightGrid) => {
+              if (!utils.isVisible($xgRightGrid, false)) return;
+              const $gmFilterParseBtn = createButton();
+              domUtils.on($gmFilterParseBtn, "click", async (event) => {
+                domUtils.preventEvent(event);
+                const $liveContainer = $xgRightGrid.closest('[data-e2e="feed-live"]');
+                if (!$liveContainer) {
+                  qmsg.error(`未找到[data-e2e="feed-live"]`);
+                  return;
+                }
+                await onClick($liveContainer);
+              });
+              domUtils.prepend($xgRightGrid, $gmFilterParseBtn);
+            });
+          },
+          { url: window.location.href }
+        );
       });
+      const PARSE_BUTTON_SCAN_MIN_INTERVAL_MS = 100;
+      let lastParseButtonScanAt = -100;
       const observer = utils.mutationObserver(document, {
         config: {
           subtree: true,
@@ -28923,7 +29322,15 @@
         },
         immediate: true,
         callback: () => {
-          lockFn.run();
+          DouYinPerformance.measure("dom.observer.filter.parseButton.callback", () => {
+            const now = performance.now();
+            if (now - lastParseButtonScanAt < PARSE_BUTTON_SCAN_MIN_INTERVAL_MS) {
+              DouYinPerformance.increment("dom.observer.filter.parseButton.skipped", 1, { reason: "throttle" });
+              return;
+            }
+            lastParseButtonScanAt = now;
+            lockFn.run();
+          });
         },
       });
       return [
@@ -32288,75 +32695,83 @@
         };
       };
       const lockFn = new utils.LockFunction(() => {
-        if (!DouYinRouter.isRecommend()) return;
-        const $activeVideo = queryActiveVideo();
-        if (!$activeVideo) return;
-        if ($activeVideo.hasAttribute(attrFlagName)) return;
-        $activeVideo.setAttribute(attrFlagName, "true");
-        let currentVideoSrc = $activeVideo.src;
-        domUtils.on(
-          $activeVideo,
-          "ended",
-          async (evt) => {
-            log.success(`视频播放完毕，准备切换至下一个视频`);
-            domUtils.preventEvent(evt);
-            currentVideoSrc = $activeVideo.src;
-            const $recommend = $activeVideo.closest(".page-recommend-container");
-            if (isPlayCollection && $recommend) {
-              const $collectionNextEpisode = $(
-                `xpath:.//div[contains(@class,'under-title-tag')]/descendant::span[contains(text(),"合集")]`,
-                $recommend
-              );
-              if ($collectionNextEpisode) {
-                const key = utils.getReactInstance($collectionNextEpisode)?.reactFiber?.return?.key;
-                if (
-                  key === "series" ||
-                  key === "mix" ||
-                  $collectionNextEpisode.textContent.trim().startsWith("合集：")
-                ) {
-                  if (!$collectionNextEpisode.parentElement?.parentElement?.textContent.trim().includes("已是最新集")) {
-                    log.success(`点击 合集`);
-                    $collectionNextEpisode.click();
-                    await domUtils.waitNode("#slideMode", 3e3);
-                    log.success(`合集容器加载完成`);
-                    await utils.sleep(1500);
+        DouYinPerformance.measure(
+          "dom.observer.recommend.autoPlay.scan",
+          () => {
+            if (!DouYinRouter.isRecommend()) return;
+            const $activeVideo = queryActiveVideo();
+            if (!$activeVideo) return;
+            if ($activeVideo.hasAttribute(attrFlagName)) return;
+            $activeVideo.setAttribute(attrFlagName, "true");
+            let currentVideoSrc = $activeVideo.src;
+            domUtils.on(
+              $activeVideo,
+              "ended",
+              async (evt) => {
+                log.success(`视频播放完毕，准备切换至下一个视频`);
+                domUtils.preventEvent(evt);
+                currentVideoSrc = $activeVideo.src;
+                const $recommend = $activeVideo.closest(".page-recommend-container");
+                if (isPlayCollection && $recommend) {
+                  const $collectionNextEpisode = $(
+                    `xpath:.//div[contains(@class,'under-title-tag')]/descendant::span[contains(text(),"合集")]`,
+                    $recommend
+                  );
+                  if ($collectionNextEpisode) {
+                    const key = utils.getReactInstance($collectionNextEpisode)?.reactFiber?.return?.key;
+                    if (
+                      key === "series" ||
+                      key === "mix" ||
+                      $collectionNextEpisode.textContent.trim().startsWith("合集：")
+                    ) {
+                      if (
+                        !$collectionNextEpisode.parentElement?.parentElement?.textContent.trim().includes("已是最新集")
+                      ) {
+                        log.success(`点击 合集`);
+                        $collectionNextEpisode.click();
+                        await domUtils.waitNode("#slideMode", 3e3);
+                        log.success(`合集容器加载完成`);
+                        await utils.sleep(1500);
+                      }
+                    }
                   }
                 }
-              }
-            }
-            CommonUtil.interval(
-              async (isTimeout) => {
-                const isSlideMode = Boolean($activeVideo.closest("#slideMode"));
-                if (isTimeout) {
-                  const { $exit } = queryRelatedModeInfo();
-                  if (isSlideMode) {
-                    log.success(`当前视频为合集中的最后一个视频，退出合集并播放下一个视频`);
-                    if ($exit) {
-                      $exit.click();
-                      log.info(`点击退出合集按钮`);
-                      await utils.sleep(1500);
-                    } else log.error(`退出合集失败，未找到退出合集按钮`);
-                  } else log.error(`切换视频超时，切换失败`);
-                  return true;
-                }
-                const $playingVideo = queryActiveVideo();
-                const playingSrc = $playingVideo?.src;
-                if (isSlideMode) {
-                  if (playingSrc && $activeVideo === $playingVideo && currentVideoSrc !== playingSrc) {
-                    log.success("合集-切换视频成功");
-                    return true;
-                  }
-                } else if ($activeVideo !== $playingVideo) {
-                  log.success("切换视频成功");
-                  return true;
-                }
-                switchActiveVideo();
+                CommonUtil.interval(
+                  async (isTimeout) => {
+                    const isSlideMode = Boolean($activeVideo.closest("#slideMode"));
+                    if (isTimeout) {
+                      const { $exit } = queryRelatedModeInfo();
+                      if (isSlideMode) {
+                        log.success(`当前视频为合集中的最后一个视频，退出合集并播放下一个视频`);
+                        if ($exit) {
+                          $exit.click();
+                          log.info(`点击退出合集按钮`);
+                          await utils.sleep(1500);
+                        } else log.error(`退出合集失败，未找到退出合集按钮`);
+                      } else log.error(`切换视频超时，切换失败`);
+                      return true;
+                    }
+                    const $playingVideo = queryActiveVideo();
+                    const playingSrc = $playingVideo?.src;
+                    if (isSlideMode) {
+                      if (playingSrc && $activeVideo === $playingVideo && currentVideoSrc !== playingSrc) {
+                        log.success("合集-切换视频成功");
+                        return true;
+                      }
+                    } else if ($activeVideo !== $playingVideo) {
+                      log.success("切换视频成功");
+                      return true;
+                    }
+                    switchActiveVideo();
+                  },
+                  500,
+                  5e3
+                );
               },
-              500,
-              5e3
+              { capture: true }
             );
           },
-          { capture: true }
+          { url: window.location.href }
         );
       });
       const observer = utils.mutationObserver(document, {
@@ -32366,7 +32781,9 @@
         },
         immediate: true,
         callback: () => {
-          lockFn.run();
+          DouYinPerformance.measure("dom.observer.recommend.autoPlay.callback", () => {
+            lockFn.run();
+          });
         },
       });
       return [
@@ -32953,12 +33370,12 @@
         "douyin-global-init",
         "global",
         () => {
-          this.initGlobalScope();
+          DouYinPerformance.measure("douyin.global.init", () => this.initGlobalScope());
         },
         { singleton: true }
       );
       DouYinLifecycle.register("douyin-route-init", "route", () => {
-        this.initRouteScope();
+        DouYinPerformance.measure("douyin.route.init", () => this.initRouteScope());
       });
     },
     initGlobalScope() {
@@ -32995,40 +33412,43 @@
       });
     },
     initRouteScope() {
-      DouYinVideoFilter.init();
-      DouYinRedirect.init();
+      this.initRouteModule("videoFilter", () => DouYinVideoFilter.init());
+      this.initRouteModule("redirect", () => DouYinRedirect.init());
       if (DouYinRouter.isLive()) {
         log.info("Router: 直播");
-        DouYinLive.init();
+        this.initRouteModule("live", () => DouYinLive.init());
       } else if (DouYinRouter.isIndex()) {
-        DouYinVideoPlayer.init();
+        this.initRouteModule("videoPlayer", () => DouYinVideoPlayer.init());
         if (DouYinRouter.isRecommend()) {
           log.info(`Router: 推荐`);
-          DouYinRecommend.init();
+          this.initRouteModule("recommend", () => DouYinRecommend.init());
         } else if (DouYinRouter.isSearch()) {
           log.info("Router: 搜索");
-          DouYinSearch.init();
+          this.initRouteModule("search", () => DouYinSearch.init());
         } else if (DouYinRouter.isUser()) {
           log.info(`Router: 用户页面`);
-          DouYinUser.init();
+          this.initRouteModule("user", () => DouYinUser.init());
         } else if (DouYinRouter.isVideo()) {
           log.info(`Router: 单个视频页面`);
-          DouYinVideo.init();
+          this.initRouteModule("video", () => DouYinVideo.init());
         } else if (DouYinRouter.isChannel()) {
           log.info(`Router: Channel页面`);
-          DouYinChannel.init();
+          this.initRouteModule("channel", () => DouYinChannel.init());
         } else if (DouYinRouter.isNote()) {
           log.info(`Router:  笔记页面`);
-          DouYinNote.init();
+          this.initRouteModule("note", () => DouYinNote.init());
         } else if (DouYinRouter.isFollow()) {
           log.info(`Router: 关注页面`);
-          DouYinFollow.init();
+          this.initRouteModule("follow", () => DouYinFollow.init());
         } else if (DouYinRouter.isHot()) {
           log.info(`Router: 热点榜`);
-          DouYinHot.init();
+          this.initRouteModule("hot", () => DouYinHot.init());
         } else log.warn("子router: " + window.location.href);
       } else if (window.location.hostname.startsWith("lf-zt.douyin.com")) {
       } else log.error("未适配router: " + window.location.href);
+    },
+    initRouteModule(name, run) {
+      return DouYinPerformance.measure(`douyin.route.module.${name}.init`, run, { url: window.location.href });
     },
     removeAds() {
       cookieManager.update(
@@ -33090,7 +33510,16 @@
           url: currentUrl,
           beforeUrl,
         });
-        DouYinLifecycle.cleanupScope("route");
+        DouYinPerformance.measure(
+          "douyin.route.cleanup",
+          () => {
+            DouYinLifecycle.cleanupScope("route");
+          },
+          {
+            beforeUrl,
+            currentUrl,
+          }
+        );
         this.init();
       };
       return [domUtils.on(window, "wb_url_change", callback).off];
@@ -33158,7 +33587,6 @@
             qmsg.error("未找到搜索建议内容");
             return;
           }
-          console.log($click);
           const url = DouYinUrlHandler.getSearchUrl(searchText);
           window.open(url, "_blank");
           return false;

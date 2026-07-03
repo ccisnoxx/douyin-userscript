@@ -1,4 +1,5 @@
 import { $, addStyle, DOMUtils, utils } from "@/env";
+import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { Panel } from "@components/setting/panel";
 
 /**
@@ -50,92 +51,102 @@ export const DouYinVideoElementAutoHide = (delayTimeKey: string, selectors: stri
     Panel.removeValueChangeListener(listenerId);
   });
   const lockFn = new utils.LockFunction(() => {
-    /** 视频信息列表 */
-    selectors.forEach((selector) => {
-      const $el = $<HTMLElement>(`${selector.trim()}:not([${isInjectAttrName}])`);
-      if (!$el) {
-        return;
-      }
-
-      $el.setAttribute(isInjectAttrName, "");
-      let timeId: number | undefined = 0;
-      /**
-       * 显示
-       */
-      const show = () => {
-        utils.workerClearTimeout(timeId);
-        if (delayTime() === 0) {
-          // 默认隐藏的，强制显示
-          $el.setAttribute(opacityShowAttrName, "");
-        } else {
-          // 移除隐藏的
-          $el.removeAttribute(opacityHideAttrName);
-        }
-      };
-      /**
-       * 隐藏
-       */
-      const hide = (enableDelayTime: boolean = false) => {
-        utils.workerClearTimeout(timeId);
-        if (enableDelayTime) {
-          timeId = utils.workerSetTimeout(() => {
-            hide(false);
-          }, delayTime());
-          return;
-        }
-        if (delayTime() === 0) {
-          // 这个是默认隐藏，移除显示的
-          $el.removeAttribute(opacityShowAttrName);
-        } else {
-          // 隐藏
-          $el.setAttribute(opacityHideAttrName, "");
-        }
-      };
-      const showListener = DOMUtils.on($el, ["mouseenter", "touchstart"], (event) => {
-        show();
-      });
-      const hideListener = DOMUtils.on($el, ["mouseleave", "touchend", "touchcancel"], (event) => {
-        hide();
-      });
-      const interObserver = new IntersectionObserver(
-        (entries) => {
-          const intersection = entries[0];
-          const intersectionObserverInfo = Reflect.get($el, "data-intersection-observer") || [];
-          if (intersection.isIntersecting) {
-            // 进入视图 强制显示，然后延迟隐藏
-            show();
-            hide(true);
-            intersectionObserverInfo.push({
-              time: utils.formatTime(),
-              message: "进入视图",
-              isIntersecting: intersection.isIntersecting,
-            });
-          } else {
-            // 离开视图 直接显示吧，下次显示就不用强制过渡显示了
-            // show();
-            intersectionObserverInfo.push({
-              time: utils.formatTime(),
-              message: "离开视图",
-              isIntersecting: intersection.isIntersecting,
-            });
+    DouYinPerformance.measure(
+      "player.observer.elementAutoHide.scan",
+      () => {
+        /** 视频信息列表 */
+        selectors.forEach((selector) => {
+          const $el = $<HTMLElement>(`${selector.trim()}:not([${isInjectAttrName}])`);
+          if (!$el) {
+            return;
           }
-          Reflect.set($el, "data-intersection-observer", intersectionObserverInfo);
-        },
-        {
-          root: null,
-          rootMargin: "0px",
-          threshold: 0.03,
-        }
-      );
-      interObserver.observe($el);
 
-      result.push(() => {
-        showListener.off();
-        hideListener.off();
-        interObserver.unobserve($el);
-        interObserver.disconnect();
-      });
-    });
+          $el.setAttribute(isInjectAttrName, "");
+          let timeId: number | undefined = 0;
+          /**
+           * 显示
+           */
+          const show = () => {
+            utils.workerClearTimeout(timeId);
+            if (delayTime() === 0) {
+              // 默认隐藏的，强制显示
+              $el.setAttribute(opacityShowAttrName, "");
+            } else {
+              // 移除隐藏的
+              $el.removeAttribute(opacityHideAttrName);
+            }
+          };
+          /**
+           * 隐藏
+           */
+          const hide = (enableDelayTime: boolean = false) => {
+            utils.workerClearTimeout(timeId);
+            if (enableDelayTime) {
+              timeId = utils.workerSetTimeout(() => {
+                hide(false);
+              }, delayTime());
+              return;
+            }
+            if (delayTime() === 0) {
+              // 这个是默认隐藏，移除显示的
+              $el.removeAttribute(opacityShowAttrName);
+            } else {
+              // 隐藏
+              $el.setAttribute(opacityHideAttrName, "");
+            }
+          };
+          const showListener = DOMUtils.on($el, ["mouseenter", "touchstart"], (event) => {
+            show();
+          });
+          const hideListener = DOMUtils.on($el, ["mouseleave", "touchend", "touchcancel"], (event) => {
+            hide();
+          });
+          const interObserver = new IntersectionObserver(
+            (entries) => {
+              DouYinPerformance.measure("player.observer.elementAutoHide.intersection", () => {
+                const intersection = entries[0];
+                const intersectionObserverInfo = Reflect.get($el, "data-intersection-observer") || [];
+                if (intersection.isIntersecting) {
+                  // 进入视图 强制显示，然后延迟隐藏
+                  show();
+                  hide(true);
+                  intersectionObserverInfo.push({
+                    time: utils.formatTime(),
+                    message: "进入视图",
+                    isIntersecting: intersection.isIntersecting,
+                  });
+                } else {
+                  // 离开视图 直接显示吧，下次显示就不用强制过渡显示了
+                  // show();
+                  intersectionObserverInfo.push({
+                    time: utils.formatTime(),
+                    message: "离开视图",
+                    isIntersecting: intersection.isIntersecting,
+                  });
+                }
+                Reflect.set($el, "data-intersection-observer", intersectionObserverInfo);
+              });
+            },
+            {
+              root: null,
+              rootMargin: "0px",
+              threshold: 0.03,
+            }
+          );
+          interObserver.observe($el);
+
+          result.push(() => {
+            showListener.off();
+            hideListener.off();
+            interObserver.unobserve($el);
+            interObserver.disconnect();
+          });
+        });
+      },
+      {
+        selectorCount: selectors.length,
+      }
+    );
   });
   const observer = utils.mutationObserver(document.body || document.documentElement, {
     config: {
@@ -143,8 +154,10 @@ export const DouYinVideoElementAutoHide = (delayTimeKey: string, selectors: stri
       childList: true,
     },
     immediate: true,
-    callback: (mutation, observer) => {
-      lockFn.run();
+    callback: () => {
+      DouYinPerformance.measure("dom.observer.player.elementAutoHide.callback", () => {
+        lockFn.run();
+      });
     },
   });
 

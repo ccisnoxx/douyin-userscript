@@ -1,4 +1,5 @@
 import { $, $$, DOMUtils, log, utils } from "@/env";
+import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { Panel } from "@components/setting/panel";
 import { CommonUtil } from "@components/utils/CommonUtil";
@@ -191,103 +192,111 @@ export const DouYinRecommend = {
       };
     };
     const lockFn = new utils.LockFunction(() => {
-      if (!DouYinRouter.isRecommend()) {
-        // 必须在推荐页面
-        return;
-      }
-      const $activeVideo = queryActiveVideo();
-      if (!$activeVideo) {
-        return;
-      }
-      if ($activeVideo.hasAttribute(attrFlagName)) {
-        return;
-      }
-      $activeVideo.setAttribute(attrFlagName, "true");
-      let currentVideoSrc = $activeVideo.src;
-      DOMUtils.on(
-        $activeVideo,
-        "ended",
-        async (evt) => {
-          log.success(`视频播放完毕，准备切换至下一个视频`);
-          DOMUtils.preventEvent(evt);
-          currentVideoSrc = $activeVideo.src;
-          const $recommend = $activeVideo.closest<HTMLElement>(".page-recommend-container");
-          if (isPlayCollection && $recommend) {
-            // 是否存在合集
-            const $collectionNextEpisode = $(
-              `xpath:.//div[contains(@class,'under-title-tag')]/descendant::span[contains(text(),"合集")]`,
-              $recommend
-            );
-            if ($collectionNextEpisode) {
-              const key = utils.getReactInstance($collectionNextEpisode)?.reactFiber?.return?.key;
-              const isSeries =
-                key === "series" || key === "mix" || $collectionNextEpisode.textContent.trim().startsWith("合集：");
-              if (isSeries) {
-                const isLatestSeries = $collectionNextEpisode.parentElement?.parentElement?.textContent
-                  .trim()
-                  .includes("已是最新集");
-                if (!isLatestSeries) {
-                  log.success(`点击 合集`);
-                  $collectionNextEpisode.click();
-                  // 等待合集页面加载完成
-                  await DOMUtils.waitNode("#slideMode", 3000);
-                  log.success(`合集容器加载完成`);
-                  await utils.sleep(1500);
-                }
-              }
-            }
+      DouYinPerformance.measure(
+        "dom.observer.recommend.autoPlay.scan",
+        () => {
+          if (!DouYinRouter.isRecommend()) {
+            // 必须在推荐页面
+            return;
           }
-          CommonUtil.interval(
-            async (isTimeout) => {
-              /**
-               * 当前是否是合集播放
-               */
-              const isSlideMode = Boolean($activeVideo.closest("#slideMode"));
-              if (isTimeout) {
-                // 用超时来处理合集内播放到最后一个视频
-                const { $exit } = queryRelatedModeInfo();
-                if (isSlideMode) {
-                  log.success(`当前视频为合集中的最后一个视频，退出合集并播放下一个视频`);
-                  // 退出合集
-                  if ($exit) {
-                    $exit.click();
-                    log.info(`点击退出合集按钮`);
-                    await utils.sleep(1500);
-                  } else {
-                    log.error(`退出合集失败，未找到退出合集按钮`);
+          const $activeVideo = queryActiveVideo();
+          if (!$activeVideo) {
+            return;
+          }
+          if ($activeVideo.hasAttribute(attrFlagName)) {
+            return;
+          }
+          $activeVideo.setAttribute(attrFlagName, "true");
+          let currentVideoSrc = $activeVideo.src;
+          DOMUtils.on(
+            $activeVideo,
+            "ended",
+            async (evt) => {
+              log.success(`视频播放完毕，准备切换至下一个视频`);
+              DOMUtils.preventEvent(evt);
+              currentVideoSrc = $activeVideo.src;
+              const $recommend = $activeVideo.closest<HTMLElement>(".page-recommend-container");
+              if (isPlayCollection && $recommend) {
+                // 是否存在合集
+                const $collectionNextEpisode = $(
+                  `xpath:.//div[contains(@class,'under-title-tag')]/descendant::span[contains(text(),"合集")]`,
+                  $recommend
+                );
+                if ($collectionNextEpisode) {
+                  const key = utils.getReactInstance($collectionNextEpisode)?.reactFiber?.return?.key;
+                  const isSeries =
+                    key === "series" || key === "mix" || $collectionNextEpisode.textContent.trim().startsWith("合集：");
+                  if (isSeries) {
+                    const isLatestSeries = $collectionNextEpisode.parentElement?.parentElement?.textContent
+                      .trim()
+                      .includes("已是最新集");
+                    if (!isLatestSeries) {
+                      log.success(`点击 合集`);
+                      $collectionNextEpisode.click();
+                      // 等待合集页面加载完成
+                      await DOMUtils.waitNode("#slideMode", 3000);
+                      log.success(`合集容器加载完成`);
+                      await utils.sleep(1500);
+                    }
                   }
-                } else {
-                  log.error(`切换视频超时，切换失败`);
-                }
-                return true;
-              }
-              const $playingVideo = queryActiveVideo();
-              const playingSrc = $playingVideo?.src!;
-              // 不是同一video元素
-              // 是同一video元素,但是src不同(这个时候是在合集页面里播放的)
-              if (isSlideMode) {
-                // 当前为合集
-                // 合集里的视频播放完后会自动往下切换
-                if (playingSrc && $activeVideo === $playingVideo && currentVideoSrc !== playingSrc) {
-                  // 在合集里，这时候播放视频使用的是同一个video元素
-                  log.success("合集-切换视频成功");
-                  return true;
-                }
-              } else {
-                if ($activeVideo !== $playingVideo) {
-                  log.success("切换视频成功");
-                  return true;
                 }
               }
-              // 切换失败
-              // 继续切换
-              switchActiveVideo();
+              CommonUtil.interval(
+                async (isTimeout) => {
+                  /**
+                   * 当前是否是合集播放
+                   */
+                  const isSlideMode = Boolean($activeVideo.closest("#slideMode"));
+                  if (isTimeout) {
+                    // 用超时来处理合集内播放到最后一个视频
+                    const { $exit } = queryRelatedModeInfo();
+                    if (isSlideMode) {
+                      log.success(`当前视频为合集中的最后一个视频，退出合集并播放下一个视频`);
+                      // 退出合集
+                      if ($exit) {
+                        $exit.click();
+                        log.info(`点击退出合集按钮`);
+                        await utils.sleep(1500);
+                      } else {
+                        log.error(`退出合集失败，未找到退出合集按钮`);
+                      }
+                    } else {
+                      log.error(`切换视频超时，切换失败`);
+                    }
+                    return true;
+                  }
+                  const $playingVideo = queryActiveVideo();
+                  const playingSrc = $playingVideo?.src!;
+                  // 不是同一video元素
+                  // 是同一video元素,但是src不同(这个时候是在合集页面里播放的)
+                  if (isSlideMode) {
+                    // 当前为合集
+                    // 合集里的视频播放完后会自动往下切换
+                    if (playingSrc && $activeVideo === $playingVideo && currentVideoSrc !== playingSrc) {
+                      // 在合集里，这时候播放视频使用的是同一个video元素
+                      log.success("合集-切换视频成功");
+                      return true;
+                    }
+                  } else {
+                    if ($activeVideo !== $playingVideo) {
+                      log.success("切换视频成功");
+                      return true;
+                    }
+                  }
+                  // 切换失败
+                  // 继续切换
+                  switchActiveVideo();
+                },
+                500,
+                5000
+              );
             },
-            500,
-            5000
+            { capture: true }
           );
         },
-        { capture: true }
+        {
+          url: window.location.href,
+        }
       );
     });
     const observer = utils.mutationObserver(document, {
@@ -297,7 +306,9 @@ export const DouYinRecommend = {
       },
       immediate: true,
       callback: () => {
-        lockFn.run();
+        DouYinPerformance.measure("dom.observer.recommend.autoPlay.callback", () => {
+          lockFn.run();
+        });
       },
     });
     return [

@@ -2,6 +2,7 @@
  * Executes video filter rules against transformed aweme data and owns rule function caches.
  */
 import { httpx, log, pops, utils } from "@/env";
+import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import DOMUtils from "@whitesev/domutils";
 import Qmsg from "qmsg";
 import { unsafeWindow } from "ViteGM";
@@ -29,10 +30,18 @@ export type FilterRuleCheckConfig = {
   scopeName: string;
 };
 
+type FilterRuleHandlerData = {
+  ruleKey: string;
+  transformAwemeInfo: DouYinVideoConversionInfo;
+  awemeInfo: any;
+};
+
+type FilterRuleHandler = (data: FilterRuleHandlerData) => unknown | Promise<unknown>;
+
 export class FilterRuleEngine {
   private readonly transformer: AwemeInfoTransformer;
   private readonly diagnosticsStore: FilterDiagnosticsStore;
-  private readonly handlerFunctionMap = new Map<string, Function>();
+  private readonly handlerFunctionMap = new Map<string, FilterRuleHandler>();
 
   constructor(transformer = new AwemeInfoTransformer(), diagnosticsStore = filterDiagnosticsStore) {
     this.transformer = transformer;
@@ -96,131 +105,149 @@ export class FilterRuleEngine {
     config: FilterRuleCheckConfig,
     ruleDynamicOption: DouYinVideoFilterRuleDynamicOption
   ): Promise<boolean> {
-    if (config.videoInfoValue == null) {
-      // awemeInfo的值为空
-      return false;
-    }
-    if (config.ruleValue == null) {
-      // 自定义规则的值为空
-      return false;
-    }
-    // 判断是否是使用自定义函数处理
-    const isFunctionHandler = Boolean(ruleDynamicOption.isFunctionHandler);
-    if (isFunctionHandler && typeof config.ruleValue === "string") {
-      const data = {
-        ruleKey: config.ruleKey,
-        transformAwemeInfo: config.transformAwemeInfo,
-        awemeInfo: config.awemeInfo,
-      };
-      const functionCacheKey = `${config.rule.uuid}:${ruleDynamicOption.ruleValue}`;
-      let handlerFunction;
-      let handlerResult;
-      try {
-        if (this.handlerFunctionMap.has(functionCacheKey)) {
-          handlerFunction = this.handlerFunctionMap.get(functionCacheKey)!;
-        } else {
-          handlerFunction = utils.createFunction("data", ruleDynamicOption.ruleValue, true).bind({
-            utils: utils,
-            DOMUtils: DOMUtils,
-            httpx: httpx,
-            Qmsg: Qmsg,
-            pops: pops,
-            log: log,
-            window: window,
-            unsafeWindow: unsafeWindow,
-          });
-          this.handlerFunctionMap.set(functionCacheKey, handlerFunction);
-        }
-        handlerResult = await handlerFunction(data);
-      } catch (error) {
-        this.recordFunctionRuleError(config, ruleDynamicOption, error);
+    const matchStartedAt = DouYinPerformance.isEnabled() ? performance.now() : undefined;
+    try {
+      if (config.videoInfoValue == null) {
+        // awemeInfo的值为空
         return false;
       }
-      if (typeof handlerResult !== "boolean") {
-        const error = new TypeError("视频过滤器规则: 函数返回值类型必须为boolean类型");
-        this.recordFunctionRuleError(config, ruleDynamicOption, error, {
-          handlerResult,
-        });
+      if (config.ruleValue == null) {
+        // 自定义规则的值为空
         return false;
       }
-      return handlerResult;
-    }
-    if (typeof config.videoInfoValue === "string") {
-      // awemeInfo的值是string
-      // 使用自定义规则的值进行匹配
-      if (config.videoInfoValue.match(config.ruleValue)) {
-        return true;
-      }
-    } else if (typeof config.videoInfoValue === "object") {
-      if (Array.isArray(config.videoInfoValue)) {
-        // awemeInfo的值是string[]
-        // 使用自定义规则的值进行遍历匹配
-        const findValue = config.videoInfoValue.find((awemeInfoDictValue) => {
-          if (typeof awemeInfoDictValue === "string" && config.ruleValue != null) {
-            return Boolean(awemeInfoDictValue.match(config.ruleValue));
+      // 判断是否是使用自定义函数处理
+      const isFunctionHandler = Boolean(ruleDynamicOption.isFunctionHandler);
+      if (isFunctionHandler && typeof config.ruleValue === "string") {
+        const data = {
+          ruleKey: config.ruleKey,
+          transformAwemeInfo: config.transformAwemeInfo,
+          awemeInfo: config.awemeInfo,
+        };
+        const functionCacheKey = `${config.rule.uuid}:${ruleDynamicOption.ruleValue}`;
+        let handlerFunction: FilterRuleHandler;
+        let handlerResult: unknown;
+        try {
+          if (this.handlerFunctionMap.has(functionCacheKey)) {
+            handlerFunction = this.handlerFunctionMap.get(functionCacheKey)!;
           } else {
-            return false;
+            handlerFunction = utils.createFunction("data", ruleDynamicOption.ruleValue, true).bind({
+              utils: utils,
+              DOMUtils: DOMUtils,
+              httpx: httpx,
+              Qmsg: Qmsg,
+              pops: pops,
+              log: log,
+              window: window,
+              unsafeWindow: unsafeWindow,
+            }) as FilterRuleHandler;
+            this.handlerFunctionMap.set(functionCacheKey, handlerFunction);
           }
-        });
-        if (findValue) {
+          handlerResult = await DouYinPerformance.measure("filter.rule.customFunction", () => handlerFunction(data), {
+            scopeName: config.scopeName,
+            ruleUuid: config.rule.uuid,
+            ruleName: config.rule.name,
+            ruleKey: config.ruleKey,
+          });
+        } catch (error) {
+          this.recordFunctionRuleError(config, ruleDynamicOption, error);
+          return false;
+        }
+        if (typeof handlerResult !== "boolean") {
+          const error = new TypeError("视频过滤器规则: 函数返回值类型必须为boolean类型");
+          this.recordFunctionRuleError(config, ruleDynamicOption, error, {
+            handlerResult,
+          });
+          return false;
+        }
+        return handlerResult;
+      }
+      if (typeof config.videoInfoValue === "string") {
+        // awemeInfo的值是string
+        // 使用自定义规则的值进行匹配
+        if (config.videoInfoValue.match(config.ruleValue)) {
           return true;
         }
-      }
-    } else if (typeof config.videoInfoValue === "number") {
-      if (typeof config.ruleValue === "string") {
-        // awemeInfo的值是number类型，用于比较
-        // 自定义规则的值是number类型，用于比较
-        const ruleValue = config.ruleValue.trim();
-        const compareNumberMatch = ruleValue.match(/(\d+)/);
-        if (!compareNumberMatch) {
-          log.warn("过滤器-解析比较大小的数字失败: ", config);
-          return false;
-        }
-        const compareNumber = Number(compareNumberMatch[1]);
-        // tag的值是number类型，用于比较
-        if (ruleValue.startsWith(">")) {
-          if (ruleValue.startsWith(">=")) {
-            // >=
-            if (config.videoInfoValue >= compareNumber) {
-              return true;
+      } else if (typeof config.videoInfoValue === "object") {
+        if (Array.isArray(config.videoInfoValue)) {
+          // awemeInfo的值是string[]
+          // 使用自定义规则的值进行遍历匹配
+          const findValue = config.videoInfoValue.find((awemeInfoDictValue) => {
+            if (typeof awemeInfoDictValue === "string" && config.ruleValue != null) {
+              return Boolean(awemeInfoDictValue.match(config.ruleValue));
+            } else {
+              return false;
             }
-          } else {
-            // >
-            if (config.videoInfoValue > compareNumber) {
-              return true;
-            }
-          }
-        } else if (ruleValue.startsWith("<")) {
-          if (ruleValue.startsWith("<=")) {
-            // <=
-            if (config.videoInfoValue <= compareNumber) {
-              return true;
-            }
-          } else {
-            // <
-            if (config.videoInfoValue < compareNumber) {
-              return true;
-            }
-          }
-        } else if (ruleValue.startsWith("=")) {
-          // =
-          if (config.videoInfoValue === compareNumber) {
+          });
+          if (findValue) {
             return true;
           }
-        } else {
-          // 未经允许的比较符号
-          log.warn("视频过滤器-未经允许的比较符号: ", config);
-          return false;
+        }
+      } else if (typeof config.videoInfoValue === "number") {
+        if (typeof config.ruleValue === "string") {
+          // awemeInfo的值是number类型，用于比较
+          // 自定义规则的值是number类型，用于比较
+          const ruleValue = config.ruleValue.trim();
+          const compareNumberMatch = ruleValue.match(/(\d+)/);
+          if (!compareNumberMatch) {
+            log.warn("过滤器-解析比较大小的数字失败: ", config);
+            return false;
+          }
+          const compareNumber = Number(compareNumberMatch[1]);
+          // tag的值是number类型，用于比较
+          if (ruleValue.startsWith(">")) {
+            if (ruleValue.startsWith(">=")) {
+              // >=
+              if (config.videoInfoValue >= compareNumber) {
+                return true;
+              }
+            } else {
+              // >
+              if (config.videoInfoValue > compareNumber) {
+                return true;
+              }
+            }
+          } else if (ruleValue.startsWith("<")) {
+            if (ruleValue.startsWith("<=")) {
+              // <=
+              if (config.videoInfoValue <= compareNumber) {
+                return true;
+              }
+            } else {
+              // <
+              if (config.videoInfoValue < compareNumber) {
+                return true;
+              }
+            }
+          } else if (ruleValue.startsWith("=")) {
+            // =
+            if (config.videoInfoValue === compareNumber) {
+              return true;
+            }
+          } else {
+            // 未经允许的比较符号
+            log.warn("视频过滤器-未经允许的比较符号: ", config);
+            return false;
+          }
+        }
+      } else if (typeof config.videoInfoValue === "boolean") {
+        if (typeof config.ruleValue === "string") {
+          /* awemeInfo的值是boolean */
+          const trimRuleValue = config.ruleValue.trim();
+          return config.videoInfoValue.toString() === trimRuleValue;
         }
       }
-    } else if (typeof config.videoInfoValue === "boolean") {
-      if (typeof config.ruleValue === "string") {
-        /* awemeInfo的值是boolean */
-        const trimRuleValue = config.ruleValue.trim();
-        return config.videoInfoValue.toString() === trimRuleValue;
+      return false;
+    } finally {
+      if (matchStartedAt != null) {
+        DouYinPerformance.record("filter.rule.match", performance.now() - matchStartedAt, {
+          scopeName: config.scopeName,
+          ruleUuid: config.rule.uuid,
+          ruleName: config.rule.name,
+          ruleKey: config.ruleKey,
+          isFunctionHandler: Boolean(ruleDynamicOption.isFunctionHandler),
+        });
       }
     }
-    return false;
   }
   /**
    * 检测视频是否可以屏蔽，可以屏蔽返回true
@@ -247,7 +274,13 @@ export class FilterRuleEngine {
     /** 原始视频信息 */
     awemeInfo: DouYinVideoAwemeInfoWithNetWork;
   }> {
-    const transformAwemeInfo = this.transformer.parseAwemeInfoDictData(awemeInfo, from, false);
+    const transformAwemeInfo = DouYinPerformance.measure(
+      `filter.transform.${from}`,
+      () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false),
+      {
+        scopeName,
+      }
+    );
     let flag = false;
     let matchedFilterOption: DouYinVideoFilterRule | null = null;
     const matchedFilterOptionList: DouYinVideoFilterRule[] = [];

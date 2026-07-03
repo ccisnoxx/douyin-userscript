@@ -2,6 +2,7 @@ import { addStyle, cookieManager, DOMUtils, log } from "@/env";
 import { DouYinNetWorkHook } from "@/hook/DouYinNetWorkHook";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { DouYinLifecycle } from "@/lifecycle/DouYinLifecycle";
+import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { Panel } from "@components/setting/panel";
 import { CommonUtil } from "@components/utils/CommonUtil";
 import Qmsg from "qmsg";
@@ -42,14 +43,14 @@ export const DouYin = {
       "douyin-global-init",
       "global",
       () => {
-        this.initGlobalScope();
+        DouYinPerformance.measure("douyin.global.init", () => this.initGlobalScope());
       },
       {
         singleton: true,
       }
     );
     DouYinLifecycle.register("douyin-route-init", "route", () => {
-      this.initRouteScope();
+      DouYinPerformance.measure("douyin.route.init", () => this.initRouteScope());
     });
   },
   /**
@@ -94,39 +95,39 @@ export const DouYin = {
    * 初始化随 SPA 路由变化重载的页面模块。
    */
   initRouteScope() {
-    DouYinVideoFilter.init();
-    DouYinRedirect.init();
+    this.initRouteModule("videoFilter", () => DouYinVideoFilter.init());
+    this.initRouteModule("redirect", () => DouYinRedirect.init());
 
     if (DouYinRouter.isLive()) {
       log.info("Router: 直播");
-      DouYinLive.init();
+      this.initRouteModule("live", () => DouYinLive.init());
     } else if (DouYinRouter.isIndex()) {
-      DouYinVideoPlayer.init();
+      this.initRouteModule("videoPlayer", () => DouYinVideoPlayer.init());
 
       if (DouYinRouter.isRecommend()) {
         log.info(`Router: 推荐`);
-        DouYinRecommend.init();
+        this.initRouteModule("recommend", () => DouYinRecommend.init());
       } else if (DouYinRouter.isSearch()) {
         log.info("Router: 搜索");
-        DouYinSearch.init();
+        this.initRouteModule("search", () => DouYinSearch.init());
       } else if (DouYinRouter.isUser()) {
         log.info(`Router: 用户页面`);
-        DouYinUser.init();
+        this.initRouteModule("user", () => DouYinUser.init());
       } else if (DouYinRouter.isVideo()) {
         log.info(`Router: 单个视频页面`);
-        DouYinVideo.init();
+        this.initRouteModule("video", () => DouYinVideo.init());
       } else if (DouYinRouter.isChannel()) {
         log.info(`Router: Channel页面`);
-        DouYinChannel.init();
+        this.initRouteModule("channel", () => DouYinChannel.init());
       } else if (DouYinRouter.isNote()) {
         log.info(`Router:  笔记页面`);
-        DouYinNote.init();
+        this.initRouteModule("note", () => DouYinNote.init());
       } else if (DouYinRouter.isFollow()) {
         log.info(`Router: 关注页面`);
-        DouYinFollow.init();
+        this.initRouteModule("follow", () => DouYinFollow.init());
       } else if (DouYinRouter.isHot()) {
         log.info(`Router: 热点榜`);
-        DouYinHot.init();
+        this.initRouteModule("hot", () => DouYinHot.init());
       } else {
         log.warn("子router: " + window.location.href);
       }
@@ -135,6 +136,11 @@ export const DouYin = {
     } else {
       log.error("未适配router: " + window.location.href);
     }
+  },
+  initRouteModule(name: string, run: () => void) {
+    return DouYinPerformance.measure(`douyin.route.module.${name}.init`, run, {
+      url: window.location.href,
+    });
   },
   /**
    * 移除ads
@@ -214,7 +220,16 @@ export const DouYin = {
         url: currentUrl,
         beforeUrl: beforeUrl,
       });
-      DouYinLifecycle.cleanupScope("route");
+      DouYinPerformance.measure(
+        "douyin.route.cleanup",
+        () => {
+          DouYinLifecycle.cleanupScope("route");
+        },
+        {
+          beforeUrl,
+          currentUrl,
+        }
+      );
       this.init();
     };
     const listener = DOMUtils.on(window, "wb_url_change", callback);
@@ -302,7 +317,6 @@ export const DouYin = {
           Qmsg.error("未找到搜索建议内容");
           return;
         }
-        console.log($click);
         const url = DouYinUrlHandler.getSearchUrl(searchText);
         window.open(url, "_blank");
         return false;
