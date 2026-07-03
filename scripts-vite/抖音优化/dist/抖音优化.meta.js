@@ -10,14 +10,11 @@
 // @match        *://*.douyin.com/*
 // @match        *://*.iesdouyin.com/*
 // @exclude      *://creator.douyin.com/*
-// @require      https://fastly.jsdelivr.net/gh/WhiteSevs/TamperMonkeyScript@86be74b83fca4fa47521cded28377b35e1d7d2ac/lib/CoverUMD/index.js
-// @require      https://fastly.jsdelivr.net/npm/@whitesev/utils@2.12.2/dist/index.umd.js
-// @require      https://fastly.jsdelivr.net/npm/@whitesev/domutils@2.0.8/dist/index.umd.js
-// @require      https://fastly.jsdelivr.net/npm/@whitesev/pops@4.2.8/dist/index.umd.js
-// @require      https://fastly.jsdelivr.net/npm/qmsg@1.7.2/dist/index.umd.js
 // @connect      *
 // @connect      www.toutiao.com
+// @grant        GM.cookie
 // @grant        GM_addValueChangeListener
+// @grant        GM_cookie
 // @grant        GM_deleteValue
 // @grant        GM_download
 // @grant        GM_getResourceText

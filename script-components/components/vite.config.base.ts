@@ -707,14 +707,28 @@ const GenerateUserConfig = async (option: {
     defaultMonkeyOption = viteUtils.assign(defaultMonkeyOption, VueMonkeyOption, true);
   }
 
+  if (defaultSuperMonkeyOption.disableExternalGlobals && typeof defaultMonkeyOption.build?.externalGlobals === "object") {
+    defaultMonkeyOption.build.externalGlobals = {};
+  }
+
   // 添加油猴插件
   // @grant不用管，使用import GM_xxx from "ViteGM"会自动添加
   // 设置版本号
   defaultMonkeyOption.userscript!.version = VERSION;
   // 设置构建的文件名
   defaultMonkeyOption.build!.fileName = isMinify ? MIN_FILE_NAME : FILE_NAME;
-  // 添加@require
-  defaultMonkeyOption.userscript!.require!.splice(0, 0, await GetLib("CoverUMD"));
+  const hasExternalGlobals =
+    typeof defaultMonkeyOption.build?.externalGlobals === "object" &&
+    defaultMonkeyOption.build.externalGlobals != null &&
+    Object.keys(defaultMonkeyOption.build.externalGlobals).length > 0;
+  const hasManualRequire = defaultMonkeyOption.userscript!.require!.length > 0;
+  const hasCoverUMDRequire = defaultMonkeyOption.userscript!.require!.some((item) => {
+    return typeof item === "string" && item.includes("CoverUMD");
+  });
+  // UMD 外链存在时，先屏蔽 module/exports/define，避免库挂错导出目标。
+  if ((hasExternalGlobals || hasManualRequire) && !hasCoverUMDRequire) {
+    defaultMonkeyOption.userscript!.require!.splice(0, 0, await GetLib("CoverUMD"));
+  }
 
   // 其它脚本管理器的Api引用
   const otherGrant = defaultSuperMonkeyOption.userscript.otherGrant;

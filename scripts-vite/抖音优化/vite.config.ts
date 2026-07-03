@@ -1,15 +1,12 @@
 import { defineConfig } from "vite";
-import { cdn } from "vite-plugin-monkey";
-import { ViteUtils, GetLib, viteUtils } from "./../../vite.utils";
 import { GenerateUserConfig } from "./../../script-components/components/vite.config.base";
-
-const Utils = new ViteUtils(__dirname);
-const pkg = Utils.getPackageJSON();
 
 const userConfig = await GenerateUserConfig({
   __dirname: __dirname,
   gitProjectPath: "scripts-vite/抖音优化",
   monkeyOption: {
+    // 个人私用仓库不对外提供 @require CDN，直接把依赖打进产物里。
+    disableExternalGlobals: true,
     userscript: {
       name: "抖音优化",
       // GM_xmlhttpRequest允许访问的域
