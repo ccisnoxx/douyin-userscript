@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         抖音优化
 // @namespace    https://github.com/ccisnoxx/douyin-opt
-// @version      2026.7.3.11
+// @version      2026.7.3
 // @author       WhiteSevs
 // @description  视频过滤，包括广告、直播或自定义规则，屏蔽登录弹窗、自定义视频清晰度、禁止自动播放、自动进入全屏、双击进入全屏、屏蔽弹幕和礼物特效、手机模式、自定义视频和评论区背景色等
 // @license      GPL-3.0-only
@@ -22414,6 +22414,106 @@
       return this.isIndex(href) && RouterUtil.builder(href).pathnameStartsWith("/hot").r();
     },
   };
+  var entryMap = new Map();
+  var getEntryKey = (id, scope) => `${scope}:${id}`;
+  var toCleanupList = (result) => {
+    const cleanupList = [];
+    const append = (value) => {
+      if (value == null) return;
+      if (typeof value === "function") {
+        cleanupList.push(value);
+        return;
+      }
+      if (value instanceof Element) {
+        cleanupList.push(() => {
+          value.remove();
+        });
+        return;
+      }
+      if (Array.isArray(value)) value.forEach((item) => append(item));
+    };
+    append(result);
+    return cleanupList;
+  };
+  var cleanupEntry = (entry) => {
+    if (!entry.active) return;
+    entry.active = false;
+    entry.cleanupCount++;
+    for (let index = entry.cleanups.length - 1; index >= 0; index--) {
+      const cleanup = entry.cleanups[index];
+      try {
+        cleanup();
+      } catch (error) {
+        entry.lastError = error;
+        log.error("[DouYinLifecycle] cleanup failed", {
+          id: entry.id,
+          scope: entry.scope,
+          error,
+        });
+      }
+    }
+    entry.cleanups = [];
+  };
+  var DouYinLifecycle = {
+    register(id, scope, run, option = {}) {
+      const key = getEntryKey(id, scope);
+      let entry = entryMap.get(key);
+      if (!entry) {
+        entry = {
+          id,
+          scope,
+          cleanups: [],
+          registerCount: 0,
+          cleanupCount: 0,
+          active: false,
+        };
+        entryMap.set(key, entry);
+      }
+      entry.registerCount++;
+      if (entry.active && option.singleton) return entry;
+      if (entry.active) cleanupEntry(entry);
+      try {
+        entry.cleanups = toCleanupList(run());
+        entry.active = true;
+        entry.lastError = void 0;
+      } catch (error) {
+        entry.lastError = error;
+        entry.cleanups = [];
+        entry.active = false;
+        log.error("[DouYinLifecycle] register failed", {
+          id,
+          scope,
+          error,
+        });
+        throw error;
+      }
+      return entry;
+    },
+    cleanup(id, scope) {
+      (scope
+        ? [entryMap.get(getEntryKey(id, scope))]
+        : Array.from(entryMap.values()).filter((entry) => entry.id === id)
+      ).forEach((entry) => {
+        if (entry) cleanupEntry(entry);
+      });
+    },
+    cleanupScope(scope) {
+      entryMap.forEach((entry) => {
+        if (entry.scope === scope) cleanupEntry(entry);
+      });
+    },
+    getDiagnostics() {
+      return Array.from(entryMap.values()).map((entry) => ({
+        id: entry.id,
+        scope: entry.scope,
+        registerCount: entry.registerCount,
+        cleanupCount: entry.cleanupCount,
+        active: entry.active,
+        activeCleanupCount: entry.cleanups.length,
+        lastError: entry.lastError,
+      }));
+    },
+  };
   var DouYinElementUtil = {
     watchFeedVideoListChange(callback) {
       let $os = null;
@@ -26243,289 +26343,6 @@
     });
     return result;
   };
-  var RuleStorage = class {
-    option;
-    constructor(option) {
-      this.option = option;
-    }
-    getAllRule() {
-      return _GM_getValue(this.option.STORAGE_API_KEY, []);
-    }
-    setAllRule(rules) {
-      _GM_setValue(this.option.STORAGE_API_KEY, rules);
-    }
-    clearAllRule() {
-      this.setAllRule([]);
-    }
-    getRule(uuid) {
-      const allRules = this.getAllRule();
-      const findIndex = allRules.findIndex((item) => item.uuid === uuid);
-      if (findIndex !== -1) return allRules[findIndex];
-    }
-    setRule(rule) {
-      const allRules = this.getAllRule();
-      const findIndex = allRules.findIndex((item) => item.uuid === rule.uuid);
-      let updateFlag = false;
-      if (findIndex !== -1) {
-        allRules[findIndex] = rule;
-        this.setAllRule(allRules);
-        updateFlag = true;
-      }
-      return updateFlag;
-    }
-    addRule(rule) {
-      const allRules = this.getAllRule();
-      const findIndex = allRules.findIndex((item) => item.uuid === rule.uuid);
-      let addFlag = false;
-      if (findIndex !== -1) {
-      } else {
-        allRules.push(rule);
-        this.setAllRule(allRules);
-        addFlag = true;
-      }
-      return addFlag;
-    }
-    updateRule(rule) {
-      const allRules = this.getAllRule();
-      const findIndex = allRules.findIndex((item) => item.uuid === rule.uuid);
-      if (findIndex !== -1) allRules[findIndex] = rule;
-      else allRules.push(rule);
-      this.setAllRule(allRules);
-    }
-    deleteRule(rule) {
-      const allRules = this.getAllRule();
-      const ruleUUID = typeof rule === "string" ? rule : rule.uuid;
-      const findIndex = allRules.findIndex((item) => item.uuid === ruleUUID);
-      if (findIndex !== -1) {
-        allRules.splice(findIndex, 1);
-        this.setAllRule(allRules);
-        return true;
-      } else return false;
-    }
-    importRules(importEndCallBack) {
-      const $alert = __pops__.alert({
-        title: {
-          text: "请选择导入方式",
-          position: "center",
-        },
-        content: {
-          text: `
-                    <div class="btn-control" data-mode="local">本地导入</div>
-                    <div class="btn-control" data-mode="network">网络导入</div>
-                    <div class="btn-control" data-mode="clipboard">剪贴板导入</div>
-                `,
-          html: true,
-        },
-        btn: {
-          ok: { enable: false },
-          close: {
-            enable: true,
-            callback(details) {
-              details.close();
-            },
-          },
-        },
-        mask: { enable: true },
-        drag: true,
-        width: PanelUISize.info.width,
-        height: PanelUISize.info.height,
-        style: `
-                .btn-control{
-                    display: inline-block;
-                    margin: 10px;
-                    padding: 10px;
-                    border: 1px solid #ccc;
-                    border-radius: 5px;
-                    cursor: pointer;
-                }
-            `,
-      });
-      const $local = $alert.$shadowRoot.querySelector(".btn-control[data-mode='local']");
-      const $network = $alert.$shadowRoot.querySelector(".btn-control[data-mode='network']");
-      const $clipboard = $alert.$shadowRoot.querySelector(".btn-control[data-mode='clipboard']");
-      const updateRuleToStorage = async (data) => {
-        let allData = this.getAllRule();
-        const addNewData = [];
-        const repeatData = [];
-        let isRepeat = false;
-        for (let index = 0; index < data.length; index++) {
-          const dataItem = data[index];
-          const findIndex = allData.findIndex((it) => it.uuid === dataItem.uuid);
-          if (findIndex !== -1)
-            repeatData.push({
-              index: findIndex,
-              data: dataItem,
-            });
-          else addNewData.push(dataItem);
-        }
-        if (repeatData.length) {
-          if (
-            await new Promise((resolve) => {
-              __pops__.alert({
-                title: {
-                  text: "覆盖规则",
-                  position: "center",
-                },
-                content: {
-                  text: `存在相同的uuid的规则 ${repeatData.length}条，是否进行覆盖？`,
-                  html: true,
-                },
-                btn: {
-                  close: {
-                    callback(details) {
-                      details.close();
-                      resolve(false);
-                    },
-                  },
-                  ok: {
-                    text: "覆盖",
-                    callback(details) {
-                      details.close();
-                      resolve(true);
-                    },
-                  },
-                },
-                width: PanelUISize.info.width,
-                height: PanelUISize.info.height,
-                mask: { enable: true },
-                drag: true,
-              });
-            })
-          ) {
-            for (const repeatDataItem of repeatData) allData[repeatDataItem.index] = repeatDataItem.data;
-            isRepeat = true;
-          }
-        }
-        if (addNewData.length) allData = allData.concat(addNewData);
-        this.setAllRule(allData);
-        const message = `共 ${data.length} 条规则，新增 ${addNewData.length} 条，覆盖 ${isRepeat ? repeatData.length : 0} 条`;
-        qmsg.success(message);
-        importEndCallBack?.();
-      };
-      const importFile = (subscribeText) => {
-        return new Promise(async (resolve) => {
-          const data = utils.toJSON(subscribeText);
-          if (!Array.isArray(data)) {
-            log.error(data);
-            qmsg.error("导入失败，格式不符合（不是数组）", { consoleLogContent: true });
-            resolve(false);
-            return;
-          }
-          if (!data.length) {
-            qmsg.error("导入失败，解析出的数据为空", { consoleLogContent: true });
-            resolve(false);
-            return;
-          }
-          await updateRuleToStorage(data);
-          resolve(true);
-        });
-      };
-      domUtils.on($local, "click", (event) => {
-        domUtils.preventEvent(event);
-        $alert.close();
-        const $input = domUtils.createElement("input", {
-          type: "file",
-          accept: ".json",
-        });
-        domUtils.on($input, ["propertychange", "input"], () => {
-          if (!$input.files?.length) return;
-          const uploadFile = $input.files[0];
-          const fileReader = new FileReader();
-          fileReader.onload = () => {
-            importFile(fileReader.result);
-          };
-          fileReader.readAsText(uploadFile, "UTF-8");
-        });
-        $input.click();
-      });
-      domUtils.on($network, "click", (event) => {
-        domUtils.preventEvent(event);
-        $alert.close();
-        const $prompt = __pops__.prompt({
-          title: {
-            text: "网络导入",
-            position: "center",
-          },
-          content: {
-            text: "",
-            placeholder: "请填写URL",
-            focus: true,
-          },
-          btn: {
-            close: {
-              enable: true,
-              callback(details) {
-                details.close();
-              },
-            },
-            ok: {
-              text: "导入",
-              callback: async (details) => {
-                const url = details.text;
-                if (utils.isNull(url)) {
-                  qmsg.error("请填入完整的url");
-                  return;
-                }
-                const $loading = qmsg.loading("正在获取配置...");
-                const response = await httpx.get(url, { allowInterceptConfig: false });
-                $loading.close();
-                if (!response.status) {
-                  log.error(response);
-                  qmsg.error("获取配置失败", { consoleLogContent: true });
-                  return;
-                }
-                if (!(await importFile(response.data.responseText))) return;
-                details.close();
-              },
-            },
-            cancel: { enable: false },
-          },
-          mask: { enable: true },
-          drag: true,
-          width: PanelUISize.info.width,
-          height: "auto",
-        });
-        const $promptInput = $prompt.$shadowRoot.querySelector("input");
-        const $promptOk = $prompt.$shadowRoot.querySelector(".pops-prompt-btn-ok");
-        domUtils.on($promptInput, ["input", "propertychange"], () => {
-          if (domUtils.val($promptInput) === "") domUtils.attr($promptOk, "disabled", "true");
-          else domUtils.removeAttr($promptOk, "disabled");
-        });
-        domUtils.onKeyboard($promptInput, "keydown", (keyName, keyValue, otherCodeList) => {
-          if (keyName === "Enter" && otherCodeList.length === 0) {
-            if (domUtils.val($promptInput) !== "") domUtils.emit($promptOk, "click");
-          }
-        });
-        domUtils.emit($promptInput, "input");
-      });
-      domUtils.on($clipboard, "click", async (event) => {
-        domUtils.preventEvent(event);
-        $alert.close();
-        const clipboardInfo = await utils.getClipboardInfo();
-        if (clipboardInfo.error != null) {
-          qmsg.error(clipboardInfo.error.toString());
-          return;
-        }
-        if (clipboardInfo.content.trim() === "") {
-          qmsg.warning("获取到的剪贴板内容为空");
-          return;
-        }
-        if (!(await importFile(clipboardInfo.content))) return;
-      });
-    }
-    exportRules(fileName = "rule.json") {
-      const allRules = this.getAllRule();
-      const blob = new Blob([JSON.stringify(allRules, null, 4)]);
-      const blobUrl = globalThis.URL.createObjectURL(blob);
-      const $a = document.createElement("a");
-      $a.href = blobUrl;
-      $a.download = fileName;
-      $a.click();
-      setTimeout(() => {
-        globalThis.URL.revokeObjectURL(blobUrl);
-      }, 1500);
-    }
-  };
   var RuleEditView = class {
     option;
     constructor(option) {
@@ -27091,11 +26908,7 @@
       this.setDeleteBtnText($shadowRoot, `清空所有(${data.length})`);
     }
   };
-  var DouYinVideoFilterBase = class {
-    $data = {
-      dislike_request_queue: [],
-      handlerFunctionMap: new Map(),
-    };
+  var AwemeInfoTransformer = class {
     getTemplateData() {
       return {
         isFollow: false,
@@ -27647,6 +27460,102 @@
       } else throw new Error("from参数错误");
       return data;
     }
+  };
+  var stringifyError = (error) => {
+    if (error instanceof Error) return `${error.name}: ${error.message}`;
+    if (typeof error === "string") return error;
+    try {
+      return JSON.stringify(error);
+    } catch {
+      return String(error);
+    }
+  };
+  var FilterDiagnosticsStore = class {
+    ruleDiagnostics = new Map();
+    ensureRuleDiagnostic(rule) {
+      const existed = this.ruleDiagnostics.get(rule.uuid);
+      if (existed) {
+        existed.name = rule.name;
+        return existed;
+      }
+      const diagnostic = {
+        uuid: rule.uuid,
+        name: rule.name,
+        hitCount: 0,
+      };
+      this.ruleDiagnostics.set(rule.uuid, diagnostic);
+      return diagnostic;
+    }
+    recordMatch(rule, context) {
+      const diagnostic = this.ensureRuleDiagnostic(rule);
+      diagnostic.hitCount++;
+      diagnostic.lastHitTime = Date.now();
+      diagnostic.lastScope = context.scope;
+      diagnostic.lastSampleAwemeId = context.awemeId;
+      diagnostic.lastDurationMs = context.durationMs;
+    }
+    recordError(rule, context, error) {
+      const diagnostic = this.ensureRuleDiagnostic(rule);
+      diagnostic.lastScope = context.scope;
+      diagnostic.lastSampleAwemeId = context.awemeId;
+      diagnostic.lastDurationMs = context.durationMs;
+      diagnostic.lastError = stringifyError(error);
+    }
+    getRuleDiagnostic(ruleUuid) {
+      return this.ruleDiagnostics.get(ruleUuid);
+    }
+    getAll() {
+      return Array.from(this.ruleDiagnostics.values());
+    }
+    clearRule(ruleUuid) {
+      this.ruleDiagnostics.delete(ruleUuid);
+    }
+    clearAll() {
+      this.ruleDiagnostics.clear();
+    }
+  };
+  var filterDiagnosticsStore = new FilterDiagnosticsStore();
+  var FilterRuleEngine = class {
+    transformer;
+    diagnosticsStore;
+    handlerFunctionMap = new Map();
+    constructor(transformer = new AwemeInfoTransformer(), diagnosticsStore = filterDiagnosticsStore) {
+      this.transformer = transformer;
+      this.diagnosticsStore = diagnosticsStore;
+    }
+    invalidateRule(ruleUuid) {
+      if (!ruleUuid) {
+        this.invalidateAll();
+        return;
+      }
+      const keyPrefix = ruleUuid + ":";
+      Array.from(this.handlerFunctionMap.keys()).forEach((key) => {
+        if (key.startsWith(keyPrefix)) this.handlerFunctionMap.delete(key);
+      });
+    }
+    invalidateAll() {
+      this.handlerFunctionMap.clear();
+    }
+    getDiagnostics(ruleUuid) {
+      if (ruleUuid) return this.diagnosticsStore.getRuleDiagnostic(ruleUuid);
+      return this.diagnosticsStore.getAll();
+    }
+    recordFunctionRuleError(config, ruleDynamicOption, error, extraLogData = {}) {
+      this.diagnosticsStore.recordError(
+        config.rule,
+        {
+          scope: config.scopeName,
+          awemeId: config.transformAwemeInfo.awemeId,
+        },
+        error
+      );
+      log.error("视频过滤器规则: 自定义函数执行失败", {
+        config,
+        ruleDynamicOption,
+        error,
+        ...extraLogData,
+      });
+    }
     async checkFilterWithRule(config, ruleDynamicOption) {
       if (config.videoInfoValue == null) return false;
       if (config.ruleValue == null) return false;
@@ -27656,26 +27565,34 @@
           transformAwemeInfo: config.transformAwemeInfo,
           awemeInfo: config.awemeInfo,
         };
+        const functionCacheKey = `${config.rule.uuid}:${ruleDynamicOption.ruleValue}`;
         let handlerFunction;
-        if (this.$data.handlerFunctionMap.has(ruleDynamicOption.ruleValue))
-          handlerFunction = this.$data.handlerFunctionMap.get(ruleDynamicOption.ruleValue);
-        else {
-          handlerFunction = utils.createFunction("data", ruleDynamicOption.ruleValue, true).bind({
-            utils,
-            DOMUtils: domUtils$2,
-            httpx,
-            Qmsg: qmsg,
-            pops: __pops__,
-            log,
-            window,
-            unsafeWindow: _unsafeWindow,
-          });
-          this.$data.handlerFunctionMap.set(ruleDynamicOption.ruleValue, handlerFunction);
+        let handlerResult;
+        try {
+          if (this.handlerFunctionMap.has(functionCacheKey))
+            handlerFunction = this.handlerFunctionMap.get(functionCacheKey);
+          else {
+            handlerFunction = utils.createFunction("data", ruleDynamicOption.ruleValue, true).bind({
+              utils,
+              DOMUtils: domUtils$2,
+              httpx,
+              Qmsg: qmsg,
+              pops: __pops__,
+              log,
+              window,
+              unsafeWindow: _unsafeWindow,
+            });
+            this.handlerFunctionMap.set(functionCacheKey, handlerFunction);
+          }
+          handlerResult = await handlerFunction(data);
+        } catch (error) {
+          this.recordFunctionRuleError(config, ruleDynamicOption, error);
+          return false;
         }
-        const handlerResult = await handlerFunction(data);
         if (typeof handlerResult !== "boolean") {
-          log.error(config, ruleDynamicOption);
-          throw new TypeError("视频过滤器规则: 函数返回值类型必须为boolean类型");
+          const error = new TypeError("视频过滤器规则: 函数返回值类型必须为boolean类型");
+          this.recordFunctionRuleError(config, ruleDynamicOption, error, { handlerResult });
+          return false;
         }
         return handlerResult;
       }
@@ -27724,14 +27641,15 @@
       }
       return false;
     }
-    async checkAwemeInfoIsFilter(rules, awemeInfo, from, isQueryAllMatchedFilterRules) {
-      const transformAwemeInfo = this.parseAwemeInfoDictData(awemeInfo, from, false);
+    async checkAwemeInfoIsFilter(rules, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName = from) {
+      const transformAwemeInfo = this.transformer.parseAwemeInfoDictData(awemeInfo, from, false);
       let flag = false;
       let matchedFilterOption = null;
       const matchedFilterOptionList = [];
       const notMatchedFilterRule = [];
       outerLoop: for (let index = 0; index < rules.length; index++) {
         const filterRule = rules[index];
+        const ruleStartTime = performance.now();
         const ruleNameList = Array.isArray(filterRule.data.ruleName)
           ? filterRule.data.ruleName
           : [filterRule.data.ruleName];
@@ -27747,6 +27665,7 @@
             awemeInfo,
             transformAwemeInfo,
             rule: filterRule,
+            scopeName,
           };
           flag = await this.checkFilterWithRule(config, filterRule.data);
           if (flag)
@@ -27763,6 +27682,7 @@
                   awemeInfo,
                   transformAwemeInfo,
                   rule: filterRule,
+                  scopeName,
                 };
                 dynamicConfigList.push(dynamicConfig);
                 const dynamicCheckFlag = await this.checkFilterWithRule(dynamicConfig, dynamicOption);
@@ -27784,13 +27704,18 @@
                 awemeInfo,
                 filterRule,
               });
-          if (flag)
+          if (flag) {
+            this.diagnosticsStore.recordMatch(filterRule, {
+              scope: scopeName,
+              awemeId: transformAwemeInfo.awemeId,
+              durationMs: performance.now() - ruleStartTime,
+            });
             if (isQueryAllMatchedFilterRules) matchedFilterOptionList.push(filterRule);
             else {
               matchedFilterOption = filterRule;
               break outerLoop;
             }
-          else if (isQueryAllMatchedFilterRules) notMatchedFilterRule.push(filterRule);
+          } else if (isQueryAllMatchedFilterRules) notMatchedFilterRule.push(filterRule);
         }
       }
       return {
@@ -27800,6 +27725,39 @@
         transformAwemeInfo,
         awemeInfo,
       };
+    }
+  };
+  var DouYinVideoFilterBase = class DouYinVideoFilterBase {
+    static transformer = new AwemeInfoTransformer();
+    static ruleEngine = new FilterRuleEngine(DouYinVideoFilterBase.transformer);
+    $data = { dislike_request_queue: [] };
+    get transformer() {
+      return DouYinVideoFilterBase.transformer;
+    }
+    get ruleEngine() {
+      return DouYinVideoFilterBase.ruleEngine;
+    }
+    getTemplateData() {
+      return this.transformer.getTemplateData();
+    }
+    parseAwemeInfoDictData(awemeInfo, from, showLog = false) {
+      return this.transformer.parseAwemeInfoDictData(awemeInfo, from, showLog);
+    }
+    async checkFilterWithRule(config, ruleDynamicOption) {
+      return this.ruleEngine.checkFilterWithRule(config, ruleDynamicOption);
+    }
+    async checkAwemeInfoIsFilter(rules, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName) {
+      return this.ruleEngine.checkAwemeInfoIsFilter(rules, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName);
+    }
+    invalidateRule(ruleUuid) {
+      this.ruleEngine.invalidateRule(ruleUuid);
+    }
+    invalidateAllRules() {
+      this.ruleEngine.invalidateAll();
+    }
+    getRuleDiagnostics(ruleUuid) {
+      if (ruleUuid) return this.ruleEngine.getDiagnostics(ruleUuid);
+      return this.ruleEngine.getDiagnostics();
     }
     async sendDislikeVideo(rule, awemeInfo) {}
     removeAweme(...args) {
@@ -27817,6 +27775,615 @@
       }
     }
   };
+  var RuleStorage = class {
+    option;
+    constructor(option) {
+      this.option = option;
+    }
+    getAllRule() {
+      return _GM_getValue(this.option.STORAGE_API_KEY, []);
+    }
+    setAllRule(rules) {
+      _GM_setValue(this.option.STORAGE_API_KEY, rules);
+    }
+    clearAllRule() {
+      this.setAllRule([]);
+    }
+    getRule(uuid) {
+      const allRules = this.getAllRule();
+      const findIndex = allRules.findIndex((item) => item.uuid === uuid);
+      if (findIndex !== -1) return allRules[findIndex];
+    }
+    setRule(rule) {
+      const allRules = this.getAllRule();
+      const findIndex = allRules.findIndex((item) => item.uuid === rule.uuid);
+      let updateFlag = false;
+      if (findIndex !== -1) {
+        allRules[findIndex] = rule;
+        this.setAllRule(allRules);
+        updateFlag = true;
+      }
+      return updateFlag;
+    }
+    addRule(rule) {
+      const allRules = this.getAllRule();
+      const findIndex = allRules.findIndex((item) => item.uuid === rule.uuid);
+      let addFlag = false;
+      if (findIndex !== -1) {
+      } else {
+        allRules.push(rule);
+        this.setAllRule(allRules);
+        addFlag = true;
+      }
+      return addFlag;
+    }
+    updateRule(rule) {
+      const allRules = this.getAllRule();
+      const findIndex = allRules.findIndex((item) => item.uuid === rule.uuid);
+      if (findIndex !== -1) allRules[findIndex] = rule;
+      else allRules.push(rule);
+      this.setAllRule(allRules);
+    }
+    deleteRule(rule) {
+      const allRules = this.getAllRule();
+      const ruleUUID = typeof rule === "string" ? rule : rule.uuid;
+      const findIndex = allRules.findIndex((item) => item.uuid === ruleUUID);
+      if (findIndex !== -1) {
+        allRules.splice(findIndex, 1);
+        this.setAllRule(allRules);
+        return true;
+      } else return false;
+    }
+    importRules(importEndCallBack) {
+      const $alert = __pops__.alert({
+        title: {
+          text: "请选择导入方式",
+          position: "center",
+        },
+        content: {
+          text: `
+                    <div class="btn-control" data-mode="local">本地导入</div>
+                    <div class="btn-control" data-mode="network">网络导入</div>
+                    <div class="btn-control" data-mode="clipboard">剪贴板导入</div>
+                `,
+          html: true,
+        },
+        btn: {
+          ok: { enable: false },
+          close: {
+            enable: true,
+            callback(details) {
+              details.close();
+            },
+          },
+        },
+        mask: { enable: true },
+        drag: true,
+        width: PanelUISize.info.width,
+        height: PanelUISize.info.height,
+        style: `
+                .btn-control{
+                    display: inline-block;
+                    margin: 10px;
+                    padding: 10px;
+                    border: 1px solid #ccc;
+                    border-radius: 5px;
+                    cursor: pointer;
+                }
+            `,
+      });
+      const $local = $alert.$shadowRoot.querySelector(".btn-control[data-mode='local']");
+      const $network = $alert.$shadowRoot.querySelector(".btn-control[data-mode='network']");
+      const $clipboard = $alert.$shadowRoot.querySelector(".btn-control[data-mode='clipboard']");
+      const updateRuleToStorage = async (data) => {
+        let allData = this.getAllRule();
+        const addNewData = [];
+        const repeatData = [];
+        let isRepeat = false;
+        for (let index = 0; index < data.length; index++) {
+          const dataItem = data[index];
+          const findIndex = allData.findIndex((it) => it.uuid === dataItem.uuid);
+          if (findIndex !== -1)
+            repeatData.push({
+              index: findIndex,
+              data: dataItem,
+            });
+          else addNewData.push(dataItem);
+        }
+        if (repeatData.length) {
+          if (
+            await new Promise((resolve) => {
+              __pops__.alert({
+                title: {
+                  text: "覆盖规则",
+                  position: "center",
+                },
+                content: {
+                  text: `存在相同的uuid的规则 ${repeatData.length}条，是否进行覆盖？`,
+                  html: true,
+                },
+                btn: {
+                  close: {
+                    callback(details) {
+                      details.close();
+                      resolve(false);
+                    },
+                  },
+                  ok: {
+                    text: "覆盖",
+                    callback(details) {
+                      details.close();
+                      resolve(true);
+                    },
+                  },
+                },
+                width: PanelUISize.info.width,
+                height: PanelUISize.info.height,
+                mask: { enable: true },
+                drag: true,
+              });
+            })
+          ) {
+            for (const repeatDataItem of repeatData) allData[repeatDataItem.index] = repeatDataItem.data;
+            isRepeat = true;
+          }
+        }
+        if (addNewData.length) allData = allData.concat(addNewData);
+        this.setAllRule(allData);
+        const message = `共 ${data.length} 条规则，新增 ${addNewData.length} 条，覆盖 ${isRepeat ? repeatData.length : 0} 条`;
+        qmsg.success(message);
+        importEndCallBack?.();
+      };
+      const importFile = (subscribeText) => {
+        return new Promise(async (resolve) => {
+          const data = utils.toJSON(subscribeText);
+          if (!Array.isArray(data)) {
+            log.error(data);
+            qmsg.error("导入失败，格式不符合（不是数组）", { consoleLogContent: true });
+            resolve(false);
+            return;
+          }
+          if (!data.length) {
+            qmsg.error("导入失败，解析出的数据为空", { consoleLogContent: true });
+            resolve(false);
+            return;
+          }
+          await updateRuleToStorage(data);
+          resolve(true);
+        });
+      };
+      domUtils.on($local, "click", (event) => {
+        domUtils.preventEvent(event);
+        $alert.close();
+        const $input = domUtils.createElement("input", {
+          type: "file",
+          accept: ".json",
+        });
+        domUtils.on($input, ["propertychange", "input"], () => {
+          if (!$input.files?.length) return;
+          const uploadFile = $input.files[0];
+          const fileReader = new FileReader();
+          fileReader.onload = () => {
+            importFile(fileReader.result);
+          };
+          fileReader.readAsText(uploadFile, "UTF-8");
+        });
+        $input.click();
+      });
+      domUtils.on($network, "click", (event) => {
+        domUtils.preventEvent(event);
+        $alert.close();
+        const $prompt = __pops__.prompt({
+          title: {
+            text: "网络导入",
+            position: "center",
+          },
+          content: {
+            text: "",
+            placeholder: "请填写URL",
+            focus: true,
+          },
+          btn: {
+            close: {
+              enable: true,
+              callback(details) {
+                details.close();
+              },
+            },
+            ok: {
+              text: "导入",
+              callback: async (details) => {
+                const url = details.text;
+                if (utils.isNull(url)) {
+                  qmsg.error("请填入完整的url");
+                  return;
+                }
+                const $loading = qmsg.loading("正在获取配置...");
+                const response = await httpx.get(url, { allowInterceptConfig: false });
+                $loading.close();
+                if (!response.status) {
+                  log.error(response);
+                  qmsg.error("获取配置失败", { consoleLogContent: true });
+                  return;
+                }
+                if (!(await importFile(response.data.responseText))) return;
+                details.close();
+              },
+            },
+            cancel: { enable: false },
+          },
+          mask: { enable: true },
+          drag: true,
+          width: PanelUISize.info.width,
+          height: "auto",
+        });
+        const $promptInput = $prompt.$shadowRoot.querySelector("input");
+        const $promptOk = $prompt.$shadowRoot.querySelector(".pops-prompt-btn-ok");
+        domUtils.on($promptInput, ["input", "propertychange"], () => {
+          if (domUtils.val($promptInput) === "") domUtils.attr($promptOk, "disabled", "true");
+          else domUtils.removeAttr($promptOk, "disabled");
+        });
+        domUtils.onKeyboard($promptInput, "keydown", (keyName, keyValue, otherCodeList) => {
+          if (keyName === "Enter" && otherCodeList.length === 0) {
+            if (domUtils.val($promptInput) !== "") domUtils.emit($promptOk, "click");
+          }
+        });
+        domUtils.emit($promptInput, "input");
+      });
+      domUtils.on($clipboard, "click", async (event) => {
+        domUtils.preventEvent(event);
+        $alert.close();
+        const clipboardInfo = await utils.getClipboardInfo();
+        if (clipboardInfo.error != null) {
+          qmsg.error(clipboardInfo.error.toString());
+          return;
+        }
+        if (clipboardInfo.content.trim() === "") {
+          qmsg.warning("获取到的剪贴板内容为空");
+          return;
+        }
+        if (!(await importFile(clipboardInfo.content))) return;
+      });
+    }
+    exportRules(fileName = "rule.json") {
+      const allRules = this.getAllRule();
+      const blob = new Blob([JSON.stringify(allRules, null, 4)]);
+      const blobUrl = globalThis.URL.createObjectURL(blob);
+      const $a = document.createElement("a");
+      $a.href = blobUrl;
+      $a.download = fileName;
+      $a.click();
+      setTimeout(() => {
+        globalThis.URL.revokeObjectURL(blobUrl);
+      }, 1500);
+    }
+  };
+  var validRuleScopes = new Set([
+    "all",
+    "xhr-tab",
+    "xhr-channel",
+    "xhr-follow",
+    "xhr-familiar",
+    "xhr-module",
+    "xhr-userHome",
+    "xhr-search",
+    "xhr-mix",
+    "xhr-related",
+    "xhr-video",
+  ]);
+  var isPlainObject = (value) => {
+    return typeof value === "object" && value != null && !Array.isArray(value);
+  };
+  var isNonEmptyString = (value) => {
+    return typeof value === "string" && value.trim() !== "";
+  };
+  var isValidRuleName = (value) => {
+    if (typeof value === "string") return value.trim() !== "";
+    return Array.isArray(value) && value.length > 0 && value.every((item) => isNonEmptyString(item));
+  };
+  var validateDynamicOption = (value) => {
+    if (!isPlainObject(value)) return false;
+    if (!isValidRuleName(value.ruleName)) return false;
+    if (typeof value.ruleValue !== "string") return false;
+    if (typeof value.remarks !== "string") return false;
+    if (value.isFunctionHandler != null && typeof value.isFunctionHandler !== "boolean") return false;
+    return true;
+  };
+  var validateImportRule = (value) => {
+    if (!isPlainObject(value)) return false;
+    if (!isNonEmptyString(value.uuid)) return false;
+    if (typeof value.enable !== "boolean") return false;
+    if (typeof value.name !== "string") return false;
+    if (!isPlainObject(value.data)) return false;
+    if (!Array.isArray(value.data.scope) || value.data.scope.some((scope) => !validRuleScopes.has(scope))) return false;
+    if (!isValidRuleName(value.data.ruleName)) return false;
+    if (typeof value.data.ruleValue !== "string") return false;
+    if (typeof value.data.remarks !== "string") return false;
+    if (value.data.isFunctionHandler != null && typeof value.data.isFunctionHandler !== "boolean") return false;
+    if (value.dynamicData != null) {
+      if (!Array.isArray(value.dynamicData)) return false;
+      if (value.dynamicData.some((item) => !validateDynamicOption(item))) return false;
+    }
+    return true;
+  };
+  var validateImportRules = (data) => {
+    const validRules = [];
+    const skippedRules = [];
+    data.forEach((item, index) => {
+      if (validateImportRule(item)) validRules.push(item);
+      else
+        skippedRules.push({
+          index,
+          reason: `第 ${index + 1} 条规则缺少必要字段或字段类型不正确`,
+        });
+    });
+    return {
+      validRules,
+      skippedRules,
+    };
+  };
+  var FilterRuleRepository = class {
+    storage = new RuleStorage({ STORAGE_API_KEY: "dy-video-filter-rule" });
+    option;
+    constructor(option = {}) {
+      this.option = option;
+    }
+    getAllRule() {
+      return this.storage.getAllRule();
+    }
+    setAllRule(rules) {
+      this.storage.setAllRule(rules);
+      this.option.onRulesChanged?.();
+    }
+    setRule(rule) {
+      const flag = this.storage.setRule(rule);
+      if (flag) this.option.onRulesChanged?.(rule.uuid);
+      return flag;
+    }
+    addRule(rule) {
+      const flag = this.storage.addRule(rule);
+      if (flag) this.option.onRulesChanged?.(rule.uuid);
+      return flag;
+    }
+    deleteRule(rule) {
+      const ruleUuid = typeof rule === "string" ? rule : rule.uuid;
+      const flag = this.storage.deleteRule(rule);
+      if (flag) this.option.onRulesChanged?.(ruleUuid);
+      return flag;
+    }
+    clearAllRule() {
+      this.storage.clearAllRule();
+      this.option.onRulesChanged?.();
+    }
+    importRules(importEndCallBack) {
+      const $alert = __pops__.alert({
+        title: {
+          text: "请选择导入方式",
+          position: "center",
+        },
+        content: {
+          text: `
+                    <div class="btn-control" data-mode="local">本地导入</div>
+                    <div class="btn-control" data-mode="network">网络导入</div>
+                    <div class="btn-control" data-mode="clipboard">剪贴板导入</div>
+                `,
+          html: true,
+        },
+        btn: {
+          ok: { enable: false },
+          close: {
+            enable: true,
+            callback(details) {
+              details.close();
+            },
+          },
+        },
+        mask: { enable: true },
+        drag: true,
+        width: PanelUISize.info.width,
+        height: PanelUISize.info.height,
+        style: `
+                .btn-control{
+                    display: inline-block;
+                    margin: 10px;
+                    padding: 10px;
+                    border: 1px solid #ccc;
+                    border-radius: 5px;
+                    cursor: pointer;
+                }
+            `,
+      });
+      const $local = $alert.$shadowRoot.querySelector(".btn-control[data-mode='local']");
+      const $network = $alert.$shadowRoot.querySelector(".btn-control[data-mode='network']");
+      const $clipboard = $alert.$shadowRoot.querySelector(".btn-control[data-mode='clipboard']");
+      const updateRuleToStorage = async (data) => {
+        const { validRules, skippedRules } = validateImportRules(data);
+        if (!validRules.length) {
+          qmsg.error(`导入失败，${data.length} 条规则均未通过校验`);
+          log.error("视频过滤器规则导入校验失败", skippedRules);
+          return false;
+        }
+        let allData = this.getAllRule();
+        const addNewData = [];
+        const repeatData = [];
+        let isRepeat = false;
+        for (let index = 0; index < validRules.length; index++) {
+          const dataItem = validRules[index];
+          const findIndex = allData.findIndex((it) => it.uuid === dataItem.uuid);
+          if (findIndex !== -1)
+            repeatData.push({
+              index: findIndex,
+              data: dataItem,
+            });
+          else addNewData.push(dataItem);
+        }
+        if (repeatData.length) {
+          if (
+            await new Promise((resolve) => {
+              __pops__.alert({
+                title: {
+                  text: "覆盖规则",
+                  position: "center",
+                },
+                content: {
+                  text: `存在相同的uuid的规则 ${repeatData.length}条，是否进行覆盖？`,
+                  html: true,
+                },
+                btn: {
+                  close: {
+                    callback(details) {
+                      details.close();
+                      resolve(false);
+                    },
+                  },
+                  ok: {
+                    text: "覆盖",
+                    callback(details) {
+                      details.close();
+                      resolve(true);
+                    },
+                  },
+                },
+                width: PanelUISize.info.width,
+                height: PanelUISize.info.height,
+                mask: { enable: true },
+                drag: true,
+              });
+            })
+          ) {
+            for (const repeatDataItem of repeatData) allData[repeatDataItem.index] = repeatDataItem.data;
+            isRepeat = true;
+          }
+        }
+        if (addNewData.length) allData = allData.concat(addNewData);
+        this.setAllRule(allData);
+        const skippedSummary = skippedRules.length
+          ? `，跳过 ${skippedRules.length} 条：${skippedRules
+              .slice(0, 3)
+              .map((item) => item.reason)
+              .join("；")}`
+          : "";
+        qmsg.success(
+          `共 ${data.length} 条规则，合法 ${validRules.length} 条，新增 ${addNewData.length} 条，覆盖 ${isRepeat ? repeatData.length : 0} 条${skippedSummary}`
+        );
+        if (skippedRules.length) log.warn("视频过滤器规则导入跳过项", skippedRules);
+        importEndCallBack?.();
+        return true;
+      };
+      const importFile = (subscribeText) => {
+        return new Promise(async (resolve) => {
+          const data = utils.toJSON(subscribeText);
+          if (!Array.isArray(data)) {
+            log.error(data);
+            qmsg.error("导入失败，格式不符合（不是数组）", { consoleLogContent: true });
+            resolve(false);
+            return;
+          }
+          if (!data.length) {
+            qmsg.error("导入失败，解析出的数据为空", { consoleLogContent: true });
+            resolve(false);
+            return;
+          }
+          resolve(await updateRuleToStorage(data));
+        });
+      };
+      domUtils.on($local, "click", (event) => {
+        domUtils.preventEvent(event);
+        $alert.close();
+        const $input = domUtils.createElement("input", {
+          type: "file",
+          accept: ".json",
+        });
+        domUtils.on($input, ["propertychange", "input"], () => {
+          if (!$input.files?.length) return;
+          const uploadFile = $input.files[0];
+          const fileReader = new FileReader();
+          fileReader.onload = () => {
+            importFile(fileReader.result);
+          };
+          fileReader.readAsText(uploadFile, "UTF-8");
+        });
+        $input.click();
+      });
+      domUtils.on($network, "click", (event) => {
+        domUtils.preventEvent(event);
+        $alert.close();
+        const $prompt = __pops__.prompt({
+          title: {
+            text: "网络导入",
+            position: "center",
+          },
+          content: {
+            text: "",
+            placeholder: "请填写URL",
+            focus: true,
+          },
+          btn: {
+            close: {
+              enable: true,
+              callback(details) {
+                details.close();
+              },
+            },
+            ok: {
+              text: "导入",
+              callback: async (details) => {
+                const url = details.text;
+                if (utils.isNull(url)) {
+                  qmsg.error("请填入完整的url");
+                  return;
+                }
+                const $loading = qmsg.loading("正在获取配置...");
+                const response = await httpx.get(url, { allowInterceptConfig: false });
+                $loading.close();
+                if (!response.status) {
+                  log.error(response);
+                  qmsg.error("获取配置失败", { consoleLogContent: true });
+                  return;
+                }
+                if (!(await importFile(response.data.responseText))) return;
+                details.close();
+              },
+            },
+            cancel: { enable: false },
+          },
+          mask: { enable: true },
+          drag: true,
+          width: PanelUISize.info.width,
+          height: "auto",
+        });
+        const $promptInput = $prompt.$shadowRoot.querySelector("input");
+        const $promptOk = $prompt.$shadowRoot.querySelector(".pops-prompt-btn-ok");
+        domUtils.on($promptInput, ["input", "propertychange"], () => {
+          if (domUtils.val($promptInput) === "") domUtils.attr($promptOk, "disabled", "true");
+          else domUtils.removeAttr($promptOk, "disabled");
+        });
+        domUtils.onKeyboard($promptInput, "keydown", (keyName, keyValue, otherCodeList) => {
+          if (keyName === "Enter" && otherCodeList.length === 0) {
+            if (domUtils.val($promptInput) !== "") domUtils.emit($promptOk, "click");
+          }
+        });
+        domUtils.emit($promptInput, "input");
+      });
+      domUtils.on($clipboard, "click", async (event) => {
+        domUtils.preventEvent(event);
+        $alert.close();
+        const clipboardInfo = await utils.getClipboardInfo();
+        if (clipboardInfo.error != null) {
+          qmsg.error(clipboardInfo.error.toString());
+          return;
+        }
+        if (clipboardInfo.content.trim() === "") {
+          qmsg.warning("获取到的剪贴板内容为空");
+          return;
+        }
+        if (!(await importFile(clipboardInfo.content))) return;
+      });
+    }
+    exportRules(fileName = "rule.json") {
+      this.storage.exportRules(fileName);
+    }
+  };
   var DouYinVideoFilter = {
     $key: { ENABLE_KEY: "shieldVideo-exec-network-enable" },
     $data: {
@@ -27826,33 +28393,80 @@
       networkAwemeInfoMap: new utils$1.Dictionary(),
       addParseButton: void 0,
       __videoFilterRuleStorage: null,
+      __filterBase: null,
       get videoFilterRuleStorage() {
         if (this.__videoFilterRuleStorage == null)
-          this.__videoFilterRuleStorage = new RuleStorage({ STORAGE_API_KEY: "dy-video-filter-rule" });
+          this.__videoFilterRuleStorage = new FilterRuleRepository({
+            onRulesChanged: (ruleUuid) => {
+              if (ruleUuid) this.filterBase.invalidateRule(ruleUuid);
+              else this.filterBase.invalidateAllRules();
+            },
+          });
         return this.__videoFilterRuleStorage;
+      },
+      get filterBase() {
+        if (this.__filterBase == null) this.__filterBase = new DouYinVideoFilterBase();
+        return this.__filterBase;
       },
       videoFilterRules: [],
     },
     init() {
       if (DouYinRouter.isLive()) {
+        DouYinLifecycle.cleanup("dy-video-filter-network-hook", "feature");
+        DouYinLifecycle.cleanup("dy-video-filter-parse-button", "feature");
         Panel.deleteExecMenuOnce(this.$key.ENABLE_KEY);
-        if (this.$data.enable != null) this.$data.enable.destory();
+        Panel.deleteExecMenuOnce("shieldVideo-add-parseVideoInfoButton");
+        this.destroyDynamicValues();
         return;
       }
+      this.ensureDynamicValues();
+      this.execFilter();
+      domUtils.onReady(() => {
+        Panel.execMenuOnce("shieldVideo-add-parseVideoInfoButton", () => {
+          return this.registerFeatureLifecycle("dy-video-filter-parse-button", () => this.addParseButton());
+        });
+      });
+    },
+    ensureDynamicValues() {
       if (this.$data.addParseButton == null)
         this.$data.addParseButton = Panel.getDynamicValue("shieldVideo-add-parseVideoInfoButton");
       if (this.$data.enable == null) this.$data.enable = Panel.getDynamicValue(this.$key.ENABLE_KEY);
       if (this.$data.onlyShowFilteredVideo == null)
         this.$data.onlyShowFilteredVideo = Panel.getDynamicValue("shieldVideo-only-show-filtered-video");
-      this.execFilter();
-      domUtils.onReady(() => {
-        Panel.execMenuOnce("shieldVideo-add-parseVideoInfoButton", () => {
-          return this.addParseButton();
+    },
+    destroyDynamicValues() {
+      if (this.$data.addParseButton != null) {
+        this.$data.addParseButton.destory();
+        this.$data.addParseButton = void 0;
+      }
+      if (this.$data.enable != null) {
+        this.$data.enable.destory();
+        this.$data.enable = void 0;
+      }
+      if (this.$data.onlyShowFilteredVideo != null) {
+        this.$data.onlyShowFilteredVideo.destory();
+        this.$data.onlyShowFilteredVideo = void 0;
+      }
+    },
+    registerFeatureLifecycle(id, run) {
+      DouYinLifecycle.register(id, "feature", run);
+      return () => {
+        DouYinLifecycle.cleanup(id, "feature");
+      };
+    },
+    trimNetworkAwemeInfoMap(maxLength) {
+      const overflowCount = this.$data.networkAwemeInfoMap.length - maxLength;
+      if (overflowCount <= 0) return;
+      Array.from(this.$data.networkAwemeInfoMap)
+        .sort(([, itemA], [, itemB]) => itemA.index - itemB.index)
+        .slice(0, overflowCount)
+        .map(([key]) => key)
+        .forEach((key) => {
+          this.$data.networkAwemeInfoMap.delete(key);
         });
-      });
     },
     getFilterRules(scopeName, useEnableRule = true) {
-      if (!this.$data.enable) return [];
+      if (!this.$data.enable?.value) return [];
       const videoFilterRules = this.$data.videoFilterRuleStorage.getAllRule();
       if (!videoFilterRules.length) return [];
       videoFilterRules.sort((a, b) => {
@@ -27881,162 +28495,56 @@
     execFilter() {
       Panel.execMenuOnce(this.$key.ENABLE_KEY, async () => {
         log.info(`执行视频过滤器`);
-        const filterBase = new DouYinVideoFilterBase();
-        const checkFilterCallBack = (awemeFilterInfoResult) => {
-          if (this.$data.onlyShowFilteredVideo.value) {
-            awemeFilterInfoResult.isFilter = !awemeFilterInfoResult.isFilter;
-            if (
-              typeof awemeFilterInfoResult.transformAwemeInfo.awemeId === "string" &&
-              awemeFilterInfoResult.matchedFilterRule
-            ) {
-              const filterOptionList =
-                this.$data.isFilterAwemeInfoListWithOnlyShowFilteredVideo.get(
-                  awemeFilterInfoResult.transformAwemeInfo.awemeId
-                ) || [];
-              filterOptionList.push(awemeFilterInfoResult.matchedFilterRule);
-              this.$data.isFilterAwemeInfoListWithOnlyShowFilteredVideo.set(
-                awemeFilterInfoResult.transformAwemeInfo.awemeId,
-                filterOptionList
-              );
-            }
-          }
-          if (typeof awemeFilterInfoResult.transformAwemeInfo.awemeId === "string") {
-            this.$data.networkAwemeInfoMap.set(awemeFilterInfoResult.transformAwemeInfo.awemeId, {
-              awemeInfo: awemeFilterInfoResult.awemeInfo,
-              transformAwemeInfo: awemeFilterInfoResult.transformAwemeInfo,
-              index: performance.now(),
-            });
-            const MAX_LENGTH = window.innerWidth > 768 ? 500 : 250;
-            if (this.$data.addParseButton.value && this.$data.networkAwemeInfoMap.length > MAX_LENGTH)
-              this.$data.networkAwemeInfoMap
-                .values()
-                .sort((a, b) => a.index - b.index)
-                .splice(0, 1);
-          }
-        };
-        const xhr_hook_callback_1 = (scopeName, request) => {
-          request.response = async (response) => {
-            const filterRules = this.getFilterRules(scopeName);
-            if (!filterRules.length) return;
-            const data = utils.toJSON(response.responseText);
-            const aweme_list = data.aweme_list;
-            if (Array.isArray(aweme_list)) {
-              const filterInfo = {
-                filter: 0,
-                count: aweme_list.length,
-              };
-              for (let index = 0; index < aweme_list.length; index++) {
-                const awemeInfo = aweme_list[index] || {};
-                const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "network");
-                checkFilterCallBack(filterResult);
-                if (filterResult.isFilter) {
-                  filterInfo.filter++;
-                  filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-                  filterBase.removeAweme(aweme_list, index--);
-                }
-              }
-              if (filterInfo.filter)
-                log.info(
-                  `xhr_hook_callback_1 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
+        return this.registerFeatureLifecycle("dy-video-filter-network-hook", () => {
+          const filterBase = this.$data.filterBase;
+          const checkFilterCallBack = (awemeFilterInfoResult) => {
+            if (this.$data.onlyShowFilteredVideo.value) {
+              awemeFilterInfoResult.isFilter = !awemeFilterInfoResult.isFilter;
+              if (
+                typeof awemeFilterInfoResult.transformAwemeInfo.awemeId === "string" &&
+                awemeFilterInfoResult.matchedFilterRule
+              ) {
+                const filterOptionList =
+                  this.$data.isFilterAwemeInfoListWithOnlyShowFilteredVideo.get(
+                    awemeFilterInfoResult.transformAwemeInfo.awemeId
+                  ) || [];
+                filterOptionList.push(awemeFilterInfoResult.matchedFilterRule);
+                this.$data.isFilterAwemeInfoListWithOnlyShowFilteredVideo.set(
+                  awemeFilterInfoResult.transformAwemeInfo.awemeId,
+                  filterOptionList
                 );
-              response.responseText = JSON.stringify(data);
+              }
+            }
+            if (typeof awemeFilterInfoResult.transformAwemeInfo.awemeId === "string") {
+              this.$data.networkAwemeInfoMap.set(awemeFilterInfoResult.transformAwemeInfo.awemeId, {
+                awemeInfo: awemeFilterInfoResult.awemeInfo,
+                transformAwemeInfo: awemeFilterInfoResult.transformAwemeInfo,
+                index: performance.now(),
+              });
+              const MAX_LENGTH = window.innerWidth > 768 ? 500 : 250;
+              this.trimNetworkAwemeInfoMap(MAX_LENGTH);
             }
           };
-        };
-        const xhr_hook_callback_2 = (scopeName, request) => {
-          request.response = async (response) => {
-            const filterRules = this.getFilterRules(scopeName);
-            if (!filterRules.length) return;
-            const data = utils.toJSON(response.responseText);
-            const aweme_list = data.data;
-            if (Array.isArray(aweme_list)) {
-              const filterInfo = {
-                filter: 0,
-                count: aweme_list.length,
-              };
-              for (let index = 0; index < aweme_list.length; index++) {
-                const awemeItem = aweme_list[index];
-                const awemeInfo = awemeItem["aweme"] || {};
-                if (typeof awemeItem?.["cell_room"] === "object" && awemeItem?.["cell_room"] != null)
-                  awemeInfo["cell_room"] = awemeItem?.["cell_room"];
-                const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "network");
-                checkFilterCallBack(filterResult);
-                if (filterResult.isFilter) {
-                  filterInfo.filter++;
-                  filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-                  filterBase.removeAweme(aweme_list, index--);
-                }
-              }
-              if (filterInfo.filter)
-                log.info(
-                  `xhr_hook_callback_2 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
-                );
-              response.responseText = JSON.stringify(data);
-            }
-          };
-        };
-        const xhr_hook_callback_3 = (scopeName, request) => {
-          request.response = async (response) => {
-            const filterRules = this.getFilterRules(scopeName);
-            if (!filterRules.length) return;
-            const data = utils.toJSON(response.responseText);
-            const cards = data["cards"];
-            if (Array.isArray(cards)) {
-              const filterInfo = {
-                filter: 0,
-                count: cards.length,
-              };
-              for (let index = 0; index < cards.length; index++) {
-                const awemeItem = cards[index];
-                const awemeInfo = utils.toJSON(awemeItem?.["aweme"] || "{}");
-                const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "network");
-                checkFilterCallBack(filterResult);
-                if (filterResult.isFilter) {
-                  filterInfo.filter++;
-                  filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-                  filterBase.removeAweme(cards, index--);
-                }
-              }
-              if (filterInfo.filter)
-                log.info(
-                  `xhr_hook_callback_3 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
-                );
-              response.responseText = JSON.stringify(data);
-            }
-          };
-        };
-        const xhr_hook_callback_4 = (scopeName, request) => {
-          request.response = async (response) => {
-            const filterRules = this.getFilterRules(scopeName);
-            if (!filterRules.length) return;
-            const data = utils.toJSON(response.responseText);
-            const aweme_list = data["data"];
-            if (Array.isArray(aweme_list)) {
-              const filterInfo = {
-                filter: 0,
-                count: aweme_list.length,
-              };
-              for (let index = 0; index < aweme_list.length; index++) {
-                const awemeItem = aweme_list[index];
-                const awemeInfo = awemeItem["aweme_info"] || {};
-                const awemeMixInfo = awemeItem?.["aweme_mix_info"];
-                if (awemeInfo == null && typeof awemeMixInfo && awemeMixInfo != null) {
-                  const awemeMixInfoItems = awemeMixInfo?.["mix_items"];
-                  if (Array.isArray(awemeMixInfoItems)) {
-                    for (let mixIndex = 0; mixIndex < awemeMixInfoItems.length; mixIndex++) {
-                      const mixItem = awemeMixInfoItems[mixIndex];
-                      const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, mixItem, "network");
-                      checkFilterCallBack(filterResult);
-                      if (filterResult.isFilter) {
-                        filterInfo.filter++;
-                        filterBase.sendDislikeVideo(filterResult.matchedFilterRule, mixItem);
-                        filterBase.removeAweme(awemeMixInfoItems, mixIndex--);
-                      }
-                    }
-                    if (awemeMixInfoItems.length === 0) filterBase.removeAweme(aweme_list, index--);
-                  }
-                } else {
-                  const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "network");
+          const xhr_hook_callback_1 = (scopeName, request) => {
+            request.response = async (response) => {
+              const filterRules = this.getFilterRules(scopeName);
+              if (!filterRules.length) return;
+              const data = utils.toJSON(response.responseText);
+              const aweme_list = data.aweme_list;
+              if (Array.isArray(aweme_list)) {
+                const filterInfo = {
+                  filter: 0,
+                  count: aweme_list.length,
+                };
+                for (let index = 0; index < aweme_list.length; index++) {
+                  const awemeInfo = aweme_list[index] || {};
+                  const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                    filterRules,
+                    awemeInfo,
+                    "network",
+                    false,
+                    scopeName
+                  );
                   checkFilterCallBack(filterResult);
                   if (filterResult.isFilter) {
                     filterInfo.filter++;
@@ -28044,55 +28552,201 @@
                     filterBase.removeAweme(aweme_list, index--);
                   }
                 }
+                if (filterInfo.filter)
+                  log.info(
+                    `xhr_hook_callback_1 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
+                  );
+                response.responseText = JSON.stringify(data);
               }
-              if (filterInfo.filter)
-                log.info(
-                  `xhr_hook_callback_4 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
+            };
+          };
+          const xhr_hook_callback_2 = (scopeName, request) => {
+            request.response = async (response) => {
+              const filterRules = this.getFilterRules(scopeName);
+              if (!filterRules.length) return;
+              const data = utils.toJSON(response.responseText);
+              const aweme_list = data.data;
+              if (Array.isArray(aweme_list)) {
+                const filterInfo = {
+                  filter: 0,
+                  count: aweme_list.length,
+                };
+                for (let index = 0; index < aweme_list.length; index++) {
+                  const awemeItem = aweme_list[index];
+                  const awemeInfo = awemeItem["aweme"] || {};
+                  if (typeof awemeItem?.["cell_room"] === "object" && awemeItem?.["cell_room"] != null)
+                    awemeInfo["cell_room"] = awemeItem?.["cell_room"];
+                  const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                    filterRules,
+                    awemeInfo,
+                    "network",
+                    false,
+                    scopeName
+                  );
+                  checkFilterCallBack(filterResult);
+                  if (filterResult.isFilter) {
+                    filterInfo.filter++;
+                    filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
+                    filterBase.removeAweme(aweme_list, index--);
+                  }
+                }
+                if (filterInfo.filter)
+                  log.info(
+                    `xhr_hook_callback_2 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
+                  );
+                response.responseText = JSON.stringify(data);
+              }
+            };
+          };
+          const xhr_hook_callback_3 = (scopeName, request) => {
+            request.response = async (response) => {
+              const filterRules = this.getFilterRules(scopeName);
+              if (!filterRules.length) return;
+              const data = utils.toJSON(response.responseText);
+              const cards = data["cards"];
+              if (Array.isArray(cards)) {
+                const filterInfo = {
+                  filter: 0,
+                  count: cards.length,
+                };
+                for (let index = 0; index < cards.length; index++) {
+                  const awemeItem = cards[index];
+                  const awemeInfo = utils.toJSON(awemeItem?.["aweme"] || "{}");
+                  const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                    filterRules,
+                    awemeInfo,
+                    "network",
+                    false,
+                    scopeName
+                  );
+                  checkFilterCallBack(filterResult);
+                  if (filterResult.isFilter) {
+                    filterInfo.filter++;
+                    filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
+                    filterBase.removeAweme(cards, index--);
+                  }
+                }
+                if (filterInfo.filter)
+                  log.info(
+                    `xhr_hook_callback_3 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
+                  );
+                response.responseText = JSON.stringify(data);
+              }
+            };
+          };
+          const xhr_hook_callback_4 = (scopeName, request) => {
+            request.response = async (response) => {
+              const filterRules = this.getFilterRules(scopeName);
+              if (!filterRules.length) return;
+              const data = utils.toJSON(response.responseText);
+              const aweme_list = data["data"];
+              if (Array.isArray(aweme_list)) {
+                const filterInfo = {
+                  filter: 0,
+                  count: aweme_list.length,
+                };
+                for (let index = 0; index < aweme_list.length; index++) {
+                  const awemeItem = aweme_list[index];
+                  const awemeInfo = awemeItem["aweme_info"] || {};
+                  const awemeMixInfo = awemeItem?.["aweme_mix_info"];
+                  if (awemeInfo == null && typeof awemeMixInfo && awemeMixInfo != null) {
+                    const awemeMixInfoItems = awemeMixInfo?.["mix_items"];
+                    if (Array.isArray(awemeMixInfoItems)) {
+                      for (let mixIndex = 0; mixIndex < awemeMixInfoItems.length; mixIndex++) {
+                        const mixItem = awemeMixInfoItems[mixIndex];
+                        const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                          filterRules,
+                          mixItem,
+                          "network",
+                          false,
+                          scopeName
+                        );
+                        checkFilterCallBack(filterResult);
+                        if (filterResult.isFilter) {
+                          filterInfo.filter++;
+                          filterBase.sendDislikeVideo(filterResult.matchedFilterRule, mixItem);
+                          filterBase.removeAweme(awemeMixInfoItems, mixIndex--);
+                        }
+                      }
+                      if (awemeMixInfoItems.length === 0) filterBase.removeAweme(aweme_list, index--);
+                    }
+                  } else {
+                    const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                      filterRules,
+                      awemeInfo,
+                      "network",
+                      false,
+                      scopeName
+                    );
+                    checkFilterCallBack(filterResult);
+                    if (filterResult.isFilter) {
+                      filterInfo.filter++;
+                      filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
+                      filterBase.removeAweme(aweme_list, index--);
+                    }
+                  }
+                }
+                if (filterInfo.filter)
+                  log.info(
+                    `xhr_hook_callback_4 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
+                  );
+                response.responseText = JSON.stringify(data);
+              }
+            };
+          };
+          const xhr_hook_callback_5 = (scopeName, request) => {
+            request.response = async (response) => {
+              const filterRules = this.getFilterRules(scopeName);
+              if (!filterRules.length) return;
+              const data = utils.toJSON(response.responseText);
+              const awemeInfo = data["aweme_detail"];
+              if (typeof awemeInfo === "object" && awemeInfo != null) {
+                const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                  filterRules,
+                  awemeInfo,
+                  "network",
+                  false,
+                  scopeName
                 );
-              response.responseText = JSON.stringify(data);
-            }
+                checkFilterCallBack(filterResult);
+                if (filterResult.isFilter) filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
+                response.responseText = JSON.stringify(data);
+              }
+            };
           };
-        };
-        const xhr_hook_callback_5 = (scopeName, request) => {
-          request.response = async (response) => {
-            const filterRules = this.getFilterRules(scopeName);
-            if (!filterRules.length) return;
-            const data = utils.toJSON(response.responseText);
-            const awemeInfo = data["aweme_detail"];
-            if (typeof awemeInfo === "object" && awemeInfo != null) {
-              const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "network");
-              checkFilterCallBack(filterResult);
-              if (filterResult.isFilter) filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-              response.responseText = JSON.stringify(data);
-            }
+          const hookResult = DouYinNetWorkHook.ajaxHooker.hook((request) => {
+            const url = CommonUtil.fixUrl(request.url);
+            const urlInst = new URL(url);
+            if (urlInst.pathname.startsWith("/aweme/v1/web/tab/feed")) xhr_hook_callback_1("xhr-tab", request);
+            else if (urlInst.pathname.startsWith("/aweme/v1/web/aweme/post/"))
+              xhr_hook_callback_1("xhr-userHome", request);
+            else if (urlInst.pathname.startsWith("/aweme/v1/web/mix/aweme/")) xhr_hook_callback_1("xhr-mix", request);
+            else if (urlInst.pathname.startsWith("/aweme/v1/web/aweme/related/"))
+              xhr_hook_callback_1("xhr-related", request);
+            else if (urlInst.pathname.startsWith("/aweme/v1/web/follow/feed"))
+              xhr_hook_callback_2("xhr-follow", request);
+            else if (urlInst.pathname.startsWith("/aweme/v1/web/familiar/feed"))
+              xhr_hook_callback_2("xhr-familiar", request);
+            else if (urlInst.pathname.startsWith("/aweme/v1/web/module/feed"))
+              xhr_hook_callback_3("xhr-module", request);
+            else if (urlInst.pathname.startsWith("/aweme/v2/web/module/feed"))
+              xhr_hook_callback_1("xhr-module", request);
+            else if (
+              urlInst.pathname.startsWith("/aweme/v1/web/general/search/single/") ||
+              urlInst.pathname.startsWith("/aweme/v1/web/search/item/")
+            )
+              xhr_hook_callback_4("xhr-search", request);
+            else if (urlInst.pathname.startsWith("/aweme/v1/web/aweme/detail/"))
+              xhr_hook_callback_5("xhr-video", request);
+          });
+          return () => {
+            hookResult.remove();
           };
-        };
-        DouYinNetWorkHook.ajaxHooker.hook((request) => {
-          const url = CommonUtil.fixUrl(request.url);
-          const urlInst = new URL(url);
-          if (urlInst.pathname.startsWith("/aweme/v1/web/tab/feed")) xhr_hook_callback_1("xhr-tab", request);
-          else if (urlInst.pathname.startsWith("/aweme/v1/web/aweme/post/"))
-            xhr_hook_callback_1("xhr-userHome", request);
-          else if (urlInst.pathname.startsWith("/aweme/v1/web/mix/aweme/")) xhr_hook_callback_1("xhr-mix", request);
-          else if (urlInst.pathname.startsWith("/aweme/v1/web/aweme/related/"))
-            xhr_hook_callback_1("xhr-related", request);
-          else if (urlInst.pathname.startsWith("/aweme/v1/web/follow/feed")) xhr_hook_callback_2("xhr-follow", request);
-          else if (urlInst.pathname.startsWith("/aweme/v1/web/familiar/feed"))
-            xhr_hook_callback_2("xhr-familiar", request);
-          else if (urlInst.pathname.startsWith("/aweme/v1/web/module/feed")) xhr_hook_callback_3("xhr-module", request);
-          else if (urlInst.pathname.startsWith("/aweme/v2/web/module/feed")) xhr_hook_callback_1("xhr-module", request);
-          else if (
-            urlInst.pathname.startsWith("/aweme/v1/web/general/search/single/") ||
-            urlInst.pathname.startsWith("/aweme/v1/web/search/item/")
-          )
-            xhr_hook_callback_4("xhr-search", request);
-          else if (urlInst.pathname.startsWith("/aweme/v1/web/aweme/detail/"))
-            xhr_hook_callback_5("xhr-video", request);
         });
       });
     },
     addParseButton() {
-      const filterBase = new DouYinVideoFilterBase();
+      const filterBase = this.$data.filterBase;
       const onClick = async ($container) => {
         const reactFiber = utils.getReactInstance($container)?.reactFiber;
         const awemeInfo =
@@ -28135,7 +28789,7 @@
           targetFilterOption = targetFilterOption.concat(matchedFilterOption);
         } else {
           const filterRules = this.getFilterRules();
-          const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "dom", true);
+          const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "dom", true, "dom");
           if (filterResult.matchedFilterRule.length) {
             isHasMatchedRules = true;
             targetFilterOption = targetFilterOption.concat(filterResult.matchedFilterRule);
@@ -28319,7 +28973,9 @@
           return this.getTemplateData();
         },
         getDataItemName: (data) => {
-          return data.name;
+          const diagnostic = this.$data.filterBase.getRuleDiagnostics(data.uuid);
+          if (!diagnostic) return data.name;
+          return `${data.name}（命中${diagnostic.hitCount}次${diagnostic.lastError ? "，最近错误" : ""}）`;
         },
         updateData: (data) => {
           return this.$data.videoFilterRuleStorage.setRule(data);
@@ -28409,7 +29065,7 @@
               );
               Reflect.set(scope_template.props, PROPS_STORAGE_API, generateStorageApi(data.data));
               const { $el: $scope } = panelHandlerComponents.createSectionContainerItem_select_multiple(scope_template);
-              const filterBase = new DouYinVideoFilterBase();
+              const filterBase = this.$data.filterBase;
               const douYinVideoHandlerInfoKey = Object.keys(filterBase.getTemplateData());
               const createDynamicItemNode = (storageData) => {
                 const ruleName_template = UISelectMultiple(
@@ -32286,17 +32942,32 @@
   var DouYin = {
     init() {
       if (!(DouYinRouter.isIndex() || DouYinRouter.isLive())) {
-        log.error(`当前仅主站和直播页面支持${CommonUtil.isTopWindow() ? "" : "（iframe）"}`);
+        if (!CommonUtil.isTopWindow()) {
+          log.info("当前 iframe 不在主站或直播页面，跳过初始化");
+          return;
+        }
+        log.error("当前仅主站和直播页面支持");
         return;
       }
+      DouYinLifecycle.register(
+        "douyin-global-init",
+        "global",
+        () => {
+          this.initGlobalScope();
+        },
+        { singleton: true }
+      );
+      DouYinLifecycle.register("douyin-route-init", "route", () => {
+        this.initRouteScope();
+      });
+    },
+    initGlobalScope() {
       Panel.onceExec("dy-global-block-css", () => {
         return this.removeAds();
       });
       DouYinGestureBackClearHash();
       DouYinHook.init();
-      DouYinVideoFilter.init();
       DouYinNetWorkHook.init();
-      DouYinRedirect.init();
       DouYinBlock.init();
       DouYinShortCut.init();
       Panel.execMenuOnce("watchLoginDialogToClose", () => {
@@ -32322,6 +32993,10 @@
       Panel.execMenuOnce("dy-search-click-to-new-tab", () => {
         return this.navSearchClickToNewTab();
       });
+    },
+    initRouteScope() {
+      DouYinVideoFilter.init();
+      DouYinRedirect.init();
       if (DouYinRouter.isLive()) {
         log.info("Router: 直播");
         DouYinLive.init();
@@ -32415,6 +33090,7 @@
           url: currentUrl,
           beforeUrl,
         });
+        DouYinLifecycle.cleanupScope("route");
         this.init();
       };
       return [domUtils.on(window, "wb_url_change", callback).off];

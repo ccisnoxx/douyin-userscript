@@ -1,5 +1,6 @@
 import { $$, addStyle, DOMUtils, log, pops, utils } from "@/env";
 import { DouYinNetWorkHook } from "@/hook/DouYinNetWorkHook";
+import { DouYinLifecycle, type DouYinLifecycleCleanupResult } from "@/lifecycle/DouYinLifecycle";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { UIInput } from "@components/setting/components/ui-input";
 import { UISelectMultiple } from "@components/setting/components/ui-select-multiple";
@@ -9,7 +10,6 @@ import { Panel } from "@components/setting/panel";
 import { ATTRIBUTE_DEFAULT_VALUE, ATTRIBUTE_KEY, PROPS_STORAGE_API } from "@components/setting/panel-config";
 import { PanelUISize } from "@components/setting/panel-ui-size";
 import { CommonUtil } from "@components/utils/CommonUtil";
-import { RuleStorage } from "@components/utils/RuleStorage";
 import { RuleView, type RuleViewOption } from "@components/utils/RuleView";
 import type { PopsPanelSelectMultipleConfig } from "@whitesev/pops/dist/types/src/components/panel/types/components-selectMultiple.js";
 import Utils from "@whitesev/utils";
@@ -17,6 +17,7 @@ import type { UtilsAjaxHookRequestOptions } from "@whitesev/utils/dist/types/src
 import Qmsg from "qmsg";
 import type { DouYinVideoAwemeInfoWithNetWork, DouYinVideoConversionInfo } from "../../../../types/DouYinVideoType";
 import { DouYinVideoFilterBase } from "./DouYinVideoFilterBase";
+import { FilterRuleRepository } from "./FilterRuleRepository";
 
 type DouYinVideoFilterRuleOptionScope =
   | "all"
@@ -97,14 +98,27 @@ export const DouYinVideoFilter = {
      * 是否添加解析按钮
      */
     addParseButton: undefined as ReturnType<typeof Panel.getDynamicValue<boolean>> | undefined,
-    __videoFilterRuleStorage: null as null | RuleStorage<DouYinVideoFilterRule>,
+    __videoFilterRuleStorage: null as null | FilterRuleRepository,
+    __filterBase: null as null | DouYinVideoFilterBase,
     get videoFilterRuleStorage() {
       if (this.__videoFilterRuleStorage == null) {
-        this.__videoFilterRuleStorage = new RuleStorage<DouYinVideoFilterRule>({
-          STORAGE_API_KEY: "dy-video-filter-rule",
+        this.__videoFilterRuleStorage = new FilterRuleRepository({
+          onRulesChanged: (ruleUuid) => {
+            if (ruleUuid) {
+              this.filterBase.invalidateRule(ruleUuid);
+            } else {
+              this.filterBase.invalidateAllRules();
+            }
+          },
         });
       }
       return this.__videoFilterRuleStorage;
+    },
+    get filterBase() {
+      if (this.__filterBase == null) {
+        this.__filterBase = new DouYinVideoFilterBase();
+      }
+      return this.__filterBase;
     },
     /**
      * 视频过滤规则
@@ -113,12 +127,22 @@ export const DouYinVideoFilter = {
   },
   init() {
     if (DouYinRouter.isLive()) {
+      DouYinLifecycle.cleanup("dy-video-filter-network-hook", "feature");
+      DouYinLifecycle.cleanup("dy-video-filter-parse-button", "feature");
       Panel.deleteExecMenuOnce(this.$key.ENABLE_KEY);
-      if (this.$data.enable != null) {
-        this.$data.enable.destory();
-      }
+      Panel.deleteExecMenuOnce("shieldVideo-add-parseVideoInfoButton");
+      this.destroyDynamicValues();
       return;
     }
+    this.ensureDynamicValues();
+    this.execFilter();
+    DOMUtils.onReady(() => {
+      Panel.execMenuOnce("shieldVideo-add-parseVideoInfoButton", () => {
+        return this.registerFeatureLifecycle("dy-video-filter-parse-button", () => this.addParseButton());
+      });
+    });
+  },
+  ensureDynamicValues() {
     if (this.$data.addParseButton == null) {
       this.$data.addParseButton = Panel.getDynamicValue("shieldVideo-add-parseVideoInfoButton");
     }
@@ -128,11 +152,38 @@ export const DouYinVideoFilter = {
     if (this.$data.onlyShowFilteredVideo == null) {
       this.$data.onlyShowFilteredVideo = Panel.getDynamicValue("shieldVideo-only-show-filtered-video");
     }
-    this.execFilter();
-    DOMUtils.onReady(() => {
-      Panel.execMenuOnce("shieldVideo-add-parseVideoInfoButton", () => {
-        return this.addParseButton();
-      });
+  },
+  destroyDynamicValues() {
+    if (this.$data.addParseButton != null) {
+      this.$data.addParseButton.destory();
+      this.$data.addParseButton = undefined;
+    }
+    if (this.$data.enable != null) {
+      this.$data.enable.destory();
+      this.$data.enable = undefined;
+    }
+    if (this.$data.onlyShowFilteredVideo != null) {
+      this.$data.onlyShowFilteredVideo.destory();
+      this.$data.onlyShowFilteredVideo = undefined;
+    }
+  },
+  registerFeatureLifecycle(id: string, run: () => DouYinLifecycleCleanupResult) {
+    DouYinLifecycle.register(id, "feature", run);
+    return () => {
+      DouYinLifecycle.cleanup(id, "feature");
+    };
+  },
+  trimNetworkAwemeInfoMap(maxLength: number) {
+    const overflowCount = this.$data.networkAwemeInfoMap.length - maxLength;
+    if (overflowCount <= 0) {
+      return;
+    }
+    const oldestKeys = Array.from(this.$data.networkAwemeInfoMap)
+      .sort(([, itemA], [, itemB]) => itemA.index - itemB.index)
+      .slice(0, overflowCount)
+      .map(([key]) => key);
+    oldestKeys.forEach((key) => {
+      this.$data.networkAwemeInfoMap.delete(key);
     });
   },
   /**
@@ -141,7 +192,7 @@ export const DouYinVideoFilter = {
    * @param [useEnableRule=true] 是否使用启用状态的规则，true：启用状态的规则，false：所有规则
    */
   getFilterRules(scopeName?: DouYinVideoFilterRuleOptionScope, useEnableRule: boolean = true) {
-    if (!this.$data.enable) {
+    if (!this.$data.enable?.value) {
       return [];
     }
     const videoFilterRules = this.$data.videoFilterRuleStorage.getAllRule();
@@ -191,239 +242,90 @@ export const DouYinVideoFilter = {
   execFilter() {
     Panel.execMenuOnce(this.$key.ENABLE_KEY, async () => {
       log.info(`执行视频过滤器`);
-      const filterBase = new DouYinVideoFilterBase();
-      /** 获取接口信息后的回调 */
-      const checkFilterCallBack = (
-        awemeFilterInfoResult: Awaited<ReturnType<typeof DouYinVideoFilterBase.prototype.checkAwemeInfoIsFilter<false>>>
-      ) => {
-        // 当命中过滤规则，如果开启了仅显示被过滤的视频，则修改isFilter值
-        // 并添加记录
-        if (this.$data.onlyShowFilteredVideo!.value) {
-          // 这时候需要过滤掉非命中规则的视频
-          awemeFilterInfoResult.isFilter = !awemeFilterInfoResult.isFilter;
-          // 添加过滤信息记录
-          if (
-            typeof awemeFilterInfoResult.transformAwemeInfo.awemeId === "string" &&
-            awemeFilterInfoResult.matchedFilterRule
-          ) {
-            const filterOptionList: DouYinVideoFilterRule[] =
-              this.$data.isFilterAwemeInfoListWithOnlyShowFilteredVideo.get(
-                awemeFilterInfoResult.transformAwemeInfo.awemeId
-              ) || [];
-            filterOptionList.push(awemeFilterInfoResult.matchedFilterRule);
-            this.$data.isFilterAwemeInfoListWithOnlyShowFilteredVideo.set(
-              awemeFilterInfoResult.transformAwemeInfo.awemeId,
-              filterOptionList
-            );
-          }
-        }
-        // 添加网络接口的视频信息字典映射
-        if (typeof awemeFilterInfoResult.transformAwemeInfo.awemeId === "string") {
-          this.$data.networkAwemeInfoMap.set(awemeFilterInfoResult.transformAwemeInfo.awemeId, {
-            awemeInfo: awemeFilterInfoResult.awemeInfo,
-            transformAwemeInfo: awemeFilterInfoResult.transformAwemeInfo,
-            index: performance.now(),
-          });
-          // mobile device has a limit of 250 items
-          // PC has a limit of 500 items
-          const MAX_LENGTH = window.innerWidth > 768 ? 500 : 250;
-          if (this.$data.addParseButton!.value && this.$data.networkAwemeInfoMap.length > MAX_LENGTH) {
-            const values = this.$data.networkAwemeInfoMap.values().sort((a, b) => a.index - b.index);
-            values.splice(0, 1);
-          }
-        }
-      };
-      /**
-       * 类型1接口结果的hook
-       */
-      const xhr_hook_callback_1 = (
-        scopeName: DouYinVideoFilterRuleOptionScope,
-        request: UtilsAjaxHookRequestOptions
-      ) => {
-        request.response = async (response) => {
-          const filterRules = this.getFilterRules(scopeName);
-          if (!filterRules.length) {
-            return;
-          }
-          // if (isVisitor && scopeName === "xhr-tab") {
-          //   const urlInst = new URL(CommonUtil.fixUrl(response.finalUrl));
-          //   const fullUrl = urlInst.toString();
-          //   const monkeyRequest = await httpx.get(fullUrl, {
-          //     fetch: false,
-          //     headers: {
-          //       referer: "https://www.douyin.com/?recommend=1",
-          //       "sec-fetch-site": "same-origin",
-          //       Cookie: "uid_tt=; uid_tt_ss=; ttwid=; sid_guard=; sid_tt=; sid_ucp_v1=; ssid_ucp_v1=;",
-          //     },
-          //   });
-          //   console.log(monkeyRequest);
-          //   response.responseText = monkeyRequest.data.responseText;
-          // }
-          const data = utils.toJSON(response.responseText);
-          const aweme_list = data.aweme_list;
-          if (Array.isArray(aweme_list)) {
-            const filterInfo = {
-              filter: 0,
-              count: aweme_list.length,
-            };
-            for (let index = 0; index < aweme_list.length; index++) {
-              const awemeInfo: DouYinVideoAwemeInfoWithNetWork = aweme_list[index] || {};
-              const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "network");
-              checkFilterCallBack(filterResult);
-              if (filterResult.isFilter) {
-                filterInfo.filter++;
-                filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, awemeInfo);
-                filterBase.removeAweme(aweme_list, index--);
-              }
-            }
-            if (import.meta.hot) {
-              console.log(aweme_list);
-            }
-            if (filterInfo.filter) {
-              log.info(
-                `xhr_hook_callback_1 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
+      return this.registerFeatureLifecycle("dy-video-filter-network-hook", () => {
+        const filterBase = this.$data.filterBase;
+        /** 获取接口信息后的回调 */
+        const checkFilterCallBack = (
+          awemeFilterInfoResult: Awaited<
+            ReturnType<typeof DouYinVideoFilterBase.prototype.checkAwemeInfoIsFilter<false>>
+          >
+        ) => {
+          // 当命中过滤规则，如果开启了仅显示被过滤的视频，则修改isFilter值
+          // 并添加记录
+          if (this.$data.onlyShowFilteredVideo!.value) {
+            // 这时候需要过滤掉非命中规则的视频
+            awemeFilterInfoResult.isFilter = !awemeFilterInfoResult.isFilter;
+            // 添加过滤信息记录
+            if (
+              typeof awemeFilterInfoResult.transformAwemeInfo.awemeId === "string" &&
+              awemeFilterInfoResult.matchedFilterRule
+            ) {
+              const filterOptionList: DouYinVideoFilterRule[] =
+                this.$data.isFilterAwemeInfoListWithOnlyShowFilteredVideo.get(
+                  awemeFilterInfoResult.transformAwemeInfo.awemeId
+                ) || [];
+              filterOptionList.push(awemeFilterInfoResult.matchedFilterRule);
+              this.$data.isFilterAwemeInfoListWithOnlyShowFilteredVideo.set(
+                awemeFilterInfoResult.transformAwemeInfo.awemeId,
+                filterOptionList
               );
             }
-            response.responseText = JSON.stringify(data);
+          }
+          // 添加网络接口的视频信息字典映射
+          if (typeof awemeFilterInfoResult.transformAwemeInfo.awemeId === "string") {
+            this.$data.networkAwemeInfoMap.set(awemeFilterInfoResult.transformAwemeInfo.awemeId, {
+              awemeInfo: awemeFilterInfoResult.awemeInfo,
+              transformAwemeInfo: awemeFilterInfoResult.transformAwemeInfo,
+              index: performance.now(),
+            });
+            // mobile device has a limit of 250 items
+            // PC has a limit of 500 items
+            const MAX_LENGTH = window.innerWidth > 768 ? 500 : 250;
+            this.trimNetworkAwemeInfoMap(MAX_LENGTH);
           }
         };
-      };
-
-      /**
-       * 类型2接口结果的hook
-       */
-      const xhr_hook_callback_2 = (
-        scopeName: DouYinVideoFilterRuleOptionScope,
-        request: UtilsAjaxHookRequestOptions
-      ) => {
-        request.response = async (response) => {
-          const filterRules = this.getFilterRules(scopeName);
-          if (!filterRules.length) {
-            return;
-          }
-          const data = utils.toJSON(response.responseText);
-          const aweme_list = data.data;
-          if (Array.isArray(aweme_list)) {
-            const filterInfo = {
-              filter: 0,
-              count: aweme_list.length,
-            };
-            for (let index = 0; index < aweme_list.length; index++) {
-              const awemeItem = aweme_list[index];
-              const awemeInfo: DouYinVideoAwemeInfoWithNetWork = awemeItem["aweme"] || {};
-              // 如果cell_room不为空，这时候aweme是空的
-              if (typeof awemeItem?.["cell_room"] === "object" && awemeItem?.["cell_room"] != null) {
-                (awemeInfo as any)["cell_room"] = awemeItem?.["cell_room"];
-              }
-              const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "network");
-              checkFilterCallBack(filterResult);
-              if (filterResult.isFilter) {
-                filterInfo.filter++;
-                filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, awemeInfo);
-                filterBase.removeAweme(aweme_list, index--);
-              }
+        /**
+         * 类型1接口结果的hook
+         */
+        const xhr_hook_callback_1 = (
+          scopeName: DouYinVideoFilterRuleOptionScope,
+          request: UtilsAjaxHookRequestOptions
+        ) => {
+          request.response = async (response) => {
+            const filterRules = this.getFilterRules(scopeName);
+            if (!filterRules.length) {
+              return;
             }
-            if (import.meta.hot) {
-              console.log(aweme_list);
-            }
-            if (filterInfo.filter) {
-              log.info(
-                `xhr_hook_callback_2 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
-              );
-            }
-            response.responseText = JSON.stringify(data);
-          }
-        };
-      };
-
-      /**
-       * 类型3接口结果的hook
-       */
-      const xhr_hook_callback_3 = (
-        scopeName: DouYinVideoFilterRuleOptionScope,
-        request: UtilsAjaxHookRequestOptions
-      ) => {
-        request.response = async (response) => {
-          const filterRules = this.getFilterRules(scopeName);
-          if (!filterRules.length) {
-            return;
-          }
-          const data = utils.toJSON(response.responseText);
-          const cards = data["cards"];
-          if (Array.isArray(cards)) {
-            const filterInfo = {
-              filter: 0,
-              count: cards.length,
-            };
-            for (let index = 0; index < cards.length; index++) {
-              const awemeItem = cards[index];
-              const awemeInfo: DouYinVideoAwemeInfoWithNetWork = utils.toJSON(awemeItem?.["aweme"] || "{}");
-              const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "network");
-              checkFilterCallBack(filterResult);
-              if (filterResult.isFilter) {
-                filterInfo.filter++;
-                filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, awemeInfo);
-                filterBase.removeAweme(cards, index--);
-              }
-            }
-            if (import.meta.hot) {
-              console.log(cards);
-            }
-            if (filterInfo.filter) {
-              log.info(
-                `xhr_hook_callback_3 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
-              );
-            }
-            response.responseText = JSON.stringify(data);
-          }
-        };
-      };
-
-      /**
-       * 类型4接口结果的hook
-       */
-      const xhr_hook_callback_4 = (
-        scopeName: DouYinVideoFilterRuleOptionScope,
-        request: UtilsAjaxHookRequestOptions
-      ) => {
-        request.response = async (response) => {
-          const filterRules = this.getFilterRules(scopeName);
-          if (!filterRules.length) {
-            return;
-          }
-          const data = utils.toJSON(response.responseText);
-          const aweme_list = data["data"];
-          if (Array.isArray(aweme_list)) {
-            const filterInfo = {
-              filter: 0,
-              count: aweme_list.length,
-            };
-            for (let index = 0; index < aweme_list.length; index++) {
-              const awemeItem = aweme_list[index];
-              const awemeInfo: DouYinVideoAwemeInfoWithNetWork = awemeItem["aweme_info"] || {};
-              const awemeMixInfo = awemeItem?.["aweme_mix_info"];
-              if (awemeInfo == null && typeof awemeMixInfo && awemeMixInfo != null) {
-                // 对混合的信息进行过滤
-                const awemeMixInfoItems = awemeMixInfo?.["mix_items"];
-                if (Array.isArray(awemeMixInfoItems)) {
-                  for (let mixIndex = 0; mixIndex < awemeMixInfoItems.length; mixIndex++) {
-                    const mixItem: DouYinVideoAwemeInfoWithNetWork = awemeMixInfoItems[mixIndex];
-                    const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, mixItem, "network");
-                    checkFilterCallBack(filterResult);
-                    if (filterResult.isFilter) {
-                      filterInfo.filter++;
-                      filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, mixItem);
-                      filterBase.removeAweme(awemeMixInfoItems, mixIndex--);
-                    }
-                  }
-                  // 混合的信息都被过滤掉了
-                  if (awemeMixInfoItems.length === 0) {
-                    // 移除整个
-                    filterBase.removeAweme(aweme_list, index--);
-                  }
-                }
-              } else {
-                const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "network");
+            // if (isVisitor && scopeName === "xhr-tab") {
+            //   const urlInst = new URL(CommonUtil.fixUrl(response.finalUrl));
+            //   const fullUrl = urlInst.toString();
+            //   const monkeyRequest = await httpx.get(fullUrl, {
+            //     fetch: false,
+            //     headers: {
+            //       referer: "https://www.douyin.com/?recommend=1",
+            //       "sec-fetch-site": "same-origin",
+            //       Cookie: "uid_tt=; uid_tt_ss=; ttwid=; sid_guard=; sid_tt=; sid_ucp_v1=; ssid_ucp_v1=;",
+            //     },
+            //   });
+            //   console.log(monkeyRequest);
+            //   response.responseText = monkeyRequest.data.responseText;
+            // }
+            const data = utils.toJSON(response.responseText);
+            const aweme_list = data.aweme_list;
+            if (Array.isArray(aweme_list)) {
+              const filterInfo = {
+                filter: 0,
+                count: aweme_list.length,
+              };
+              for (let index = 0; index < aweme_list.length; index++) {
+                const awemeInfo: DouYinVideoAwemeInfoWithNetWork = aweme_list[index] || {};
+                const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                  filterRules,
+                  awemeInfo,
+                  "network",
+                  false,
+                  scopeName
+                );
                 checkFilterCallBack(filterResult);
                 if (filterResult.isFilter) {
                   filterInfo.filter++;
@@ -431,94 +333,283 @@ export const DouYinVideoFilter = {
                   filterBase.removeAweme(aweme_list, index--);
                 }
               }
+              if (import.meta.hot) {
+                console.log(aweme_list);
+              }
+              if (filterInfo.filter) {
+                log.info(
+                  `xhr_hook_callback_1 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
+                );
+              }
+              response.responseText = JSON.stringify(data);
             }
-            if (import.meta.hot) {
-              console.log(aweme_list);
+          };
+        };
+
+        /**
+         * 类型2接口结果的hook
+         */
+        const xhr_hook_callback_2 = (
+          scopeName: DouYinVideoFilterRuleOptionScope,
+          request: UtilsAjaxHookRequestOptions
+        ) => {
+          request.response = async (response) => {
+            const filterRules = this.getFilterRules(scopeName);
+            if (!filterRules.length) {
+              return;
             }
-            if (filterInfo.filter) {
-              log.info(
-                `xhr_hook_callback_4 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
+            const data = utils.toJSON(response.responseText);
+            const aweme_list = data.data;
+            if (Array.isArray(aweme_list)) {
+              const filterInfo = {
+                filter: 0,
+                count: aweme_list.length,
+              };
+              for (let index = 0; index < aweme_list.length; index++) {
+                const awemeItem = aweme_list[index];
+                const awemeInfo: DouYinVideoAwemeInfoWithNetWork = awemeItem["aweme"] || {};
+                // 如果cell_room不为空，这时候aweme是空的
+                if (typeof awemeItem?.["cell_room"] === "object" && awemeItem?.["cell_room"] != null) {
+                  (awemeInfo as any)["cell_room"] = awemeItem?.["cell_room"];
+                }
+                const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                  filterRules,
+                  awemeInfo,
+                  "network",
+                  false,
+                  scopeName
+                );
+                checkFilterCallBack(filterResult);
+                if (filterResult.isFilter) {
+                  filterInfo.filter++;
+                  filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, awemeInfo);
+                  filterBase.removeAweme(aweme_list, index--);
+                }
+              }
+              if (import.meta.hot) {
+                console.log(aweme_list);
+              }
+              if (filterInfo.filter) {
+                log.info(
+                  `xhr_hook_callback_2 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
+                );
+              }
+              response.responseText = JSON.stringify(data);
+            }
+          };
+        };
+
+        /**
+         * 类型3接口结果的hook
+         */
+        const xhr_hook_callback_3 = (
+          scopeName: DouYinVideoFilterRuleOptionScope,
+          request: UtilsAjaxHookRequestOptions
+        ) => {
+          request.response = async (response) => {
+            const filterRules = this.getFilterRules(scopeName);
+            if (!filterRules.length) {
+              return;
+            }
+            const data = utils.toJSON(response.responseText);
+            const cards = data["cards"];
+            if (Array.isArray(cards)) {
+              const filterInfo = {
+                filter: 0,
+                count: cards.length,
+              };
+              for (let index = 0; index < cards.length; index++) {
+                const awemeItem = cards[index];
+                const awemeInfo: DouYinVideoAwemeInfoWithNetWork = utils.toJSON(awemeItem?.["aweme"] || "{}");
+                const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                  filterRules,
+                  awemeInfo,
+                  "network",
+                  false,
+                  scopeName
+                );
+                checkFilterCallBack(filterResult);
+                if (filterResult.isFilter) {
+                  filterInfo.filter++;
+                  filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, awemeInfo);
+                  filterBase.removeAweme(cards, index--);
+                }
+              }
+              if (import.meta.hot) {
+                console.log(cards);
+              }
+              if (filterInfo.filter) {
+                log.info(
+                  `xhr_hook_callback_3 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
+                );
+              }
+              response.responseText = JSON.stringify(data);
+            }
+          };
+        };
+
+        /**
+         * 类型4接口结果的hook
+         */
+        const xhr_hook_callback_4 = (
+          scopeName: DouYinVideoFilterRuleOptionScope,
+          request: UtilsAjaxHookRequestOptions
+        ) => {
+          request.response = async (response) => {
+            const filterRules = this.getFilterRules(scopeName);
+            if (!filterRules.length) {
+              return;
+            }
+            const data = utils.toJSON(response.responseText);
+            const aweme_list = data["data"];
+            if (Array.isArray(aweme_list)) {
+              const filterInfo = {
+                filter: 0,
+                count: aweme_list.length,
+              };
+              for (let index = 0; index < aweme_list.length; index++) {
+                const awemeItem = aweme_list[index];
+                const awemeInfo: DouYinVideoAwemeInfoWithNetWork = awemeItem["aweme_info"] || {};
+                const awemeMixInfo = awemeItem?.["aweme_mix_info"];
+                if (awemeInfo == null && typeof awemeMixInfo && awemeMixInfo != null) {
+                  // 对混合的信息进行过滤
+                  const awemeMixInfoItems = awemeMixInfo?.["mix_items"];
+                  if (Array.isArray(awemeMixInfoItems)) {
+                    for (let mixIndex = 0; mixIndex < awemeMixInfoItems.length; mixIndex++) {
+                      const mixItem: DouYinVideoAwemeInfoWithNetWork = awemeMixInfoItems[mixIndex];
+                      const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                        filterRules,
+                        mixItem,
+                        "network",
+                        false,
+                        scopeName
+                      );
+                      checkFilterCallBack(filterResult);
+                      if (filterResult.isFilter) {
+                        filterInfo.filter++;
+                        filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, mixItem);
+                        filterBase.removeAweme(awemeMixInfoItems, mixIndex--);
+                      }
+                    }
+                    // 混合的信息都被过滤掉了
+                    if (awemeMixInfoItems.length === 0) {
+                      // 移除整个
+                      filterBase.removeAweme(aweme_list, index--);
+                    }
+                  }
+                } else {
+                  const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                    filterRules,
+                    awemeInfo,
+                    "network",
+                    false,
+                    scopeName
+                  );
+                  checkFilterCallBack(filterResult);
+                  if (filterResult.isFilter) {
+                    filterInfo.filter++;
+                    filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, awemeInfo);
+                    filterBase.removeAweme(aweme_list, index--);
+                  }
+                }
+              }
+              if (import.meta.hot) {
+                console.log(aweme_list);
+              }
+              if (filterInfo.filter) {
+                log.info(
+                  `xhr_hook_callback_4 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
+                );
+              }
+              response.responseText = JSON.stringify(data);
+            }
+          };
+        };
+        /**
+         * 类型5接口结果的hook
+         *
+         * 不会过滤
+         *
+         * 此回调不会对请求数据进行过滤，因为它的结果是单个aweme，而不是数组
+         */
+        const xhr_hook_callback_5 = (
+          scopeName: DouYinVideoFilterRuleOptionScope,
+          request: UtilsAjaxHookRequestOptions
+        ) => {
+          request.response = async (response) => {
+            const filterRules = this.getFilterRules(scopeName);
+            if (!filterRules.length) {
+              return;
+            }
+            const data = utils.toJSON(response.responseText);
+            // 单个记录
+            const awemeInfo: DouYinVideoAwemeInfoWithNetWork = data["aweme_detail"];
+            if (typeof awemeInfo === "object" && awemeInfo != null) {
+              const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                filterRules,
+                awemeInfo,
+                "network",
+                false,
+                scopeName
               );
+              checkFilterCallBack(filterResult);
+              if (filterResult.isFilter) {
+                // 只记录，不移除
+                filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, awemeInfo);
+              }
+              if (import.meta.hot) {
+                console.log(awemeInfo);
+              }
+              response.responseText = JSON.stringify(data);
             }
-            response.responseText = JSON.stringify(data);
-          }
+          };
         };
-      };
-      /**
-       * 类型5接口结果的hook
-       *
-       * 不会过滤
-       *
-       * 此回调不会对请求数据进行过滤，因为它的结果是单个aweme，而不是数组
-       */
-      const xhr_hook_callback_5 = (
-        scopeName: DouYinVideoFilterRuleOptionScope,
-        request: UtilsAjaxHookRequestOptions
-      ) => {
-        request.response = async (response) => {
-          const filterRules = this.getFilterRules(scopeName);
-          if (!filterRules.length) {
-            return;
+        // xhr hook
+        const hookResult = DouYinNetWorkHook.ajaxHooker.hook((request) => {
+          const url = CommonUtil.fixUrl(request.url);
+          const urlInst = new URL(url);
+          if (urlInst.pathname.startsWith("/aweme/v1/web/tab/feed")) {
+            // 推荐
+            xhr_hook_callback_1("xhr-tab", request);
+          } else if (urlInst.pathname.startsWith("/aweme/v1/web/aweme/post/")) {
+            // 用户主页视频
+            xhr_hook_callback_1("xhr-userHome", request);
+          } else if (urlInst.pathname.startsWith("/aweme/v1/web/mix/aweme/")) {
+            // 混合信息
+            xhr_hook_callback_1("xhr-mix", request);
+          } else if (urlInst.pathname.startsWith("/aweme/v1/web/aweme/related/")) {
+            // 相关推荐
+            xhr_hook_callback_1("xhr-related", request);
+          } else if (urlInst.pathname.startsWith("/aweme/v1/web/follow/feed")) {
+            // 关注
+            xhr_hook_callback_2("xhr-follow", request);
+          } else if (urlInst.pathname.startsWith("/aweme/v1/web/familiar/feed")) {
+            // 朋友
+            xhr_hook_callback_2("xhr-familiar", request);
+          } else if (urlInst.pathname.startsWith("/aweme/v1/web/module/feed")) {
+            // 精选
+            // 游戏、二次元、音乐、美食、知识、体育从左侧边栏迁移到了这里面
+            xhr_hook_callback_3("xhr-module", request);
+          } else if (urlInst.pathname.startsWith("/aweme/v2/web/module/feed")) {
+            // 精选（2代接口）
+            xhr_hook_callback_1("xhr-module", request);
+          } else if (
+            // 搜索-综合
+            urlInst.pathname.startsWith("/aweme/v1/web/general/search/single/") ||
+            // 搜索-视频
+            urlInst.pathname.startsWith("/aweme/v1/web/search/item/")
+          ) {
+            xhr_hook_callback_4("xhr-search", request);
+          } else if (urlInst.pathname.startsWith("/aweme/v1/web/aweme/detail/")) {
+            // 单个视频页面
+            // /video/xxx
+            // 这里没有必要屏蔽，单纯的存储网络awemeinfo记录
+            xhr_hook_callback_5("xhr-video", request);
           }
-          const data = utils.toJSON(response.responseText);
-          // 单个记录
-          const awemeInfo: DouYinVideoAwemeInfoWithNetWork = data["aweme_detail"];
-          if (typeof awemeInfo === "object" && awemeInfo != null) {
-            const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "network");
-            checkFilterCallBack(filterResult);
-            if (filterResult.isFilter) {
-              // 只记录，不移除
-              filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, awemeInfo);
-            }
-            if (import.meta.hot) {
-              console.log(awemeInfo);
-            }
-            response.responseText = JSON.stringify(data);
-          }
+        });
+        return () => {
+          hookResult.remove();
         };
-      };
-      // xhr hook
-      DouYinNetWorkHook.ajaxHooker.hook((request) => {
-        const url = CommonUtil.fixUrl(request.url);
-        const urlInst = new URL(url);
-        if (urlInst.pathname.startsWith("/aweme/v1/web/tab/feed")) {
-          // 推荐
-          xhr_hook_callback_1("xhr-tab", request);
-        } else if (urlInst.pathname.startsWith("/aweme/v1/web/aweme/post/")) {
-          // 用户主页视频
-          xhr_hook_callback_1("xhr-userHome", request);
-        } else if (urlInst.pathname.startsWith("/aweme/v1/web/mix/aweme/")) {
-          // 混合信息
-          xhr_hook_callback_1("xhr-mix", request);
-        } else if (urlInst.pathname.startsWith("/aweme/v1/web/aweme/related/")) {
-          // 相关推荐
-          xhr_hook_callback_1("xhr-related", request);
-        } else if (urlInst.pathname.startsWith("/aweme/v1/web/follow/feed")) {
-          // 关注
-          xhr_hook_callback_2("xhr-follow", request);
-        } else if (urlInst.pathname.startsWith("/aweme/v1/web/familiar/feed")) {
-          // 朋友
-          xhr_hook_callback_2("xhr-familiar", request);
-        } else if (urlInst.pathname.startsWith("/aweme/v1/web/module/feed")) {
-          // 精选
-          // 游戏、二次元、音乐、美食、知识、体育从左侧边栏迁移到了这里面
-          xhr_hook_callback_3("xhr-module", request);
-        } else if (urlInst.pathname.startsWith("/aweme/v2/web/module/feed")) {
-          // 精选（2代接口）
-          xhr_hook_callback_1("xhr-module", request);
-        } else if (
-          // 搜索-综合
-          urlInst.pathname.startsWith("/aweme/v1/web/general/search/single/") ||
-          // 搜索-视频
-          urlInst.pathname.startsWith("/aweme/v1/web/search/item/")
-        ) {
-          xhr_hook_callback_4("xhr-search", request);
-        } else if (urlInst.pathname.startsWith("/aweme/v1/web/aweme/detail/")) {
-          // 单个视频页面
-          // /video/xxx
-          // 这里没有必要屏蔽，单纯的存储网络awemeinfo记录
-          xhr_hook_callback_5("xhr-video", request);
-        }
       });
     });
   },
@@ -526,7 +617,7 @@ export const DouYinVideoFilter = {
    * 添加解析按钮
    */
   addParseButton() {
-    const filterBase = new DouYinVideoFilterBase();
+    const filterBase = this.$data.filterBase;
 
     // 按钮的点击回调
     const onClick = async ($container: HTMLElement) => {
@@ -578,7 +669,7 @@ export const DouYinVideoFilter = {
         targetFilterOption = targetFilterOption.concat(matchedFilterOption);
       } else {
         const filterRules = this.getFilterRules();
-        const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "dom", true);
+        const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "dom", true, "dom");
         if (filterResult.matchedFilterRule.length) {
           isHasMatchedRules = true;
           targetFilterOption = targetFilterOption.concat(filterResult.matchedFilterRule);
@@ -773,15 +864,6 @@ export const DouYinVideoFilter = {
         },
       };
     };
-    /**
-     * 通知更新规则实例
-     */
-    const notifyUpdateRuleInst = (rule?: DouYinVideoFilterRule) => {
-      if (!rule) {
-        // 此乃清空全部规则
-      }
-      // TODO
-    };
     const ruleViewOption: RuleViewOption<DouYinVideoFilterRule> = {
       title: "视频过滤器",
       data: () => {
@@ -791,16 +873,18 @@ export const DouYinVideoFilter = {
         return this.getTemplateData();
       },
       getDataItemName: (data) => {
-        return data.name;
+        const diagnostic = this.$data.filterBase.getRuleDiagnostics(data.uuid);
+        if (!diagnostic) {
+          return data.name;
+        }
+        return `${data.name}（命中${diagnostic.hitCount}次${diagnostic.lastError ? "，最近错误" : ""}）`;
       },
       updateData: (data) => {
         const setFlag = this.$data.videoFilterRuleStorage.setRule(data);
-        notifyUpdateRuleInst(data);
         return setFlag;
       },
       deleteData: (data) => {
         const deleteFlag = this.$data.videoFilterRuleStorage.deleteRule(data);
-        notifyUpdateRuleInst(data);
         return deleteFlag;
       },
       getData: (data) => {
@@ -921,7 +1005,7 @@ export const DouYinVideoFilter = {
             //   autoSendDisLikeRequest_template
             // );
 
-            const filterBase = new DouYinVideoFilterBase();
+            const filterBase = this.$data.filterBase;
             const douYinVideoHandlerInfoKey = <(keyof DouYinVideoConversionInfo)[]>(
               Object.keys(filterBase.getTemplateData())
             );
@@ -1175,7 +1259,6 @@ export const DouYinVideoFilter = {
               // 新增、添加
               successFlag = this.$data.videoFilterRuleStorage.addRule(data);
             }
-            notifyUpdateRuleInst(data);
             return {
               success: successFlag,
               data: data,
@@ -1313,7 +1396,6 @@ export const DouYinVideoFilter = {
           enable: true,
           callback: () => {
             this.$data.videoFilterRuleStorage.clearAllRule();
-            notifyUpdateRuleInst();
           },
         },
       },

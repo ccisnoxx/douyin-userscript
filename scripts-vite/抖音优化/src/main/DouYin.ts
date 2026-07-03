@@ -1,6 +1,7 @@
 import { addStyle, cookieManager, DOMUtils, log } from "@/env";
 import { DouYinNetWorkHook } from "@/hook/DouYinNetWorkHook";
 import { DouYinRouter } from "@/router/DouYinRouter";
+import { DouYinLifecycle } from "@/lifecycle/DouYinLifecycle";
 import { Panel } from "@components/setting/panel";
 import { CommonUtil } from "@components/utils/CommonUtil";
 import Qmsg from "qmsg";
@@ -28,18 +29,39 @@ import { DouYinShortCut } from "./DouYinShortCut";
 export const DouYin = {
   init() {
     if (!(DouYinRouter.isIndex() || DouYinRouter.isLive())) {
+      // 抖音会加载多个同域 iframe；非目标 iframe 跳过初始化即可，不应制造 error 噪音。
+      if (!CommonUtil.isTopWindow()) {
+        log.info("当前 iframe 不在主站或直播页面，跳过初始化");
+        return;
+      }
       // 当前仅主站和直播页面支持
-      log.error(`当前仅主站和直播页面支持${CommonUtil.isTopWindow() ? "" : "（iframe）"}`);
+      log.error("当前仅主站和直播页面支持");
       return;
     }
+    DouYinLifecycle.register(
+      "douyin-global-init",
+      "global",
+      () => {
+        this.initGlobalScope();
+      },
+      {
+        singleton: true,
+      }
+    );
+    DouYinLifecycle.register("douyin-route-init", "route", () => {
+      this.initRouteScope();
+    });
+  },
+  /**
+   * 初始化整个脚本生命周期内只需要注册一次的全局能力。
+   */
+  initGlobalScope() {
     Panel.onceExec("dy-global-block-css", () => {
       return this.removeAds();
     });
     DouYinGestureBackClearHash();
     DouYinHook.init();
-    DouYinVideoFilter.init();
     DouYinNetWorkHook.init();
-    DouYinRedirect.init();
     DouYinBlock.init();
     DouYinShortCut.init();
     Panel.execMenuOnce("watchLoginDialogToClose", () => {
@@ -67,6 +89,13 @@ export const DouYin = {
     Panel.execMenuOnce("dy-search-click-to-new-tab", () => {
       return this.navSearchClickToNewTab();
     });
+  },
+  /**
+   * 初始化随 SPA 路由变化重载的页面模块。
+   */
+  initRouteScope() {
+    DouYinVideoFilter.init();
+    DouYinRedirect.init();
 
     if (DouYinRouter.isLive()) {
       log.info("Router: 直播");
@@ -185,6 +214,7 @@ export const DouYin = {
         url: currentUrl,
         beforeUrl: beforeUrl,
       });
+      DouYinLifecycle.cleanupScope("route");
       this.init();
     };
     const listener = DOMUtils.on(window, "wb_url_change", callback);
