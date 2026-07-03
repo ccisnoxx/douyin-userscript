@@ -327,6 +327,29 @@ export const DouYinVideoFilter = {
         const stringifyResponseData = (scopeName: DouYinVideoFilterRuleOptionScope, data: unknown) => {
           return DouYinPerformance.measure(`filter.response.${scopeName}.jsonStringify`, () => JSON.stringify(data));
         };
+        const getSafeResponseMeta = (scopeName: DouYinVideoFilterRuleOptionScope, finalUrl: string | undefined) => {
+          // Performance snapshots are copied from DevTools, so response URLs
+          // are reduced to origin/pathname and never include Douyin query tokens.
+          if (typeof finalUrl !== "string") {
+            return {
+              scopeName,
+              responseUrlAvailable: false,
+            };
+          }
+          try {
+            const urlInst = new URL(CommonUtil.fixUrl(finalUrl));
+            return {
+              scopeName,
+              responseOrigin: urlInst.origin,
+              responsePathname: urlInst.pathname,
+            };
+          } catch {
+            return {
+              scopeName,
+              responseUrlParseError: true,
+            };
+          }
+        };
         const recordFilterResponseResult = (
           scopeName: DouYinVideoFilterRuleOptionScope,
           result: FilterResponseProcessResult
@@ -406,10 +429,7 @@ export const DouYinVideoFilter = {
                   response.responseText = stringifyResponseData(scopeName, data);
                 }
               },
-              () => ({
-                scopeName,
-                finalUrl: response.finalUrl,
-              })
+              () => getSafeResponseMeta(scopeName, response.finalUrl)
             );
         };
 
@@ -473,10 +493,7 @@ export const DouYinVideoFilter = {
                   response.responseText = stringifyResponseData(scopeName, data);
                 }
               },
-              () => ({
-                scopeName,
-                finalUrl: response.finalUrl,
-              })
+              () => getSafeResponseMeta(scopeName, response.finalUrl)
             );
         };
 
@@ -542,10 +559,7 @@ export const DouYinVideoFilter = {
                   response.responseText = stringifyResponseData(scopeName, data);
                 }
               },
-              () => ({
-                scopeName,
-                finalUrl: response.finalUrl,
-              })
+              () => getSafeResponseMeta(scopeName, response.finalUrl)
             );
         };
 
@@ -634,10 +648,7 @@ export const DouYinVideoFilter = {
                   response.responseText = stringifyResponseData(scopeName, data);
                 }
               },
-              () => ({
-                scopeName,
-                finalUrl: response.finalUrl,
-              })
+              () => getSafeResponseMeta(scopeName, response.finalUrl)
             );
         };
         /**
@@ -682,10 +693,7 @@ export const DouYinVideoFilter = {
                   response.responseText = stringifyResponseData(scopeName, data);
                 }
               },
-              () => ({
-                scopeName,
-                finalUrl: response.finalUrl,
-              })
+              () => getSafeResponseMeta(scopeName, response.finalUrl)
             );
         };
         // xhr hook
@@ -942,7 +950,7 @@ export const DouYinVideoFilter = {
           });
         },
         {
-          url: window.location.href,
+          pathname: window.location.pathname,
         }
       );
     });

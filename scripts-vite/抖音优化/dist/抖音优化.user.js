@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         抖音优化
 // @namespace    https://github.com/ccisnoxx/douyin-opt
-// @version      2026.7.3.15
+// @version      2026.7.3.17
 // @author       WhiteSevs
 // @description  视频过滤，包括广告、直播或自定义规则，屏蔽登录弹窗、自定义视频清晰度、禁止自动播放、自动进入全屏、双击进入全屏、屏蔽弹幕和礼物特效、手机模式、自定义视频和评论区背景色等
 // @license      GPL-3.0-only
@@ -22417,11 +22417,21 @@
   var SLOW_THRESHOLD_MS = 16;
   var MAX_RECENT_SLOW_CALLS = 30;
   var MAX_LONG_TASKS = 30;
+  var MAX_RECENT_EVENTS = 400;
+  var LONG_TASK_EVENT_BEFORE_WINDOW_MS = 2e3;
+  var LONG_TASK_EVENT_AFTER_WINDOW_MS = 500;
+  var MAX_META_DEPTH = 3;
+  var MAX_META_OBJECT_KEYS = 20;
+  var MAX_META_ARRAY_LENGTH = 20;
+  var MAX_META_STRING_LENGTH = 200;
+  var URL_META_KEY_PATTERN = /(url|href)$/i;
+  var SENSITIVE_META_KEYS = new Set(["webid", "uifid", "verifyfp", "fp", "mstoken", "a_bogus", "cookie"]);
   var durationMap = new Map();
   var counterMap = new Map();
   var gaugeMap = new Map();
   var recentSlowCalls = [];
   var longTasks = [];
+  var recentEvents = [];
   var enabled = false;
   var longTaskObserver;
   var longTaskSupported;
@@ -22432,13 +22442,103 @@
     list.push(value);
     if (list.length > maxLength) list.splice(0, list.length - maxLength);
   };
-  var resolveMeta = (meta) => {
-    if (typeof meta !== "function") return meta;
+  var isObjectLike = (value) => {
+    return typeof value === "object" && value != null;
+  };
+  var isSensitiveMetaKey = (key) => {
+    const normalizedKey = key.toLowerCase();
+    return SENSITIVE_META_KEYS.has(normalizedKey) || normalizedKey.includes("token");
+  };
+  var isUrlMetaKey = (key) => URL_META_KEY_PATTERN.test(key);
+  var summarizeUrl = (value) => {
     try {
-      return meta();
+      const baseUrl = typeof globalThis.location === "object" ? globalThis.location.origin : void 0;
+      const url = new URL(value, baseUrl);
+      return {
+        origin: url.origin,
+        pathname: url.pathname,
+      };
     } catch {
-      return { metaError: "meta resolver failed" };
+      return;
     }
+  };
+  var sanitizeString = (value, key) => {
+    const urlSummary = summarizeUrl(value);
+    if (urlSummary && (isUrlMetaKey(key ?? "") || /https?:\/\//i.test(value))) return urlSummary;
+    if (key != null && isUrlMetaKey(key)) return "[redacted-url]";
+    if (/([?&](webid|uifid|verifyFp|fp|msToken|a_bogus|token)=)/i.test(value)) return "[redacted-sensitive-string]";
+    return value.length > MAX_META_STRING_LENGTH ? `${value.slice(0, MAX_META_STRING_LENGTH)}...` : value;
+  };
+  var getObjectType = (value) => Object.prototype.toString.call(value).slice(8, -1);
+  var isReactLikeObject = (value) => {
+    return (
+      ("memoizedProps" in value && ("return" in value || "child" in value || "alternate" in value)) ||
+      "reactFiber" in value ||
+      "reactContainer" in value
+    );
+  };
+  var sanitizeMetaValue = (value, key, depth, seen) => {
+    if (value == null || typeof value === "number" || typeof value === "boolean") return value;
+    if (typeof value === "string") return sanitizeString(value, key);
+    if (typeof value === "bigint") return value.toString();
+    if (typeof value === "function") return "[Function]";
+    if (!isObjectLike(value)) return `[${typeof value}]`;
+    if (seen.has(value)) return "[Circular]";
+    if (typeof URL !== "undefined" && value instanceof URL)
+      return {
+        origin: value.origin,
+        pathname: value.pathname,
+      };
+    if (typeof Element !== "undefined" && value instanceof Element)
+      return {
+        type: "Element",
+        tagName: value.tagName,
+      };
+    if (typeof Event !== "undefined" && value instanceof Event)
+      return {
+        type: "Event",
+        eventType: value.type,
+      };
+    if (isReactLikeObject(value)) return { type: "ReactObject" };
+    if (depth >= MAX_META_DEPTH) return { type: getObjectType(value) };
+    seen.add(value);
+    if (Array.isArray(value)) {
+      const sanitizedArray = value
+        .slice(0, MAX_META_ARRAY_LENGTH)
+        .map((item) => sanitizeMetaValue(item, void 0, depth + 1, seen));
+      if (value.length > MAX_META_ARRAY_LENGTH) sanitizedArray.push(`[+${value.length - MAX_META_ARRAY_LENGTH} more]`);
+      return sanitizedArray;
+    }
+    const result = {};
+    Object.entries(value)
+      .slice(0, MAX_META_OBJECT_KEYS)
+      .forEach(([entryKey, entryValue]) => {
+        if (isSensitiveMetaKey(entryKey)) {
+          result[entryKey] = "[redacted]";
+          return;
+        }
+        result[entryKey] = sanitizeMetaValue(entryValue, entryKey, depth + 1, seen);
+      });
+    const entryCount = Object.keys(value).length;
+    if (entryCount > MAX_META_OBJECT_KEYS) result.__truncatedKeys = entryCount - MAX_META_OBJECT_KEYS;
+    return result;
+  };
+  var sanitizeMeta = (meta) => {
+    if (!meta) return;
+    const sanitized = sanitizeMetaValue(meta, void 0, 0, new WeakSet());
+    if (!isObjectLike(sanitized) || Array.isArray(sanitized)) return;
+    return sanitized;
+  };
+  var resolveMeta = (meta) => {
+    let resolvedMeta;
+    if (typeof meta !== "function") resolvedMeta = meta;
+    else
+      try {
+        resolvedMeta = meta();
+      } catch {
+        resolvedMeta = { metaError: "meta resolver failed" };
+      }
+    return sanitizeMeta(resolvedMeta);
   };
   var formatDurationEntry = (entry) => ({
     ...entry,
@@ -22449,6 +22549,41 @@
   });
   var isThenable = (value) => {
     return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
+  };
+  var pushPerfEvent = (kind, key, meta, durationMs) => {
+    if (!enabled) return;
+    pushBounded(
+      recentEvents,
+      {
+        key,
+        kind,
+        time: nowTime(),
+        timeOriginOffsetMs: roundMs(performance.now()),
+        durationMs: durationMs == null ? void 0 : roundMs(durationMs),
+        meta,
+      },
+      MAX_RECENT_EVENTS
+    );
+  };
+  var withLongTaskDelta = (event, longTaskStartTime) => ({
+    ...event,
+    deltaMsFromLongTaskStart: roundMs(event.timeOriginOffsetMs - longTaskStartTime),
+  });
+  var formatLongTaskEntry = (entry) => {
+    const windowStart = entry.startTime - LONG_TASK_EVENT_BEFORE_WINDOW_MS;
+    const windowEnd = entry.startTime + entry.durationMs + LONG_TASK_EVENT_AFTER_WINDOW_MS;
+    const nearbyEvents = recentEvents
+      .filter((event) => event.timeOriginOffsetMs >= windowStart && event.timeOriginOffsetMs <= windowEnd)
+      .map((event) => withLongTaskDelta(event, entry.startTime));
+    const beforeEvent = [...recentEvents].reverse().find((event) => event.timeOriginOffsetMs <= entry.startTime);
+    const afterEvent = recentEvents.find((event) => event.timeOriginOffsetMs >= entry.startTime);
+    return {
+      ...entry,
+      nearbyEventCount: nearbyEvents.length,
+      nearbyEvents,
+      nearestBeforeEvent: beforeEvent ? withLongTaskDelta(beforeEvent, entry.startTime) : void 0,
+      nearestAfterEvent: afterEvent ? withLongTaskDelta(afterEvent, entry.startTime) : void 0,
+    };
   };
   var detectLongTaskSupport = () => {
     if (typeof longTaskSupported === "boolean") return longTaskSupported;
@@ -22514,6 +22649,7 @@
       gaugeMap.clear();
       recentSlowCalls.length = 0;
       longTasks.length = 0;
+      recentEvents.length = 0;
       return this.snapshot();
     },
     record(key, durationMs, meta) {
@@ -22534,6 +22670,7 @@
       entry.lastMs = durationMs;
       entry.lastTime = nowTime();
       entry.lastMeta = resolvedMeta;
+      pushPerfEvent("duration", key, resolvedMeta, durationMs);
       if (durationMs >= SLOW_THRESHOLD_MS) {
         entry.slowCount++;
         pushBounded(
@@ -22592,6 +22729,7 @@
       entry.last = count;
       entry.lastTime = nowTime();
       entry.lastMeta = resolveMeta(meta);
+      pushPerfEvent("counter", key, entry.lastMeta);
       counterMap.set(key, entry);
     },
     gauge(key, value, meta) {
@@ -22610,6 +22748,7 @@
       entry.count++;
       entry.lastTime = nowTime();
       entry.lastMeta = resolveMeta(meta);
+      pushPerfEvent("gauge", key, entry.lastMeta);
       gaugeMap.set(key, entry);
     },
     snapshot() {
@@ -22625,12 +22764,21 @@
         counters,
         gauges,
         recentSlowCalls: [...recentSlowCalls],
+        events: recentEvents.slice(-50),
         longTask: {
           supported: detectLongTaskSupport(),
           active: Boolean(longTaskObserver),
           unavailableReason: longTaskUnavailableReason,
           count: longTasks.length,
-          recent: [...longTasks],
+          eventWindowMs: {
+            before: LONG_TASK_EVENT_BEFORE_WINDOW_MS,
+            after: LONG_TASK_EVENT_AFTER_WINDOW_MS,
+          },
+          recent: longTasks.map((entry) => formatLongTaskEntry(entry)),
+        },
+        privacy: {
+          urlQueryRedacted: true,
+          sensitiveMetaRedacted: true,
         },
       };
     },
@@ -22639,6 +22787,18 @@
       console.table(snapshot.durations);
       if (snapshot.counters.length) console.table(snapshot.counters);
       if (snapshot.gauges.length) console.table(snapshot.gauges);
+      if (snapshot.longTask.recent.length)
+        console.table(
+          snapshot.longTask.recent.map((entry) => ({
+            durationMs: entry.durationMs,
+            startTime: entry.startTime,
+            nearbyEventCount: entry.nearbyEventCount,
+            nearestBeforeKey: entry.nearestBeforeEvent?.key,
+            nearestBeforeDeltaMs: entry.nearestBeforeEvent?.deltaMsFromLongTaskStart,
+            nearestAfterKey: entry.nearestAfterEvent?.key,
+            nearestAfterDeltaMs: entry.nearestAfterEvent?.deltaMsFromLongTaskStart,
+          }))
+        );
       return snapshot;
     },
   };
@@ -28834,6 +28994,26 @@
           const stringifyResponseData = (scopeName, data) => {
             return DouYinPerformance.measure(`filter.response.${scopeName}.jsonStringify`, () => JSON.stringify(data));
           };
+          const getSafeResponseMeta = (scopeName, finalUrl) => {
+            if (typeof finalUrl !== "string")
+              return {
+                scopeName,
+                responseUrlAvailable: false,
+              };
+            try {
+              const urlInst = new URL(CommonUtil.fixUrl(finalUrl));
+              return {
+                scopeName,
+                responseOrigin: urlInst.origin,
+                responsePathname: urlInst.pathname,
+              };
+            } catch {
+              return {
+                scopeName,
+                responseUrlParseError: true,
+              };
+            }
+          };
           const recordFilterResponseResult = (scopeName, result) => {
             DouYinPerformance.increment(`filter.response.${scopeName}.items`, result.count, {
               filtered: result.filter,
@@ -28886,10 +29066,7 @@
                     response.responseText = stringifyResponseData(scopeName, data);
                   }
                 },
-                () => ({
-                  scopeName,
-                  finalUrl: response.finalUrl,
-                })
+                () => getSafeResponseMeta(scopeName, response.finalUrl)
               );
           };
           const xhr_hook_callback_2 = (scopeName, request) => {
@@ -28939,10 +29116,7 @@
                     response.responseText = stringifyResponseData(scopeName, data);
                   }
                 },
-                () => ({
-                  scopeName,
-                  finalUrl: response.finalUrl,
-                })
+                () => getSafeResponseMeta(scopeName, response.finalUrl)
               );
           };
           const xhr_hook_callback_3 = (scopeName, request) => {
@@ -28994,10 +29168,7 @@
                     response.responseText = stringifyResponseData(scopeName, data);
                   }
                 },
-                () => ({
-                  scopeName,
-                  finalUrl: response.finalUrl,
-                })
+                () => getSafeResponseMeta(scopeName, response.finalUrl)
               );
           };
           const xhr_hook_callback_4 = (scopeName, request) => {
@@ -29069,10 +29240,7 @@
                     response.responseText = stringifyResponseData(scopeName, data);
                   }
                 },
-                () => ({
-                  scopeName,
-                  finalUrl: response.finalUrl,
-                })
+                () => getSafeResponseMeta(scopeName, response.finalUrl)
               );
           };
           const xhr_hook_callback_5 = (scopeName, request) => {
@@ -29099,10 +29267,7 @@
                     response.responseText = stringifyResponseData(scopeName, data);
                   }
                 },
-                () => ({
-                  scopeName,
-                  finalUrl: response.finalUrl,
-                })
+                () => getSafeResponseMeta(scopeName, response.finalUrl)
               );
           };
           const hookResult = DouYinNetWorkHook.ajaxHooker.hook((request) => {
@@ -29310,7 +29475,7 @@
               domUtils.prepend($xgRightGrid, $gmFilterParseBtn);
             });
           },
-          { url: window.location.href }
+          { pathname: window.location.pathname }
         );
       });
       const PARSE_BUTTON_SCAN_MIN_INTERVAL_MS = 100;
@@ -30787,15 +30952,30 @@
           });
         };
         const lockFn = new utils.LockFunction(() => {
-          if (DouYinRouter.isLive()) return;
-          $$(`.basePlayerContainer xg-right-grid:not(:has(.${downloadButtonClassName}))`).forEach(($xgRightGrid) => {
-            const $btn = createButton();
-            domUtils.on($btn, "click", async (event) => {
-              domUtils.preventEvent(event);
-              await onClick($btn);
-            });
-            domUtils.prepend($xgRightGrid, $btn);
-          });
+          let candidateCount = 0;
+          let insertedCount = 0;
+          DouYinPerformance.measure(
+            "player.downloadButton.scan",
+            () => {
+              if (DouYinRouter.isLive()) return;
+              const rightGrids = $$(`.basePlayerContainer xg-right-grid:not(:has(.${downloadButtonClassName}))`);
+              candidateCount = rightGrids.length;
+              rightGrids.forEach(($xgRightGrid) => {
+                const $btn = createButton();
+                domUtils.on($btn, "click", async (event) => {
+                  domUtils.preventEvent(event);
+                  await onClick($btn);
+                });
+                domUtils.prepend($xgRightGrid, $btn);
+                insertedCount++;
+              });
+            },
+            () => ({
+              pathname: window.location.pathname,
+              candidateCount,
+              insertedCount,
+            })
+          );
         });
         const observer = utils.mutationObserver(document, {
           config: {
@@ -30804,7 +30984,9 @@
           },
           immediate: true,
           callback: () => {
-            lockFn.run();
+            DouYinPerformance.measure("dom.observer.player.downloadButton.callback", () => {
+              lockFn.run();
+            });
           },
         });
         return {
@@ -31214,19 +31396,36 @@
             if (typeof closeDialogFn === "function") {
               closeDialogFn();
               qmsg.success(`调用函数关闭【长时间无操作，已暂停播放】弹窗`);
+              return true;
             }
           }
         }
+        return false;
       };
       const waitToRemovePauseDialog = Panel.getDynamicValue("dy-video-waitToRemovePauseDialog");
       const lockFn = new utils.LockFunction(() => {
-        if (!waitToRemovePauseDialog.value) return;
-        [
-          ...Array.from($$(`.basePlayerContainer xg-bar.xg-right-bar + div`)),
-          ...Array.from($$(`.basePlayerContainer div:has(>div):contains("长时间无操作")`)),
-        ].forEach(($elementTiming) => {
-          checkDialogToClose($elementTiming);
-        });
+        let candidateCount = 0;
+        let closedCount = 0;
+        DouYinPerformance.measure(
+          "player.pauseDialog.scan",
+          () => {
+            if (!waitToRemovePauseDialog.value) return;
+            const candidates = [
+              ...Array.from($$(`.basePlayerContainer xg-bar.xg-right-bar + div`)),
+              ...Array.from($$(`.basePlayerContainer div:has(>div):contains("长时间无操作")`)),
+            ];
+            candidateCount = candidates.length;
+            candidates.forEach(($elementTiming) => {
+              if (checkDialogToClose($elementTiming)) closedCount++;
+            });
+          },
+          () => ({
+            pathname: window.location.pathname,
+            enabled: Boolean(waitToRemovePauseDialog.value),
+            candidateCount,
+            closedCount,
+          })
+        );
       });
       const observer = utils.mutationObserver(document, {
         config: {
@@ -31235,7 +31434,9 @@
         },
         immediate: true,
         callback: () => {
-          lockFn.run();
+          DouYinPerformance.measure("dom.observer.player.pauseDialog.callback", () => {
+            lockFn.run();
+          });
         },
       });
       return [
@@ -31274,11 +31475,27 @@
     playbackrate(rate) {
       log.info(`自定义播放倍速：${rate}`);
       const lockFn = new utils.LockFunction(() => {
-        if (DouYinRouter.isLive()) return;
-        $$("video").forEach(($video) => {
-          if ($video.closest('[data-e2e="feed-live"]')) return;
-          $video.playbackRate = rate;
-        });
+        let candidateCount = 0;
+        let appliedCount = 0;
+        DouYinPerformance.measure(
+          "player.playbackRate.scan",
+          () => {
+            if (DouYinRouter.isLive()) return;
+            const videos = $$("video");
+            candidateCount = videos.length;
+            videos.forEach(($video) => {
+              if ($video.closest('[data-e2e="feed-live"]')) return;
+              $video.playbackRate = rate;
+              appliedCount++;
+            });
+          },
+          () => ({
+            pathname: window.location.pathname,
+            rate,
+            candidateCount,
+            appliedCount,
+          })
+        );
       });
       const observer = utils.mutationObserver(document, {
         config: {
@@ -31287,7 +31504,9 @@
         },
         immediate: true,
         callback: () => {
-          lockFn.run();
+          DouYinPerformance.measure("dom.observer.player.playbackRate.callback", () => {
+            lockFn.run();
+          });
         },
       });
       return [
@@ -31347,8 +31566,9 @@
       };
       const timePatterns = [/(\d{1,2}:[0-5][0-9]:[0-5][0-9])/g, /([0-5]{0,1}[0-9]:[0-5][0-9])/g];
       const processCommentElement = ($comment) => {
-        if ($comment.hasAttribute("data-dy-time-processed")) return;
+        if ($comment.hasAttribute("data-dy-time-processed")) return 0;
         $comment.setAttribute("data-dy-time-processed", "true");
+        let replacedTextNodeCount = 0;
         const walker = document.createTreeWalker($comment, NodeFilter.SHOW_TEXT, {
           acceptNode: (node) => {
             const text = node.textContent || "";
@@ -31377,9 +31597,13 @@
           if (hasTimeMatch && processedText !== originalText) {
             const wrapper = domUtils.createElement("span", { innerHTML: processedText });
             const parent = textNode.parentNode;
-            if (parent) parent.replaceChild(wrapper, textNode);
+            if (parent) {
+              parent.replaceChild(wrapper, textNode);
+              replacedTextNodeCount++;
+            }
           }
         });
+        return replacedTextNodeCount;
       };
       const handleTimeClick = (event, $click) => {
         domUtils.preventEvent(event);
@@ -31418,10 +31642,28 @@
         overrideTarget: false,
       });
       const lockFn = new utils.LockFunction(() => {
-        if (DouYinRouter.isLive()) return;
-        $$('[data-e2e="comment-item"]:not([data-dy-time-processed])').forEach(($commentItem) => {
-          processCommentElement($commentItem);
-        });
+        let candidateCount = 0;
+        let processedCount = 0;
+        let replacedTextNodeCount = 0;
+        DouYinPerformance.measure(
+          "player.commentTimeJump.scan",
+          () => {
+            if (DouYinRouter.isLive()) return;
+            const $commentItems = $$('[data-e2e="comment-item"]:not([data-dy-time-processed])');
+            candidateCount = $commentItems.length;
+            $commentItems.forEach(($commentItem) => {
+              const replacedCount = processCommentElement($commentItem);
+              processedCount++;
+              replacedTextNodeCount += replacedCount;
+            });
+          },
+          () => ({
+            pathname: window.location.pathname,
+            candidateCount,
+            processedCount,
+            replacedTextNodeCount,
+          })
+        );
       });
       const observer = utils.mutationObserver(document, {
         config: {
@@ -31430,7 +31672,9 @@
         },
         immediate: true,
         callback: () => {
-          lockFn.run();
+          DouYinPerformance.measure("dom.observer.player.commentTimeJump.callback", () => {
+            lockFn.run();
+          });
         },
       });
       return [
@@ -32352,21 +32596,46 @@
           if (typeof closeDialogFn === "function") {
             qmsg.success(`检测${from}：调用函数关闭弹窗`);
             closeDialogFn();
+            return true;
           }
         }
+        return false;
       };
       const waitToRemovePauseDialog = Panel.getDynamicValue("live-waitToRemovePauseDialog");
       const lockFn = new utils.LockFunction(() => {
-        if (!waitToRemovePauseDialog.value) return;
-        $$("body > div[elementtiming='element-timing']").forEach(($elementTiming) => {
-          checkDialogToClose($elementTiming, "1");
-        });
-        $$('body > div:not([id="root"]):not(:empty)').forEach(($el) => {
-          checkDialogToClose($el, "2");
-        });
-        $$("#TipsLayout > div").forEach(($el) => {
-          checkDialogToClose($el, "3");
-        });
+        let elementTimingCount = 0;
+        let bodyDialogCount = 0;
+        let tipsLayoutCount = 0;
+        let closedCount = 0;
+        DouYinPerformance.measure(
+          "live.pauseDialog.scan",
+          () => {
+            if (!waitToRemovePauseDialog.value) return;
+            const elementTimingList = $$("body > div[elementtiming='element-timing']");
+            const bodyDialogList = $$('body > div:not([id="root"]):not(:empty)');
+            const tipsLayoutList = $$("#TipsLayout > div");
+            elementTimingCount = elementTimingList.length;
+            bodyDialogCount = bodyDialogList.length;
+            tipsLayoutCount = tipsLayoutList.length;
+            elementTimingList.forEach(($elementTiming) => {
+              if (checkDialogToClose($elementTiming, "1")) closedCount++;
+            });
+            bodyDialogList.forEach(($el) => {
+              if (checkDialogToClose($el, "2")) closedCount++;
+            });
+            tipsLayoutList.forEach(($el) => {
+              if (checkDialogToClose($el, "3")) closedCount++;
+            });
+          },
+          () => ({
+            pathname: window.location.pathname,
+            enabled: Boolean(waitToRemovePauseDialog.value),
+            elementTimingCount,
+            bodyDialogCount,
+            tipsLayoutCount,
+            closedCount,
+          })
+        );
       });
       const observer = utils.mutationObserver(document.body || document.documentElement, {
         config: {
@@ -32375,7 +32644,9 @@
         },
         immediate: true,
         callback() {
-          lockFn.run();
+          DouYinPerformance.measure("dom.observer.live.pauseDialog.callback", () => {
+            lockFn.run();
+          });
         },
       });
       return [
@@ -32695,14 +32966,19 @@
         };
       };
       const lockFn = new utils.LockFunction(() => {
+        let activeVideoCount = 0;
+        let didAttachListener = false;
         DouYinPerformance.measure(
           "dom.observer.recommend.autoPlay.scan",
           () => {
             if (!DouYinRouter.isRecommend()) return;
-            const $activeVideo = queryActiveVideo();
+            const activeVideos = queryActiveVideo(false, true);
+            activeVideoCount = activeVideos.length;
+            const $activeVideo = activeVideos[0];
             if (!$activeVideo) return;
             if ($activeVideo.hasAttribute(attrFlagName)) return;
             $activeVideo.setAttribute(attrFlagName, "true");
+            didAttachListener = true;
             let currentVideoSrc = $activeVideo.src;
             domUtils.on(
               $activeVideo,
@@ -32771,7 +33047,12 @@
               { capture: true }
             );
           },
-          { url: window.location.href }
+          () => ({
+            pathname: window.location.pathname,
+            isPlayCollection,
+            activeVideoCount,
+            didAttachListener,
+          })
         );
       });
       const observer = utils.mutationObserver(document, {
@@ -33448,7 +33729,7 @@
       } else log.error("未适配router: " + window.location.href);
     },
     initRouteModule(name, run) {
-      return DouYinPerformance.measure(`douyin.route.module.${name}.init`, run, { url: window.location.href });
+      return DouYinPerformance.measure(`douyin.route.module.${name}.init`, run, { pathname: window.location.pathname });
     },
     removeAds() {
       cookieManager.update(
@@ -33516,8 +33797,8 @@
             DouYinLifecycle.cleanupScope("route");
           },
           {
-            beforeUrl,
-            currentUrl,
+            beforePathname: new URL(beforeUrl, window.location.origin).pathname,
+            currentPathname: new URL(currentUrl, window.location.origin).pathname,
           }
         );
         this.init();

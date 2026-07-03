@@ -139,7 +139,7 @@ export const DouYin = {
   },
   initRouteModule(name: string, run: () => void) {
     return DouYinPerformance.measure(`douyin.route.module.${name}.init`, run, {
-      url: window.location.href,
+      pathname: window.location.pathname,
     });
   },
   /**
@@ -226,8 +226,8 @@ export const DouYin = {
           DouYinLifecycle.cleanupScope("route");
         },
         {
-          beforeUrl,
-          currentUrl,
+          beforePathname: new URL(beforeUrl, window.location.origin).pathname,
+          currentPathname: new URL(currentUrl, window.location.origin).pathname,
         }
       );
       this.init();

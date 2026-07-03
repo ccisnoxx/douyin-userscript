@@ -192,6 +192,8 @@ export const DouYinRecommend = {
       };
     };
     const lockFn = new utils.LockFunction(() => {
+      let activeVideoCount = 0;
+      let didAttachListener = false;
       DouYinPerformance.measure(
         "dom.observer.recommend.autoPlay.scan",
         () => {
@@ -199,7 +201,9 @@ export const DouYinRecommend = {
             // 必须在推荐页面
             return;
           }
-          const $activeVideo = queryActiveVideo();
+          const activeVideos = queryActiveVideo(false, true);
+          activeVideoCount = activeVideos.length;
+          const $activeVideo = activeVideos[0];
           if (!$activeVideo) {
             return;
           }
@@ -207,6 +211,7 @@ export const DouYinRecommend = {
             return;
           }
           $activeVideo.setAttribute(attrFlagName, "true");
+          didAttachListener = true;
           let currentVideoSrc = $activeVideo.src;
           DOMUtils.on(
             $activeVideo,
@@ -294,9 +299,12 @@ export const DouYinRecommend = {
             { capture: true }
           );
         },
-        {
-          url: window.location.href,
-        }
+        () => ({
+          pathname: window.location.pathname,
+          isPlayCollection,
+          activeVideoCount,
+          didAttachListener,
+        })
       );
     });
     const observer = utils.mutationObserver(document, {

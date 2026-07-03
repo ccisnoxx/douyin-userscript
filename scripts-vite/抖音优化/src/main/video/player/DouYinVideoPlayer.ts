@@ -1,5 +1,6 @@
 import { $, $$, DOMUtils, addStyle, log, pops, utils } from "@/env";
 import { DouYinElement } from "@/main/DouYinElement";
+import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { DouYinUtils } from "@/utils/DouYinUtils";
 import { addBlockCSS } from "@components/env.base";
@@ -1087,19 +1088,34 @@ export const DouYinVideoPlayer = {
       };
 
       const lockFn = new utils.LockFunction(() => {
-        if (DouYinRouter.isLive()) {
-          return;
-        }
-        // 普通视频
-        $$<HTMLElement>(`.basePlayerContainer xg-right-grid:not(:has(.${downloadButtonClassName}))`).forEach(
-          ($xgRightGrid) => {
-            const $btn = createButton();
-            DOMUtils.on($btn, "click", async (event) => {
-              DOMUtils.preventEvent(event);
-              await onClick($btn);
+        let candidateCount = 0;
+        let insertedCount = 0;
+        DouYinPerformance.measure(
+          "player.downloadButton.scan",
+          () => {
+            if (DouYinRouter.isLive()) {
+              return;
+            }
+            // 普通视频
+            const rightGrids = $$<HTMLElement>(
+              `.basePlayerContainer xg-right-grid:not(:has(.${downloadButtonClassName}))`
+            );
+            candidateCount = rightGrids.length;
+            rightGrids.forEach(($xgRightGrid) => {
+              const $btn = createButton();
+              DOMUtils.on($btn, "click", async (event) => {
+                DOMUtils.preventEvent(event);
+                await onClick($btn);
+              });
+              DOMUtils.prepend($xgRightGrid, $btn);
+              insertedCount++;
             });
-            DOMUtils.prepend($xgRightGrid, $btn);
-          }
+          },
+          () => ({
+            pathname: window.location.pathname,
+            candidateCount,
+            insertedCount,
+          })
         );
       });
       const observer = utils.mutationObserver(document, {
@@ -1109,7 +1125,9 @@ export const DouYinVideoPlayer = {
         },
         immediate: true,
         callback: () => {
-          lockFn.run();
+          DouYinPerformance.measure("dom.observer.player.downloadButton.callback", () => {
+            lockFn.run();
+          });
         },
       });
       return {
@@ -1619,21 +1637,40 @@ export const DouYinVideoPlayer = {
           if (typeof closeDialogFn === "function") {
             closeDialogFn();
             Qmsg.success(`调用函数关闭【长时间无操作，已暂停播放】弹窗`);
+            return true;
           }
         }
       }
+      return false;
     };
     const waitToRemovePauseDialog = Panel.getDynamicValue("dy-video-waitToRemovePauseDialog");
     const lockFn = new utils.LockFunction(() => {
-      if (!waitToRemovePauseDialog.value) {
-        return;
-      }
-      [
-        ...Array.from($$<HTMLDivElement>(`.basePlayerContainer xg-bar.xg-right-bar + div`)),
-        ...Array.from($$<HTMLElement>(`.basePlayerContainer div:has(>div):contains("长时间无操作")`)),
-      ].forEach(($elementTiming) => {
-        checkDialogToClose($elementTiming);
-      });
+      let candidateCount = 0;
+      let closedCount = 0;
+      DouYinPerformance.measure(
+        "player.pauseDialog.scan",
+        () => {
+          if (!waitToRemovePauseDialog.value) {
+            return;
+          }
+          const candidates = [
+            ...Array.from($$<HTMLDivElement>(`.basePlayerContainer xg-bar.xg-right-bar + div`)),
+            ...Array.from($$<HTMLElement>(`.basePlayerContainer div:has(>div):contains("长时间无操作")`)),
+          ];
+          candidateCount = candidates.length;
+          candidates.forEach(($elementTiming) => {
+            if (checkDialogToClose($elementTiming)) {
+              closedCount++;
+            }
+          });
+        },
+        () => ({
+          pathname: window.location.pathname,
+          enabled: Boolean(waitToRemovePauseDialog.value),
+          candidateCount,
+          closedCount,
+        })
+      );
     });
     const observer = utils.mutationObserver(document, {
       config: {
@@ -1642,7 +1679,9 @@ export const DouYinVideoPlayer = {
       },
       immediate: true,
       callback: () => {
-        lockFn.run();
+        DouYinPerformance.measure("dom.observer.player.pauseDialog.callback", () => {
+          lockFn.run();
+        });
       },
     });
     return [
@@ -1696,11 +1735,27 @@ export const DouYinVideoPlayer = {
   playbackrate(rate: number) {
     log.info(`自定义播放倍速：${rate}`);
     const lockFn = new utils.LockFunction(() => {
-      if (DouYinRouter.isLive()) return;
-      $$("video").forEach(($video) => {
-        if ($video.closest('[data-e2e="feed-live"]')) return;
-        $video.playbackRate = rate;
-      });
+      let candidateCount = 0;
+      let appliedCount = 0;
+      DouYinPerformance.measure(
+        "player.playbackRate.scan",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          const videos = $$("video");
+          candidateCount = videos.length;
+          videos.forEach(($video) => {
+            if ($video.closest('[data-e2e="feed-live"]')) return;
+            $video.playbackRate = rate;
+            appliedCount++;
+          });
+        },
+        () => ({
+          pathname: window.location.pathname,
+          rate,
+          candidateCount,
+          appliedCount,
+        })
+      );
     });
     const observer = utils.mutationObserver(document, {
       config: {
@@ -1709,7 +1764,9 @@ export const DouYinVideoPlayer = {
       },
       immediate: true,
       callback: () => {
-        lockFn.run();
+        DouYinPerformance.measure("dom.observer.player.playbackRate.callback", () => {
+          lockFn.run();
+        });
       },
     });
     return [
@@ -1787,11 +1844,12 @@ export const DouYinVideoPlayer = {
     const processCommentElement = ($comment: Element) => {
       // 检查是否已经处理过
       if ($comment.hasAttribute("data-dy-time-processed")) {
-        return;
+        return 0;
       }
 
       // 标记为已处理，避免重复处理
       $comment.setAttribute("data-dy-time-processed", "true");
+      let replacedTextNodeCount = 0;
 
       // 递归查找所有包含时间的文本节点
       const walker = document.createTreeWalker($comment, NodeFilter.SHOW_TEXT, {
@@ -1836,9 +1894,11 @@ export const DouYinVideoPlayer = {
           const parent = textNode.parentNode;
           if (parent) {
             parent.replaceChild(wrapper, textNode);
+            replacedTextNodeCount++;
           }
         }
       });
+      return replacedTextNodeCount;
     };
     // 点击时间戳处理
     const handleTimeClick = (event: PointerEvent | MouseEvent, $click: HTMLElement) => {
@@ -1882,11 +1942,28 @@ export const DouYinVideoPlayer = {
       overrideTarget: false,
     });
     const lockFn = new utils.LockFunction(() => {
-      if (DouYinRouter.isLive()) return;
-      const $commentItems = $$('[data-e2e="comment-item"]:not([data-dy-time-processed])');
-      $commentItems.forEach(($commentItem) => {
-        processCommentElement($commentItem);
-      });
+      let candidateCount = 0;
+      let processedCount = 0;
+      let replacedTextNodeCount = 0;
+      DouYinPerformance.measure(
+        "player.commentTimeJump.scan",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          const $commentItems = $$('[data-e2e="comment-item"]:not([data-dy-time-processed])');
+          candidateCount = $commentItems.length;
+          $commentItems.forEach(($commentItem) => {
+            const replacedCount = processCommentElement($commentItem);
+            processedCount++;
+            replacedTextNodeCount += replacedCount;
+          });
+        },
+        () => ({
+          pathname: window.location.pathname,
+          candidateCount,
+          processedCount,
+          replacedTextNodeCount,
+        })
+      );
     });
     const observer = utils.mutationObserver(document, {
       config: {
@@ -1895,7 +1972,9 @@ export const DouYinVideoPlayer = {
       },
       immediate: true,
       callback: () => {
-        lockFn.run();
+        DouYinPerformance.measure("dom.observer.player.commentTimeJump.callback", () => {
+          lockFn.run();
+        });
       },
     });
     return [

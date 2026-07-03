@@ -1,5 +1,6 @@
 import { $$, DOMUtils, addStyle, cookieManager, log, utils } from "@/env";
 import { DouYinHook } from "@/hook/DouYinHook";
+import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { Panel } from "@components/setting/panel";
 import { ReactUtils } from "@components/utils/ReactUtils";
@@ -393,23 +394,54 @@ export const DouYinLive = {
         if (typeof closeDialogFn === "function") {
           Qmsg.success(`检测${from}：调用函数关闭弹窗`);
           closeDialogFn();
+          return true;
         }
       }
+      return false;
     };
     const waitToRemovePauseDialog = Panel.getDynamicValue("live-waitToRemovePauseDialog");
     const lockFn = new utils.LockFunction(() => {
-      if (!waitToRemovePauseDialog.value) {
-        return;
-      }
-      $$<HTMLDivElement>("body > div[elementtiming='element-timing']").forEach(($elementTiming) => {
-        checkDialogToClose($elementTiming, "1");
-      });
-      $$<HTMLDivElement>('body > div:not([id="root"]):not(:empty)').forEach(($el) => {
-        checkDialogToClose($el, "2");
-      });
-      $$<HTMLDivElement>("#TipsLayout > div").forEach(($el) => {
-        checkDialogToClose($el, "3");
-      });
+      let elementTimingCount = 0;
+      let bodyDialogCount = 0;
+      let tipsLayoutCount = 0;
+      let closedCount = 0;
+      DouYinPerformance.measure(
+        "live.pauseDialog.scan",
+        () => {
+          if (!waitToRemovePauseDialog.value) {
+            return;
+          }
+          const elementTimingList = $$<HTMLDivElement>("body > div[elementtiming='element-timing']");
+          const bodyDialogList = $$<HTMLDivElement>('body > div:not([id="root"]):not(:empty)');
+          const tipsLayoutList = $$<HTMLDivElement>("#TipsLayout > div");
+          elementTimingCount = elementTimingList.length;
+          bodyDialogCount = bodyDialogList.length;
+          tipsLayoutCount = tipsLayoutList.length;
+          elementTimingList.forEach(($elementTiming) => {
+            if (checkDialogToClose($elementTiming, "1")) {
+              closedCount++;
+            }
+          });
+          bodyDialogList.forEach(($el) => {
+            if (checkDialogToClose($el, "2")) {
+              closedCount++;
+            }
+          });
+          tipsLayoutList.forEach(($el) => {
+            if (checkDialogToClose($el, "3")) {
+              closedCount++;
+            }
+          });
+        },
+        () => ({
+          pathname: window.location.pathname,
+          enabled: Boolean(waitToRemovePauseDialog.value),
+          elementTimingCount,
+          bodyDialogCount,
+          tipsLayoutCount,
+          closedCount,
+        })
+      );
     });
 
     const observer = utils.mutationObserver(document.body || document.documentElement, {
@@ -419,7 +451,9 @@ export const DouYinLive = {
       },
       immediate: true,
       callback() {
-        lockFn.run();
+        DouYinPerformance.measure("dom.observer.live.pauseDialog.callback", () => {
+          lockFn.run();
+        });
       },
     });
     return [
