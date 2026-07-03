@@ -1,6 +1,7 @@
 import { $$, addStyle, DOMUtils, log, pops, utils } from "@/env";
 import { DouYinNetWorkHook } from "@/hook/DouYinNetWorkHook";
 import { DouYinLifecycle, type DouYinLifecycleCleanupResult } from "@/lifecycle/DouYinLifecycle";
+import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { UIInput } from "@components/setting/components/ui-input";
@@ -954,29 +955,27 @@ export const DouYinVideoFilter = {
         }
       );
     });
-    // Merge mutation bursts before running expensive global selectors; the perf
-    // module still records aggregate observer counts when diagnostics are enabled.
-    const PARSE_BUTTON_SCAN_MIN_INTERVAL_MS = 100;
-    let lastParseButtonScanAt = -PARSE_BUTTON_SCAN_MIN_INTERVAL_MS;
-    const observer = utils.mutationObserver(document, {
+    const stopObserver = DouYinMutationScheduler.register({
+      id: "filter.parseButton",
+      scope: "filter",
+      target: document,
       config: {
         subtree: true,
         childList: true,
       },
+      mutationSelectors: [
+        ".basePlayerContainer xg-right-grid",
+        '[data-e2e="feed-live"] xg-right-grid',
+        ".douyin-player-controls-right",
+      ],
       immediate: true,
-      callback: () => {
-        DouYinPerformance.measure("dom.observer.filter.parseButton.callback", () => {
-          const now = performance.now();
-          if (now - lastParseButtonScanAt < PARSE_BUTTON_SCAN_MIN_INTERVAL_MS) {
-            DouYinPerformance.increment("dom.observer.filter.parseButton.skipped", 1, {
-              reason: "throttle",
-            });
-            return;
-          }
-          lastParseButtonScanAt = now;
-          lockFn.run();
-        });
+      minIntervalMs: 100,
+      run: () => {
+        lockFn.run();
       },
+      meta: () => ({
+        pathname: window.location.pathname,
+      }),
     });
     return [
       addStyle(/*css*/ `
@@ -1000,7 +999,7 @@ export const DouYinVideoFilter = {
 			}`),
       () => {
         DOMUtils.remove(".gm-video-filter-parse-btn");
-        observer?.disconnect();
+        stopObserver();
       },
     ];
   },

@@ -1,5 +1,6 @@
 import { $, $$, DOMUtils, addStyle, log, pops, utils } from "@/env";
 import { DouYinElement } from "@/main/DouYinElement";
+import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { DouYinUtils } from "@/utils/DouYinUtils";
@@ -1118,21 +1119,27 @@ export const DouYinVideoPlayer = {
           })
         );
       });
-      const observer = utils.mutationObserver(document, {
+      const stopObserver = DouYinMutationScheduler.register({
+        id: "player.downloadButton",
+        scope: "player",
+        target: document,
         config: {
           subtree: true,
           childList: true,
         },
+        mutationSelectors: [".basePlayerContainer xg-right-grid"],
         immediate: true,
-        callback: () => {
-          DouYinPerformance.measure("dom.observer.player.downloadButton.callback", () => {
-            lockFn.run();
-          });
+        minIntervalMs: 100,
+        run: () => {
+          lockFn.run();
         },
+        meta: () => ({
+          pathname: window.location.pathname,
+        }),
       });
       return {
         off() {
-          observer.disconnect();
+          stopObserver();
           DOMUtils.remove(`.${downloadButtonClassName}`);
         },
       };
@@ -1672,21 +1679,24 @@ export const DouYinVideoPlayer = {
         })
       );
     });
-    const observer = utils.mutationObserver(document, {
+    const stopObserver = DouYinMutationScheduler.register({
+      id: "player.pauseDialog",
+      scope: "player",
+      target: document,
       config: {
         subtree: true,
         childList: true,
       },
+      mutationSelectors: [".basePlayerContainer xg-bar.xg-right-bar + div", ".basePlayerContainer div:has(> div)"],
       immediate: true,
-      callback: () => {
-        DouYinPerformance.measure("dom.observer.player.pauseDialog.callback", () => {
-          lockFn.run();
-        });
+      minIntervalMs: 100,
+      run: () => {
+        lockFn.run();
       },
     });
     return [
       () => {
-        observer?.disconnect();
+        stopObserver();
       },
       waitToRemovePauseDialog.destory,
     ];
@@ -1757,21 +1767,24 @@ export const DouYinVideoPlayer = {
         })
       );
     });
-    const observer = utils.mutationObserver(document, {
+    const stopObserver = DouYinMutationScheduler.register({
+      id: "player.playbackRate",
+      scope: "player",
+      target: document,
       config: {
         subtree: true,
         childList: true,
       },
+      mutationSelectors: ["video"],
       immediate: true,
-      callback: () => {
-        DouYinPerformance.measure("dom.observer.player.playbackRate.callback", () => {
-          lockFn.run();
-        });
+      minIntervalMs: 200,
+      run: () => {
+        lockFn.run();
       },
     });
     return [
       () => {
-        observer?.disconnect();
+        stopObserver();
       },
       () => {
         $$("video").forEach(($video) => {
@@ -1965,16 +1978,19 @@ export const DouYinVideoPlayer = {
         })
       );
     });
-    const observer = utils.mutationObserver(document, {
+    const stopObserver = DouYinMutationScheduler.register({
+      id: "player.commentTimeJump",
+      scope: "player",
+      target: document,
       config: {
         subtree: true,
         childList: true,
       },
+      mutationSelectors: ['[data-e2e="comment-item"]'],
       immediate: true,
-      callback: () => {
-        DouYinPerformance.measure("dom.observer.player.commentTimeJump.callback", () => {
-          lockFn.run();
-        });
+      minIntervalMs: 200,
+      run: () => {
+        lockFn.run();
       },
     });
     return [
@@ -1987,7 +2003,7 @@ export const DouYinVideoPlayer = {
       `),
       () => {
         listener.off();
-        observer.disconnect();
+        stopObserver();
         $$('[data-e2e="comment-item"] .dy-comment-time').forEach(($time) => {
           DOMUtils.html($time, DOMUtils.text($time));
         });

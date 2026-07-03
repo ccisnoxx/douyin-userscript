@@ -1,6 +1,16 @@
 import { $, addStyle, DOMUtils, utils } from "@/env";
+import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { Panel } from "@components/setting/panel";
+
+const createElementAutoHideTaskId = (delayTimeKey: string, selectors: string[]) => {
+  const text = `${delayTimeKey}:${selectors.join("|")}`;
+  let hash = 0;
+  for (let index = 0; index < text.length; index++) {
+    hash = (hash * 31 + text.charCodeAt(index)) | 0;
+  }
+  return `player.elementAutoHide.${delayTimeKey}.${Math.abs(hash).toString(36)}`;
+};
 
 /**
  * 自动隐藏元素
@@ -148,21 +158,27 @@ export const DouYinVideoElementAutoHide = (delayTimeKey: string, selectors: stri
       }
     );
   });
-  const observer = utils.mutationObserver(document.body || document.documentElement, {
+  const stopObserver = DouYinMutationScheduler.register({
+    id: createElementAutoHideTaskId(delayTimeKey, selectors),
+    scope: "player",
+    target: document.body || document.documentElement,
     config: {
       subtree: true,
       childList: true,
     },
+    mutationSelectors: selectors,
     immediate: true,
-    callback: () => {
-      DouYinPerformance.measure("dom.observer.player.elementAutoHide.callback", () => {
-        lockFn.run();
-      });
+    minIntervalMs: 100,
+    run: () => {
+      lockFn.run();
     },
+    meta: () => ({
+      selectorCount: selectors.length,
+    }),
   });
 
   result.push(() => {
-    observer?.disconnect();
+    stopObserver();
   });
 
   return result;
