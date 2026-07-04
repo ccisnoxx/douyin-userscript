@@ -4,7 +4,7 @@ import type {
   DouYinVideoAwemeInfoWithNetWork,
   DouYinVideoConversionInfo,
 } from "../../../../types/DouYinVideoType";
-import type { DouYinVideoFilterRule, DouYinVideoFilterRuleDynamicOption } from "./DouYinVideoFilter";
+import type { DouYinVideoFilterRule, DouYinVideoFilterRuleDynamicOption } from "./DouYinVideoFilterTypes";
 import { AwemeInfoTransformer } from "./AwemeInfoTransformer";
 import { FilterRuleEngine, type FilterRuleCheckConfig } from "./FilterRuleEngine";
 import type { FilterRuleDiagnostic } from "./FilterDiagnosticsStore";

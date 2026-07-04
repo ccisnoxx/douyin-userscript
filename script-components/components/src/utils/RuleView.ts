@@ -235,7 +235,6 @@ class RuleView<T> {
       },
       style: /*css*/ `
       ${pops.config.cssText.panelCSS}
-
       .rule-view-search-container{
         display: flex;
         align-items: center;
@@ -277,15 +276,6 @@ class RuleView<T> {
           white-space: nowrap;
           gap: 8px;
           padding: 0px;
-      }
-      .rule-controls-enable{
-          
-      }
-      .rule-controls-edit{
-          
-      }
-      .rule-controls-delete{
-          
       }
       .rule-controls-edit,
       .rule-controls-delete{

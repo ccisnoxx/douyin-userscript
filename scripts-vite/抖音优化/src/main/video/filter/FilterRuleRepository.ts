@@ -9,7 +9,7 @@ import { DOMUtils, httpx, log, pops, utils } from "@/env";
 import { PanelUISize } from "@components/setting/panel-ui-size";
 import { RuleStorage } from "@components/utils/RuleStorage";
 import Qmsg from "qmsg";
-import type { DouYinVideoFilterRule, DouYinVideoFilterRuleDynamicOption } from "./DouYinVideoFilter";
+import type { DouYinVideoFilterRule, DouYinVideoFilterRuleDynamicOption } from "./DouYinVideoFilterTypes";
 
 type FilterRuleRepositoryOption = {
   onRulesChanged?: (ruleUuid?: string) => void;

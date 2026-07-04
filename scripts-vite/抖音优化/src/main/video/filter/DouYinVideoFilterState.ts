@@ -1,0 +1,178 @@
+/**
+ * Runtime state boundary for the video filter feature.
+ *
+ * The public `DouYinVideoFilter.$data` facade points at this singleton so
+ * existing setting-panel callers can keep using the old access path while the
+ * entry module sheds storage, cache, and dynamic-setting ownership.
+ */
+import { Panel } from "@components/setting/panel";
+import Utils from "@whitesev/utils";
+import { DouYinPerformance } from "@/performance/DouYinPerformance";
+import { DouYinVideoFilterBase } from "./DouYinVideoFilterBase";
+import { FilterRuleRepository } from "./FilterRuleRepository";
+import type {
+  DouYinVideoFilterNetworkAwemeInfo,
+  DouYinVideoFilterRule,
+  DouYinVideoFilterRuleOptionScope,
+} from "./DouYinVideoFilterTypes";
+
+export const DOUYIN_VIDEO_FILTER_ENABLE_KEY = "shieldVideo-exec-network-enable";
+
+export const DouYinVideoFilterState = {
+  /**
+   * 是否启用
+   */
+  enable: void 0 as ReturnType<typeof Panel.getDynamicValue> | undefined,
+  /**
+   * 当命中过滤规则，如果开启了仅显示被过滤的视频，则修改isFilter值
+   */
+  onlyShowFilteredVideo: void 0 as ReturnType<typeof Panel.getDynamicValue> | undefined,
+  /**
+   * 已过滤的视频信息（仅显示被过滤的视频）
+   */
+  isFilterAwemeInfoListWithOnlyShowFilteredVideo: new Utils.Dictionary<string, DouYinVideoFilterRule[]>(),
+  /**
+   * 网络接口的视频信息字典
+   */
+  networkAwemeInfoMap: new Utils.Dictionary<string, DouYinVideoFilterNetworkAwemeInfo>(),
+  /**
+   * 是否添加解析按钮
+   */
+  addParseButton: undefined as ReturnType<typeof Panel.getDynamicValue<boolean>> | undefined,
+  __videoFilterRuleStorage: null as null | FilterRuleRepository,
+  __filterBase: null as null | DouYinVideoFilterBase,
+  __filterRuleVersion: 0,
+  __filterRuleCache: null as null | {
+    version: number;
+    sortedRules: DouYinVideoFilterRule[];
+  },
+  get videoFilterRuleStorage() {
+    if (this.__videoFilterRuleStorage == null) {
+      this.__videoFilterRuleStorage = new FilterRuleRepository({
+        onRulesChanged: (ruleUuid) => {
+          this.__filterRuleVersion++;
+          this.__filterRuleCache = null;
+          if (ruleUuid) {
+            this.filterBase.invalidateRule(ruleUuid);
+          } else {
+            this.filterBase.invalidateAllRules();
+          }
+        },
+      });
+    }
+    return this.__videoFilterRuleStorage;
+  },
+  get filterBase() {
+    if (this.__filterBase == null) {
+      this.__filterBase = new DouYinVideoFilterBase();
+    }
+    return this.__filterBase;
+  },
+  /**
+   * 视频过滤规则
+   */
+  videoFilterRules: <DouYinVideoFilterRule[]>[],
+  ensureDynamicValues() {
+    if (this.addParseButton == null) {
+      this.addParseButton = Panel.getDynamicValue("shieldVideo-add-parseVideoInfoButton");
+    }
+    if (this.enable == null) {
+      this.enable = Panel.getDynamicValue(DOUYIN_VIDEO_FILTER_ENABLE_KEY);
+    }
+    if (this.onlyShowFilteredVideo == null) {
+      this.onlyShowFilteredVideo = Panel.getDynamicValue("shieldVideo-only-show-filtered-video");
+    }
+  },
+  destroyDynamicValues() {
+    if (this.addParseButton != null) {
+      this.addParseButton.destory();
+      this.addParseButton = undefined;
+    }
+    if (this.enable != null) {
+      this.enable.destory();
+      this.enable = undefined;
+    }
+    if (this.onlyShowFilteredVideo != null) {
+      this.onlyShowFilteredVideo.destory();
+      this.onlyShowFilteredVideo = undefined;
+    }
+  },
+  trimNetworkAwemeInfoMap(maxLength: number) {
+    const overflowCount = this.networkAwemeInfoMap.length - maxLength;
+    if (overflowCount <= 0) {
+      return;
+    }
+    const oldestKeys = Array.from(this.networkAwemeInfoMap)
+      .sort(([, itemA], [, itemB]) => itemA.index - itemB.index)
+      .slice(0, overflowCount)
+      .map(([key]) => key);
+    oldestKeys.forEach((key) => {
+      this.networkAwemeInfoMap.delete(key);
+    });
+  },
+  /**
+   * 获取过滤规则（启用状态）
+   * @param scopeName 作用域 不传入的话就是全部规则
+   * @param [useEnableRule=true] 是否使用启用状态的规则，true：启用状态的规则，false：所有规则
+   */
+  getFilterRules(scopeName?: DouYinVideoFilterRuleOptionScope, useEnableRule: boolean = true) {
+    const scopeKey = scopeName ?? "all";
+    const rules = DouYinPerformance.measure(`filter.rules.${scopeKey}`, () => {
+      if (!this.enable?.value) {
+        return [];
+      }
+      let ruleCache = this.__filterRuleCache;
+      if (!ruleCache || ruleCache.version !== this.__filterRuleVersion) {
+        const videoFilterRules = this.videoFilterRuleStorage.getAllRule();
+        // Use one cached sorted working copy so each response does not sort the
+        // same rule array again or mutate storage/UI order as a side effect.
+        const sortedRules = [...videoFilterRules].sort((a, b) => {
+          if (a.data.isFunctionHandler && !b.data.isFunctionHandler) {
+            return 1;
+          }
+          if (!a.data.isFunctionHandler && b.data.isFunctionHandler) {
+            return -1;
+          }
+          return 0;
+        });
+        ruleCache = {
+          version: this.__filterRuleVersion,
+          sortedRules,
+        };
+        this.__filterRuleCache = ruleCache;
+      }
+      const videoFilterRules = ruleCache.sortedRules;
+      if (!videoFilterRules.length) {
+        // 无规则，不过滤
+        return [];
+      }
+      if (typeof scopeName === "string") {
+        // 获取在作用域内的规则（该规则为启用状态）
+        const scopeNameList: DouYinVideoFilterRuleOptionScope[] = Array.isArray(scopeName) ? scopeName : [scopeName];
+        return videoFilterRules.filter((it) => {
+          if (typeof useEnableRule === "boolean" && useEnableRule) {
+            if (!it.enable) {
+              return false;
+            }
+          }
+          return (
+            it.data.scope.includes("all") || scopeNameList.findIndex((item) => it.data.scope.includes(item)) !== -1
+          );
+        });
+      }
+      return videoFilterRules.filter((it) => {
+        if (typeof useEnableRule === "boolean" && useEnableRule) {
+          if (!it.enable) {
+            return false;
+          }
+        }
+        return true;
+      });
+    });
+    DouYinPerformance.gauge(`filter.rules.${scopeKey}.count`, rules.length, {
+      scopeName: scopeKey,
+      version: this.__filterRuleVersion,
+    });
+    return rules;
+  },
+};

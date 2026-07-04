@@ -4,7 +4,7 @@
  * Diagnostics are intentionally not persisted to GM storage because network feed
  * matching can be high-frequency and should not write on every aweme.
  */
-import type { DouYinVideoFilterRule } from "./DouYinVideoFilter";
+import type { DouYinVideoFilterRule } from "./DouYinVideoFilterTypes";
 import { unsafeWindow } from "ViteGM";
 
 export type FilterRuleDiagnostic = {

@@ -107,10 +107,6 @@ class RuleEditView<T> {
       },
       style: /*css*/ `
       ${pops.config.cssText.panelCSS}
-      
-      .rule-form-container {
-          
-      }
       .rule-form-container li{
         display: flex;
         align-items: flex-start;
