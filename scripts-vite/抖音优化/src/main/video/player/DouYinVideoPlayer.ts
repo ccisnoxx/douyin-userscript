@@ -4,8 +4,6 @@
  * This file keeps the stable public entry and setting bindings while behavior
  * lives in focused player modules.
  */
-import { DOMUtils } from "@/env";
-import { DouYinRouter } from "@/router/DouYinRouter";
 import { Panel } from "@components/setting/panel";
 import { DouYinVideoBlock } from "../block/DouYinVideoBlock";
 import { DouYinVideoPlayerBlockMouseHoverTip } from "./DouYinVideoPlayerBlockMouseHoverTip";
@@ -25,6 +23,7 @@ import {
   objectFit as applyObjectFit,
   playbackrate as applyPlaybackrate,
 } from "./DouYinVideoPlayerPlayback";
+import { registerVideoPlayerSettingBindings } from "./DouYinVideoPlayerSettings";
 import { DouYinVideoPlayerShortCut } from "./DouYinVideoPlayerShortCut";
 import { DouYinVideoPlayerState } from "./DouYinVideoPlayerState";
 import {
@@ -56,101 +55,7 @@ export const DouYinVideoPlayer = {
       DouYinVideoPlayerShortCut.init();
     });
     DouYinVideoPlayerBlockMouseHoverTip.init();
-    Panel.execMenuOnce("changeCommentToBottom", () => {
-      return this.changeCommentToBottom();
-    });
-    Panel.execMenuOnce("fullScreen", (config) => {
-      return this.fullScreen(config.value);
-    });
-    Panel.execMenuOnce("parseVideo", () => {
-      return this.supportVideoDownloader();
-    });
-    Panel.execMenuOnce("dy-video-hookCopyLinkButton", () => {
-      return this.hookCopyLinkButton();
-    });
-    Panel.exec(
-      ["autoEnterElementFullScreen", "search-autoEnterElementFullScreen"],
-      () => {
-        this.autoEnterElementFullScreen();
-      },
-      (keyList) => {
-        const [mainKey, childKey] = keyList;
-        const mainValue = Panel.getValue<boolean>(mainKey);
-        const childValue = Panel.getValue<number>(childKey);
-        if (DouYinRouter.isSearch()) {
-          if (mainValue) {
-            if (childValue == 1) {
-              // 开
-              return true;
-            } else if (childValue == 0) {
-              // 关
-              return false;
-            } else {
-              // 默认
-            }
-          }
-        }
-        return mainValue;
-      },
-      false
-    );
-    Panel.execMenuOnce("dy-video-doubleClickAction", (option) => {
-      if (option.value === "") return;
-      return this.doubleClickAction(option.value);
-    });
-    Panel.execMenuOnce(["dy-video-bgColor-enable", "dy-video-changeBackgroundColor"], (option) => {
-      return this.changeBackgroundColor(option.value[1]);
-    });
-    Panel.execMenuOnce("repairProgressBar", () => {
-      const result: HTMLStyleElement[] = [];
-      Panel.onceExec("repairProgressBar", () => {
-        result.push(...this.repairVideoProgressBar());
-      });
-      return result;
-    });
-    Panel.execMenuOnce("dy-video-gestureBackCloseComment", () => {
-      return this.gestureBackCloseComment();
-    });
-    Panel.execMenuOnce("dy-video-removeStyle-bottom", () => {
-      return this.removeStyleBottom();
-    });
-    Panel.execMenuOnce("dy-video-disableRightToolbarTransform", () => {
-      return this.disableRightToolbarTransform();
-    });
-    DouYinVideoPlayer.chooseQuality(Panel.getValue("chooseVideoDefinition"));
-    Panel.execMenuOnce("dy-video-object-fit", (option) => {
-      return this.objectFit(option.value);
-    });
-    Panel.execMenuOnce(["dy-video-playbackrate", "dy-video-playbackrate-select-value"], (option) => {
-      return this.playbackrate(option.value[1]);
-    });
-    Panel.execMenuOnce("dy-video-allowSelectTitleText", () => {
-      return this.allowSelectTitleText();
-    });
-    Panel.execMenuOnce("dy-video-playerCollectShowScroll", () => {
-      return this.playerCollectShowScroll();
-    });
-    DOMUtils.onReady(() => {
-      DouYinVideoPlayer.chooseQuality(Panel.getValue("chooseVideoDefinition"));
-      Panel.execMenuOnce("dy-video-waitToRemovePauseDialog", () => {
-        return this.waitToRemovePauseDialog();
-      });
-      Panel.execMenuOnce("mobileMode", () => {
-        return this.mobileMode();
-      });
-      Panel.execMenuOnce("dy-video-titleInfoAutoHide", () => {
-        return this.titleInfoAutoHide();
-      });
-      Panel.execMenuOnce("dy-video-videoControlsAutoHide", () => {
-        return this.videoControlsAutoHide();
-      });
-      Panel.execMenuOnce("dy-video-rightToolBarAutoHide", () => {
-        return this.rightToolBarAutoHide();
-      });
-      Panel.execMenuOnce("dy-video-commentTimeJump", () => {
-        return this.commentTimeJump();
-      });
-    });
+    registerVideoPlayerSettingBindings(this);
   },
   fullScreen(mode: VideoPlayerFullScreenMode) {
     return applyFullScreen(mode);

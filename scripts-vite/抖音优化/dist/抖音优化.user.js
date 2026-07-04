@@ -31845,6 +31845,96 @@
       },
     ];
   }
+  function registerVideoPlayerSettingBindings(target) {
+    Panel.execMenuOnce("changeCommentToBottom", () => {
+      return target.changeCommentToBottom();
+    });
+    Panel.execMenuOnce("fullScreen", (config) => {
+      return target.fullScreen(config.value);
+    });
+    Panel.execMenuOnce("parseVideo", () => {
+      return target.supportVideoDownloader();
+    });
+    Panel.execMenuOnce("dy-video-hookCopyLinkButton", () => {
+      return target.hookCopyLinkButton();
+    });
+    Panel.exec(
+      ["autoEnterElementFullScreen", "search-autoEnterElementFullScreen"],
+      () => {
+        target.autoEnterElementFullScreen();
+      },
+      (keyList) => {
+        const [mainKey, childKey] = keyList;
+        const mainValue = Panel.getValue(mainKey);
+        const childValue = Panel.getValue(childKey);
+        if (DouYinRouter.isSearch()) {
+          if (mainValue) {
+            if (childValue == 1) return true;
+            else if (childValue == 0) return false;
+          }
+        }
+        return mainValue;
+      },
+      false
+    );
+    Panel.execMenuOnce("dy-video-doubleClickAction", (option) => {
+      if (option.value === "") return;
+      return target.doubleClickAction(option.value);
+    });
+    Panel.execMenuOnce(["dy-video-bgColor-enable", "dy-video-changeBackgroundColor"], (option) => {
+      return target.changeBackgroundColor(option.value[1]);
+    });
+    Panel.execMenuOnce("repairProgressBar", () => {
+      const result = [];
+      Panel.onceExec("repairProgressBar", () => {
+        result.push(...target.repairVideoProgressBar());
+      });
+      return result;
+    });
+    Panel.execMenuOnce("dy-video-gestureBackCloseComment", () => {
+      return target.gestureBackCloseComment();
+    });
+    Panel.execMenuOnce("dy-video-removeStyle-bottom", () => {
+      return target.removeStyleBottom();
+    });
+    Panel.execMenuOnce("dy-video-disableRightToolbarTransform", () => {
+      return target.disableRightToolbarTransform();
+    });
+    target.chooseQuality(Panel.getValue("chooseVideoDefinition"));
+    Panel.execMenuOnce("dy-video-object-fit", (option) => {
+      return target.objectFit(option.value);
+    });
+    Panel.execMenuOnce(["dy-video-playbackrate", "dy-video-playbackrate-select-value"], (option) => {
+      return target.playbackrate(option.value[1]);
+    });
+    Panel.execMenuOnce("dy-video-allowSelectTitleText", () => {
+      return target.allowSelectTitleText();
+    });
+    Panel.execMenuOnce("dy-video-playerCollectShowScroll", () => {
+      return target.playerCollectShowScroll();
+    });
+    domUtils.onReady(() => {
+      target.chooseQuality(Panel.getValue("chooseVideoDefinition"));
+      Panel.execMenuOnce("dy-video-waitToRemovePauseDialog", () => {
+        return target.waitToRemovePauseDialog();
+      });
+      Panel.execMenuOnce("mobileMode", () => {
+        return target.mobileMode();
+      });
+      Panel.execMenuOnce("dy-video-titleInfoAutoHide", () => {
+        return target.titleInfoAutoHide();
+      });
+      Panel.execMenuOnce("dy-video-videoControlsAutoHide", () => {
+        return target.videoControlsAutoHide();
+      });
+      Panel.execMenuOnce("dy-video-rightToolBarAutoHide", () => {
+        return target.rightToolBarAutoHide();
+      });
+      Panel.execMenuOnce("dy-video-commentTimeJump", () => {
+        return target.commentTimeJump();
+      });
+    });
+  }
   var DouYinVideoPlayerShortCut = {
     shortCut: new ShortCut("video-short-cut"),
     $data: { rateMap: ["0.75", "1", "1.25", "1.5", "1.75", "2", "3"] },
@@ -31956,94 +32046,7 @@
         DouYinVideoPlayerShortCut.init();
       });
       DouYinVideoPlayerBlockMouseHoverTip.init();
-      Panel.execMenuOnce("changeCommentToBottom", () => {
-        return this.changeCommentToBottom();
-      });
-      Panel.execMenuOnce("fullScreen", (config) => {
-        return this.fullScreen(config.value);
-      });
-      Panel.execMenuOnce("parseVideo", () => {
-        return this.supportVideoDownloader();
-      });
-      Panel.execMenuOnce("dy-video-hookCopyLinkButton", () => {
-        return this.hookCopyLinkButton();
-      });
-      Panel.exec(
-        ["autoEnterElementFullScreen", "search-autoEnterElementFullScreen"],
-        () => {
-          this.autoEnterElementFullScreen();
-        },
-        (keyList) => {
-          const [mainKey, childKey] = keyList;
-          const mainValue = Panel.getValue(mainKey);
-          const childValue = Panel.getValue(childKey);
-          if (DouYinRouter.isSearch()) {
-            if (mainValue) {
-              if (childValue == 1) return true;
-              else if (childValue == 0) return false;
-            }
-          }
-          return mainValue;
-        },
-        false
-      );
-      Panel.execMenuOnce("dy-video-doubleClickAction", (option) => {
-        if (option.value === "") return;
-        return this.doubleClickAction(option.value);
-      });
-      Panel.execMenuOnce(["dy-video-bgColor-enable", "dy-video-changeBackgroundColor"], (option) => {
-        return this.changeBackgroundColor(option.value[1]);
-      });
-      Panel.execMenuOnce("repairProgressBar", () => {
-        const result = [];
-        Panel.onceExec("repairProgressBar", () => {
-          result.push(...this.repairVideoProgressBar());
-        });
-        return result;
-      });
-      Panel.execMenuOnce("dy-video-gestureBackCloseComment", () => {
-        return this.gestureBackCloseComment();
-      });
-      Panel.execMenuOnce("dy-video-removeStyle-bottom", () => {
-        return this.removeStyleBottom();
-      });
-      Panel.execMenuOnce("dy-video-disableRightToolbarTransform", () => {
-        return this.disableRightToolbarTransform();
-      });
-      DouYinVideoPlayer.chooseQuality(Panel.getValue("chooseVideoDefinition"));
-      Panel.execMenuOnce("dy-video-object-fit", (option) => {
-        return this.objectFit(option.value);
-      });
-      Panel.execMenuOnce(["dy-video-playbackrate", "dy-video-playbackrate-select-value"], (option) => {
-        return this.playbackrate(option.value[1]);
-      });
-      Panel.execMenuOnce("dy-video-allowSelectTitleText", () => {
-        return this.allowSelectTitleText();
-      });
-      Panel.execMenuOnce("dy-video-playerCollectShowScroll", () => {
-        return this.playerCollectShowScroll();
-      });
-      domUtils.onReady(() => {
-        DouYinVideoPlayer.chooseQuality(Panel.getValue("chooseVideoDefinition"));
-        Panel.execMenuOnce("dy-video-waitToRemovePauseDialog", () => {
-          return this.waitToRemovePauseDialog();
-        });
-        Panel.execMenuOnce("mobileMode", () => {
-          return this.mobileMode();
-        });
-        Panel.execMenuOnce("dy-video-titleInfoAutoHide", () => {
-          return this.titleInfoAutoHide();
-        });
-        Panel.execMenuOnce("dy-video-videoControlsAutoHide", () => {
-          return this.videoControlsAutoHide();
-        });
-        Panel.execMenuOnce("dy-video-rightToolBarAutoHide", () => {
-          return this.rightToolBarAutoHide();
-        });
-        Panel.execMenuOnce("dy-video-commentTimeJump", () => {
-          return this.commentTimeJump();
-        });
-      });
+      registerVideoPlayerSettingBindings(this);
     },
     fullScreen(mode) {
       return fullScreen(mode);
