@@ -73,9 +73,17 @@ export const DouYinLive = {
     Panel.onceExec("live-parsePlayerInstance", () => {
       return DouYinLivePlayer.registerMenu();
     });
-    Panel.execMenu("live-pauseVideo", () => {
-      this.disableVideoAutoPlay();
-    });
+    Panel.execMenuOnce(
+      "live-pauseVideo",
+      () => {
+        if (!DouYinRouter.isLive()) {
+          return;
+        }
+        return this.disableVideoAutoPlay();
+      },
+      void 0,
+      true
+    );
     Panel.exec(["live-bgColor-enable", "live-changeBackgroundColor"], () => {
       return this.changeBackgroundColor();
     });
@@ -473,61 +481,71 @@ export const DouYinLive = {
   /**
    * 禁止自动播放视频
    */
-  async disableVideoAutoPlay() {
+  disableVideoAutoPlay() {
     log.info(`禁止自动播放视频`);
     const selector = ['.basicPlayer[data-e2e="basicPlayer"] video', "#PlayerLayout .douyin-player video"];
-    const $video = await DOMUtils.waitAnyNode<HTMLVideoElement>(selector, 10000);
-    if (!$video) {
-      return;
-    }
+    // The target video appears asynchronously; returned cleanup must still cancel later listener registration.
+    let cleaned = false;
+    let cleanupRegisteredListeners: (() => void) | undefined;
 
-    $video.autoplay = false;
-    $video.pause();
-    const timeout = 3000;
-    // 移除旧的监听
-    DOMUtils.off(
-      $video,
-      "play",
-      void 0,
-      {
-        capture: true,
-      },
-      (value) => {
-        return value.callback.toString().includes("disable autoplay listener remove tag");
+    DOMUtils.waitAnyNode<HTMLVideoElement>(selector, 10000).then(($video) => {
+      if (cleaned || !$video) {
+        return;
       }
-    );
-    DOMUtils.off(
-      $video,
-      "pause",
-      void 0,
-      {
-        capture: true,
-      },
-      (value) => {
+
+      $video.autoplay = false;
+      $video.pause();
+      const timeout = 3000;
+      // 移除旧的监听
+      DOMUtils.off(
+        $video,
+        "play",
+        void 0,
+        {
+          capture: true,
+        },
+        (value) => {
+          return value.callback.toString().includes("disable autoplay listener remove tag");
+        }
+      );
+      DOMUtils.off(
+        $video,
+        "pause",
+        void 0,
+        {
+          capture: true,
+        },
+        (value) => {
+          return value.callback.toString().includes("disable autoplay listener remove tag");
+        }
+      );
+      DOMUtils.off($video.parentElement, "click", void 0, {}, (value) => {
         return value.callback.toString().includes("disable autoplay listener remove tag");
-      }
-    );
-    DOMUtils.off($video.parentElement, "click", void 0, {}, (value) => {
-      return value.callback.toString().includes("disable autoplay listener remove tag");
-    });
-    DOMUtils.off(
-      window,
-      "keydown",
-      void 0,
-      {
-        capture: true,
-      },
-      (value) => {
-        return value.callback.toString().includes("disable autoplay listener remove tag");
-      }
-    );
-    const offAllListener = () => {
-      clearTimeout(timeId);
-      playListener.off();
-      clickListener.off();
-      keyboardListener.off();
-      log.info(`已移除监听自动播放`);
+      });
+      DOMUtils.off(
+        window,
+        "keydown",
+        void 0,
+        {
+          capture: true,
+        },
+        (value) => {
+          return value.callback.toString().includes("disable autoplay listener remove tag");
+        }
+      );
+
+      let timeId: ReturnType<typeof setTimeout> | undefined;
+      let initialListenersStopped = false;
+      let pauseReloadListener: { off: () => void } | undefined;
+      let playReloadListener: { off: () => void } | undefined;
+      const removeReloadWorkaround = () => {
+        pauseReloadListener?.off();
+        pauseReloadListener = undefined;
+        playReloadListener?.off();
+        playReloadListener = undefined;
+      };
       const listenPlayVideo = () => {
+        playReloadListener?.off();
         DOMUtils.off(
           $video,
           "play",
@@ -539,7 +557,7 @@ export const DouYinLive = {
             return value.callback.toString().includes("disable autoplay listener remove tag");
           }
         );
-        DOMUtils.on(
+        playReloadListener = DOMUtils.on(
           $video,
           "play",
           () => {
@@ -556,77 +574,103 @@ export const DouYinLive = {
           }
         );
       };
-      DOMUtils.on(
-        $video,
-        "pause",
-        () => {
-          // disable autoplay listener remove tag
-          // 第2、3、4...次暂停一段时间后再播放依旧卡屏（不加载，依旧firefox）
-          // 监听暂停，监听播放
-          listenPlayVideo();
-        },
-        {
-          capture: true,
+      const stopInitialListeners = (enableReloadWorkaround: boolean) => {
+        if (initialListenersStopped) {
+          return;
         }
-      );
-      listenPlayVideo();
-    };
-    // 在firefox中video会重载，如果只触发一次，它依旧会自动播放
-    const playCallback = (evt: Event) => {
-      // disable autoplay listener remove tag
-      DOMUtils.preventEvent(evt);
-      $video.autoplay = false;
-      $video.pause();
-      log.success("成功禁止自动播放视频(直播)");
-    };
-    const playListener = DOMUtils.on($video, "play", playCallback, {
-      capture: true,
-    });
-    const clickListener = DOMUtils.on(
-      $video.parentElement,
-      "click",
-      (evt) => {
+        initialListenersStopped = true;
+        if (timeId != null) {
+          clearTimeout(timeId);
+          timeId = undefined;
+        }
+        playListener.off();
+        clickListener.off();
+        keyboardListener.off();
+        log.info(`已移除监听自动播放`);
+        if (!enableReloadWorkaround || cleaned) {
+          return;
+        }
+        pauseReloadListener = DOMUtils.on(
+          $video,
+          "pause",
+          () => {
+            // disable autoplay listener remove tag
+            // 第2、3、4...次暂停一段时间后再播放依旧卡屏（不加载，依旧firefox）
+            // 监听暂停，监听播放
+            listenPlayVideo();
+          },
+          {
+            capture: true,
+          }
+        );
+        listenPlayVideo();
+      };
+      // 在firefox中video会重载，如果只触发一次，它依旧会自动播放
+      const playCallback = (evt: Event) => {
         // disable autoplay listener remove tag
         DOMUtils.preventEvent(evt);
-        offAllListener();
-        if ($video.paused) {
-          $video.play();
-        } else {
-          $video.pause();
-        }
-      },
-      {
+        $video.autoplay = false;
+        $video.pause();
+        log.success("成功禁止自动播放视频(直播)");
+      };
+      const playListener = DOMUtils.on($video, "play", playCallback, {
         capture: true,
-        once: true,
-        overrideTarget: false,
-      }
-    );
-    const keyboardListener = DOMUtils.on(
-      window,
-      "keydown",
-      (evt) => {
-        // disable autoplay listener remove tag
-        if (evt.code === "Space" && !evt.ctrlKey && !evt.altKey && !evt.shiftKey && !evt.metaKey) {
+      });
+      const clickListener = DOMUtils.on(
+        $video.parentElement,
+        "click",
+        (evt) => {
+          // disable autoplay listener remove tag
           DOMUtils.preventEvent(evt);
-          offAllListener();
+          stopInitialListeners(true);
           if ($video.paused) {
             $video.play();
           } else {
             $video.pause();
           }
+        },
+        {
+          capture: true,
+          once: true,
+          overrideTarget: false,
         }
-      },
-      {
-        capture: true,
-        once: true,
+      );
+      const keyboardListener = DOMUtils.on(
+        window,
+        "keydown",
+        (evt) => {
+          // disable autoplay listener remove tag
+          if (evt.code === "Space" && !evt.ctrlKey && !evt.altKey && !evt.shiftKey && !evt.metaKey) {
+            DOMUtils.preventEvent(evt);
+            stopInitialListeners(true);
+            if ($video.paused) {
+              $video.play();
+            } else {
+              $video.pause();
+            }
+          }
+        },
+        {
+          capture: true,
+          once: true,
+        }
+      );
+      timeId = setTimeout(() => {
+        stopInitialListeners(true);
+      }, timeout);
+      cleanupRegisteredListeners = () => {
+        stopInitialListeners(false);
+        removeReloadWorkaround();
+      };
+      if (cleaned) {
+        cleanupRegisteredListeners();
       }
-    );
-    const timeId = setTimeout(offAllListener, timeout);
-    return [
-      () => {
-        offAllListener();
-      },
-    ];
+    });
+
+    return () => {
+      cleaned = true;
+      cleanupRegisteredListeners?.();
+    };
   },
   /**
    * 修改视频背景颜色

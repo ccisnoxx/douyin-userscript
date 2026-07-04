@@ -5,6 +5,8 @@
  * actions without importing the facade and creating a back-dependency.
  */
 import { DOMUtils } from "@/env";
+import { DouYinLifecycle } from "@/lifecycle/DouYinLifecycle";
+import type { DouYinLifecycleCleanupResult } from "@/lifecycle/DouYinLifecycle";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { Panel } from "@components/setting/panel";
 import type {
@@ -12,13 +14,19 @@ import type {
   VideoPlayerFullScreenMode,
   VideoPlayerRate,
 } from "./DouYinVideoPlayerTypes";
+import {
+  DouYinVideoPlayerSettingRegistry,
+  VIDEO_PLAYER_AUTO_ENTER_FULLSCREEN_SETTING_KEYS,
+  VIDEO_PLAYER_BACKGROUND_COLOR_SETTING_KEYS,
+  VIDEO_PLAYER_PLAYBACK_RATE_SETTING_KEYS,
+} from "./DouYinVideoPlayerSettingsRegistry";
 
 export type VideoPlayerSettingBindingTarget = {
   fullScreen(mode: VideoPlayerFullScreenMode): unknown;
   autoEnterElementFullScreen(userKeyBoard?: boolean, isWebSiteFullScreen?: boolean): unknown;
   doubleClickAction(action: VideoPlayerDoubleClickAction): unknown;
   changeCommentToBottom(): unknown;
-  chooseQuality(mode?: number): unknown;
+  chooseQuality(mode?: number): DouYinLifecycleCleanupResult;
   chooseVideoRate(rate?: VideoPlayerRate): unknown;
   supportVideoDownloader($parseNode?: Element): unknown;
   hookCopyLinkButton(): unknown;
@@ -40,20 +48,30 @@ export type VideoPlayerSettingBindingTarget = {
 };
 
 export function registerVideoPlayerSettingBindings(target: VideoPlayerSettingBindingTarget) {
-  Panel.execMenuOnce("changeCommentToBottom", () => {
+  const registerRouteQuality = () => {
+    DouYinLifecycle.register("dy-video-choose-quality", "route", () => {
+      return target.chooseQuality(
+        Panel.getValue(
+          DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key,
+          DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.defaultValue
+        )
+      );
+    });
+  };
+  Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.changeCommentToBottom.key, () => {
     return target.changeCommentToBottom();
   });
-  Panel.execMenuOnce("fullScreen", (config) => {
+  Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.fullScreen.key, (config) => {
     return target.fullScreen(config.value);
   });
-  Panel.execMenuOnce("parseVideo", () => {
+  Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.parseVideo.key, () => {
     return target.supportVideoDownloader();
   });
-  Panel.execMenuOnce("dy-video-hookCopyLinkButton", () => {
+  Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.hookCopyLinkButton.key, () => {
     return target.hookCopyLinkButton();
   });
   Panel.exec(
-    ["autoEnterElementFullScreen", "search-autoEnterElementFullScreen"],
+    VIDEO_PLAYER_AUTO_ENTER_FULLSCREEN_SETTING_KEYS,
     () => {
       target.autoEnterElementFullScreen();
     },
@@ -78,60 +96,60 @@ export function registerVideoPlayerSettingBindings(target: VideoPlayerSettingBin
     },
     false
   );
-  Panel.execMenuOnce("dy-video-doubleClickAction", (option) => {
+  Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.doubleClickAction.key, (option) => {
     if (option.value === "") return;
     return target.doubleClickAction(option.value);
   });
-  Panel.execMenuOnce(["dy-video-bgColor-enable", "dy-video-changeBackgroundColor"], (option) => {
+  Panel.execMenuOnce(VIDEO_PLAYER_BACKGROUND_COLOR_SETTING_KEYS, (option) => {
     return target.changeBackgroundColor(option.value[1]);
   });
-  Panel.execMenuOnce("repairProgressBar", () => {
+  Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.repairProgressBar.key, () => {
     const result: unknown[] = [];
-    Panel.onceExec("repairProgressBar", () => {
+    Panel.onceExec(DouYinVideoPlayerSettingRegistry.repairProgressBar.key, () => {
       result.push(...target.repairVideoProgressBar());
     });
     return result;
   });
-  Panel.execMenuOnce("dy-video-gestureBackCloseComment", () => {
+  Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.key, () => {
     return target.gestureBackCloseComment();
   });
-  Panel.execMenuOnce("dy-video-removeStyle-bottom", () => {
+  Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.removeStyleBottom.key, () => {
     return target.removeStyleBottom();
   });
-  Panel.execMenuOnce("dy-video-disableRightToolbarTransform", () => {
+  Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.disableRightToolbarTransform.key, () => {
     return target.disableRightToolbarTransform();
   });
-  target.chooseQuality(Panel.getValue("chooseVideoDefinition"));
-  Panel.execMenuOnce("dy-video-object-fit", (option) => {
+  registerRouteQuality();
+  Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.objectFit.key, (option) => {
     return target.objectFit(option.value);
   });
-  Panel.execMenuOnce(["dy-video-playbackrate", "dy-video-playbackrate-select-value"], (option) => {
+  Panel.execMenuOnce(VIDEO_PLAYER_PLAYBACK_RATE_SETTING_KEYS, (option) => {
     return target.playbackrate(option.value[1]);
   });
-  Panel.execMenuOnce("dy-video-allowSelectTitleText", () => {
+  Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.allowSelectTitleText.key, () => {
     return target.allowSelectTitleText();
   });
-  Panel.execMenuOnce("dy-video-playerCollectShowScroll", () => {
+  Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.playerCollectShowScroll.key, () => {
     return target.playerCollectShowScroll();
   });
   DOMUtils.onReady(() => {
-    target.chooseQuality(Panel.getValue("chooseVideoDefinition"));
-    Panel.execMenuOnce("dy-video-waitToRemovePauseDialog", () => {
+    registerRouteQuality();
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key, () => {
       return target.waitToRemovePauseDialog();
     });
-    Panel.execMenuOnce("mobileMode", () => {
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.mobileMode.key, () => {
       return target.mobileMode();
     });
-    Panel.execMenuOnce("dy-video-titleInfoAutoHide", () => {
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.titleInfoAutoHide.key, () => {
       return target.titleInfoAutoHide();
     });
-    Panel.execMenuOnce("dy-video-videoControlsAutoHide", () => {
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.videoControlsAutoHide.key, () => {
       return target.videoControlsAutoHide();
     });
-    Panel.execMenuOnce("dy-video-rightToolBarAutoHide", () => {
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.rightToolBarAutoHide.key, () => {
       return target.rightToolBarAutoHide();
     });
-    Panel.execMenuOnce("dy-video-commentTimeJump", () => {
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.commentTimeJump.key, () => {
       return target.commentTimeJump();
     });
   });

@@ -8,6 +8,7 @@ import { Panel } from "@components/setting/panel";
 import { DouYin } from "../../DouYin";
 import MobileCSS from "../css/mobile.css?raw";
 import { DouYinVideoElementAutoHide } from "../DouYinVideoElementAutoHide";
+import { DouYinVideoPlayerSettingRegistry } from "./DouYinVideoPlayerSettingsRegistry";
 
 /**
  * 评论区移到中间
@@ -56,7 +57,7 @@ export function mobileMode() {
   DouYin.initialScale();
   /* 屏蔽底部视频工具栏右侧的?帮助反馈按钮 */
   result.push(addBlockCSS("img#douyin-temp-sidebar")!, addStyle(MobileCSS));
-  Panel.onceExec("repairProgressBar", () => {
+  Panel.onceExec(DouYinVideoPlayerSettingRegistry.repairProgressBar.key, () => {
     result.push(...repairVideoProgressBar());
   });
   return result;
@@ -79,8 +80,8 @@ export function repairVideoProgressBar() {
       }
 			`),
   ];
-  const mobileMode = Panel.getDynamicValue("mobileMode");
-  const repairProgressBar = Panel.getDynamicValue("repairProgressBar");
+  const mobileMode = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.mobileMode.key);
+  const repairProgressBar = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.repairProgressBar.key);
   result.push(mobileMode.destory, repairProgressBar.destory);
   let touchStartOff: (() => void) | undefined;
   let touchEndOff: (() => void) | undefined;
@@ -171,7 +172,7 @@ export function changeBackgroundColor(color: string) {
  */
 export function titleInfoAutoHide() {
   log.info(`自动隐藏视频信息`);
-  return DouYinVideoElementAutoHide("dy-video-titleInfoAutoHide-delayTime", [
+  return DouYinVideoElementAutoHide(DouYinVideoPlayerSettingRegistry.titleInfoAutoHideDelayTime.key, [
     "#video-info-wrap",
     // 播放器底部的信息，如：点击推荐
     ".basePlayerContainer .player-position-box-bottom",
@@ -185,7 +186,7 @@ export function titleInfoAutoHide() {
  */
 export function videoControlsAutoHide() {
   log.info(`自动隐藏视频控件`);
-  return DouYinVideoElementAutoHide("dy-video-videoControlsAutoHide-delayTime", [
+  return DouYinVideoElementAutoHide(DouYinVideoPlayerSettingRegistry.videoControlsAutoHideDelayTime.key, [
     `xg-controls.xgplayer-controls`,
     // 直播
     `[data-e2e="feed-live"] .douyin-player-controls`,
@@ -197,7 +198,7 @@ export function videoControlsAutoHide() {
  */
 export function rightToolBarAutoHide() {
   log.info(`自动隐藏右侧工具栏`);
-  const result = DouYinVideoElementAutoHide("dy-video-titleInfoAutoHide-delayTime", [
+  const result = DouYinVideoElementAutoHide(DouYinVideoPlayerSettingRegistry.titleInfoAutoHideDelayTime.key, [
     ".positionBox",
     // 直播
     '[data-e2e="feed-live"] .douyin-player > div:has(svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"])',

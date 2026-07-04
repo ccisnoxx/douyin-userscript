@@ -6,6 +6,7 @@ import { ShortCut, type ShortCutOption } from "@components/utils/ShortCut";
 import Qmsg from "qmsg";
 import { unsafeWindow } from "ViteGM";
 import { DouYinVideoPlayer, type VideoPlayerRate } from "./DouYinVideoPlayer";
+import { DouYinVideoPlayerSettingRegistry } from "./DouYinVideoPlayerSettingsRegistry";
 
 export const DouYinVideoPlayerShortCut = {
   shortCut: new ShortCut("video-short-cut"),
@@ -62,7 +63,10 @@ export const DouYinVideoPlayerShortCut = {
       },
       "dy-video-shortcut-immersionMode": {
         callback() {
-          let value = Panel.getValue<string | boolean>("fullScreen");
+          let value = Panel.getValue(
+            DouYinVideoPlayerSettingRegistry.fullScreen.key,
+            DouYinVideoPlayerSettingRegistry.fullScreen.defaultValue
+          );
           if (typeof value === "boolean") {
             // 开 => 关
             // 关 => 开
@@ -72,12 +76,15 @@ export const DouYinVideoPlayerShortCut = {
             value = true;
           }
           log.info("触发快捷键 ==> 沉浸模式：" + value);
-          Panel.setValue("fullScreen", value);
+          Panel.setValue(DouYinVideoPlayerSettingRegistry.fullScreen.key, value);
         },
       },
       "dy-video-shortcut-immersionMode-bottomInfoWrap-rightToolBar": {
         callback() {
-          let value = Panel.getValue<string | boolean>("fullScreen");
+          let value = Panel.getValue(
+            DouYinVideoPlayerSettingRegistry.fullScreen.key,
+            DouYinVideoPlayerSettingRegistry.fullScreen.defaultValue
+          );
           const defaultValue = "bottomInfoWrap-rightToolBar";
           if (value === defaultValue) {
             // 开 => 关
@@ -87,7 +94,7 @@ export const DouYinVideoPlayerShortCut = {
             value = defaultValue;
           }
           log.info("触发快捷键 ==> 沉浸模式：" + value);
-          Panel.setValue("fullScreen", value);
+          Panel.setValue(DouYinVideoPlayerSettingRegistry.fullScreen.key, value);
         },
       },
       "dy-video-shortcut-changeVideoMuted": {
@@ -119,14 +126,22 @@ export const DouYinVideoPlayerShortCut = {
       "dy-video-shortcut-playbackRate": {
         callback() {
           log.info("触发快捷键 ==> 倍速播放");
-          const enable = !Boolean(Panel.getValue("dy-video-playbackrate"));
+          const enable = !Boolean(
+            Panel.getValue(
+              DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key,
+              DouYinVideoPlayerSettingRegistry.playbackRateEnabled.defaultValue
+            )
+          );
           if (enable) {
-            const rate = Panel.getValue<string>("dy-video-playbackrate-select-value");
+            const rate = Panel.getValue(
+              DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
+              DouYinVideoPlayerSettingRegistry.playbackRateValue.defaultValue
+            );
             Qmsg.success("开启倍速：" + rate);
           } else {
             Qmsg.info("关闭倍速");
           }
-          Panel.setValue("dy-video-playbackrate", enable);
+          Panel.setValue(DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key, enable);
         },
       },
     };

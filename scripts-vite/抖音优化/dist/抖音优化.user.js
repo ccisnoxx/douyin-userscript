@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         抖音优化
 // @namespace    https://github.com/ccisnoxx/douyin-opt
-// @version      2026.7.4.10
+// @version      2026.7.4.13
 // @author       WhiteSevs
 // @description  视频过滤，包括广告、直播或自定义规则，屏蔽登录弹窗、自定义视频清晰度、禁止自动播放、自动进入全屏、双击进入全屏、屏蔽弹幕和礼物特效、手机模式、自定义视频和评论区背景色等
 // @license      GPL-3.0-only
@@ -22919,32 +22919,364 @@
       }));
     },
   };
+  var DEFAULT_MIN_INTERVAL_MS = 100;
+  var MAX_SELECTOR_GATE_MUTATION_RECORDS = 40;
+  var MAX_DIAGNOSTIC_TASK_ID_SAMPLE = 5;
+  var groupsByTarget = new WeakMap();
+  var tasksById = new Map();
+  var getMutationObserverCtor = () => {
+    const mutationObserverCtor =
+      globalThis.MutationObserver ?? globalThis.webkitMutationObserver ?? globalThis.MozMutationObserver;
+    if (!mutationObserverCtor) throw new Error("MutationObserver is not available");
+    return mutationObserverCtor;
+  };
+  var normalizeConfig = (config) => ({
+    childList: config.childList === true,
+    subtree: config.subtree === true,
+    attributes: config.attributes === true || config.attributeOldValue === true || config.attributeFilter != null,
+    attributeOldValue: config.attributeOldValue === true,
+    attributeFilter: config.attributeFilter ? [...config.attributeFilter].sort() : null,
+    characterData: config.characterData === true || config.characterDataOldValue === true,
+    characterDataOldValue: config.characterDataOldValue === true,
+  });
+  var createConfigKey = (config) => JSON.stringify(normalizeConfig(config));
+  var describeTarget = (target) => {
+    if (typeof document !== "undefined") {
+      if (target === document) return "document";
+      if (target === document.body) return "document.body";
+      if (target === document.documentElement) return "document.documentElement";
+    }
+    if (typeof Element !== "undefined" && target instanceof Element) return `element:${target.tagName.toLowerCase()}`;
+    return target.nodeName || "node";
+  };
+  var getGroupScopes = (group) => {
+    return [...new Set([...group.tasks.values()].map((task) => task.scope))].sort();
+  };
+  var getCallbackKey = (group) => {
+    const scopes = getGroupScopes(group);
+    return scopes.length === 1 ? `observer.scheduler.${scopes[0]}.callback` : "observer.scheduler.common.callback";
+  };
+  var getGroupMeta = (group, mutations) => ({
+    target: describeTarget(group.target),
+    configKey: group.configKey,
+    taskCount: group.tasks.size,
+    mutationCount: mutations?.length ?? 0,
+    scopes: getGroupScopes(group).join(","),
+  });
+  var updateActiveTaskGauge = (group) => {
+    DouYinPerformance.gauge("observer.scheduler.activeTaskCount", group.tasks.size, {
+      target: describeTarget(group.target),
+      configKey: group.configKey,
+      scopes: getGroupScopes(group).join(","),
+    });
+  };
+  var markPending = (task, reason) => {
+    if (task.cleaned) return;
+    if (task.pending) {
+      DouYinPerformance.increment(`observer.scheduler.${task.scope}.coalesced`, 1, {
+        taskId: task.id,
+        reason,
+      });
+      return;
+    }
+    task.pending = true;
+  };
+  var incrementCounterAggregate = (aggregates, task) => {
+    const aggregate = aggregates.get(task.scope) ?? {
+      count: 0,
+      taskIdSample: [],
+    };
+    aggregate.count++;
+    if (aggregate.taskIdSample.length < MAX_DIAGNOSTIC_TASK_ID_SAMPLE) aggregate.taskIdSample.push(task.id);
+    aggregates.set(task.scope, aggregate);
+  };
+  var recordCounterAggregates = (counterName, aggregates, meta) => {
+    aggregates.forEach((aggregate, scope) => {
+      DouYinPerformance.increment(`observer.scheduler.${scope}.${counterName}`, aggregate.count, {
+        ...meta,
+        affectedTaskCount: aggregate.count,
+        taskIdSample: aggregate.taskIdSample,
+        truncatedTaskIdCount: Math.max(0, aggregate.count - aggregate.taskIdSample.length),
+      });
+    });
+  };
+  var cancelFlush = (group) => {
+    if (group.flushFrameId != null) {
+      cancelAnimationFrame(group.flushFrameId);
+      group.flushFrameId = void 0;
+    }
+    if (group.flushTimerId != null) {
+      clearTimeout(group.flushTimerId);
+      group.flushTimerId = void 0;
+    }
+  };
+  var hasPendingTasks = (group) => [...group.tasks.values()].some((task) => task.pending && !task.cleaned);
+  var reportTaskError = (error) => {
+    setTimeout(() => {
+      throw error;
+    }, 0);
+  };
+  var getTaskRunMeta = (task, pendingTaskCount) => ({
+    target: describeTarget(task.group.target),
+    configKey: task.group.configKey,
+    taskId: task.id,
+    pendingTaskCount,
+    ...(task.meta?.() ?? {}),
+  });
+  var validateMutationSelectors = (taskId, selectors) => {
+    if (!selectors?.length || typeof document === "undefined") return;
+    const validationElement = document.documentElement;
+    selectors.forEach((selector) => {
+      try {
+        validationElement.matches(selector);
+        validationElement.querySelector(selector);
+      } catch (error) {
+        throw new Error(`Invalid mutation selector for ${taskId}: ${selector}`, { cause: error });
+      }
+    });
+  };
+  var elementMatchesSelfOrAncestor = (element, selector) => {
+    return element.matches(selector) || element.closest(selector) != null;
+  };
+  var targetNodeMatchesMutationSelector = (node, selector) => {
+    if (typeof Element !== "undefined" && node instanceof Element) return elementMatchesSelfOrAncestor(node, selector);
+    return node.parentElement != null && elementMatchesSelfOrAncestor(node.parentElement, selector);
+  };
+  var addedNodeMatchesMutationSelector = (node, selector) => {
+    if (typeof Element !== "undefined" && node instanceof Element)
+      return node.matches(selector) || node.querySelector(selector) != null;
+    return (
+      typeof DocumentFragment !== "undefined" &&
+      node instanceof DocumentFragment &&
+      node.querySelector(selector) != null
+    );
+  };
+  var mutationMatchesSelectors = (mutation, selectors) => {
+    const addedNodes = mutation.addedNodes.length > 0 ? Array.from(mutation.addedNodes) : [];
+    return selectors.some((selector) => {
+      if (targetNodeMatchesMutationSelector(mutation.target, selector)) return true;
+      return addedNodes.some((node) => addedNodeMatchesMutationSelector(node, selector));
+    });
+  };
+  var taskMatchesMutations = (task, mutations, bypassSelectorGate) => {
+    const selectors = task.mutationSelectors;
+    if (!selectors?.length) return true;
+    if (bypassSelectorGate) return true;
+    return mutations.some((mutation) => mutationMatchesSelectors(mutation, selectors));
+  };
+  var scheduleFlush = (group, delayMs = 0) => {
+    if (group.tasks.size === 0 || !hasPendingTasks(group)) return;
+    if (delayMs <= 0 && group.flushTimerId != null) {
+      clearTimeout(group.flushTimerId);
+      group.flushTimerId = void 0;
+    }
+    if (group.flushFrameId != null || group.flushTimerId != null) return;
+    if (delayMs > 0) {
+      group.flushTimerId = setTimeout(() => {
+        group.flushTimerId = void 0;
+        scheduleFlush(group);
+      }, delayMs);
+      return;
+    }
+    if (typeof requestAnimationFrame === "function") {
+      group.flushFrameId = requestAnimationFrame(() => {
+        group.flushFrameId = void 0;
+        flushGroup(group);
+      });
+      return;
+    }
+    group.flushTimerId = setTimeout(() => {
+      group.flushTimerId = void 0;
+      flushGroup(group);
+    }, 16);
+  };
+  var flushGroup = (group) => {
+    const now = performance.now();
+    const pendingTaskCount = [...group.tasks.values()].filter((task) => task.pending && !task.cleaned).length;
+    let nextDelayMs;
+    [...group.tasks.values()].forEach((task) => {
+      if (!task.pending || task.cleaned) return;
+      const waitMs = task.lastRunAt + task.minIntervalMs - now;
+      if (waitMs > 0) {
+        DouYinPerformance.increment(`observer.scheduler.${task.scope}.skipped`, 1, {
+          taskId: task.id,
+          reason: "minInterval",
+          waitMs: Math.ceil(waitMs),
+        });
+        nextDelayMs = nextDelayMs == null ? waitMs : Math.min(nextDelayMs, waitMs);
+        return;
+      }
+      task.pending = false;
+      task.lastRunAt = performance.now();
+      try {
+        DouYinPerformance.measure(
+          `observer.scheduler.${task.scope}.taskRun`,
+          () => {
+            task.run();
+          },
+          () => getTaskRunMeta(task, pendingTaskCount)
+        );
+      } catch (error) {
+        reportTaskError(error);
+      }
+    });
+    if (nextDelayMs != null) {
+      scheduleFlush(group, Math.max(1, nextDelayMs));
+      return;
+    }
+    if (hasPendingTasks(group)) scheduleFlush(group);
+  };
+  var handleMutationRecords = (group, mutations) => {
+    let matchedTaskCount = 0;
+    let gatedTaskCount = 0;
+    let bypassedTaskCount = 0;
+    const bypassSelectorGate = mutations.length > MAX_SELECTOR_GATE_MUTATION_RECORDS;
+    const diagnosticsEnabled = DouYinPerformance.isEnabled();
+    const gatedCounterAggregates = diagnosticsEnabled ? new Map() : void 0;
+    const bypassedCounterAggregates = diagnosticsEnabled ? new Map() : void 0;
+    DouYinPerformance.measure(
+      getCallbackKey(group),
+      () => {
+        group.tasks.forEach((task) => {
+          if (bypassSelectorGate && task.mutationSelectors?.length) {
+            if (bypassedCounterAggregates) {
+              bypassedTaskCount++;
+              incrementCounterAggregate(bypassedCounterAggregates, task);
+            }
+          } else if (!taskMatchesMutations(task, mutations, bypassSelectorGate)) {
+            if (gatedCounterAggregates) {
+              gatedTaskCount++;
+              incrementCounterAggregate(gatedCounterAggregates, task);
+            }
+            return;
+          }
+          matchedTaskCount++;
+          markPending(task, "mutation");
+        });
+        if (bypassedCounterAggregates)
+          recordCounterAggregates("gateBypassed", bypassedCounterAggregates, {
+            reason: "largeMutationBatch",
+            mutationCount: mutations.length,
+          });
+        if (gatedCounterAggregates) recordCounterAggregates("gated", gatedCounterAggregates, { reason: "selector" });
+        scheduleFlush(group);
+      },
+      () => ({
+        ...getGroupMeta(group, mutations),
+        matchedTaskCount,
+        gatedTaskCount,
+        bypassedTaskCount,
+        selectorGateMode: bypassSelectorGate ? "bypassed-large-batch" : "selector",
+        selectorGateThreshold: MAX_SELECTOR_GATE_MUTATION_RECORDS,
+      })
+    );
+  };
+  var getOrCreateGroup = (target, config) => {
+    const configKey = createConfigKey(config);
+    let targetGroups = groupsByTarget.get(target);
+    if (!targetGroups) {
+      targetGroups = new Map();
+      groupsByTarget.set(target, targetGroups);
+    }
+    const existingGroup = targetGroups.get(configKey);
+    if (existingGroup) return existingGroup;
+    let group;
+    const observer = new (getMutationObserverCtor())((mutations) => {
+      handleMutationRecords(group, mutations);
+    });
+    observer.observe(target, config);
+    group = {
+      target,
+      configKey,
+      observer,
+      tasks: new Map(),
+    };
+    targetGroups.set(configKey, group);
+    return group;
+  };
+  var removeTask = (task) => {
+    if (task.cleaned) return;
+    task.cleaned = true;
+    task.pending = false;
+    if (tasksById.get(task.id) === task) tasksById.delete(task.id);
+    const group = task.group;
+    group.tasks.delete(task.id);
+    updateActiveTaskGauge(group);
+    if (group.tasks.size === 0) {
+      group.observer.disconnect();
+      cancelFlush(group);
+      const targetGroups = groupsByTarget.get(group.target);
+      targetGroups?.delete(group.configKey);
+      if (targetGroups?.size === 0) groupsByTarget.delete(group.target);
+    }
+  };
+  var register = (task) => {
+    if (!task.id.trim()) throw new Error("DouYinMutationScheduler task id is required");
+    validateMutationSelectors(task.id, task.mutationSelectors);
+    tasksById.get(task.id)?.cleanup();
+    const group = getOrCreateGroup(task.target, task.config);
+    const scheduledTask = {
+      ...task,
+      group,
+      cleaned: false,
+      pending: false,
+      lastRunAt: Number.NEGATIVE_INFINITY,
+      minIntervalMs: Math.max(0, task.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS),
+      cleanup: () => removeTask(scheduledTask),
+    };
+    group.tasks.set(task.id, scheduledTask);
+    tasksById.set(task.id, scheduledTask);
+    updateActiveTaskGauge(group);
+    if (task.immediate) {
+      markPending(scheduledTask, "immediate");
+      scheduleFlush(group);
+    }
+    return scheduledTask.cleanup;
+  };
+  var DouYinMutationScheduler = { register };
   var DouYinElementUtil = {
     watchFeedVideoListChange(callback) {
       let $os = null;
+      let cleaned = false;
+      let stopObserver;
       domUtils.onReady(() => {
+        if (cleaned) return;
         domUtils.waitAnyNode(["#slidelist", '#search-content-area ul[data-e2e="scroll-list"]']).then(($ele) => {
+          if (cleaned || !$ele) return;
           log.info(`启用观察器观察加载的视频`);
-          const lockFn = new utils.LockFunction((observer) => {
+          const lockFn = new utils.LockFunction(() => {
             $os = $os || this.selectorRootOSNode();
             if (!$os) {
               log.error("watchVideDataListChange：获取osElement失败");
               return;
             }
-            callback($os, observer);
+            callback($os);
           }, 50);
-          utils.mutationObserver(document, {
+          stopObserver = DouYinMutationScheduler.register({
+            id: "account.feedVideoList",
+            scope: "account",
+            target: document,
             config: {
               childList: true,
               subtree: true,
             },
+            mutationSelectors: ["#slidelist", '#search-content-area ul[data-e2e="scroll-list"]'],
             immediate: true,
-            callback: (mutations, observer) => {
-              lockFn.run(observer);
+            minIntervalMs: 100,
+            run: () => {
+              lockFn.run();
+            },
+            meta: () => {
+              return { pathname: window.location.pathname };
             },
           });
         });
       });
+      return () => {
+        cleaned = true;
+        stopObserver?.();
+        stopObserver = void 0;
+      };
     },
     selectorRootOSNode() {
       return $("#root div[class*='-os']") || $("#douyin-right-container");
@@ -23132,43 +23464,75 @@
           }
         });
       };
-      DouYinElementUtil.watchFeedVideoListChange(setLogin);
-      domUtils
-        .waitNode("#root div[class*='-os']", WAIT_TIME)
-        .then(() => {
-          const lockFn = new utils.LockFunction(() => {
-            const $os = DouYinElementUtil.selectorRootOSNode();
-            if (!$os) return;
-            setLogin($os);
-          }, 70);
-          utils.mutationObserver(document.body, {
-            config: {
-              subtree: true,
-              childList: true,
-            },
-            immediate: true,
-            callback: () => {
-              lockFn.run();
-            },
+      result.push(DouYinElementUtil.watchFeedVideoListChange(setLogin));
+      {
+        let cleaned = false;
+        let stopObserver;
+        domUtils
+          .waitNode("#root div[class*='-os']", WAIT_TIME)
+          .then(() => {
+            if (cleaned) return;
+            const lockFn = new utils.LockFunction(() => {
+              const $os = DouYinElementUtil.selectorRootOSNode();
+              if (!$os) return;
+              setLogin($os);
+            }, 70);
+            stopObserver = DouYinMutationScheduler.register({
+              id: "account.disguiseLogin.feedRoot",
+              scope: "account",
+              target: document.body || document.documentElement,
+              config: {
+                subtree: true,
+                childList: true,
+              },
+              mutationSelectors: ["#root div[class*='-os']", "#douyin-right-container"],
+              immediate: true,
+              minIntervalMs: 100,
+              run: () => {
+                lockFn.run();
+              },
+              meta: () => ({ pathname: window.location.pathname }),
+            });
+          })
+          .catch((err) => {
+            if (!cleaned) log.error("伪装登录：等待视频列表根节点失败", err);
           });
-        })
-        .catch((err) => {});
+        result.push(() => {
+          cleaned = true;
+          stopObserver?.();
+        });
+      }
       if (DouYinRouter.isLive()) {
         log.info("伪装登录：live");
+        let cleaned = false;
+        let stopObserver;
         domUtils.waitNode(`[id^="douyin-header"] div:has(.dy-tip-container)`, WAIT_TIME).then(() => {
+          if (cleaned) return;
           const lockFn = new utils.LockFunction(() => {
-            setLogin($(`[id^="douyin-header"]`));
+            const $header = $(`[id^="douyin-header"]`);
+            if (!$header) return;
+            setLogin($header);
           }, 70);
-          utils.mutationObserver(document.body, {
+          stopObserver = DouYinMutationScheduler.register({
+            id: "account.disguiseLogin.liveHeader",
+            scope: "account",
+            target: document.body || document.documentElement,
             config: {
               subtree: true,
               childList: true,
             },
+            mutationSelectors: [`[id^="douyin-header"]`, ".dy-tip-container"],
             immediate: true,
-            callback: () => {
+            minIntervalMs: 100,
+            run: () => {
               lockFn.run();
             },
+            meta: () => ({ pathname: window.location.pathname }),
           });
+        });
+        result.push(() => {
+          cleaned = true;
+          stopObserver?.();
         });
       } else if (DouYinRouter.isSearch()) {
         log.info("伪装登录：search");
@@ -23181,24 +23545,36 @@
           if (typeof reactProps?.children?.[1]?.props?.isClient === "boolean")
             Reflect.set(reactProps.children[1].props, "isClient", true);
         }
+        let cleaned = false;
+        let stopObserver;
         domUtils.waitNode("#root > div", WAIT_TIME).then(($rootDiv) => {
-          if (!$rootDiv) {
-            log.error("#root > div获取失败");
+          if (cleaned || !$rootDiv) {
+            if (!$rootDiv) log.error("#root > div获取失败");
             return;
           }
           const lockFn = new utils.LockFunction(() => {
             setUserInfoBySearch($rootDiv);
           }, 70);
-          utils.mutationObserver(document, {
+          stopObserver = DouYinMutationScheduler.register({
+            id: "account.disguiseLogin.searchRoot",
+            scope: "account",
+            target: document,
             config: {
               subtree: true,
               childList: true,
             },
+            mutationSelectors: ["#root > div"],
             immediate: true,
-            callback: () => {
+            minIntervalMs: 100,
+            run: () => {
               lockFn.run();
             },
+            meta: () => ({ pathname: window.location.pathname }),
           });
+        });
+        result.push(() => {
+          cleaned = true;
+          stopObserver?.();
         });
       }
       if (!Panel.getValue("watchLoginDialogToClose")) result = result.concat(this.watchLoginDialogToClose());
@@ -23252,20 +23628,26 @@
             log.error("监听到【为保障更好的访问体验，请在登录后继续使用抖音】但是关闭失败，原因：未获取到onClick函数");
         }
       });
-      const observer = utils.mutationObserver(document, {
+      const stopObserver = DouYinMutationScheduler.register({
+        id: "account.loginDialog",
+        scope: "account",
+        target: document,
         config: {
           subtree: true,
           childList: true,
         },
+        mutationSelectors: [".douyin_login_iframe", 'div[id^="login-full-panel-"]', "body > div"],
         immediate: true,
-        callback: () => {
+        minIntervalMs: 100,
+        run: () => {
           lockFn.run();
         },
+        meta: () => ({ pathname: window.location.pathname }),
       });
       return [
         addBlockCSS('div[id^="login-full-panel-"]', ".douyin_login_iframe:has(iframe)"),
         () => {
-          observer.disconnect();
+          stopObserver();
         },
         watchLoginDialogToClose.destory,
         disguiseLogin.destory,
@@ -23282,15 +23664,21 @@
         }
         $close.click();
       });
-      const observer = utils.mutationObserver(document, {
+      const stopObserver = DouYinMutationScheduler.register({
+        id: "account.commentLoginGuide",
+        scope: "account",
+        target: document,
         config: {
           subtree: true,
           childList: true,
         },
+        mutationSelectors: ['[id^="related-video-card-login-guide"]'],
         immediate: true,
-        callback: () => {
+        minIntervalMs: 100,
+        run: () => {
           lockFn.run();
         },
+        meta: () => ({ pathname: window.location.pathname }),
       });
       return [
         addBlockCSS('[id^="related-video-card-login-guide"]'),
@@ -23301,300 +23689,11 @@
         }
       `),
         () => {
-          observer?.disconnect();
+          stopObserver();
         },
       ];
     },
   };
-  var DEFAULT_MIN_INTERVAL_MS = 100;
-  var MAX_SELECTOR_GATE_MUTATION_RECORDS = 40;
-  var groupsByTarget = new WeakMap();
-  var tasksById = new Map();
-  var getMutationObserverCtor = () => {
-    const mutationObserverCtor =
-      globalThis.MutationObserver ?? globalThis.webkitMutationObserver ?? globalThis.MozMutationObserver;
-    if (!mutationObserverCtor) throw new Error("MutationObserver is not available");
-    return mutationObserverCtor;
-  };
-  var normalizeConfig = (config) => ({
-    childList: config.childList === true,
-    subtree: config.subtree === true,
-    attributes: config.attributes === true || config.attributeOldValue === true || config.attributeFilter != null,
-    attributeOldValue: config.attributeOldValue === true,
-    attributeFilter: config.attributeFilter ? [...config.attributeFilter].sort() : null,
-    characterData: config.characterData === true || config.characterDataOldValue === true,
-    characterDataOldValue: config.characterDataOldValue === true,
-  });
-  var createConfigKey = (config) => JSON.stringify(normalizeConfig(config));
-  var describeTarget = (target) => {
-    if (typeof document !== "undefined") {
-      if (target === document) return "document";
-      if (target === document.body) return "document.body";
-      if (target === document.documentElement) return "document.documentElement";
-    }
-    if (typeof Element !== "undefined" && target instanceof Element) return `element:${target.tagName.toLowerCase()}`;
-    return target.nodeName || "node";
-  };
-  var getGroupScopes = (group) => {
-    return [...new Set([...group.tasks.values()].map((task) => task.scope))].sort();
-  };
-  var getCallbackKey = (group) => {
-    const scopes = getGroupScopes(group);
-    return scopes.length === 1 ? `observer.scheduler.${scopes[0]}.callback` : "observer.scheduler.common.callback";
-  };
-  var getGroupMeta = (group, mutations) => ({
-    target: describeTarget(group.target),
-    configKey: group.configKey,
-    taskCount: group.tasks.size,
-    mutationCount: mutations?.length ?? 0,
-    scopes: getGroupScopes(group).join(","),
-  });
-  var updateActiveTaskGauge = (group) => {
-    DouYinPerformance.gauge("observer.scheduler.activeTaskCount", group.tasks.size, {
-      target: describeTarget(group.target),
-      configKey: group.configKey,
-      scopes: getGroupScopes(group).join(","),
-    });
-  };
-  var markPending = (task, reason) => {
-    if (task.cleaned) return;
-    if (task.pending) {
-      DouYinPerformance.increment(`observer.scheduler.${task.scope}.coalesced`, 1, {
-        taskId: task.id,
-        reason,
-      });
-      return;
-    }
-    task.pending = true;
-  };
-  var cancelFlush = (group) => {
-    if (group.flushFrameId != null) {
-      cancelAnimationFrame(group.flushFrameId);
-      group.flushFrameId = void 0;
-    }
-    if (group.flushTimerId != null) {
-      clearTimeout(group.flushTimerId);
-      group.flushTimerId = void 0;
-    }
-  };
-  var hasPendingTasks = (group) => [...group.tasks.values()].some((task) => task.pending && !task.cleaned);
-  var reportTaskError = (error) => {
-    setTimeout(() => {
-      throw error;
-    }, 0);
-  };
-  var getTaskRunMeta = (task, pendingTaskCount) => ({
-    target: describeTarget(task.group.target),
-    configKey: task.group.configKey,
-    taskId: task.id,
-    pendingTaskCount,
-    ...(task.meta?.() ?? {}),
-  });
-  var validateMutationSelectors = (taskId, selectors) => {
-    if (!selectors?.length || typeof document === "undefined") return;
-    const validationElement = document.documentElement;
-    selectors.forEach((selector) => {
-      try {
-        validationElement.matches(selector);
-        validationElement.querySelector(selector);
-      } catch (error) {
-        throw new Error(`Invalid mutation selector for ${taskId}: ${selector}`, { cause: error });
-      }
-    });
-  };
-  var elementMatchesSelfOrAncestor = (element, selector) => {
-    return element.matches(selector) || element.closest(selector) != null;
-  };
-  var targetNodeMatchesMutationSelector = (node, selector) => {
-    if (typeof Element !== "undefined" && node instanceof Element) return elementMatchesSelfOrAncestor(node, selector);
-    return node.parentElement != null && elementMatchesSelfOrAncestor(node.parentElement, selector);
-  };
-  var addedNodeMatchesMutationSelector = (node, selector) => {
-    if (typeof Element !== "undefined" && node instanceof Element)
-      return node.matches(selector) || node.querySelector(selector) != null;
-    return (
-      typeof DocumentFragment !== "undefined" &&
-      node instanceof DocumentFragment &&
-      node.querySelector(selector) != null
-    );
-  };
-  var mutationMatchesSelectors = (mutation, selectors) => {
-    const addedNodes = mutation.addedNodes.length > 0 ? Array.from(mutation.addedNodes) : [];
-    return selectors.some((selector) => {
-      if (targetNodeMatchesMutationSelector(mutation.target, selector)) return true;
-      return addedNodes.some((node) => addedNodeMatchesMutationSelector(node, selector));
-    });
-  };
-  var taskMatchesMutations = (task, mutations, bypassSelectorGate) => {
-    const selectors = task.mutationSelectors;
-    if (!selectors?.length) return true;
-    if (bypassSelectorGate) return true;
-    return mutations.some((mutation) => mutationMatchesSelectors(mutation, selectors));
-  };
-  var scheduleFlush = (group, delayMs = 0) => {
-    if (group.tasks.size === 0 || !hasPendingTasks(group)) return;
-    if (delayMs <= 0 && group.flushTimerId != null) {
-      clearTimeout(group.flushTimerId);
-      group.flushTimerId = void 0;
-    }
-    if (group.flushFrameId != null || group.flushTimerId != null) return;
-    if (delayMs > 0) {
-      group.flushTimerId = setTimeout(() => {
-        group.flushTimerId = void 0;
-        scheduleFlush(group);
-      }, delayMs);
-      return;
-    }
-    if (typeof requestAnimationFrame === "function") {
-      group.flushFrameId = requestAnimationFrame(() => {
-        group.flushFrameId = void 0;
-        flushGroup(group);
-      });
-      return;
-    }
-    group.flushTimerId = setTimeout(() => {
-      group.flushTimerId = void 0;
-      flushGroup(group);
-    }, 16);
-  };
-  var flushGroup = (group) => {
-    const now = performance.now();
-    const pendingTaskCount = [...group.tasks.values()].filter((task) => task.pending && !task.cleaned).length;
-    let nextDelayMs;
-    [...group.tasks.values()].forEach((task) => {
-      if (!task.pending || task.cleaned) return;
-      const waitMs = task.lastRunAt + task.minIntervalMs - now;
-      if (waitMs > 0) {
-        DouYinPerformance.increment(`observer.scheduler.${task.scope}.skipped`, 1, {
-          taskId: task.id,
-          reason: "minInterval",
-          waitMs: Math.ceil(waitMs),
-        });
-        nextDelayMs = nextDelayMs == null ? waitMs : Math.min(nextDelayMs, waitMs);
-        return;
-      }
-      task.pending = false;
-      task.lastRunAt = performance.now();
-      try {
-        DouYinPerformance.measure(
-          `observer.scheduler.${task.scope}.taskRun`,
-          () => {
-            task.run();
-          },
-          () => getTaskRunMeta(task, pendingTaskCount)
-        );
-      } catch (error) {
-        reportTaskError(error);
-      }
-    });
-    if (nextDelayMs != null) {
-      scheduleFlush(group, Math.max(1, nextDelayMs));
-      return;
-    }
-    if (hasPendingTasks(group)) scheduleFlush(group);
-  };
-  var handleMutationRecords = (group, mutations) => {
-    let matchedTaskCount = 0;
-    let gatedTaskCount = 0;
-    let bypassedTaskCount = 0;
-    const bypassSelectorGate = mutations.length > MAX_SELECTOR_GATE_MUTATION_RECORDS;
-    DouYinPerformance.measure(
-      getCallbackKey(group),
-      () => {
-        group.tasks.forEach((task) => {
-          if (bypassSelectorGate && task.mutationSelectors?.length) {
-            bypassedTaskCount++;
-            DouYinPerformance.increment(`observer.scheduler.${task.scope}.gateBypassed`, 1, {
-              taskId: task.id,
-              reason: "largeMutationBatch",
-              mutationCount: mutations.length,
-            });
-          } else if (!taskMatchesMutations(task, mutations, bypassSelectorGate)) {
-            gatedTaskCount++;
-            DouYinPerformance.increment(`observer.scheduler.${task.scope}.gated`, 1, {
-              taskId: task.id,
-              reason: "selector",
-            });
-            return;
-          }
-          matchedTaskCount++;
-          markPending(task, "mutation");
-        });
-        scheduleFlush(group);
-      },
-      () => ({
-        ...getGroupMeta(group, mutations),
-        matchedTaskCount,
-        gatedTaskCount,
-        bypassedTaskCount,
-        selectorGateMode: bypassSelectorGate ? "bypassed-large-batch" : "selector",
-        selectorGateThreshold: MAX_SELECTOR_GATE_MUTATION_RECORDS,
-      })
-    );
-  };
-  var getOrCreateGroup = (target, config) => {
-    const configKey = createConfigKey(config);
-    let targetGroups = groupsByTarget.get(target);
-    if (!targetGroups) {
-      targetGroups = new Map();
-      groupsByTarget.set(target, targetGroups);
-    }
-    const existingGroup = targetGroups.get(configKey);
-    if (existingGroup) return existingGroup;
-    let group;
-    const observer = new (getMutationObserverCtor())((mutations) => {
-      handleMutationRecords(group, mutations);
-    });
-    observer.observe(target, config);
-    group = {
-      target,
-      configKey,
-      observer,
-      tasks: new Map(),
-    };
-    targetGroups.set(configKey, group);
-    return group;
-  };
-  var removeTask = (task) => {
-    if (task.cleaned) return;
-    task.cleaned = true;
-    task.pending = false;
-    if (tasksById.get(task.id) === task) tasksById.delete(task.id);
-    const group = task.group;
-    group.tasks.delete(task.id);
-    updateActiveTaskGauge(group);
-    if (group.tasks.size === 0) {
-      group.observer.disconnect();
-      cancelFlush(group);
-      const targetGroups = groupsByTarget.get(group.target);
-      targetGroups?.delete(group.configKey);
-      if (targetGroups?.size === 0) groupsByTarget.delete(group.target);
-    }
-  };
-  var register = (task) => {
-    if (!task.id.trim()) throw new Error("DouYinMutationScheduler task id is required");
-    validateMutationSelectors(task.id, task.mutationSelectors);
-    tasksById.get(task.id)?.cleanup();
-    const group = getOrCreateGroup(task.target, task.config);
-    const scheduledTask = {
-      ...task,
-      group,
-      cleaned: false,
-      pending: false,
-      lastRunAt: Number.NEGATIVE_INFINITY,
-      minIntervalMs: Math.max(0, task.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS),
-      cleanup: () => removeTask(scheduledTask),
-    };
-    group.tasks.set(task.id, scheduledTask);
-    tasksById.set(task.id, scheduledTask);
-    updateActiveTaskGauge(group);
-    if (task.immediate) {
-      markPending(scheduledTask, "immediate");
-      scheduleFlush(group);
-    }
-    return scheduledTask.cleanup;
-  };
-  var DouYinMutationScheduler = { register };
   var DouYinLiveMessageFilter = {
     key: "douyin-live-danmu-rule",
     $data: {
@@ -25292,6 +25391,183 @@
     });
     return result;
   };
+  var owner$1 = "video-player";
+  var DouYinVideoPlayerSettingRegistry = {
+    chooseVideoDefinition: {
+      key: "chooseVideoDefinition",
+      label: "清晰度",
+      defaultValue: -2,
+      owner: owner$1,
+    },
+    fullScreen: {
+      key: "fullScreen",
+      label: "沉浸模式",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    mobileMode: {
+      key: "mobileMode",
+      label: "手机模式",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    changeCommentToBottom: {
+      key: "changeCommentToBottom",
+      label: "评论区移到中间",
+      defaultValue: true,
+      owner: owner$1,
+    },
+    repairProgressBar: {
+      key: "repairProgressBar",
+      label: "修复进度条",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    gestureBackCloseComment: {
+      key: "dy-video-gestureBackCloseComment",
+      label: "手势返回关闭评论区",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    waitToRemovePauseDialog: {
+      key: "dy-video-waitToRemovePauseDialog",
+      label: "监听并关闭【长时间无操作，已暂停播放】弹窗",
+      defaultValue: true,
+      owner: owner$1,
+    },
+    hookCopyLinkButton: {
+      key: "dy-video-hookCopyLinkButton",
+      label: "修改复制链接内容",
+      defaultValue: true,
+      owner: owner$1,
+    },
+    autoEnterElementFullScreen: {
+      key: "autoEnterElementFullScreen",
+      label: "自动进入网页全屏",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    doubleClickAction: {
+      key: "dy-video-doubleClickAction",
+      label: "双击video动作",
+      defaultValue: "",
+      owner: owner$1,
+    },
+    removeStyleBottom: {
+      key: "dy-video-removeStyle-bottom",
+      label: "移除video的bottom偏移",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    disableRightToolbarTransform: {
+      key: "dy-video-disableRightToolbarTransform",
+      label: "禁用右侧工具栏的transform",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    objectFit: {
+      key: "dy-video-object-fit",
+      label: "object-fit",
+      defaultValue: "",
+      owner: owner$1,
+    },
+    allowSelectTitleText: {
+      key: "dy-video-allowSelectTitleText",
+      label: "解除视频文案复制限制",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    playerCollectShowScroll: {
+      key: "dy-video-playerCollectShowScroll",
+      label: "收藏夹显示滚动条",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    commentTimeJump: {
+      key: "dy-video-commentTimeJump",
+      label: "评论区时间可跳转",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    parseVideo: {
+      key: "parseVideo",
+      label: "视频解析",
+      defaultValue: true,
+      owner: owner$1,
+    },
+    backgroundColorEnabled: {
+      key: "dy-video-bgColor-enable",
+      label: "启用",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    backgroundColor: {
+      key: "dy-video-changeBackgroundColor",
+      label: "视频背景颜色",
+      defaultValue: "#000000",
+      owner: owner$1,
+    },
+    playbackRateEnabled: {
+      key: "dy-video-playbackrate",
+      label: "启用",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    playbackRateValue: {
+      key: "dy-video-playbackrate-select-value",
+      label: "倍速",
+      defaultValue: 1,
+      owner: owner$1,
+    },
+    titleInfoAutoHide: {
+      key: "dy-video-titleInfoAutoHide",
+      label: "自动隐藏视频信息",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    titleInfoAutoHideDelayTime: {
+      key: "dy-video-titleInfoAutoHide-delayTime",
+      label: "延迟自动隐藏的时间",
+      defaultValue: 3e3,
+      owner: owner$1,
+    },
+    videoControlsAutoHide: {
+      key: "dy-video-videoControlsAutoHide",
+      label: "自动隐藏视频控件",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    videoControlsAutoHideDelayTime: {
+      key: "dy-video-videoControlsAutoHide-delayTime",
+      label: "延迟自动隐藏的时间",
+      defaultValue: 3e3,
+      owner: owner$1,
+    },
+    rightToolBarAutoHide: {
+      key: "dy-video-rightToolBarAutoHide",
+      label: "自动隐藏右侧工具栏",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    rightToolBarAutoHideDelayTime: {
+      key: "dy-video-rightToolBarAutoHide-delayTime",
+      label: "延迟自动隐藏的时间",
+      defaultValue: 3e3,
+      owner: owner$1,
+    },
+  };
+  var VIDEO_PLAYER_AUTO_ENTER_FULLSCREEN_SETTING_KEYS = [
+    DouYinVideoPlayerSettingRegistry.autoEnterElementFullScreen.key,
+    "search-autoEnterElementFullScreen",
+  ];
+  var VIDEO_PLAYER_BACKGROUND_COLOR_SETTING_KEYS = [
+    DouYinVideoPlayerSettingRegistry.backgroundColorEnabled.key,
+    DouYinVideoPlayerSettingRegistry.backgroundColor.key,
+  ];
+  var VIDEO_PLAYER_PLAYBACK_RATE_SETTING_KEYS = [
+    DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key,
+    DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
+  ];
   function changeCommentToBottom() {
     log.info("评论区移到中间");
     return [
@@ -25330,7 +25606,7 @@
     const result = [];
     DouYin.initialScale();
     result.push(addBlockCSS("img#douyin-temp-sidebar"), addStyle(mobile_default$1));
-    Panel.onceExec("repairProgressBar", () => {
+    Panel.onceExec(DouYinVideoPlayerSettingRegistry.repairProgressBar.key, () => {
       result.push(...repairVideoProgressBar());
     });
     return result;
@@ -25349,8 +25625,8 @@
       }
 			`),
     ];
-    const mobileMode = Panel.getDynamicValue("mobileMode");
-    const repairProgressBar = Panel.getDynamicValue("repairProgressBar");
+    const mobileMode = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.mobileMode.key);
+    const repairProgressBar = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.repairProgressBar.key);
     result.push(mobileMode.destory, repairProgressBar.destory);
     let touchStartOff;
     let touchEndOff;
@@ -25417,7 +25693,7 @@
   }
   function titleInfoAutoHide() {
     log.info(`自动隐藏视频信息`);
-    return DouYinVideoElementAutoHide("dy-video-titleInfoAutoHide-delayTime", [
+    return DouYinVideoElementAutoHide(DouYinVideoPlayerSettingRegistry.titleInfoAutoHideDelayTime.key, [
       "#video-info-wrap",
       ".basePlayerContainer .player-position-box-bottom",
       '[data-e2e="feed-live"] .douyin-player > div:has([aria-label*="直播"])',
@@ -25425,14 +25701,14 @@
   }
   function videoControlsAutoHide() {
     log.info(`自动隐藏视频控件`);
-    return DouYinVideoElementAutoHide("dy-video-videoControlsAutoHide-delayTime", [
+    return DouYinVideoElementAutoHide(DouYinVideoPlayerSettingRegistry.videoControlsAutoHideDelayTime.key, [
       `xg-controls.xgplayer-controls`,
       `[data-e2e="feed-live"] .douyin-player-controls`,
     ]);
   }
   function rightToolBarAutoHide() {
     log.info(`自动隐藏右侧工具栏`);
-    const result = DouYinVideoElementAutoHide("dy-video-titleInfoAutoHide-delayTime", [
+    const result = DouYinVideoElementAutoHide(DouYinVideoPlayerSettingRegistry.titleInfoAutoHideDelayTime.key, [
       ".positionBox",
       '[data-e2e="feed-live"] .douyin-player > div:has(svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"])',
     ]);
@@ -27671,6 +27947,27 @@
       }
     }
   };
+  var owner = "video-filter";
+  var DouYinVideoFilterSettingRegistry = {
+    networkEnable: {
+      key: "shieldVideo-exec-network-enable",
+      label: "启用",
+      defaultValue: true,
+      owner,
+    },
+    onlyShowFilteredVideo: {
+      key: "shieldVideo-only-show-filtered-video",
+      label: "仅显示被过滤的视频",
+      defaultValue: false,
+      owner,
+    },
+    addParseVideoInfoButton: {
+      key: "shieldVideo-add-parseVideoInfoButton",
+      label: "新增 {...} 按钮",
+      defaultValue: true,
+      owner,
+    },
+  };
   var RuleStorage = class {
     option;
     constructor(option) {
@@ -28280,7 +28577,7 @@
       this.storage.exportRules(fileName);
     }
   };
-  var DOUYIN_VIDEO_FILTER_ENABLE_KEY = "shieldVideo-exec-network-enable";
+  var DOUYIN_VIDEO_FILTER_ENABLE_KEY = DouYinVideoFilterSettingRegistry.networkEnable.key;
   var DouYinVideoFilterState = {
     enable: void 0,
     onlyShowFilteredVideo: void 0,
@@ -28310,10 +28607,10 @@
     videoFilterRules: [],
     ensureDynamicValues() {
       if (this.addParseButton == null)
-        this.addParseButton = Panel.getDynamicValue("shieldVideo-add-parseVideoInfoButton");
+        this.addParseButton = Panel.getDynamicValue(DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key);
       if (this.enable == null) this.enable = Panel.getDynamicValue(DOUYIN_VIDEO_FILTER_ENABLE_KEY);
       if (this.onlyShowFilteredVideo == null)
-        this.onlyShowFilteredVideo = Panel.getDynamicValue("shieldVideo-only-show-filtered-video");
+        this.onlyShowFilteredVideo = Panel.getDynamicValue(DouYinVideoFilterSettingRegistry.onlyShowFilteredVideo.key);
     },
     destroyDynamicValues() {
       if (this.addParseButton != null) {
@@ -30685,14 +30982,14 @@
         DouYinLifecycle.cleanup("dy-video-filter-network-hook", "feature");
         DouYinLifecycle.cleanup("dy-video-filter-parse-button", "feature");
         Panel.deleteExecMenuOnce(this.$key.ENABLE_KEY);
-        Panel.deleteExecMenuOnce("shieldVideo-add-parseVideoInfoButton");
+        Panel.deleteExecMenuOnce(DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key);
         this.destroyDynamicValues();
         return;
       }
       this.ensureDynamicValues();
       this.execFilter();
       domUtils.onReady(() => {
-        Panel.execMenuOnce("shieldVideo-add-parseVideoInfoButton", () => {
+        Panel.execMenuOnce(DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key, () => {
           return this.registerFeatureLifecycle("dy-video-filter-parse-button", () => this.addParseButton());
         });
       });
@@ -31657,7 +31954,7 @@
       }
       return false;
     };
-    const waitToRemovePauseDialog = Panel.getDynamicValue("dy-video-waitToRemovePauseDialog");
+    const waitToRemovePauseDialog = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key);
     const lockFn = new utils.LockFunction(() => {
       let candidateCount = 0;
       let closedCount = 0;
@@ -31765,10 +32062,14 @@
       const intervalId = setInterval(() => {
         setVideoQuality(chooseStr);
       }, 250);
-      setTimeout(() => {
+      const timeoutId = setTimeout(() => {
         clearInterval(intervalId);
       }, 10 * 1e3);
       log.success("设置当前视频的清晰度: " + choose.gearName);
+      return () => {
+        clearInterval(intervalId);
+        clearTimeout(timeoutId);
+      };
     } else log.error("该清晰度不存在: " + mode);
   }
   function chooseVideoRate(rate = "1") {
@@ -31846,20 +32147,30 @@
     ];
   }
   function registerVideoPlayerSettingBindings(target) {
-    Panel.execMenuOnce("changeCommentToBottom", () => {
+    const registerRouteQuality = () => {
+      DouYinLifecycle.register("dy-video-choose-quality", "route", () => {
+        return target.chooseQuality(
+          Panel.getValue(
+            DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key,
+            DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.defaultValue
+          )
+        );
+      });
+    };
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.changeCommentToBottom.key, () => {
       return target.changeCommentToBottom();
     });
-    Panel.execMenuOnce("fullScreen", (config) => {
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.fullScreen.key, (config) => {
       return target.fullScreen(config.value);
     });
-    Panel.execMenuOnce("parseVideo", () => {
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.parseVideo.key, () => {
       return target.supportVideoDownloader();
     });
-    Panel.execMenuOnce("dy-video-hookCopyLinkButton", () => {
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.hookCopyLinkButton.key, () => {
       return target.hookCopyLinkButton();
     });
     Panel.exec(
-      ["autoEnterElementFullScreen", "search-autoEnterElementFullScreen"],
+      VIDEO_PLAYER_AUTO_ENTER_FULLSCREEN_SETTING_KEYS,
       () => {
         target.autoEnterElementFullScreen();
       },
@@ -31877,60 +32188,60 @@
       },
       false
     );
-    Panel.execMenuOnce("dy-video-doubleClickAction", (option) => {
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.doubleClickAction.key, (option) => {
       if (option.value === "") return;
       return target.doubleClickAction(option.value);
     });
-    Panel.execMenuOnce(["dy-video-bgColor-enable", "dy-video-changeBackgroundColor"], (option) => {
+    Panel.execMenuOnce(VIDEO_PLAYER_BACKGROUND_COLOR_SETTING_KEYS, (option) => {
       return target.changeBackgroundColor(option.value[1]);
     });
-    Panel.execMenuOnce("repairProgressBar", () => {
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.repairProgressBar.key, () => {
       const result = [];
-      Panel.onceExec("repairProgressBar", () => {
+      Panel.onceExec(DouYinVideoPlayerSettingRegistry.repairProgressBar.key, () => {
         result.push(...target.repairVideoProgressBar());
       });
       return result;
     });
-    Panel.execMenuOnce("dy-video-gestureBackCloseComment", () => {
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.key, () => {
       return target.gestureBackCloseComment();
     });
-    Panel.execMenuOnce("dy-video-removeStyle-bottom", () => {
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.removeStyleBottom.key, () => {
       return target.removeStyleBottom();
     });
-    Panel.execMenuOnce("dy-video-disableRightToolbarTransform", () => {
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.disableRightToolbarTransform.key, () => {
       return target.disableRightToolbarTransform();
     });
-    target.chooseQuality(Panel.getValue("chooseVideoDefinition"));
-    Panel.execMenuOnce("dy-video-object-fit", (option) => {
+    registerRouteQuality();
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.objectFit.key, (option) => {
       return target.objectFit(option.value);
     });
-    Panel.execMenuOnce(["dy-video-playbackrate", "dy-video-playbackrate-select-value"], (option) => {
+    Panel.execMenuOnce(VIDEO_PLAYER_PLAYBACK_RATE_SETTING_KEYS, (option) => {
       return target.playbackrate(option.value[1]);
     });
-    Panel.execMenuOnce("dy-video-allowSelectTitleText", () => {
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.allowSelectTitleText.key, () => {
       return target.allowSelectTitleText();
     });
-    Panel.execMenuOnce("dy-video-playerCollectShowScroll", () => {
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.playerCollectShowScroll.key, () => {
       return target.playerCollectShowScroll();
     });
     domUtils.onReady(() => {
-      target.chooseQuality(Panel.getValue("chooseVideoDefinition"));
-      Panel.execMenuOnce("dy-video-waitToRemovePauseDialog", () => {
+      registerRouteQuality();
+      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key, () => {
         return target.waitToRemovePauseDialog();
       });
-      Panel.execMenuOnce("mobileMode", () => {
+      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.mobileMode.key, () => {
         return target.mobileMode();
       });
-      Panel.execMenuOnce("dy-video-titleInfoAutoHide", () => {
+      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.titleInfoAutoHide.key, () => {
         return target.titleInfoAutoHide();
       });
-      Panel.execMenuOnce("dy-video-videoControlsAutoHide", () => {
+      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.videoControlsAutoHide.key, () => {
         return target.videoControlsAutoHide();
       });
-      Panel.execMenuOnce("dy-video-rightToolBarAutoHide", () => {
+      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.rightToolBarAutoHide.key, () => {
         return target.rightToolBarAutoHide();
       });
-      Panel.execMenuOnce("dy-video-commentTimeJump", () => {
+      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.commentTimeJump.key, () => {
         return target.commentTimeJump();
       });
     });
@@ -31982,21 +32293,27 @@
         },
         "dy-video-shortcut-immersionMode": {
           callback() {
-            let value = Panel.getValue("fullScreen");
+            let value = Panel.getValue(
+              DouYinVideoPlayerSettingRegistry.fullScreen.key,
+              DouYinVideoPlayerSettingRegistry.fullScreen.defaultValue
+            );
             if (typeof value === "boolean") value = !value;
             else value = true;
             log.info("触发快捷键 ==> 沉浸模式：" + value);
-            Panel.setValue("fullScreen", value);
+            Panel.setValue(DouYinVideoPlayerSettingRegistry.fullScreen.key, value);
           },
         },
         "dy-video-shortcut-immersionMode-bottomInfoWrap-rightToolBar": {
           callback() {
-            let value = Panel.getValue("fullScreen");
+            let value = Panel.getValue(
+              DouYinVideoPlayerSettingRegistry.fullScreen.key,
+              DouYinVideoPlayerSettingRegistry.fullScreen.defaultValue
+            );
             const defaultValue = "bottomInfoWrap-rightToolBar";
             if (value === defaultValue) value = false;
             else value = defaultValue;
             log.info("触发快捷键 ==> 沉浸模式：" + value);
-            Panel.setValue("fullScreen", value);
+            Panel.setValue(DouYinVideoPlayerSettingRegistry.fullScreen.key, value);
           },
         },
         "dy-video-shortcut-changeVideoMuted": {
@@ -32027,12 +32344,20 @@
         "dy-video-shortcut-playbackRate": {
           callback() {
             log.info("触发快捷键 ==> 倍速播放");
-            const enable = !Boolean(Panel.getValue("dy-video-playbackrate"));
+            const enable = !Boolean(
+              Panel.getValue(
+                DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key,
+                DouYinVideoPlayerSettingRegistry.playbackRateEnabled.defaultValue
+              )
+            );
             if (enable) {
-              const rate = Panel.getValue("dy-video-playbackrate-select-value");
+              const rate = Panel.getValue(
+                DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
+                DouYinVideoPlayerSettingRegistry.playbackRateValue.defaultValue
+              );
               qmsg.success("开启倍速：" + rate);
             } else qmsg.info("关闭倍速");
-            Panel.setValue("dy-video-playbackrate", enable);
+            Panel.setValue(DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key, enable);
           },
         },
       };
@@ -32744,9 +33069,15 @@
       Panel.onceExec("live-parsePlayerInstance", () => {
         return DouYinLivePlayer.registerMenu();
       });
-      Panel.execMenu("live-pauseVideo", () => {
-        this.disableVideoAutoPlay();
-      });
+      Panel.execMenuOnce(
+        "live-pauseVideo",
+        () => {
+          if (!DouYinRouter.isLive()) return;
+          return this.disableVideoAutoPlay();
+        },
+        void 0,
+        true
+      );
       Panel.exec(["live-bgColor-enable", "live-changeBackgroundColor"], () => {
         return this.changeBackgroundColor();
       });
@@ -33083,39 +33414,44 @@
         waitToRemovePauseDialog.destory,
       ];
     },
-    async disableVideoAutoPlay() {
+    disableVideoAutoPlay() {
       log.info(`禁止自动播放视频`);
-      const $video = await domUtils.waitAnyNode(
-        ['.basicPlayer[data-e2e="basicPlayer"] video', "#PlayerLayout .douyin-player video"],
-        1e4
-      );
-      if (!$video) return;
-      $video.autoplay = false;
-      $video.pause();
-      const timeout = 3e3;
-      domUtils.off($video, "play", void 0, { capture: true }, (value) => {
-        return value.callback.toString().includes("disable autoplay listener remove tag");
-      });
-      domUtils.off($video, "pause", void 0, { capture: true }, (value) => {
-        return value.callback.toString().includes("disable autoplay listener remove tag");
-      });
-      domUtils.off($video.parentElement, "click", void 0, {}, (value) => {
-        return value.callback.toString().includes("disable autoplay listener remove tag");
-      });
-      domUtils.off(window, "keydown", void 0, { capture: true }, (value) => {
-        return value.callback.toString().includes("disable autoplay listener remove tag");
-      });
-      const offAllListener = () => {
-        clearTimeout(timeId);
-        playListener.off();
-        clickListener.off();
-        keyboardListener.off();
-        log.info(`已移除监听自动播放`);
+      const selector = ['.basicPlayer[data-e2e="basicPlayer"] video', "#PlayerLayout .douyin-player video"];
+      let cleaned = false;
+      let cleanupRegisteredListeners;
+      domUtils.waitAnyNode(selector, 1e4).then(($video) => {
+        if (cleaned || !$video) return;
+        $video.autoplay = false;
+        $video.pause();
+        const timeout = 3e3;
+        domUtils.off($video, "play", void 0, { capture: true }, (value) => {
+          return value.callback.toString().includes("disable autoplay listener remove tag");
+        });
+        domUtils.off($video, "pause", void 0, { capture: true }, (value) => {
+          return value.callback.toString().includes("disable autoplay listener remove tag");
+        });
+        domUtils.off($video.parentElement, "click", void 0, {}, (value) => {
+          return value.callback.toString().includes("disable autoplay listener remove tag");
+        });
+        domUtils.off(window, "keydown", void 0, { capture: true }, (value) => {
+          return value.callback.toString().includes("disable autoplay listener remove tag");
+        });
+        let timeId;
+        let initialListenersStopped = false;
+        let pauseReloadListener;
+        let playReloadListener;
+        const removeReloadWorkaround = () => {
+          pauseReloadListener?.off();
+          pauseReloadListener = void 0;
+          playReloadListener?.off();
+          playReloadListener = void 0;
+        };
         const listenPlayVideo = () => {
+          playReloadListener?.off();
           domUtils.off($video, "play", void 0, { capture: true }, (value) => {
             return value.callback.toString().includes("disable autoplay listener remove tag");
           });
-          domUtils.on(
+          playReloadListener = domUtils.on(
             $video,
             "play",
             () => {
@@ -33128,60 +33464,79 @@
             }
           );
         };
-        domUtils.on(
-          $video,
-          "pause",
-          () => {
-            listenPlayVideo();
-          },
-          { capture: true }
-        );
-        listenPlayVideo();
-      };
-      const playCallback = (evt) => {
-        domUtils.preventEvent(evt);
-        $video.autoplay = false;
-        $video.pause();
-        log.success("成功禁止自动播放视频(直播)");
-      };
-      const playListener = domUtils.on($video, "play", playCallback, { capture: true });
-      const clickListener = domUtils.on(
-        $video.parentElement,
-        "click",
-        (evt) => {
+        const stopInitialListeners = (enableReloadWorkaround) => {
+          if (initialListenersStopped) return;
+          initialListenersStopped = true;
+          if (timeId != null) {
+            clearTimeout(timeId);
+            timeId = void 0;
+          }
+          playListener.off();
+          clickListener.off();
+          keyboardListener.off();
+          log.info(`已移除监听自动播放`);
+          if (!enableReloadWorkaround || cleaned) return;
+          pauseReloadListener = domUtils.on(
+            $video,
+            "pause",
+            () => {
+              listenPlayVideo();
+            },
+            { capture: true }
+          );
+          listenPlayVideo();
+        };
+        const playCallback = (evt) => {
           domUtils.preventEvent(evt);
-          offAllListener();
-          if ($video.paused) $video.play();
-          else $video.pause();
-        },
-        {
-          capture: true,
-          once: true,
-          overrideTarget: false,
-        }
-      );
-      const keyboardListener = domUtils.on(
-        window,
-        "keydown",
-        (evt) => {
-          if (evt.code === "Space" && !evt.ctrlKey && !evt.altKey && !evt.shiftKey && !evt.metaKey) {
+          $video.autoplay = false;
+          $video.pause();
+          log.success("成功禁止自动播放视频(直播)");
+        };
+        const playListener = domUtils.on($video, "play", playCallback, { capture: true });
+        const clickListener = domUtils.on(
+          $video.parentElement,
+          "click",
+          (evt) => {
             domUtils.preventEvent(evt);
-            offAllListener();
+            stopInitialListeners(true);
             if ($video.paused) $video.play();
             else $video.pause();
+          },
+          {
+            capture: true,
+            once: true,
+            overrideTarget: false,
           }
-        },
-        {
-          capture: true,
-          once: true,
-        }
-      );
-      const timeId = setTimeout(offAllListener, timeout);
-      return [
-        () => {
-          offAllListener();
-        },
-      ];
+        );
+        const keyboardListener = domUtils.on(
+          window,
+          "keydown",
+          (evt) => {
+            if (evt.code === "Space" && !evt.ctrlKey && !evt.altKey && !evt.shiftKey && !evt.metaKey) {
+              domUtils.preventEvent(evt);
+              stopInitialListeners(true);
+              if ($video.paused) $video.play();
+              else $video.pause();
+            }
+          },
+          {
+            capture: true,
+            once: true,
+          }
+        );
+        timeId = setTimeout(() => {
+          stopInitialListeners(true);
+        }, timeout);
+        cleanupRegisteredListeners = () => {
+          stopInitialListeners(false);
+          removeReloadWorkaround();
+        };
+        if (cleaned) cleanupRegisteredListeners();
+      });
+      return () => {
+        cleaned = true;
+        cleanupRegisteredListeners?.();
+      };
     },
     changeBackgroundColor() {
       log.info("修改视频背景颜色");
@@ -34591,7 +34946,7 @@
   var MDouYinShareChallenge = {
     init() {
       addStyle(block_default$1);
-      Panel.onceExec("m-dy-share-challenge-coverTopJump", () => {
+      Panel.execMenuOnce("m-dy-share-challenge-coverTopJump", () => {
         return this.coverTopJump();
       });
       Panel.execMenuOnce("m-dy-share-challenge-coverVideoCard", () => {
@@ -34600,18 +34955,20 @@
     },
     coverTopJump() {
       log.info("阻止上面区域点击跳转至下载页面");
-      domUtils.on(
-        document,
-        "click",
-        ".challenge-body",
-        (event) => {
-          domUtils.preventEvent(event);
-        },
-        {
-          capture: true,
-          overrideTarget: false,
-        }
-      );
+      return [
+        domUtils.on(
+          document,
+          "click",
+          ".challenge-body",
+          (event) => {
+            domUtils.preventEvent(event);
+          },
+          {
+            capture: true,
+            overrideTarget: false,
+          }
+        ).off,
+      ];
     },
     coverVideoCard() {
       log.info("覆盖视频卡片点击事件");
@@ -35172,9 +35529,9 @@
                 type: "container",
                 views: [
                   UISelect(
-                    "清晰度",
-                    "chooseVideoDefinition",
-                    -2,
+                    DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.label,
+                    DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key,
+                    DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.defaultValue,
                     [
                       {
                         text: "超清 4K",
@@ -35209,9 +35566,9 @@
                     "自行选择清晰度"
                   ),
                   UISelect(
-                    "沉浸模式",
-                    "fullScreen",
-                    false,
+                    DouYinVideoPlayerSettingRegistry.fullScreen.label,
+                    DouYinVideoPlayerSettingRegistry.fullScreen.key,
+                    DouYinVideoPlayerSettingRegistry.fullScreen.defaultValue,
                     [
                       {
                         text: "无",
@@ -35233,63 +35590,88 @@
                     void 0,
                     "隐藏右侧工具栏、底部信息栏等"
                   ),
-                  UISwitch("手机模式", "mobileMode", false, void 0, "放大文字和图标"),
-                  UISwitch("评论区移到中间", "changeCommentToBottom", true, void 0, "修改评论区为中间弹出而非右侧区域"),
                   UISwitch(
-                    "修复进度条",
-                    "repairProgressBar",
-                    false,
+                    DouYinVideoPlayerSettingRegistry.mobileMode.label,
+                    DouYinVideoPlayerSettingRegistry.mobileMode.key,
+                    DouYinVideoPlayerSettingRegistry.mobileMode.defaultValue,
+                    void 0,
+                    "放大文字和图标"
+                  ),
+                  UISwitch(
+                    DouYinVideoPlayerSettingRegistry.changeCommentToBottom.label,
+                    DouYinVideoPlayerSettingRegistry.changeCommentToBottom.key,
+                    DouYinVideoPlayerSettingRegistry.changeCommentToBottom.defaultValue,
+                    void 0,
+                    "修改评论区为中间弹出而非右侧区域"
+                  ),
+                  UISwitch(
+                    DouYinVideoPlayerSettingRegistry.repairProgressBar.label,
+                    DouYinVideoPlayerSettingRegistry.repairProgressBar.key,
+                    DouYinVideoPlayerSettingRegistry.repairProgressBar.defaultValue,
                     void 0,
                     "修复移动端不能点击拖拽和定位进度的问题（仅移动端使用）"
                   ),
                   UISwitch(
-                    "手势返回关闭评论区",
-                    "dy-video-gestureBackCloseComment",
-                    false,
+                    DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.label,
+                    DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.key,
+                    DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.defaultValue,
                     void 0,
                     "浏览器手势返回时关闭评论区"
                   ),
                   UISwitch(
-                    "监听并关闭【长时间无操作，已暂停播放】弹窗",
-                    "dy-video-waitToRemovePauseDialog",
-                    true,
+                    DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.label,
+                    DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key,
+                    DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.defaultValue,
                     void 0,
                     "自动监听并检测弹窗"
                   ),
                   UISwitch(
-                    "修改复制链接内容",
-                    "dy-video-hookCopyLinkButton",
-                    true,
+                    DouYinVideoPlayerSettingRegistry.hookCopyLinkButton.label,
+                    DouYinVideoPlayerSettingRegistry.hookCopyLinkButton.key,
+                    DouYinVideoPlayerSettingRegistry.hookCopyLinkButton.defaultValue,
                     void 0,
                     "分享->复制链接，复制的内容仅为链接，不包含其它"
                   ),
                   UISwitch(
-                    "自动进入网页全屏",
-                    "autoEnterElementFullScreen",
-                    false,
+                    DouYinVideoPlayerSettingRegistry.autoEnterElementFullScreen.label,
+                    DouYinVideoPlayerSettingRegistry.autoEnterElementFullScreen.key,
+                    DouYinVideoPlayerSettingRegistry.autoEnterElementFullScreen.defaultValue,
                     void 0,
                     "网页加载完毕后自动点击网页全屏按钮进入全屏"
                   ),
-                  UISelect("双击video动作", "dy-video-doubleClickAction", "", [
-                    {
-                      text: "点赞",
-                      value: "",
-                    },
-                    {
-                      text: "网页全屏",
-                      value: "website-fullscreen",
-                    },
-                    {
-                      text: "全屏",
-                      value: "fullscreen",
-                    },
-                  ]),
-                  UISwitch("移除video的bottom偏移", "dy-video-removeStyle-bottom", false),
-                  UISwitch("禁用右侧工具栏的transform", "dy-video-disableRightToolbarTransform", false),
                   UISelect(
-                    "object-fit",
-                    "dy-video-object-fit",
-                    "",
+                    DouYinVideoPlayerSettingRegistry.doubleClickAction.label,
+                    DouYinVideoPlayerSettingRegistry.doubleClickAction.key,
+                    DouYinVideoPlayerSettingRegistry.doubleClickAction.defaultValue,
+                    [
+                      {
+                        text: "点赞",
+                        value: "",
+                      },
+                      {
+                        text: "网页全屏",
+                        value: "website-fullscreen",
+                      },
+                      {
+                        text: "全屏",
+                        value: "fullscreen",
+                      },
+                    ]
+                  ),
+                  UISwitch(
+                    DouYinVideoPlayerSettingRegistry.removeStyleBottom.label,
+                    DouYinVideoPlayerSettingRegistry.removeStyleBottom.key,
+                    DouYinVideoPlayerSettingRegistry.removeStyleBottom.defaultValue
+                  ),
+                  UISwitch(
+                    DouYinVideoPlayerSettingRegistry.disableRightToolbarTransform.label,
+                    DouYinVideoPlayerSettingRegistry.disableRightToolbarTransform.key,
+                    DouYinVideoPlayerSettingRegistry.disableRightToolbarTransform.defaultValue
+                  ),
+                  UISelect(
+                    DouYinVideoPlayerSettingRegistry.objectFit.label,
+                    DouYinVideoPlayerSettingRegistry.objectFit.key,
+                    DouYinVideoPlayerSettingRegistry.objectFit.defaultValue,
                     [
                       {
                         text: "默认",
@@ -35319,9 +35701,22 @@
                     void 0,
                     "对video的object-fit属性进行覆盖"
                   ),
-                  UISwitch("解除视频文案复制限制", "dy-video-allowSelectTitleText", false),
-                  UISwitch("收藏夹显示滚动条", "dy-video-playerCollectShowScroll", false),
-                  UISwitch("评论区时间可跳转", "dy-video-commentTimeJump", false, void 0),
+                  UISwitch(
+                    DouYinVideoPlayerSettingRegistry.allowSelectTitleText.label,
+                    DouYinVideoPlayerSettingRegistry.allowSelectTitleText.key,
+                    DouYinVideoPlayerSettingRegistry.allowSelectTitleText.defaultValue
+                  ),
+                  UISwitch(
+                    DouYinVideoPlayerSettingRegistry.playerCollectShowScroll.label,
+                    DouYinVideoPlayerSettingRegistry.playerCollectShowScroll.key,
+                    DouYinVideoPlayerSettingRegistry.playerCollectShowScroll.defaultValue
+                  ),
+                  UISwitch(
+                    DouYinVideoPlayerSettingRegistry.commentTimeJump.label,
+                    DouYinVideoPlayerSettingRegistry.commentTimeJump.key,
+                    DouYinVideoPlayerSettingRegistry.commentTimeJump.defaultValue,
+                    void 0
+                  ),
                 ],
               },
               {
@@ -35337,9 +35732,9 @@
                         text: "",
                         views: [
                           UISwitch(
-                            "视频解析",
-                            "parseVideo",
-                            true,
+                            DouYinVideoPlayerSettingRegistry.parseVideo.label,
+                            DouYinVideoPlayerSettingRegistry.parseVideo.key,
+                            DouYinVideoPlayerSettingRegistry.parseVideo.defaultValue,
                             void 0,
                             "点击视频右侧工具栏的分享按钮-下载（无视<code>该视频不支持下载</code>的提示）"
                           ),
@@ -35452,16 +35847,16 @@
                         text: "视频信息",
                         views: [
                           UISwitch(
-                            "自动隐藏视频信息",
-                            "dy-video-titleInfoAutoHide",
-                            false,
+                            DouYinVideoPlayerSettingRegistry.titleInfoAutoHide.label,
+                            DouYinVideoPlayerSettingRegistry.titleInfoAutoHide.key,
+                            DouYinVideoPlayerSettingRegistry.titleInfoAutoHide.defaultValue,
                             void 0,
                             "鼠标移入时自动显示，鼠标移除时自动隐藏"
                           ),
                           UISlider(
-                            "延迟自动隐藏的时间",
-                            "dy-video-titleInfoAutoHide-delayTime",
-                            3e3,
+                            DouYinVideoPlayerSettingRegistry.titleInfoAutoHideDelayTime.label,
+                            DouYinVideoPlayerSettingRegistry.titleInfoAutoHideDelayTime.key,
+                            DouYinVideoPlayerSettingRegistry.titleInfoAutoHideDelayTime.defaultValue,
                             0,
                             8e3,
                             void 0,
@@ -35478,16 +35873,16 @@
                         text: "底部的视频控件",
                         views: [
                           UISwitch(
-                            "自动隐藏视频控件",
-                            "dy-video-videoControlsAutoHide",
-                            false,
+                            DouYinVideoPlayerSettingRegistry.videoControlsAutoHide.label,
+                            DouYinVideoPlayerSettingRegistry.videoControlsAutoHide.key,
+                            DouYinVideoPlayerSettingRegistry.videoControlsAutoHide.defaultValue,
                             void 0,
                             "鼠标移入时自动显示，鼠标移除时自动隐藏"
                           ),
                           UISlider(
-                            "延迟自动隐藏的时间",
-                            "dy-video-videoControlsAutoHide-delayTime",
-                            3e3,
+                            DouYinVideoPlayerSettingRegistry.videoControlsAutoHideDelayTime.label,
+                            DouYinVideoPlayerSettingRegistry.videoControlsAutoHideDelayTime.key,
+                            DouYinVideoPlayerSettingRegistry.videoControlsAutoHideDelayTime.defaultValue,
                             0,
                             8e3,
                             void 0,
@@ -35504,16 +35899,16 @@
                         text: "右侧工具栏",
                         views: [
                           UISwitch(
-                            "自动隐藏右侧工具栏",
-                            "dy-video-rightToolBarAutoHide",
-                            false,
+                            DouYinVideoPlayerSettingRegistry.rightToolBarAutoHide.label,
+                            DouYinVideoPlayerSettingRegistry.rightToolBarAutoHide.key,
+                            DouYinVideoPlayerSettingRegistry.rightToolBarAutoHide.defaultValue,
                             void 0,
                             "鼠标移入时自动显示，鼠标移除时自动隐藏"
                           ),
                           UISlider(
-                            "延迟自动隐藏的时间",
-                            "dy-video-rightToolBarAutoHide-delayTime",
-                            3e3,
+                            DouYinVideoPlayerSettingRegistry.rightToolBarAutoHideDelayTime.label,
+                            DouYinVideoPlayerSettingRegistry.rightToolBarAutoHideDelayTime.key,
+                            DouYinVideoPlayerSettingRegistry.rightToolBarAutoHideDelayTime.defaultValue,
                             0,
                             8e3,
                             void 0,
@@ -35535,7 +35930,13 @@
                         type: "container",
                         text: "",
                         views: [
-                          UISwitch("启用", "dy-video-bgColor-enable", false, void 0, "自定义视频背景色"),
+                          UISwitch(
+                            DouYinVideoPlayerSettingRegistry.backgroundColorEnabled.label,
+                            DouYinVideoPlayerSettingRegistry.backgroundColorEnabled.key,
+                            DouYinVideoPlayerSettingRegistry.backgroundColorEnabled.defaultValue,
+                            void 0,
+                            "自定义视频背景色"
+                          ),
                           UIOwn(
                             ($li) => {
                               const $left = domUtils.createElement("div", {
@@ -35552,7 +35953,10 @@
 											`,
                               });
                               const $color = $right.querySelector(".pops-color-choose");
-                              $color.value = Panel.getValue("dy-video-changeBackgroundColor");
+                              $color.value = Panel.getValue(
+                                DouYinVideoPlayerSettingRegistry.backgroundColor.key,
+                                DouYinVideoPlayerSettingRegistry.backgroundColor.defaultValue
+                              );
                               const $style = domUtils.createElement("style");
                               domUtils.append(document.head, $style);
                               domUtils.on($color, ["input", "propertychange"], () => {
@@ -35562,15 +35966,18 @@
 													background: ${$color.value};
 												}
 												`;
-                                Panel.setValue("dy-video-changeBackgroundColor", $color.value);
+                                Panel.setValue(DouYinVideoPlayerSettingRegistry.backgroundColor.key, $color.value);
                               });
                               $li.appendChild($left);
                               $li.appendChild($right);
                               return $li;
                             },
-                            { "dy-video-changeBackgroundColor": "#000000" },
                             {
-                              text: "视频背景颜色",
+                              [DouYinVideoPlayerSettingRegistry.backgroundColor.key]:
+                                DouYinVideoPlayerSettingRegistry.backgroundColor.defaultValue,
+                            },
+                            {
+                              text: DouYinVideoPlayerSettingRegistry.backgroundColor.label,
                               desc: "自定义视频背景颜色，包括评论区",
                             }
                           ),
@@ -35586,11 +35993,17 @@
                         type: "container",
                         text: "",
                         views: [
-                          UISwitch("启用", "dy-video-playbackrate", false, void 0, "快捷键请到<code>功能</code>中设置"),
+                          UISwitch(
+                            DouYinVideoPlayerSettingRegistry.playbackRateEnabled.label,
+                            DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key,
+                            DouYinVideoPlayerSettingRegistry.playbackRateEnabled.defaultValue,
+                            void 0,
+                            "快捷键请到<code>功能</code>中设置"
+                          ),
                           UISelect(
-                            "倍速",
-                            "dy-video-playbackrate-select-value",
-                            1,
+                            DouYinVideoPlayerSettingRegistry.playbackRateValue.label,
+                            DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
+                            DouYinVideoPlayerSettingRegistry.playbackRateValue.defaultValue,
                             [
                               0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 3.75, 4, 5, 6, 7,
                               8, 9, 10, 11, 12, 13, 14, 15, 16,
@@ -35711,18 +36124,24 @@
                 text: '<a href="https://scriptcat.org/zh-CN/script-show-page/2534#:~:text=%E5%B1%8F%E8%94%BD%E8%A7%84%E5%88%99" target="_blank">点击查看规则</a>',
                 type: "container",
                 views: [
-                  UISwitch("启用", "shieldVideo-exec-network-enable", true, void 0, "开启后以下功能才会生效"),
                   UISwitch(
-                    "仅显示被过滤的视频",
-                    "shieldVideo-only-show-filtered-video",
-                    false,
+                    DouYinVideoFilterSettingRegistry.networkEnable.label,
+                    DouYinVideoFilterSettingRegistry.networkEnable.key,
+                    DouYinVideoFilterSettingRegistry.networkEnable.defaultValue,
+                    void 0,
+                    "开启后以下功能才会生效"
+                  ),
+                  UISwitch(
+                    DouYinVideoFilterSettingRegistry.onlyShowFilteredVideo.label,
+                    DouYinVideoFilterSettingRegistry.onlyShowFilteredVideo.key,
+                    DouYinVideoFilterSettingRegistry.onlyShowFilteredVideo.defaultValue,
                     void 0,
                     "只会显示过滤规则命中的视频"
                   ),
                   UISwitch(
-                    "新增 {...} 按钮",
-                    "shieldVideo-add-parseVideoInfoButton",
-                    true,
+                    DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.label,
+                    DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key,
+                    DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.defaultValue,
                     void 0,
                     "在视频的底部的工具栏中显示 {...} 按钮，用于查看视频信息以便于进行添加过滤规则"
                   ),

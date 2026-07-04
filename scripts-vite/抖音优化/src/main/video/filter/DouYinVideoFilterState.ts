@@ -9,6 +9,7 @@ import { Panel } from "@components/setting/panel";
 import Utils from "@whitesev/utils";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinVideoFilterBase } from "./DouYinVideoFilterBase";
+import { DouYinVideoFilterSettingRegistry } from "./DouYinVideoFilterSettingsRegistry";
 import { FilterRuleRepository } from "./FilterRuleRepository";
 import type {
   DouYinVideoFilterNetworkAwemeInfo,
@@ -16,7 +17,7 @@ import type {
   DouYinVideoFilterRuleOptionScope,
 } from "./DouYinVideoFilterTypes";
 
-export const DOUYIN_VIDEO_FILTER_ENABLE_KEY = "shieldVideo-exec-network-enable";
+export const DOUYIN_VIDEO_FILTER_ENABLE_KEY = DouYinVideoFilterSettingRegistry.networkEnable.key;
 
 export const DouYinVideoFilterState = {
   /**
@@ -74,13 +75,13 @@ export const DouYinVideoFilterState = {
   videoFilterRules: <DouYinVideoFilterRule[]>[],
   ensureDynamicValues() {
     if (this.addParseButton == null) {
-      this.addParseButton = Panel.getDynamicValue("shieldVideo-add-parseVideoInfoButton");
+      this.addParseButton = Panel.getDynamicValue(DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key);
     }
     if (this.enable == null) {
       this.enable = Panel.getDynamicValue(DOUYIN_VIDEO_FILTER_ENABLE_KEY);
     }
     if (this.onlyShowFilteredVideo == null) {
-      this.onlyShowFilteredVideo = Panel.getDynamicValue("shieldVideo-only-show-filtered-video");
+      this.onlyShowFilteredVideo = Panel.getDynamicValue(DouYinVideoFilterSettingRegistry.onlyShowFilteredVideo.key);
     }
   },
   destroyDynamicValues() {

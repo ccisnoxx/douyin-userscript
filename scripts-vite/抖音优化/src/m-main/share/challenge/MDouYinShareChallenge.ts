@@ -7,7 +7,7 @@ import { DouYinUrlHandler } from "@/router/DouYinUrlHandler";
 export const MDouYinShareChallenge = {
   init() {
     addStyle(blockCSS);
-    Panel.onceExec("m-dy-share-challenge-coverTopJump", () => {
+    Panel.execMenuOnce("m-dy-share-challenge-coverTopJump", () => {
       return this.coverTopJump();
     });
     Panel.execMenuOnce("m-dy-share-challenge-coverVideoCard", () => {
@@ -19,7 +19,7 @@ export const MDouYinShareChallenge = {
    */
   coverTopJump() {
     log.info("阻止上面区域点击跳转至下载页面");
-    DOMUtils.on(
+    const result = DOMUtils.on(
       document,
       "click",
       ".challenge-body",
@@ -31,6 +31,7 @@ export const MDouYinShareChallenge = {
         overrideTarget: false,
       }
     );
+    return [result.off];
   },
   /**
    * 覆盖视频卡片点击事件

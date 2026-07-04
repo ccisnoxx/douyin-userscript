@@ -1,39 +1,63 @@
 import { $, $$, DOMUtils, log, utils } from "@/env";
+import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 
 export const DouYinElementUtil = {
   /**
    * 观察 #slidelist的加载每条视频
    * @param callback
    */
-  watchFeedVideoListChange(callback: (osElement: HTMLElement, observer: MutationObserver) => void) {
+  watchFeedVideoListChange(callback: (osElement: HTMLElement) => void) {
     let $os: HTMLElement | undefined | null = null;
+    let cleaned = false;
+    let stopObserver: (() => void) | undefined;
     DOMUtils.onReady(() => {
+      if (cleaned) {
+        return;
+      }
       DOMUtils.waitAnyNode<HTMLDivElement>([
         "#slidelist",
         // 搜索页面的↓搜索结果列表
         '#search-content-area ul[data-e2e="scroll-list"]',
       ]).then(($ele) => {
+        if (cleaned || !$ele) {
+          return;
+        }
         log.info(`启用观察器观察加载的视频`);
-        const lockFn = new utils.LockFunction((observer) => {
+        const lockFn = new utils.LockFunction(() => {
           $os = $os || this.selectorRootOSNode();
           if (!$os) {
             log.error("watchVideDataListChange：获取osElement失败");
             return;
           }
-          callback($os, observer);
+          callback($os);
         }, 50);
-        utils.mutationObserver(document, {
+        stopObserver = DouYinMutationScheduler.register({
+          id: "account.feedVideoList",
+          scope: "account",
+          target: document,
           config: {
             childList: true,
             subtree: true,
           },
+          mutationSelectors: ["#slidelist", '#search-content-area ul[data-e2e="scroll-list"]'],
           immediate: true,
-          callback: (mutations, observer) => {
-            lockFn.run(observer);
+          minIntervalMs: 100,
+          run: () => {
+            lockFn.run();
+          },
+          meta: () => {
+            return {
+              pathname: window.location.pathname,
+            };
           },
         });
       });
     });
+    return () => {
+      cleaned = true;
+      stopObserver?.();
+      stopObserver = undefined;
+    };
   },
   /**
    * 获取根节点元素

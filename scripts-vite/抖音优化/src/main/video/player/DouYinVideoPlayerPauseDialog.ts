@@ -6,6 +6,7 @@ import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { Panel } from "@components/setting/panel";
 import Qmsg from "qmsg";
+import { DouYinVideoPlayerSettingRegistry } from "./DouYinVideoPlayerSettingsRegistry";
 
 /**
  * 信息区域
@@ -48,7 +49,7 @@ export function waitToRemovePauseDialog() {
     }
     return false;
   };
-  const waitToRemovePauseDialog = Panel.getDynamicValue("dy-video-waitToRemovePauseDialog");
+  const waitToRemovePauseDialog = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key);
   const lockFn = new utils.LockFunction(() => {
     let candidateCount = 0;
     let closedCount = 0;

@@ -1,4 +1,5 @@
 import { $, addStyle, DOMUtils, log, utils } from "@/env";
+import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { addBlockCSS } from "@components/env.base";
 import { Panel } from "@components/setting/panel";
@@ -136,45 +137,91 @@ export const DouYinAccount = {
         }
       });
     };
-    DouYinElementUtil.watchFeedVideoListChange(setLogin);
-    DOMUtils.waitNode<HTMLDivElement>("#root div[class*='-os']", WAIT_TIME)
-      .then(() => {
-        const lockFn = new utils.LockFunction(() => {
-          const $os = DouYinElementUtil.selectorRootOSNode();
-          if (!$os) {
+    result.push(DouYinElementUtil.watchFeedVideoListChange(setLogin));
+    {
+      // Observer is created after async DOM readiness; cleanup may run before the node appears.
+      let cleaned = false;
+      let stopObserver: (() => void) | undefined;
+      DOMUtils.waitNode<HTMLDivElement>("#root div[class*='-os']", WAIT_TIME)
+        .then(() => {
+          if (cleaned) {
             return;
           }
-          setLogin($os);
-        }, 70);
-        const observer = utils.mutationObserver(document.body, {
-          config: {
-            subtree: true,
-            childList: true,
-          },
-          immediate: true,
-          callback: () => {
-            lockFn.run();
-          },
+          const lockFn = new utils.LockFunction(() => {
+            const $os = DouYinElementUtil.selectorRootOSNode();
+            if (!$os) {
+              return;
+            }
+            setLogin($os);
+          }, 70);
+          stopObserver = DouYinMutationScheduler.register({
+            id: "account.disguiseLogin.feedRoot",
+            scope: "account",
+            target: document.body || document.documentElement,
+            config: {
+              subtree: true,
+              childList: true,
+            },
+            mutationSelectors: ["#root div[class*='-os']", "#douyin-right-container"],
+            immediate: true,
+            minIntervalMs: 100,
+            run: () => {
+              lockFn.run();
+            },
+            meta: () => ({
+              pathname: window.location.pathname,
+            }),
+          });
+        })
+        .catch((err) => {
+          if (!cleaned) {
+            log.error("伪装登录：等待视频列表根节点失败", err);
+          }
         });
-      })
-      .catch((err) => {});
+      result.push(() => {
+        cleaned = true;
+        stopObserver?.();
+      });
+    }
     /* 直播的顶部live */
     if (DouYinRouter.isLive()) {
       log.info("伪装登录：live");
+      // Keep async registration route-safe when the feature is disabled before waitNode resolves.
+      let cleaned = false;
+      let stopObserver: (() => void) | undefined;
       DOMUtils.waitNode<HTMLDivElement>(`[id^="douyin-header"] div:has(.dy-tip-container)`, WAIT_TIME).then(() => {
+        if (cleaned) {
+          return;
+        }
         const lockFn = new utils.LockFunction(() => {
-          setLogin($<HTMLDivElement>(`[id^="douyin-header"]`)!);
+          const $header = $<HTMLDivElement>(`[id^="douyin-header"]`);
+          if (!$header) {
+            return;
+          }
+          setLogin($header);
         }, 70);
-        utils.mutationObserver(document.body, {
+        stopObserver = DouYinMutationScheduler.register({
+          id: "account.disguiseLogin.liveHeader",
+          scope: "account",
+          target: document.body || document.documentElement,
           config: {
             subtree: true,
             childList: true,
           },
+          mutationSelectors: [`[id^="douyin-header"]`, ".dy-tip-container"],
           immediate: true,
-          callback: () => {
+          minIntervalMs: 100,
+          run: () => {
             lockFn.run();
           },
+          meta: () => ({
+            pathname: window.location.pathname,
+          }),
         });
+      });
+      result.push(() => {
+        cleaned = true;
+        stopObserver?.();
       });
     } else if (DouYinRouter.isSearch()) {
       log.info("伪装登录：search");
@@ -191,24 +238,41 @@ export const DouYinAccount = {
           Reflect.set(reactProps.children[1].props, "isClient", true);
         }
       }
+      // Keep async registration route-safe when the feature is disabled before waitNode resolves.
+      let cleaned = false;
+      let stopObserver: (() => void) | undefined;
       DOMUtils.waitNode<HTMLDivElement>("#root > div", WAIT_TIME).then(($rootDiv) => {
-        if (!$rootDiv) {
-          log.error("#root > div获取失败");
+        if (cleaned || !$rootDiv) {
+          if (!$rootDiv) {
+            log.error("#root > div获取失败");
+          }
           return;
         }
         const lockFn = new utils.LockFunction(() => {
           setUserInfoBySearch($rootDiv);
         }, 70);
-        utils.mutationObserver(document, {
+        stopObserver = DouYinMutationScheduler.register({
+          id: "account.disguiseLogin.searchRoot",
+          scope: "account",
+          target: document,
           config: {
             subtree: true,
             childList: true,
           },
+          mutationSelectors: ["#root > div"],
           immediate: true,
-          callback: () => {
+          minIntervalMs: 100,
+          run: () => {
             lockFn.run();
           },
+          meta: () => ({
+            pathname: window.location.pathname,
+          }),
         });
+      });
+      result.push(() => {
+        cleaned = true;
+        stopObserver?.();
       });
     }
     if (!Panel.getValue("watchLoginDialogToClose")) {
@@ -280,21 +344,29 @@ export const DouYinAccount = {
         }
       }
     });
-    const observer = utils.mutationObserver(document, {
+    const stopObserver = DouYinMutationScheduler.register({
+      id: "account.loginDialog",
+      scope: "account",
+      target: document,
       config: {
         subtree: true,
         childList: true,
       },
+      mutationSelectors: [".douyin_login_iframe", 'div[id^="login-full-panel-"]', "body > div"],
       immediate: true,
-      callback: () => {
+      minIntervalMs: 100,
+      run: () => {
         lockFn.run();
       },
+      meta: () => ({
+        pathname: window.location.pathname,
+      }),
     });
 
     return [
       addBlockCSS('div[id^="login-full-panel-"]', ".douyin_login_iframe:has(iframe)"),
       () => {
-        observer.disconnect();
+        stopObserver();
       },
       watchLoginDialogToClose.destory,
       disguiseLogin.destory,
@@ -317,15 +389,23 @@ export const DouYinAccount = {
       }
       $close.click();
     });
-    const observer = utils.mutationObserver(document, {
+    const stopObserver = DouYinMutationScheduler.register({
+      id: "account.commentLoginGuide",
+      scope: "account",
+      target: document,
       config: {
         subtree: true,
         childList: true,
       },
+      mutationSelectors: ['[id^="related-video-card-login-guide"]'],
       immediate: true,
-      callback: () => {
+      minIntervalMs: 100,
+      run: () => {
         lockFn.run();
       },
+      meta: () => ({
+        pathname: window.location.pathname,
+      }),
     });
     return [
       addBlockCSS('[id^="related-video-card-login-guide"]'),
@@ -336,7 +416,7 @@ export const DouYinAccount = {
         }
       `),
       () => {
-        observer?.disconnect();
+        stopObserver();
       },
     ];
   },

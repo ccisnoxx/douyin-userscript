@@ -1,6 +1,8 @@
 import { DOMUtils, log, SCRIPT_NAME } from "@/env";
 import { DouYinVideoFilter } from "@/main/video/filter/DouYinVideoFilter";
+import { DouYinVideoFilterSettingRegistry } from "@/main/video/filter/DouYinVideoFilterSettingsRegistry";
 import { DouYinVideoPlayerShortCut } from "@/main/video/player/DouYinVideoPlayerShortCut";
+import { DouYinVideoPlayerSettingRegistry } from "@/main/video/player/DouYinVideoPlayerSettingsRegistry";
 import { UIButton } from "@components/setting/components/ui-button";
 import { UIButtonShortCut } from "@components/setting/components/ui-button-shortcut";
 import { UIInput } from "@components/setting/components/ui-input";
@@ -29,9 +31,9 @@ export const PanelVideoConfig: PopsPanelContentConfig = {
               type: "container",
               views: [
                 UISelect<number>(
-                  "清晰度",
-                  "chooseVideoDefinition",
-                  -2,
+                  DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.label,
+                  DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key,
+                  DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.defaultValue,
                   [
                     {
                       text: "超清 4K",
@@ -67,9 +69,9 @@ export const PanelVideoConfig: PopsPanelContentConfig = {
                   "自行选择清晰度"
                 ),
                 UISelect(
-                  "沉浸模式",
-                  "fullScreen",
-                  false as string | boolean,
+                  DouYinVideoPlayerSettingRegistry.fullScreen.label,
+                  DouYinVideoPlayerSettingRegistry.fullScreen.key,
+                  DouYinVideoPlayerSettingRegistry.fullScreen.defaultValue,
                   [
                     {
                       text: "无",
@@ -91,63 +93,88 @@ export const PanelVideoConfig: PopsPanelContentConfig = {
                   void 0,
                   "隐藏右侧工具栏、底部信息栏等"
                 ),
-                UISwitch("手机模式", "mobileMode", false, void 0, "放大文字和图标"),
-                UISwitch("评论区移到中间", "changeCommentToBottom", true, void 0, "修改评论区为中间弹出而非右侧区域"),
                 UISwitch(
-                  "修复进度条",
-                  "repairProgressBar",
-                  false,
+                  DouYinVideoPlayerSettingRegistry.mobileMode.label,
+                  DouYinVideoPlayerSettingRegistry.mobileMode.key,
+                  DouYinVideoPlayerSettingRegistry.mobileMode.defaultValue,
+                  void 0,
+                  "放大文字和图标"
+                ),
+                UISwitch(
+                  DouYinVideoPlayerSettingRegistry.changeCommentToBottom.label,
+                  DouYinVideoPlayerSettingRegistry.changeCommentToBottom.key,
+                  DouYinVideoPlayerSettingRegistry.changeCommentToBottom.defaultValue,
+                  void 0,
+                  "修改评论区为中间弹出而非右侧区域"
+                ),
+                UISwitch(
+                  DouYinVideoPlayerSettingRegistry.repairProgressBar.label,
+                  DouYinVideoPlayerSettingRegistry.repairProgressBar.key,
+                  DouYinVideoPlayerSettingRegistry.repairProgressBar.defaultValue,
                   void 0,
                   "修复移动端不能点击拖拽和定位进度的问题（仅移动端使用）"
                 ),
                 UISwitch(
-                  "手势返回关闭评论区",
-                  "dy-video-gestureBackCloseComment",
-                  false,
+                  DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.label,
+                  DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.key,
+                  DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.defaultValue,
                   void 0,
                   "浏览器手势返回时关闭评论区"
                 ),
                 UISwitch(
-                  "监听并关闭【长时间无操作，已暂停播放】弹窗",
-                  "dy-video-waitToRemovePauseDialog",
-                  true,
+                  DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.label,
+                  DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key,
+                  DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.defaultValue,
                   void 0,
                   "自动监听并检测弹窗"
                 ),
                 UISwitch(
-                  "修改复制链接内容",
-                  "dy-video-hookCopyLinkButton",
-                  true,
+                  DouYinVideoPlayerSettingRegistry.hookCopyLinkButton.label,
+                  DouYinVideoPlayerSettingRegistry.hookCopyLinkButton.key,
+                  DouYinVideoPlayerSettingRegistry.hookCopyLinkButton.defaultValue,
                   void 0,
                   "分享->复制链接，复制的内容仅为链接，不包含其它"
                 ),
                 UISwitch(
-                  "自动进入网页全屏",
-                  "autoEnterElementFullScreen",
-                  false,
+                  DouYinVideoPlayerSettingRegistry.autoEnterElementFullScreen.label,
+                  DouYinVideoPlayerSettingRegistry.autoEnterElementFullScreen.key,
+                  DouYinVideoPlayerSettingRegistry.autoEnterElementFullScreen.defaultValue,
                   void 0,
                   "网页加载完毕后自动点击网页全屏按钮进入全屏"
                 ),
-                UISelect("双击video动作", "dy-video-doubleClickAction", "", [
-                  {
-                    text: "点赞",
-                    value: "",
-                  },
-                  {
-                    text: "网页全屏",
-                    value: "website-fullscreen",
-                  },
-                  {
-                    text: "全屏",
-                    value: "fullscreen",
-                  },
-                ]),
-                UISwitch("移除video的bottom偏移", "dy-video-removeStyle-bottom", false),
-                UISwitch("禁用右侧工具栏的transform", "dy-video-disableRightToolbarTransform", false),
                 UISelect(
-                  "object-fit",
-                  "dy-video-object-fit",
-                  "",
+                  DouYinVideoPlayerSettingRegistry.doubleClickAction.label,
+                  DouYinVideoPlayerSettingRegistry.doubleClickAction.key,
+                  DouYinVideoPlayerSettingRegistry.doubleClickAction.defaultValue,
+                  [
+                    {
+                      text: "点赞",
+                      value: "",
+                    },
+                    {
+                      text: "网页全屏",
+                      value: "website-fullscreen",
+                    },
+                    {
+                      text: "全屏",
+                      value: "fullscreen",
+                    },
+                  ]
+                ),
+                UISwitch(
+                  DouYinVideoPlayerSettingRegistry.removeStyleBottom.label,
+                  DouYinVideoPlayerSettingRegistry.removeStyleBottom.key,
+                  DouYinVideoPlayerSettingRegistry.removeStyleBottom.defaultValue
+                ),
+                UISwitch(
+                  DouYinVideoPlayerSettingRegistry.disableRightToolbarTransform.label,
+                  DouYinVideoPlayerSettingRegistry.disableRightToolbarTransform.key,
+                  DouYinVideoPlayerSettingRegistry.disableRightToolbarTransform.defaultValue
+                ),
+                UISelect(
+                  DouYinVideoPlayerSettingRegistry.objectFit.label,
+                  DouYinVideoPlayerSettingRegistry.objectFit.key,
+                  DouYinVideoPlayerSettingRegistry.objectFit.defaultValue,
                   [
                     {
                       text: "默认",
@@ -177,9 +204,22 @@ export const PanelVideoConfig: PopsPanelContentConfig = {
                   void 0,
                   "对video的object-fit属性进行覆盖"
                 ),
-                UISwitch("解除视频文案复制限制", "dy-video-allowSelectTitleText", false),
-                UISwitch("收藏夹显示滚动条", "dy-video-playerCollectShowScroll", false),
-                UISwitch("评论区时间可跳转", "dy-video-commentTimeJump", false, undefined),
+                UISwitch(
+                  DouYinVideoPlayerSettingRegistry.allowSelectTitleText.label,
+                  DouYinVideoPlayerSettingRegistry.allowSelectTitleText.key,
+                  DouYinVideoPlayerSettingRegistry.allowSelectTitleText.defaultValue
+                ),
+                UISwitch(
+                  DouYinVideoPlayerSettingRegistry.playerCollectShowScroll.label,
+                  DouYinVideoPlayerSettingRegistry.playerCollectShowScroll.key,
+                  DouYinVideoPlayerSettingRegistry.playerCollectShowScroll.defaultValue
+                ),
+                UISwitch(
+                  DouYinVideoPlayerSettingRegistry.commentTimeJump.label,
+                  DouYinVideoPlayerSettingRegistry.commentTimeJump.key,
+                  DouYinVideoPlayerSettingRegistry.commentTimeJump.defaultValue,
+                  undefined
+                ),
               ],
             },
             {
@@ -195,9 +235,9 @@ export const PanelVideoConfig: PopsPanelContentConfig = {
                       text: "",
                       views: [
                         UISwitch(
-                          "视频解析",
-                          "parseVideo",
-                          true,
+                          DouYinVideoPlayerSettingRegistry.parseVideo.label,
+                          DouYinVideoPlayerSettingRegistry.parseVideo.key,
+                          DouYinVideoPlayerSettingRegistry.parseVideo.defaultValue,
                           void 0,
                           "点击视频右侧工具栏的分享按钮-下载（无视<code>该视频不支持下载</code>的提示）"
                         ),
@@ -310,16 +350,16 @@ export const PanelVideoConfig: PopsPanelContentConfig = {
                       text: "视频信息",
                       views: [
                         UISwitch(
-                          "自动隐藏视频信息",
-                          "dy-video-titleInfoAutoHide",
-                          false,
+                          DouYinVideoPlayerSettingRegistry.titleInfoAutoHide.label,
+                          DouYinVideoPlayerSettingRegistry.titleInfoAutoHide.key,
+                          DouYinVideoPlayerSettingRegistry.titleInfoAutoHide.defaultValue,
                           void 0,
                           "鼠标移入时自动显示，鼠标移除时自动隐藏"
                         ),
                         UISlider(
-                          "延迟自动隐藏的时间",
-                          "dy-video-titleInfoAutoHide-delayTime",
-                          3000,
+                          DouYinVideoPlayerSettingRegistry.titleInfoAutoHideDelayTime.label,
+                          DouYinVideoPlayerSettingRegistry.titleInfoAutoHideDelayTime.key,
+                          DouYinVideoPlayerSettingRegistry.titleInfoAutoHideDelayTime.defaultValue,
                           0,
                           8000,
                           void 0,
@@ -336,16 +376,16 @@ export const PanelVideoConfig: PopsPanelContentConfig = {
                       text: "底部的视频控件",
                       views: [
                         UISwitch(
-                          "自动隐藏视频控件",
-                          "dy-video-videoControlsAutoHide",
-                          false,
+                          DouYinVideoPlayerSettingRegistry.videoControlsAutoHide.label,
+                          DouYinVideoPlayerSettingRegistry.videoControlsAutoHide.key,
+                          DouYinVideoPlayerSettingRegistry.videoControlsAutoHide.defaultValue,
                           void 0,
                           "鼠标移入时自动显示，鼠标移除时自动隐藏"
                         ),
                         UISlider(
-                          "延迟自动隐藏的时间",
-                          "dy-video-videoControlsAutoHide-delayTime",
-                          3000,
+                          DouYinVideoPlayerSettingRegistry.videoControlsAutoHideDelayTime.label,
+                          DouYinVideoPlayerSettingRegistry.videoControlsAutoHideDelayTime.key,
+                          DouYinVideoPlayerSettingRegistry.videoControlsAutoHideDelayTime.defaultValue,
                           0,
                           8000,
                           void 0,
@@ -362,16 +402,16 @@ export const PanelVideoConfig: PopsPanelContentConfig = {
                       text: "右侧工具栏",
                       views: [
                         UISwitch(
-                          "自动隐藏右侧工具栏",
-                          "dy-video-rightToolBarAutoHide",
-                          false,
+                          DouYinVideoPlayerSettingRegistry.rightToolBarAutoHide.label,
+                          DouYinVideoPlayerSettingRegistry.rightToolBarAutoHide.key,
+                          DouYinVideoPlayerSettingRegistry.rightToolBarAutoHide.defaultValue,
                           void 0,
                           "鼠标移入时自动显示，鼠标移除时自动隐藏"
                         ),
                         UISlider(
-                          "延迟自动隐藏的时间",
-                          "dy-video-rightToolBarAutoHide-delayTime",
-                          3000,
+                          DouYinVideoPlayerSettingRegistry.rightToolBarAutoHideDelayTime.label,
+                          DouYinVideoPlayerSettingRegistry.rightToolBarAutoHideDelayTime.key,
+                          DouYinVideoPlayerSettingRegistry.rightToolBarAutoHideDelayTime.defaultValue,
                           0,
                           8000,
                           void 0,
@@ -393,7 +433,13 @@ export const PanelVideoConfig: PopsPanelContentConfig = {
                       type: "container",
                       text: "",
                       views: [
-                        UISwitch("启用", "dy-video-bgColor-enable", false, void 0, "自定义视频背景色"),
+                        UISwitch(
+                          DouYinVideoPlayerSettingRegistry.backgroundColorEnabled.label,
+                          DouYinVideoPlayerSettingRegistry.backgroundColorEnabled.key,
+                          DouYinVideoPlayerSettingRegistry.backgroundColorEnabled.defaultValue,
+                          void 0,
+                          "自定义视频背景色"
+                        ),
                         UIOwn(
                           ($li) => {
                             const $left = DOMUtils.createElement("div", {
@@ -410,7 +456,10 @@ export const PanelVideoConfig: PopsPanelContentConfig = {
 											`,
                             });
                             const $color = $right.querySelector<HTMLInputElement>(".pops-color-choose")!;
-                            $color.value = Panel.getValue("dy-video-changeBackgroundColor");
+                            $color.value = Panel.getValue(
+                              DouYinVideoPlayerSettingRegistry.backgroundColor.key,
+                              DouYinVideoPlayerSettingRegistry.backgroundColor.defaultValue
+                            );
                             const $style = DOMUtils.createElement("style");
                             DOMUtils.append(document.head, $style);
                             DOMUtils.on($color, ["input", "propertychange"], () => {
@@ -420,7 +469,7 @@ export const PanelVideoConfig: PopsPanelContentConfig = {
 													background: ${$color.value};
 												}
 												`;
-                              Panel.setValue("dy-video-changeBackgroundColor", $color.value);
+                              Panel.setValue(DouYinVideoPlayerSettingRegistry.backgroundColor.key, $color.value);
                             });
 
                             $li.appendChild($left);
@@ -428,10 +477,11 @@ export const PanelVideoConfig: PopsPanelContentConfig = {
                             return $li;
                           },
                           {
-                            "dy-video-changeBackgroundColor": "#000000",
+                            [DouYinVideoPlayerSettingRegistry.backgroundColor.key]:
+                              DouYinVideoPlayerSettingRegistry.backgroundColor.defaultValue,
                           },
                           {
-                            text: "视频背景颜色",
+                            text: DouYinVideoPlayerSettingRegistry.backgroundColor.label,
                             desc: "自定义视频背景颜色，包括评论区",
                           }
                         ),
@@ -447,11 +497,17 @@ export const PanelVideoConfig: PopsPanelContentConfig = {
                       type: "container",
                       text: "",
                       views: [
-                        UISwitch("启用", "dy-video-playbackrate", false, void 0, "快捷键请到<code>功能</code>中设置"),
+                        UISwitch(
+                          DouYinVideoPlayerSettingRegistry.playbackRateEnabled.label,
+                          DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key,
+                          DouYinVideoPlayerSettingRegistry.playbackRateEnabled.defaultValue,
+                          void 0,
+                          "快捷键请到<code>功能</code>中设置"
+                        ),
                         UISelect(
-                          "倍速",
-                          "dy-video-playbackrate-select-value",
-                          1,
+                          DouYinVideoPlayerSettingRegistry.playbackRateValue.label,
+                          DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
+                          DouYinVideoPlayerSettingRegistry.playbackRateValue.defaultValue,
                           [
                             0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 3.75, 4, 5, 6, 7, 8,
                             9, 10, 11, 12, 13, 14, 15, 16,
@@ -572,18 +628,24 @@ export const PanelVideoConfig: PopsPanelContentConfig = {
               text: '<a href="https://scriptcat.org/zh-CN/script-show-page/2534#:~:text=%E5%B1%8F%E8%94%BD%E8%A7%84%E5%88%99" target="_blank">点击查看规则</a>',
               type: "container",
               views: [
-                UISwitch("启用", "shieldVideo-exec-network-enable", true, void 0, "开启后以下功能才会生效"),
                 UISwitch(
-                  "仅显示被过滤的视频",
-                  "shieldVideo-only-show-filtered-video",
-                  false,
+                  DouYinVideoFilterSettingRegistry.networkEnable.label,
+                  DouYinVideoFilterSettingRegistry.networkEnable.key,
+                  DouYinVideoFilterSettingRegistry.networkEnable.defaultValue,
+                  void 0,
+                  "开启后以下功能才会生效"
+                ),
+                UISwitch(
+                  DouYinVideoFilterSettingRegistry.onlyShowFilteredVideo.label,
+                  DouYinVideoFilterSettingRegistry.onlyShowFilteredVideo.key,
+                  DouYinVideoFilterSettingRegistry.onlyShowFilteredVideo.defaultValue,
                   void 0,
                   "只会显示过滤规则命中的视频"
                 ),
                 UISwitch(
-                  "新增 {...} 按钮",
-                  "shieldVideo-add-parseVideoInfoButton",
-                  true,
+                  DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.label,
+                  DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key,
+                  DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.defaultValue,
                   void 0,
                   "在视频的底部的工具栏中显示 {...} 按钮，用于查看视频信息以便于进行添加过滤规则"
                 ),

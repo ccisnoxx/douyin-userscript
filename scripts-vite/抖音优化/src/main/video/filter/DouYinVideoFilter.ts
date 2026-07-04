@@ -10,6 +10,7 @@ import { DouYinRouter } from "@/router/DouYinRouter";
 import { Panel } from "@components/setting/panel";
 import { registerVideoFilterNetworkHook } from "./DouYinVideoFilterNetwork";
 import { addVideoFilterParseButton } from "./DouYinVideoFilterParseButton";
+import { DouYinVideoFilterSettingRegistry } from "./DouYinVideoFilterSettingsRegistry";
 import {
   createVideoFilterRuleTemplateData,
   createVideoFilterRuleView,
@@ -28,14 +29,14 @@ export const DouYinVideoFilter = {
       DouYinLifecycle.cleanup("dy-video-filter-network-hook", "feature");
       DouYinLifecycle.cleanup("dy-video-filter-parse-button", "feature");
       Panel.deleteExecMenuOnce(this.$key.ENABLE_KEY);
-      Panel.deleteExecMenuOnce("shieldVideo-add-parseVideoInfoButton");
+      Panel.deleteExecMenuOnce(DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key);
       this.destroyDynamicValues();
       return;
     }
     this.ensureDynamicValues();
     this.execFilter();
     DOMUtils.onReady(() => {
-      Panel.execMenuOnce("shieldVideo-add-parseVideoInfoButton", () => {
+      Panel.execMenuOnce(DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key, () => {
         return this.registerFeatureLifecycle("dy-video-filter-parse-button", () => this.addParseButton());
       });
     });

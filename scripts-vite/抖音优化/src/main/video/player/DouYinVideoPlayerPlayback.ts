@@ -107,10 +107,14 @@ export function chooseQuality(mode = 0) {
     const intervalId = setInterval(() => {
       setVideoQuality(chooseStr);
     }, 250);
-    setTimeout(() => {
+    const timeoutId = setTimeout(() => {
       clearInterval(intervalId);
     }, 10 * 1000);
     log.success("设置当前视频的清晰度: " + choose.gearName);
+    return () => {
+      clearInterval(intervalId);
+      clearTimeout(timeoutId);
+    };
   } else {
     log.error("该清晰度不存在: " + mode);
   }
