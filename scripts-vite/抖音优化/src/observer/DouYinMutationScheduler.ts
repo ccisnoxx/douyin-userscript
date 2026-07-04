@@ -45,10 +45,16 @@ type ObserverGroup = {
   flushTimerId?: ReturnType<typeof setTimeout>;
 };
 
+type SchedulerCounterAggregate = {
+  count: number;
+  taskIdSample: string[];
+};
+
 const DEFAULT_MIN_INTERVAL_MS = 100;
 // Selector checks can be more expensive than a coalesced UI scan during large
 // Douyin DOM bursts, especially for player selectors containing :has().
 const MAX_SELECTOR_GATE_MUTATION_RECORDS = 40;
+const MAX_DIAGNOSTIC_TASK_ID_SAMPLE = 5;
 const groupsByTarget = new WeakMap<Node | Document, Map<string, ObserverGroup>>();
 const tasksById = new Map<string, ScheduledTask>();
 
@@ -124,6 +130,38 @@ const markPending = (task: ScheduledTask, reason: "immediate" | "mutation") => {
     return;
   }
   task.pending = true;
+};
+
+const incrementCounterAggregate = (
+  aggregates: Map<DouYinMutationSchedulerScope, SchedulerCounterAggregate>,
+  task: ScheduledTask
+) => {
+  const aggregate =
+    aggregates.get(task.scope) ??
+    ({
+      count: 0,
+      taskIdSample: [],
+    } satisfies SchedulerCounterAggregate);
+  aggregate.count++;
+  if (aggregate.taskIdSample.length < MAX_DIAGNOSTIC_TASK_ID_SAMPLE) {
+    aggregate.taskIdSample.push(task.id);
+  }
+  aggregates.set(task.scope, aggregate);
+};
+
+const recordCounterAggregates = (
+  counterName: "gated" | "gateBypassed",
+  aggregates: Map<DouYinMutationSchedulerScope, SchedulerCounterAggregate>,
+  meta: DouYinPerformanceMeta
+) => {
+  aggregates.forEach((aggregate, scope) => {
+    DouYinPerformance.increment(`observer.scheduler.${scope}.${counterName}`, aggregate.count, {
+      ...meta,
+      affectedTaskCount: aggregate.count,
+      taskIdSample: aggregate.taskIdSample,
+      truncatedTaskIdCount: Math.max(0, aggregate.count - aggregate.taskIdSample.length),
+    });
+  });
 };
 
 const cancelFlush = (group: ObserverGroup) => {
@@ -293,28 +331,43 @@ const handleMutationRecords = (group: ObserverGroup, mutations: MutationRecord[]
   let gatedTaskCount = 0;
   let bypassedTaskCount = 0;
   const bypassSelectorGate = mutations.length > MAX_SELECTOR_GATE_MUTATION_RECORDS;
+  const diagnosticsEnabled = DouYinPerformance.isEnabled();
+  const gatedCounterAggregates = diagnosticsEnabled
+    ? new Map<DouYinMutationSchedulerScope, SchedulerCounterAggregate>()
+    : undefined;
+  const bypassedCounterAggregates = diagnosticsEnabled
+    ? new Map<DouYinMutationSchedulerScope, SchedulerCounterAggregate>()
+    : undefined;
   DouYinPerformance.measure(
     getCallbackKey(group),
     () => {
       group.tasks.forEach((task) => {
         if (bypassSelectorGate && task.mutationSelectors?.length) {
-          bypassedTaskCount++;
-          DouYinPerformance.increment(`observer.scheduler.${task.scope}.gateBypassed`, 1, {
-            taskId: task.id,
-            reason: "largeMutationBatch",
-            mutationCount: mutations.length,
-          });
+          if (bypassedCounterAggregates) {
+            bypassedTaskCount++;
+            incrementCounterAggregate(bypassedCounterAggregates, task);
+          }
         } else if (!taskMatchesMutations(task, mutations, bypassSelectorGate)) {
-          gatedTaskCount++;
-          DouYinPerformance.increment(`observer.scheduler.${task.scope}.gated`, 1, {
-            taskId: task.id,
-            reason: "selector",
-          });
+          if (gatedCounterAggregates) {
+            gatedTaskCount++;
+            incrementCounterAggregate(gatedCounterAggregates, task);
+          }
           return;
         }
         matchedTaskCount++;
         markPending(task, "mutation");
       });
+      if (bypassedCounterAggregates) {
+        recordCounterAggregates("gateBypassed", bypassedCounterAggregates, {
+          reason: "largeMutationBatch",
+          mutationCount: mutations.length,
+        });
+      }
+      if (gatedCounterAggregates) {
+        recordCounterAggregates("gated", gatedCounterAggregates, {
+          reason: "selector",
+        });
+      }
       scheduleFlush(group);
     },
     () => ({
