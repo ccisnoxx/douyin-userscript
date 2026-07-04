@@ -23306,6 +23306,295 @@
       ];
     },
   };
+  var DEFAULT_MIN_INTERVAL_MS = 100;
+  var MAX_SELECTOR_GATE_MUTATION_RECORDS = 40;
+  var groupsByTarget = new WeakMap();
+  var tasksById = new Map();
+  var getMutationObserverCtor = () => {
+    const mutationObserverCtor =
+      globalThis.MutationObserver ?? globalThis.webkitMutationObserver ?? globalThis.MozMutationObserver;
+    if (!mutationObserverCtor) throw new Error("MutationObserver is not available");
+    return mutationObserverCtor;
+  };
+  var normalizeConfig = (config) => ({
+    childList: config.childList === true,
+    subtree: config.subtree === true,
+    attributes: config.attributes === true || config.attributeOldValue === true || config.attributeFilter != null,
+    attributeOldValue: config.attributeOldValue === true,
+    attributeFilter: config.attributeFilter ? [...config.attributeFilter].sort() : null,
+    characterData: config.characterData === true || config.characterDataOldValue === true,
+    characterDataOldValue: config.characterDataOldValue === true,
+  });
+  var createConfigKey = (config) => JSON.stringify(normalizeConfig(config));
+  var describeTarget = (target) => {
+    if (typeof document !== "undefined") {
+      if (target === document) return "document";
+      if (target === document.body) return "document.body";
+      if (target === document.documentElement) return "document.documentElement";
+    }
+    if (typeof Element !== "undefined" && target instanceof Element) return `element:${target.tagName.toLowerCase()}`;
+    return target.nodeName || "node";
+  };
+  var getGroupScopes = (group) => {
+    return [...new Set([...group.tasks.values()].map((task) => task.scope))].sort();
+  };
+  var getCallbackKey = (group) => {
+    const scopes = getGroupScopes(group);
+    return scopes.length === 1 ? `observer.scheduler.${scopes[0]}.callback` : "observer.scheduler.common.callback";
+  };
+  var getGroupMeta = (group, mutations) => ({
+    target: describeTarget(group.target),
+    configKey: group.configKey,
+    taskCount: group.tasks.size,
+    mutationCount: mutations?.length ?? 0,
+    scopes: getGroupScopes(group).join(","),
+  });
+  var updateActiveTaskGauge = (group) => {
+    DouYinPerformance.gauge("observer.scheduler.activeTaskCount", group.tasks.size, {
+      target: describeTarget(group.target),
+      configKey: group.configKey,
+      scopes: getGroupScopes(group).join(","),
+    });
+  };
+  var markPending = (task, reason) => {
+    if (task.cleaned) return;
+    if (task.pending) {
+      DouYinPerformance.increment(`observer.scheduler.${task.scope}.coalesced`, 1, {
+        taskId: task.id,
+        reason,
+      });
+      return;
+    }
+    task.pending = true;
+  };
+  var cancelFlush = (group) => {
+    if (group.flushFrameId != null) {
+      cancelAnimationFrame(group.flushFrameId);
+      group.flushFrameId = void 0;
+    }
+    if (group.flushTimerId != null) {
+      clearTimeout(group.flushTimerId);
+      group.flushTimerId = void 0;
+    }
+  };
+  var hasPendingTasks = (group) => [...group.tasks.values()].some((task) => task.pending && !task.cleaned);
+  var reportTaskError = (error) => {
+    setTimeout(() => {
+      throw error;
+    }, 0);
+  };
+  var getTaskRunMeta = (task, pendingTaskCount) => ({
+    target: describeTarget(task.group.target),
+    configKey: task.group.configKey,
+    taskId: task.id,
+    pendingTaskCount,
+    ...(task.meta?.() ?? {}),
+  });
+  var validateMutationSelectors = (taskId, selectors) => {
+    if (!selectors?.length || typeof document === "undefined") return;
+    const validationElement = document.documentElement;
+    selectors.forEach((selector) => {
+      try {
+        validationElement.matches(selector);
+        validationElement.querySelector(selector);
+      } catch (error) {
+        throw new Error(`Invalid mutation selector for ${taskId}: ${selector}`, { cause: error });
+      }
+    });
+  };
+  var elementMatchesSelfOrAncestor = (element, selector) => {
+    return element.matches(selector) || element.closest(selector) != null;
+  };
+  var targetNodeMatchesMutationSelector = (node, selector) => {
+    if (typeof Element !== "undefined" && node instanceof Element) return elementMatchesSelfOrAncestor(node, selector);
+    return node.parentElement != null && elementMatchesSelfOrAncestor(node.parentElement, selector);
+  };
+  var addedNodeMatchesMutationSelector = (node, selector) => {
+    if (typeof Element !== "undefined" && node instanceof Element)
+      return node.matches(selector) || node.querySelector(selector) != null;
+    return (
+      typeof DocumentFragment !== "undefined" &&
+      node instanceof DocumentFragment &&
+      node.querySelector(selector) != null
+    );
+  };
+  var mutationMatchesSelectors = (mutation, selectors) => {
+    const addedNodes = mutation.addedNodes.length > 0 ? Array.from(mutation.addedNodes) : [];
+    return selectors.some((selector) => {
+      if (targetNodeMatchesMutationSelector(mutation.target, selector)) return true;
+      return addedNodes.some((node) => addedNodeMatchesMutationSelector(node, selector));
+    });
+  };
+  var taskMatchesMutations = (task, mutations, bypassSelectorGate) => {
+    const selectors = task.mutationSelectors;
+    if (!selectors?.length) return true;
+    if (bypassSelectorGate) return true;
+    return mutations.some((mutation) => mutationMatchesSelectors(mutation, selectors));
+  };
+  var scheduleFlush = (group, delayMs = 0) => {
+    if (group.tasks.size === 0 || !hasPendingTasks(group)) return;
+    if (delayMs <= 0 && group.flushTimerId != null) {
+      clearTimeout(group.flushTimerId);
+      group.flushTimerId = void 0;
+    }
+    if (group.flushFrameId != null || group.flushTimerId != null) return;
+    if (delayMs > 0) {
+      group.flushTimerId = setTimeout(() => {
+        group.flushTimerId = void 0;
+        scheduleFlush(group);
+      }, delayMs);
+      return;
+    }
+    if (typeof requestAnimationFrame === "function") {
+      group.flushFrameId = requestAnimationFrame(() => {
+        group.flushFrameId = void 0;
+        flushGroup(group);
+      });
+      return;
+    }
+    group.flushTimerId = setTimeout(() => {
+      group.flushTimerId = void 0;
+      flushGroup(group);
+    }, 16);
+  };
+  var flushGroup = (group) => {
+    const now = performance.now();
+    const pendingTaskCount = [...group.tasks.values()].filter((task) => task.pending && !task.cleaned).length;
+    let nextDelayMs;
+    [...group.tasks.values()].forEach((task) => {
+      if (!task.pending || task.cleaned) return;
+      const waitMs = task.lastRunAt + task.minIntervalMs - now;
+      if (waitMs > 0) {
+        DouYinPerformance.increment(`observer.scheduler.${task.scope}.skipped`, 1, {
+          taskId: task.id,
+          reason: "minInterval",
+          waitMs: Math.ceil(waitMs),
+        });
+        nextDelayMs = nextDelayMs == null ? waitMs : Math.min(nextDelayMs, waitMs);
+        return;
+      }
+      task.pending = false;
+      task.lastRunAt = performance.now();
+      try {
+        DouYinPerformance.measure(
+          `observer.scheduler.${task.scope}.taskRun`,
+          () => {
+            task.run();
+          },
+          () => getTaskRunMeta(task, pendingTaskCount)
+        );
+      } catch (error) {
+        reportTaskError(error);
+      }
+    });
+    if (nextDelayMs != null) {
+      scheduleFlush(group, Math.max(1, nextDelayMs));
+      return;
+    }
+    if (hasPendingTasks(group)) scheduleFlush(group);
+  };
+  var handleMutationRecords = (group, mutations) => {
+    let matchedTaskCount = 0;
+    let gatedTaskCount = 0;
+    let bypassedTaskCount = 0;
+    const bypassSelectorGate = mutations.length > MAX_SELECTOR_GATE_MUTATION_RECORDS;
+    DouYinPerformance.measure(
+      getCallbackKey(group),
+      () => {
+        group.tasks.forEach((task) => {
+          if (bypassSelectorGate && task.mutationSelectors?.length) {
+            bypassedTaskCount++;
+            DouYinPerformance.increment(`observer.scheduler.${task.scope}.gateBypassed`, 1, {
+              taskId: task.id,
+              reason: "largeMutationBatch",
+              mutationCount: mutations.length,
+            });
+          } else if (!taskMatchesMutations(task, mutations, bypassSelectorGate)) {
+            gatedTaskCount++;
+            DouYinPerformance.increment(`observer.scheduler.${task.scope}.gated`, 1, {
+              taskId: task.id,
+              reason: "selector",
+            });
+            return;
+          }
+          matchedTaskCount++;
+          markPending(task, "mutation");
+        });
+        scheduleFlush(group);
+      },
+      () => ({
+        ...getGroupMeta(group, mutations),
+        matchedTaskCount,
+        gatedTaskCount,
+        bypassedTaskCount,
+        selectorGateMode: bypassSelectorGate ? "bypassed-large-batch" : "selector",
+        selectorGateThreshold: MAX_SELECTOR_GATE_MUTATION_RECORDS,
+      })
+    );
+  };
+  var getOrCreateGroup = (target, config) => {
+    const configKey = createConfigKey(config);
+    let targetGroups = groupsByTarget.get(target);
+    if (!targetGroups) {
+      targetGroups = new Map();
+      groupsByTarget.set(target, targetGroups);
+    }
+    const existingGroup = targetGroups.get(configKey);
+    if (existingGroup) return existingGroup;
+    let group;
+    const observer = new (getMutationObserverCtor())((mutations) => {
+      handleMutationRecords(group, mutations);
+    });
+    observer.observe(target, config);
+    group = {
+      target,
+      configKey,
+      observer,
+      tasks: new Map(),
+    };
+    targetGroups.set(configKey, group);
+    return group;
+  };
+  var removeTask = (task) => {
+    if (task.cleaned) return;
+    task.cleaned = true;
+    task.pending = false;
+    if (tasksById.get(task.id) === task) tasksById.delete(task.id);
+    const group = task.group;
+    group.tasks.delete(task.id);
+    updateActiveTaskGauge(group);
+    if (group.tasks.size === 0) {
+      group.observer.disconnect();
+      cancelFlush(group);
+      const targetGroups = groupsByTarget.get(group.target);
+      targetGroups?.delete(group.configKey);
+      if (targetGroups?.size === 0) groupsByTarget.delete(group.target);
+    }
+  };
+  var register = (task) => {
+    if (!task.id.trim()) throw new Error("DouYinMutationScheduler task id is required");
+    validateMutationSelectors(task.id, task.mutationSelectors);
+    tasksById.get(task.id)?.cleanup();
+    const group = getOrCreateGroup(task.target, task.config);
+    const scheduledTask = {
+      ...task,
+      group,
+      cleaned: false,
+      pending: false,
+      lastRunAt: Number.NEGATIVE_INFINITY,
+      minIntervalMs: Math.max(0, task.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS),
+      cleanup: () => removeTask(scheduledTask),
+    };
+    group.tasks.set(task.id, scheduledTask);
+    tasksById.set(task.id, scheduledTask);
+    updateActiveTaskGauge(group);
+    if (task.immediate) {
+      markPending(scheduledTask, "immediate");
+      scheduleFlush(group);
+    }
+    return scheduledTask.cleanup;
+  };
+  var DouYinMutationScheduler = { register };
   var DouYinLiveMessageFilter = {
     key: "douyin-live-danmu-rule",
     $data: {
@@ -23435,15 +23724,21 @@
         DouYinLiveMessageFilter.change();
       });
       DouYinLiveMessageFilter.init();
-      const observer = utils.mutationObserver(document.body, {
+      const stopObserver = DouYinMutationScheduler.register({
+        id: "live.messageFilter",
+        scope: "live",
+        target: document.body,
         config: {
           childList: true,
           subtree: true,
         },
+        mutationSelectors: [".webcast-chatroom___list"],
         immediate: true,
-        callback: () => {
+        minIntervalMs: 100,
+        run: () => {
           lockFn.run();
         },
+        meta: () => ({ pathname: window.location.pathname }),
       });
       return [
         addStyle(`
@@ -23452,7 +23747,7 @@
 					height: 100% !important;
 				}
 			`),
-        () => observer.disconnect(),
+        () => stopObserver(),
       ];
     },
     execFilter(messageInst, method) {
@@ -24860,295 +25155,6 @@
   };
   var mobile_default$1 =
     '/* 竖屏且高度小于550px */\n@media screen and (max-width: 550px) and (orientation: portrait) {\n  /* 右侧工具栏放大 */\n  .basePlayerContainer .positionBox {\n    bottom: 80px !important;\n    padding-right: 5px !important;\n    scale: unset !important;\n    transform: scale3d(1.12, 1.12, 1.12) !important;\n  }\n  /* 右侧工具栏的svg再放大 */\n  .basePlayerContainer .positionBox svg {\n    transform: scale3d(1.12, 1.12, 1.12);\n  }\n  /* 重置关注按钮的scale */\n  .basePlayerContainer .positionBox .dy-tip-container div[data-e2e="feed-follow-icon"] svg {\n    scale: unset !important;\n  }\n\n  /* 调整顶部搜索框的宽度 */\n  #douyin-header\n    div[data-click="doubleClick"]\n    > div[data-click="doubleClick"]\n    > div:has(input[data-e2e="searchbar-input"]) {\n    width: 150px;\n    padding-right: 0;\n    max-width: unset;\n    flex: 1;\n  }\n  /* 搜索框获取焦点时隐藏右侧的菜单 */\n  #douyin-header\n    div[data-click="doubleClick"]\n    > div[data-click="doubleClick"]:has(input[data-e2e="searchbar-input"]:focus)\n    [id^="douyin-header-menu"] {\n    display: none !important;\n  }\n  /* 搜索框获取焦点时自动放大宽度 */\n  #douyin-header\n    div[data-click="doubleClick"]\n    > div[data-click="doubleClick"]\n    > div:has(input[data-e2e="searchbar-input"]:focus) {\n    width: 100vw;\n    width: 100dvw;\n  }\n  /* 搜索页面 搜索详情的宽度、视频结果列表的宽度 */\n  #search-content-area > div,\n  #search-content-area > div div:has(+ #search-result-container),\n  #search-content-area > div #search-result-container {\n    width: 100%;\n    width: -webkit-fill-available;\n    width: -moz-available;\n  }\n  /* 搜索页面 视频右侧的工具栏缩小 */\n  #search-content-area .basePlayerContainer .positionBox {\n    bottom: 28px !important;\n    transform: scale3d(0.6, 0.6, 0.6) !important;\n  }\n  /* 搜索页面 搜索出的用户信息换行 */\n  #search-content-area #search-result-container ul[data-e2e="scroll-list"] li .search-result-card > div > div {\n    flex-wrap: wrap;\n  }\n  /* 搜索页面 搜索结果筛选选项 综合、视频、用户、直播的超出宽度换行 */\n  #search-content-area div:has(> div > div > span[data-key="general"]) {\n    overflow: auto;\n    gap: 10px;\n  }\n  /* 搜索页面 搜索结果筛选选项 */\n  #search-content-area div:has(> span[data-key="general"]) {\n    gap: 10px;\n  }\n  /* 搜索页面 搜索结果筛选选项弹窗修复 */\n  #search-content-area div:has(> div > span[data-key="general"]) {\n    position: unset !important;\n  }\n  /* 搜索页面 搜索结果筛选选项 */\n  #search-content-area div:has(> span[data-key="general"]) > * {\n    white-space: nowrap !important;\n    width: auto !important;\n    width: fit-content !important;\n    margin-left: 0px !important;\n    margin-right: 0px !important;\n  }\n  /* 去除设置min-width超出浏览器宽度的问题 */\n  body {\n    min-width: 100% !important;\n  }\n  /* 去除设置width导致顶部工具栏超出浏览器宽度的问题 */\n  #douyin-right-container #douyin-header {\n    width: 100%;\n  }\n  /* 去除设置 */\n  #douyin-right-container #douyin-header > div[data-click="doubleClick"] {\n    min-width: 100%;\n  }\n\n  /* /video/xxx页面 */\n  /* 点赞、评论、分享偏移 */\n  div[data-e2e="video-detail"] .leftContainer .basePlayerContainer .positionBox {\n    padding-right: 30px !important;\n  }\n  /* 底部工具栏右侧的按钮 */\n  div[data-e2e="video-detail"] .leftContainer .xgplayer.xgplayer-pc .xg-right-grid {\n    margin-right: 35px !important;\n  }\n  /* 评论区全屏 */\n  div[data-e2e="video-detail"] .leftContainer > div:has(.comment-mainContent[data-e2e="comment-list"]),\n  div[data-e2e="video-detail"] .leftContainer > div > div:has(.comment-mainContent[data-e2e="comment-list"]) {\n    width: 100dvw !important;\n  }\n\n  /* 设置视频区域的高度 */\n  #slidelist {\n    width: 100%;\n    height: calc(100dvh - var(--header-height)) !important;\n  }\n  /* 修正网页全屏下的视频高度 */\n  #slidelist[class*="isCssFullScreen"] {\n    height: round(nearest, 100dvh, 1px) !important;\n  }\n  /* 去除视频区域右侧偏移 */\n  .is-mobile-pc div[data-e2e="slideList"] {\n    padding-right: 0px !important;\n  }\n  /* 推荐视频的高度适配 */\n  #slidelist .page-recommend-container {\n    margin-top: 8px !important;\n    margin-bottom: 4px !important;\n  }\n  /* 网页全屏下的推荐视频的高度适配 */\n  #slidelist[class*="isCssFullScreen"] .page-recommend-container {\n    margin: 0px !important;\n  }\n  /* 底部工具栏右侧的按钮不换行显示 */\n  #slidelist .page-recommend-container xg-right-grid.xg-right-grid {\n    flex-wrap: nowrap;\n    white-space: nowrap;\n    overflow: auto;\n    align-items: start;\n    justify-content: start;\n    margin: 0px;\n  }\n}\n\n/* 横屏且高度小于550px */\n@media screen and (max-height: 550px) and (orientation: landscape) {\n  /* 右侧工具栏缩小 */\n  .basePlayerContainer .positionBox {\n    transform: scale(0.95) !important;\n    bottom: 42px !important;\n    padding-right: 10px !important;\n  }\n  /* 右侧工具栏的svg再缩小 */\n  .basePlayerContainer .positionBox svg {\n    transform: scale3d(0.95, 0.95, 0.95);\n  }\n  /* 修复全屏下不显示视频底部的控制栏 */\n  .isCssFullScreen [data-e2e="slideList"] {\n    min-height: auto !important;\n  }\n}\n';
-  var DEFAULT_MIN_INTERVAL_MS = 100;
-  var MAX_SELECTOR_GATE_MUTATION_RECORDS = 40;
-  var groupsByTarget = new WeakMap();
-  var tasksById = new Map();
-  var getMutationObserverCtor = () => {
-    const mutationObserverCtor =
-      globalThis.MutationObserver ?? globalThis.webkitMutationObserver ?? globalThis.MozMutationObserver;
-    if (!mutationObserverCtor) throw new Error("MutationObserver is not available");
-    return mutationObserverCtor;
-  };
-  var normalizeConfig = (config) => ({
-    childList: config.childList === true,
-    subtree: config.subtree === true,
-    attributes: config.attributes === true || config.attributeOldValue === true || config.attributeFilter != null,
-    attributeOldValue: config.attributeOldValue === true,
-    attributeFilter: config.attributeFilter ? [...config.attributeFilter].sort() : null,
-    characterData: config.characterData === true || config.characterDataOldValue === true,
-    characterDataOldValue: config.characterDataOldValue === true,
-  });
-  var createConfigKey = (config) => JSON.stringify(normalizeConfig(config));
-  var describeTarget = (target) => {
-    if (typeof document !== "undefined") {
-      if (target === document) return "document";
-      if (target === document.body) return "document.body";
-      if (target === document.documentElement) return "document.documentElement";
-    }
-    if (typeof Element !== "undefined" && target instanceof Element) return `element:${target.tagName.toLowerCase()}`;
-    return target.nodeName || "node";
-  };
-  var getGroupScopes = (group) => {
-    return [...new Set([...group.tasks.values()].map((task) => task.scope))].sort();
-  };
-  var getCallbackKey = (group) => {
-    const scopes = getGroupScopes(group);
-    return scopes.length === 1 ? `observer.scheduler.${scopes[0]}.callback` : "observer.scheduler.common.callback";
-  };
-  var getGroupMeta = (group, mutations) => ({
-    target: describeTarget(group.target),
-    configKey: group.configKey,
-    taskCount: group.tasks.size,
-    mutationCount: mutations?.length ?? 0,
-    scopes: getGroupScopes(group).join(","),
-  });
-  var updateActiveTaskGauge = (group) => {
-    DouYinPerformance.gauge("observer.scheduler.activeTaskCount", group.tasks.size, {
-      target: describeTarget(group.target),
-      configKey: group.configKey,
-      scopes: getGroupScopes(group).join(","),
-    });
-  };
-  var markPending = (task, reason) => {
-    if (task.cleaned) return;
-    if (task.pending) {
-      DouYinPerformance.increment(`observer.scheduler.${task.scope}.coalesced`, 1, {
-        taskId: task.id,
-        reason,
-      });
-      return;
-    }
-    task.pending = true;
-  };
-  var cancelFlush = (group) => {
-    if (group.flushFrameId != null) {
-      cancelAnimationFrame(group.flushFrameId);
-      group.flushFrameId = void 0;
-    }
-    if (group.flushTimerId != null) {
-      clearTimeout(group.flushTimerId);
-      group.flushTimerId = void 0;
-    }
-  };
-  var hasPendingTasks = (group) => [...group.tasks.values()].some((task) => task.pending && !task.cleaned);
-  var reportTaskError = (error) => {
-    setTimeout(() => {
-      throw error;
-    }, 0);
-  };
-  var getTaskRunMeta = (task, pendingTaskCount) => ({
-    target: describeTarget(task.group.target),
-    configKey: task.group.configKey,
-    taskId: task.id,
-    pendingTaskCount,
-    ...(task.meta?.() ?? {}),
-  });
-  var validateMutationSelectors = (taskId, selectors) => {
-    if (!selectors?.length || typeof document === "undefined") return;
-    const validationElement = document.documentElement;
-    selectors.forEach((selector) => {
-      try {
-        validationElement.matches(selector);
-        validationElement.querySelector(selector);
-      } catch (error) {
-        throw new Error(`Invalid mutation selector for ${taskId}: ${selector}`, { cause: error });
-      }
-    });
-  };
-  var elementMatchesSelfOrAncestor = (element, selector) => {
-    return element.matches(selector) || element.closest(selector) != null;
-  };
-  var targetNodeMatchesMutationSelector = (node, selector) => {
-    if (typeof Element !== "undefined" && node instanceof Element) return elementMatchesSelfOrAncestor(node, selector);
-    return node.parentElement != null && elementMatchesSelfOrAncestor(node.parentElement, selector);
-  };
-  var addedNodeMatchesMutationSelector = (node, selector) => {
-    if (typeof Element !== "undefined" && node instanceof Element)
-      return node.matches(selector) || node.querySelector(selector) != null;
-    return (
-      typeof DocumentFragment !== "undefined" &&
-      node instanceof DocumentFragment &&
-      node.querySelector(selector) != null
-    );
-  };
-  var mutationMatchesSelectors = (mutation, selectors) => {
-    const addedNodes = mutation.addedNodes.length > 0 ? Array.from(mutation.addedNodes) : [];
-    return selectors.some((selector) => {
-      if (targetNodeMatchesMutationSelector(mutation.target, selector)) return true;
-      return addedNodes.some((node) => addedNodeMatchesMutationSelector(node, selector));
-    });
-  };
-  var taskMatchesMutations = (task, mutations, bypassSelectorGate) => {
-    const selectors = task.mutationSelectors;
-    if (!selectors?.length) return true;
-    if (bypassSelectorGate) return true;
-    return mutations.some((mutation) => mutationMatchesSelectors(mutation, selectors));
-  };
-  var scheduleFlush = (group, delayMs = 0) => {
-    if (group.tasks.size === 0 || !hasPendingTasks(group)) return;
-    if (delayMs <= 0 && group.flushTimerId != null) {
-      clearTimeout(group.flushTimerId);
-      group.flushTimerId = void 0;
-    }
-    if (group.flushFrameId != null || group.flushTimerId != null) return;
-    if (delayMs > 0) {
-      group.flushTimerId = setTimeout(() => {
-        group.flushTimerId = void 0;
-        scheduleFlush(group);
-      }, delayMs);
-      return;
-    }
-    if (typeof requestAnimationFrame === "function") {
-      group.flushFrameId = requestAnimationFrame(() => {
-        group.flushFrameId = void 0;
-        flushGroup(group);
-      });
-      return;
-    }
-    group.flushTimerId = setTimeout(() => {
-      group.flushTimerId = void 0;
-      flushGroup(group);
-    }, 16);
-  };
-  var flushGroup = (group) => {
-    const now = performance.now();
-    const pendingTaskCount = [...group.tasks.values()].filter((task) => task.pending && !task.cleaned).length;
-    let nextDelayMs;
-    [...group.tasks.values()].forEach((task) => {
-      if (!task.pending || task.cleaned) return;
-      const waitMs = task.lastRunAt + task.minIntervalMs - now;
-      if (waitMs > 0) {
-        DouYinPerformance.increment(`observer.scheduler.${task.scope}.skipped`, 1, {
-          taskId: task.id,
-          reason: "minInterval",
-          waitMs: Math.ceil(waitMs),
-        });
-        nextDelayMs = nextDelayMs == null ? waitMs : Math.min(nextDelayMs, waitMs);
-        return;
-      }
-      task.pending = false;
-      task.lastRunAt = performance.now();
-      try {
-        DouYinPerformance.measure(
-          `observer.scheduler.${task.scope}.taskRun`,
-          () => {
-            task.run();
-          },
-          () => getTaskRunMeta(task, pendingTaskCount)
-        );
-      } catch (error) {
-        reportTaskError(error);
-      }
-    });
-    if (nextDelayMs != null) {
-      scheduleFlush(group, Math.max(1, nextDelayMs));
-      return;
-    }
-    if (hasPendingTasks(group)) scheduleFlush(group);
-  };
-  var handleMutationRecords = (group, mutations) => {
-    let matchedTaskCount = 0;
-    let gatedTaskCount = 0;
-    let bypassedTaskCount = 0;
-    const bypassSelectorGate = mutations.length > MAX_SELECTOR_GATE_MUTATION_RECORDS;
-    DouYinPerformance.measure(
-      getCallbackKey(group),
-      () => {
-        group.tasks.forEach((task) => {
-          if (bypassSelectorGate && task.mutationSelectors?.length) {
-            bypassedTaskCount++;
-            DouYinPerformance.increment(`observer.scheduler.${task.scope}.gateBypassed`, 1, {
-              taskId: task.id,
-              reason: "largeMutationBatch",
-              mutationCount: mutations.length,
-            });
-          } else if (!taskMatchesMutations(task, mutations, bypassSelectorGate)) {
-            gatedTaskCount++;
-            DouYinPerformance.increment(`observer.scheduler.${task.scope}.gated`, 1, {
-              taskId: task.id,
-              reason: "selector",
-            });
-            return;
-          }
-          matchedTaskCount++;
-          markPending(task, "mutation");
-        });
-        scheduleFlush(group);
-      },
-      () => ({
-        ...getGroupMeta(group, mutations),
-        matchedTaskCount,
-        gatedTaskCount,
-        bypassedTaskCount,
-        selectorGateMode: bypassSelectorGate ? "bypassed-large-batch" : "selector",
-        selectorGateThreshold: MAX_SELECTOR_GATE_MUTATION_RECORDS,
-      })
-    );
-  };
-  var getOrCreateGroup = (target, config) => {
-    const configKey = createConfigKey(config);
-    let targetGroups = groupsByTarget.get(target);
-    if (!targetGroups) {
-      targetGroups = new Map();
-      groupsByTarget.set(target, targetGroups);
-    }
-    const existingGroup = targetGroups.get(configKey);
-    if (existingGroup) return existingGroup;
-    let group;
-    const observer = new (getMutationObserverCtor())((mutations) => {
-      handleMutationRecords(group, mutations);
-    });
-    observer.observe(target, config);
-    group = {
-      target,
-      configKey,
-      observer,
-      tasks: new Map(),
-    };
-    targetGroups.set(configKey, group);
-    return group;
-  };
-  var removeTask = (task) => {
-    if (task.cleaned) return;
-    task.cleaned = true;
-    task.pending = false;
-    if (tasksById.get(task.id) === task) tasksById.delete(task.id);
-    const group = task.group;
-    group.tasks.delete(task.id);
-    updateActiveTaskGauge(group);
-    if (group.tasks.size === 0) {
-      group.observer.disconnect();
-      cancelFlush(group);
-      const targetGroups = groupsByTarget.get(group.target);
-      targetGroups?.delete(group.configKey);
-      if (targetGroups?.size === 0) groupsByTarget.delete(group.target);
-    }
-  };
-  var register = (task) => {
-    if (!task.id.trim()) throw new Error("DouYinMutationScheduler task id is required");
-    validateMutationSelectors(task.id, task.mutationSelectors);
-    tasksById.get(task.id)?.cleanup();
-    const group = getOrCreateGroup(task.target, task.config);
-    const scheduledTask = {
-      ...task,
-      group,
-      cleaned: false,
-      pending: false,
-      lastRunAt: Number.NEGATIVE_INFINITY,
-      minIntervalMs: Math.max(0, task.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS),
-      cleanup: () => removeTask(scheduledTask),
-    };
-    group.tasks.set(task.id, scheduledTask);
-    tasksById.set(task.id, scheduledTask);
-    updateActiveTaskGauge(group);
-    if (task.immediate) {
-      markPending(scheduledTask, "immediate");
-      scheduleFlush(group);
-    }
-    return scheduledTask.cleanup;
-  };
-  var DouYinMutationScheduler = { register };
   var createElementAutoHideTaskId = (delayTimeKey, selectors) => {
     const text = `${delayTimeKey}:${selectors.join("|")}`;
     let hash = 0;
@@ -25699,16 +25705,26 @@
           log.success(`【屏蔽】及时接收作品更新提醒`);
         }
       });
-      utils.mutationObserver(document, {
+      const stopObserver = DouYinMutationScheduler.register({
+        id: "video.block.clickUpdateReminder",
+        scope: "player",
+        target: document,
         config: {
           subtree: true,
           childList: true,
         },
+        mutationSelectors: [".basePlayerContainer"],
         immediate: true,
-        callback: () => {
+        run: () => {
           lockFn.run();
         },
+        meta: () => ({ pathname: window.location.pathname }),
       });
+      return [
+        () => {
+          stopObserver();
+        },
+      ];
     },
     blockAuthorDeclaration() {
       log.info(`【屏蔽】作者声明`);
@@ -26452,15 +26468,20 @@
         if (DouYinRouter.isLive()) return;
         domUtils.remove('body>div:has(>div:only-child)[style*="z-index"]:not(.semi-portal):contains("可退出网页全屏")');
       });
-      const observer = utils.mutationObserver(document.body, {
+      const stopObserver = DouYinMutationScheduler.register({
+        id: "video.block.fullScreenTip",
+        scope: "player",
+        target: document.body,
         config: { childList: true },
+        mutationSelectors: ["body > div"],
         immediate: true,
-        callback: () => {
+        run: () => {
           lockFn.run();
         },
+        meta: () => ({ pathname: window.location.pathname }),
       });
       return () => {
-        observer.disconnect();
+        stopObserver();
       };
     },
   };
@@ -33036,21 +33057,25 @@
           })
         );
       });
-      const observer = utils.mutationObserver(document.body || document.documentElement, {
+      const stopObserver = DouYinMutationScheduler.register({
+        id: "live.pauseDialog",
+        scope: "live",
+        target: document.body || document.documentElement,
         config: {
           subtree: true,
           childList: true,
         },
+        mutationSelectors: ["body > div", "#TipsLayout > div"],
         immediate: true,
-        callback() {
-          DouYinPerformance.measure("dom.observer.live.pauseDialog.callback", () => {
-            lockFn.run();
-          });
+        minIntervalMs: 100,
+        run() {
+          lockFn.run();
         },
+        meta: () => ({ pathname: window.location.pathname }),
       });
       return [
         () => {
-          observer?.disconnect();
+          stopObserver();
         },
         waitToRemovePauseDialog.destory,
       ];
@@ -33454,21 +33479,28 @@
           })
         );
       });
-      const observer = utils.mutationObserver(document, {
+      const stopObserver = DouYinMutationScheduler.register({
+        id: "recommend.automaticContinuousPlayback",
+        scope: "recommend",
+        target: document,
         config: {
           subtree: true,
           childList: true,
         },
+        mutationSelectors: ['.page-recommend-container [data-e2e="feed-active-video"] video'],
         immediate: true,
-        callback: () => {
-          DouYinPerformance.measure("dom.observer.recommend.autoPlay.callback", () => {
-            lockFn.run();
-          });
+        minIntervalMs: 100,
+        run: () => {
+          lockFn.run();
         },
+        meta: () => ({
+          pathname: window.location.pathname,
+          isPlayCollection,
+        }),
       });
       return [
         () => {
-          observer?.disconnect();
+          stopObserver();
           const $videos = queryActiveVideo(void 0, true);
           domUtils.off($videos, "ended");
         },
@@ -33535,15 +33567,21 @@
           if (domUtils.text($p).includes("相关搜索")) domUtils.remove($el);
         });
       });
-      const observer = utils.mutationObserver(document, {
+      const stopObserver = DouYinMutationScheduler.register({
+        id: "search.relatedSearches",
+        scope: "search",
+        target: document,
         config: {
           subtree: true,
           childList: true,
         },
+        mutationSelectors: ['[id^="waterfall_item"]'],
         immediate: true,
-        callback: () => {
+        minIntervalMs: 100,
+        run: () => {
           lockFn.run();
         },
+        meta: () => ({ pathname: window.location.pathname }),
       });
       return [
         addBlockCSS("#search-content-area > div > div:nth-child(2)"),
@@ -33553,7 +33591,7 @@
         width: auto !important;
 			}`),
         () => {
-          observer.disconnect();
+          stopObserver();
         },
       ];
     },

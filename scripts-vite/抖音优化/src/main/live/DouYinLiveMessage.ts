@@ -1,4 +1,5 @@
 import { addStyle, log, utils } from "@/env";
+import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { DouYinLiveMessageFilter } from "./DouYinLiveMessageFilter";
 
@@ -13,15 +14,23 @@ export const DouYinLiveMessage = {
       DouYinLiveMessageFilter.change();
     });
     DouYinLiveMessageFilter.init();
-    const observer = utils.mutationObserver(document.body, {
+    const stopObserver = DouYinMutationScheduler.register({
+      id: "live.messageFilter",
+      scope: "live",
+      target: document.body,
       config: {
         childList: true,
         subtree: true,
       },
+      mutationSelectors: [".webcast-chatroom___list"],
       immediate: true,
-      callback: () => {
+      minIntervalMs: 100,
+      run: () => {
         lockFn.run();
       },
+      meta: () => ({
+        pathname: window.location.pathname,
+      }),
     });
 
     return [
@@ -31,7 +40,7 @@ export const DouYinLiveMessage = {
 					height: 100% !important;
 				}
 			`),
-      () => observer.disconnect(),
+      () => stopObserver(),
     ];
   },
   /**

@@ -1,4 +1,5 @@
 import { $$, DOMUtils, log, utils } from "@/env";
+import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { addBlockCSS } from "@components/env.base";
 import { Panel } from "@components/setting/panel";
 
@@ -112,16 +113,28 @@ export const DouYinVideoBlock_BottomToolbar_videoInfo = {
         log.success(`【屏蔽】及时接收作品更新提醒`);
       }
     });
-    utils.mutationObserver(document, {
+    const stopObserver = DouYinMutationScheduler.register({
+      id: "video.block.clickUpdateReminder",
+      scope: "player",
+      target: document,
       config: {
         subtree: true,
         childList: true,
       },
+      mutationSelectors: [".basePlayerContainer"],
       immediate: true,
-      callback: () => {
+      run: () => {
         lockFn.run();
       },
+      meta: () => ({
+        pathname: window.location.pathname,
+      }),
     });
+    return [
+      () => {
+        stopObserver();
+      },
+    ];
   },
   /**
    * 【屏蔽】作者声明

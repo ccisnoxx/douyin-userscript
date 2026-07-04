@@ -1,4 +1,5 @@
 import { addStyle, log } from "@/env";
+import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { addBlockCSS, DOMUtils, utils } from "@components/env.base";
 import { Panel } from "@components/setting/panel";
@@ -185,17 +186,24 @@ export const DouYinVideoBlock = {
       if (DouYinRouter.isLive()) return;
       DOMUtils.remove('body>div:has(>div:only-child)[style*="z-index"]:not(.semi-portal):contains("可退出网页全屏")');
     });
-    const observer = utils.mutationObserver(document.body, {
+    const stopObserver = DouYinMutationScheduler.register({
+      id: "video.block.fullScreenTip",
+      scope: "player",
+      target: document.body,
       config: {
         childList: true,
       },
+      mutationSelectors: ["body > div"],
       immediate: true,
-      callback: () => {
+      run: () => {
         lockFn.run();
       },
+      meta: () => ({
+        pathname: window.location.pathname,
+      }),
     });
     return () => {
-      observer.disconnect();
+      stopObserver();
     };
   },
 };

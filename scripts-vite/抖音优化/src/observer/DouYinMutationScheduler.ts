@@ -7,7 +7,7 @@
  */
 import { DouYinPerformance, type DouYinPerformanceMeta } from "@/performance/DouYinPerformance";
 
-export type DouYinMutationSchedulerScope = "player" | "filter" | "live" | "recommend" | "account" | "common";
+export type DouYinMutationSchedulerScope = "player" | "filter" | "live" | "recommend" | "search" | "account" | "common";
 
 export type DouYinMutationSchedulerTask = {
   id: string;

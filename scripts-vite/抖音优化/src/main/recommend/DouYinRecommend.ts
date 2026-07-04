@@ -1,4 +1,5 @@
 import { $, $$, DOMUtils, log, utils } from "@/env";
+import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { Panel } from "@components/setting/panel";
@@ -307,21 +308,28 @@ export const DouYinRecommend = {
         })
       );
     });
-    const observer = utils.mutationObserver(document, {
+    const stopObserver = DouYinMutationScheduler.register({
+      id: "recommend.automaticContinuousPlayback",
+      scope: "recommend",
+      target: document,
       config: {
         subtree: true,
         childList: true,
       },
+      mutationSelectors: ['.page-recommend-container [data-e2e="feed-active-video"] video'],
       immediate: true,
-      callback: () => {
-        DouYinPerformance.measure("dom.observer.recommend.autoPlay.callback", () => {
-          lockFn.run();
-        });
+      minIntervalMs: 100,
+      run: () => {
+        lockFn.run();
       },
+      meta: () => ({
+        pathname: window.location.pathname,
+        isPlayCollection,
+      }),
     });
     return [
       () => {
-        observer?.disconnect();
+        stopObserver();
 
         const $videos = queryActiveVideo(void 0, true);
         DOMUtils.off($videos, "ended");

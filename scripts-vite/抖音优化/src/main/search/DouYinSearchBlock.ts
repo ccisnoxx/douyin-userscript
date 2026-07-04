@@ -1,4 +1,5 @@
 import { $, $$, addStyle, DOMUtils, log, utils } from "@/env";
+import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { addBlockCSS } from "@components/env.base";
 import { Panel } from "@components/setting/panel";
@@ -69,15 +70,23 @@ export const DouYinSearchBlock = {
         }
       });
     });
-    const observer = utils.mutationObserver(document, {
+    const stopObserver = DouYinMutationScheduler.register({
+      id: "search.relatedSearches",
+      scope: "search",
+      target: document,
       config: {
         subtree: true,
         childList: true,
       },
+      mutationSelectors: ['[id^="waterfall_item"]'],
       immediate: true,
-      callback: () => {
+      minIntervalMs: 100,
+      run: () => {
         lockFn.run();
       },
+      meta: () => ({
+        pathname: window.location.pathname,
+      }),
     });
     return [
       addBlockCSS("#search-content-area > div > div:nth-child(2)"),
@@ -87,7 +96,7 @@ export const DouYinSearchBlock = {
         width: auto !important;
 			}`),
       () => {
-        observer.disconnect();
+        stopObserver();
       },
     ];
   },

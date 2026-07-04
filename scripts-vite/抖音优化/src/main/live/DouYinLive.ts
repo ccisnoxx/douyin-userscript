@@ -1,5 +1,6 @@
 import { $$, DOMUtils, addStyle, cookieManager, log, utils } from "@/env";
 import { DouYinHook } from "@/hook/DouYinHook";
+import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { Panel } from "@components/setting/panel";
@@ -444,21 +445,27 @@ export const DouYinLive = {
       );
     });
 
-    const observer = utils.mutationObserver(document.body || document.documentElement, {
+    const stopObserver = DouYinMutationScheduler.register({
+      id: "live.pauseDialog",
+      scope: "live",
+      target: document.body || document.documentElement,
       config: {
         subtree: true,
         childList: true,
       },
+      mutationSelectors: ["body > div", "#TipsLayout > div"],
       immediate: true,
-      callback() {
-        DouYinPerformance.measure("dom.observer.live.pauseDialog.callback", () => {
-          lockFn.run();
-        });
+      minIntervalMs: 100,
+      run() {
+        lockFn.run();
       },
+      meta: () => ({
+        pathname: window.location.pathname,
+      }),
     });
     return [
       () => {
-        observer?.disconnect();
+        stopObserver();
       },
       waitToRemovePauseDialog.destory,
     ];
