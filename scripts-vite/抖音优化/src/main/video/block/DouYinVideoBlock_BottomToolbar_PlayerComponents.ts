@@ -1,7 +1,7 @@
 import { addStyle, log } from "@/env";
 import { addBlockCSS } from "@components/env.base";
 import { Panel } from "@components/setting/panel";
-import { DouYinVideoPlayer } from "../player/DouYinVideoPlayer";
+import { removeStyleBottom } from "../player/DouYinVideoPlayerStyles";
 
 /**
  * 底部工具栏 - 播放器组件
@@ -65,7 +65,7 @@ export const DouYinVideoBlock_BottomToolbar_PlayerComponents = {
     return [
       addBlockCSS("xg-controls.xgplayer-controls", ".douyin-player-controls"),
       // 修复屏蔽后视频信息区域未沉底
-      DouYinVideoPlayer.removeStyleBottom(),
+      removeStyleBottom(),
       addStyle(/*css*/ `
         /* 视频信息往下移 */
 			  #sliderVideo[data-e2e="feed-active-video"] div:has( > div > #video-info-wrap),
