@@ -178,30 +178,30 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
           return;
         }
         // 普通视频
-        $$<HTMLElement>(".basePlayerContainer xg-right-grid:not(:has(.gm-video-filter-parse-btn))").forEach(
-          ($xgRightGrid) => {
-            const $gmFilterParseBtn = createButton();
-            DOMUtils.on($gmFilterParseBtn, "click", async (event) => {
-              DOMUtils.preventEvent(event);
-              const $basePlayerContainer = $xgRightGrid.closest<HTMLElement>(".basePlayerContainer");
-              if (!$basePlayerContainer) {
-                Qmsg.error("获取.basePlayerContainer失败");
-                return;
-              }
-              await onClick($basePlayerContainer);
-            });
-            DOMUtils.prepend($xgRightGrid, $gmFilterParseBtn);
+        $$<HTMLElement>(".basePlayerContainer xg-right-grid").forEach(($xgRightGrid) => {
+          if ($xgRightGrid.querySelector(".gm-video-filter-parse-btn")) {
+            return;
           }
-        );
+          const $gmFilterParseBtn = createButton();
+          DOMUtils.on($gmFilterParseBtn, "click", async (event) => {
+            DOMUtils.preventEvent(event);
+            const $basePlayerContainer = $xgRightGrid.closest<HTMLElement>(".basePlayerContainer");
+            if (!$basePlayerContainer) {
+              Qmsg.error("获取.basePlayerContainer失败");
+              return;
+            }
+            await onClick($basePlayerContainer);
+          });
+          DOMUtils.prepend($xgRightGrid, $gmFilterParseBtn);
+        });
         // 直播间
         [
-          ...Array.from($$<HTMLElement>('[data-e2e="feed-live"] xg-right-grid:not(:has(.gm-video-filter-parse-btn))')),
-          ...Array.from(
-            $$<HTMLElement>(
-              '[data-e2e="feed-live"] .douyin-player-controls-right:not(:has(.gm-video-filter-parse-btn))'
-            )
-          ),
+          ...Array.from($$<HTMLElement>('[data-e2e="feed-live"] xg-right-grid')),
+          ...Array.from($$<HTMLElement>('[data-e2e="feed-live"] .douyin-player-controls-right')),
         ].forEach(($xgRightGrid) => {
+          if ($xgRightGrid.querySelector(".gm-video-filter-parse-btn")) {
+            return;
+          }
           if (!utils.isVisible($xgRightGrid, false)) {
             return;
           }

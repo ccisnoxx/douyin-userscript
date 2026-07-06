@@ -20,6 +20,12 @@ export type FilterRuleCheckConfig = {
   ruleKey: string;
   /** 自定义规则的值 */
   ruleValue: RegExp | string | undefined | null;
+  /** 字符串或字符串数组匹配用的预编译规则值 */
+  stringRuleValue?: RegExp | string | undefined | null;
+  /** 数字比较用的预解析规则值 */
+  numberComparator?: FilterRuleNumberComparator | null;
+  /** 布尔比较用的预裁剪规则值 */
+  booleanRuleValue?: string;
   /** 原始的awemeInfo */
   awemeInfo: any;
   /** 对awemeInfo转换后的信息 */
@@ -38,10 +44,102 @@ type FilterRuleHandlerData = {
 
 type FilterRuleHandler = (data: FilterRuleHandlerData) => unknown | Promise<unknown>;
 
+type FilterRuleNumberComparatorOperator = ">" | ">=" | "<" | "<=" | "=";
+
+type FilterRuleNumberComparator = {
+  operator: FilterRuleNumberComparatorOperator;
+  value: number;
+};
+
+type PreparedFilterRuleOption = {
+  option: DouYinVideoFilterRuleDynamicOption;
+  stringRuleValue: RegExp | string | undefined | null;
+  numberComparator: FilterRuleNumberComparator | null;
+  booleanRuleValue: string | undefined;
+};
+
+type PreparedFilterRule = {
+  rule: DouYinVideoFilterRule;
+  ruleNameList: (keyof DouYinVideoConversionInfo)[];
+  mainOption: PreparedFilterRuleOption;
+  dynamicOptions: PreparedFilterRuleOption[];
+};
+
+const normalizeRuleNameList = (
+  ruleName: DouYinVideoFilterRuleDynamicOption["ruleName"]
+): (keyof DouYinVideoConversionInfo)[] => (Array.isArray(ruleName) ? ruleName : [ruleName]);
+
+const parseNumberComparator = (ruleValue: string): FilterRuleNumberComparator | null => {
+  const trimRuleValue = ruleValue.trim();
+  const compareNumberMatch = trimRuleValue.match(/(\d+)/);
+  if (!compareNumberMatch) {
+    return null;
+  }
+  const compareNumber = Number(compareNumberMatch[1]);
+  if (trimRuleValue.startsWith(">=")) {
+    return { operator: ">=", value: compareNumber };
+  }
+  if (trimRuleValue.startsWith(">")) {
+    return { operator: ">", value: compareNumber };
+  }
+  if (trimRuleValue.startsWith("<=")) {
+    return { operator: "<=", value: compareNumber };
+  }
+  if (trimRuleValue.startsWith("<")) {
+    return { operator: "<", value: compareNumber };
+  }
+  if (trimRuleValue.startsWith("=")) {
+    return { operator: "=", value: compareNumber };
+  }
+  return null;
+};
+
+const createStringRuleValue = (
+  ruleValue: string,
+  isFunctionHandler: boolean | undefined
+): RegExp | string | undefined | null => {
+  if (isFunctionHandler) {
+    return ruleValue;
+  }
+  try {
+    return new RegExp(ruleValue);
+  } catch {
+    // Preserve legacy behavior: String.match(string) will still parse and throw at match time for invalid regex text.
+    return ruleValue;
+  }
+};
+
+const prepareFilterRuleOption = (option: DouYinVideoFilterRuleDynamicOption): PreparedFilterRuleOption => {
+  const isFunctionHandler = Boolean(option.isFunctionHandler);
+  const ruleValue = option.ruleValue;
+  return {
+    option,
+    stringRuleValue: createStringRuleValue(ruleValue, isFunctionHandler),
+    numberComparator: isFunctionHandler ? null : parseNumberComparator(ruleValue),
+    booleanRuleValue: isFunctionHandler ? undefined : ruleValue.trim(),
+  };
+};
+
+const compareNumberValue = (videoInfoValue: number, comparator: FilterRuleNumberComparator) => {
+  switch (comparator.operator) {
+    case ">=":
+      return videoInfoValue >= comparator.value;
+    case ">":
+      return videoInfoValue > comparator.value;
+    case "<=":
+      return videoInfoValue <= comparator.value;
+    case "<":
+      return videoInfoValue < comparator.value;
+    case "=":
+      return videoInfoValue === comparator.value;
+  }
+};
+
 export class FilterRuleEngine {
   private readonly transformer: AwemeInfoTransformer;
   private readonly diagnosticsStore: FilterDiagnosticsStore;
   private readonly handlerFunctionMap = new Map<string, FilterRuleHandler>();
+  private readonly preparedRuleArrayMap = new Map<DouYinVideoFilterRule[], PreparedFilterRule[]>();
 
   constructor(transformer = new AwemeInfoTransformer(), diagnosticsStore = filterDiagnosticsStore) {
     this.transformer = transformer;
@@ -53,6 +151,7 @@ export class FilterRuleEngine {
       this.invalidateAll();
       return;
     }
+    this.preparedRuleArrayMap.clear();
     const keyPrefix = ruleUuid + ":";
     Array.from(this.handlerFunctionMap.keys()).forEach((key) => {
       if (key.startsWith(keyPrefix)) {
@@ -63,6 +162,24 @@ export class FilterRuleEngine {
 
   invalidateAll() {
     this.handlerFunctionMap.clear();
+    this.preparedRuleArrayMap.clear();
+  }
+
+  private prepareRules(rules: DouYinVideoFilterRule[]) {
+    const cachedRules = this.preparedRuleArrayMap.get(rules);
+    if (cachedRules) {
+      return cachedRules;
+    }
+    const preparedRules = rules.map((rule) => ({
+      rule,
+      ruleNameList: normalizeRuleNameList(rule.data.ruleName),
+      mainOption: prepareFilterRuleOption(rule.data),
+      dynamicOptions: Array.isArray(rule.dynamicData)
+        ? rule.dynamicData.map((option) => prepareFilterRuleOption(option))
+        : [],
+    }));
+    this.preparedRuleArrayMap.set(rules, preparedRules);
+    return preparedRules;
   }
 
   getDiagnostics(ruleUuid: string): FilterRuleDiagnostic | undefined;
@@ -164,7 +281,8 @@ export class FilterRuleEngine {
       if (typeof config.videoInfoValue === "string") {
         // awemeInfo的值是string
         // 使用自定义规则的值进行匹配
-        if (config.videoInfoValue.match(config.ruleValue)) {
+        const ruleValue = config.stringRuleValue ?? config.ruleValue;
+        if (config.videoInfoValue.match(ruleValue)) {
           return true;
         }
       } else if (typeof config.videoInfoValue === "object") {
@@ -173,7 +291,8 @@ export class FilterRuleEngine {
           // 使用自定义规则的值进行遍历匹配
           const findValue = config.videoInfoValue.find((awemeInfoDictValue) => {
             if (typeof awemeInfoDictValue === "string" && config.ruleValue != null) {
-              return Boolean(awemeInfoDictValue.match(config.ruleValue));
+              const ruleValue = config.stringRuleValue ?? config.ruleValue;
+              return Boolean(awemeInfoDictValue.match(ruleValue));
             } else {
               return false;
             }
@@ -183,6 +302,9 @@ export class FilterRuleEngine {
           }
         }
       } else if (typeof config.videoInfoValue === "number") {
+        if (config.numberComparator) {
+          return compareNumberValue(config.videoInfoValue, config.numberComparator);
+        }
         if (typeof config.ruleValue === "string") {
           // awemeInfo的值是number类型，用于比较
           // 自定义规则的值是number类型，用于比较
@@ -232,7 +354,7 @@ export class FilterRuleEngine {
       } else if (typeof config.videoInfoValue === "boolean") {
         if (typeof config.ruleValue === "string") {
           /* awemeInfo的值是boolean */
-          const trimRuleValue = config.ruleValue.trim();
+          const trimRuleValue = config.booleanRuleValue ?? config.ruleValue.trim();
           return config.videoInfoValue.toString() === trimRuleValue;
         }
       }
@@ -285,12 +407,12 @@ export class FilterRuleEngine {
     let matchedFilterOption: DouYinVideoFilterRule | null = null;
     const matchedFilterOptionList: DouYinVideoFilterRule[] = [];
     const notMatchedFilterRule: DouYinVideoFilterRule[] = [];
-    outerLoop: for (let index = 0; index < rules.length; index++) {
-      const filterRule = rules[index];
+    const preparedRules = this.prepareRules(rules);
+    outerLoop: for (let index = 0; index < preparedRules.length; index++) {
+      const preparedRule = preparedRules[index];
+      const filterRule = preparedRule.rule;
       const ruleStartTime = performance.now();
-      const ruleNameList = Array.isArray(filterRule.data.ruleName)
-        ? filterRule.data.ruleName
-        : [filterRule.data.ruleName];
+      const ruleNameList = preparedRule.ruleNameList;
       for (let ruleNameIndex = 0; ruleNameIndex < ruleNameList.length; ruleNameIndex++) {
         // 属性名
         const ruleName = ruleNameList[ruleNameIndex];
@@ -307,6 +429,9 @@ export class FilterRuleEngine {
           videoInfoValue: tagValue,
           ruleKey: filterRule.data.ruleName as string,
           ruleValue: filterRule.data.ruleValue,
+          stringRuleValue: preparedRule.mainOption.stringRuleValue,
+          numberComparator: preparedRule.mainOption.numberComparator,
+          booleanRuleValue: preparedRule.mainOption.booleanRuleValue,
           awemeInfo: awemeInfo,
           transformAwemeInfo: transformAwemeInfo,
           rule: filterRule,
@@ -318,7 +443,8 @@ export class FilterRuleEngine {
             // & 动态规则
             const dynamicConfigList: FilterRuleCheckConfig[] = [];
             for (let dynamicIndex = 0; dynamicIndex < filterRule.dynamicData.length; dynamicIndex++) {
-              const dynamicOption = filterRule.dynamicData[dynamicIndex];
+              const dynamicPreparedOption = preparedRule.dynamicOptions[dynamicIndex];
+              const dynamicOption = dynamicPreparedOption.option;
               /** 解析出的标签的名字 */
               const dynamicTagKey = dynamicOption.ruleName;
               /** 解析出的标签的值 */
@@ -329,6 +455,9 @@ export class FilterRuleEngine {
                 videoInfoValue: dynamicTagValue,
                 ruleKey: dynamicOption.ruleName as string,
                 ruleValue: dynamicOption.ruleValue,
+                stringRuleValue: dynamicPreparedOption.stringRuleValue,
+                numberComparator: dynamicPreparedOption.numberComparator,
+                booleanRuleValue: dynamicPreparedOption.booleanRuleValue,
                 awemeInfo: awemeInfo,
                 transformAwemeInfo: transformAwemeInfo,
                 rule: filterRule,

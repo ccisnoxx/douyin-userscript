@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         抖音优化
 // @namespace    https://github.com/ccisnoxx/douyin-opt
-// @version      2026.7.4.13
+// @version      2026.7.4.16
 // @author       WhiteSevs
 // @description  视频过滤，包括广告、直播或自定义规则，屏蔽登录弹窗、自定义视频清晰度、禁止自动播放、自动进入全屏、双击进入全屏、屏蔽弹幕和礼物特效、手机模式、自定义视频和评论区背景色等
 // @license      GPL-3.0-only
@@ -27666,10 +27666,76 @@
     }
   };
   var filterDiagnosticsStore = new FilterDiagnosticsStore();
+  var normalizeRuleNameList = (ruleName) => (Array.isArray(ruleName) ? ruleName : [ruleName]);
+  var parseNumberComparator = (ruleValue) => {
+    const trimRuleValue = ruleValue.trim();
+    const compareNumberMatch = trimRuleValue.match(/(\d+)/);
+    if (!compareNumberMatch) return null;
+    const compareNumber = Number(compareNumberMatch[1]);
+    if (trimRuleValue.startsWith(">="))
+      return {
+        operator: ">=",
+        value: compareNumber,
+      };
+    if (trimRuleValue.startsWith(">"))
+      return {
+        operator: ">",
+        value: compareNumber,
+      };
+    if (trimRuleValue.startsWith("<="))
+      return {
+        operator: "<=",
+        value: compareNumber,
+      };
+    if (trimRuleValue.startsWith("<"))
+      return {
+        operator: "<",
+        value: compareNumber,
+      };
+    if (trimRuleValue.startsWith("="))
+      return {
+        operator: "=",
+        value: compareNumber,
+      };
+    return null;
+  };
+  var createStringRuleValue = (ruleValue, isFunctionHandler) => {
+    if (isFunctionHandler) return ruleValue;
+    try {
+      return new RegExp(ruleValue);
+    } catch {
+      return ruleValue;
+    }
+  };
+  var prepareFilterRuleOption = (option) => {
+    const isFunctionHandler = Boolean(option.isFunctionHandler);
+    const ruleValue = option.ruleValue;
+    return {
+      option,
+      stringRuleValue: createStringRuleValue(ruleValue, isFunctionHandler),
+      numberComparator: isFunctionHandler ? null : parseNumberComparator(ruleValue),
+      booleanRuleValue: isFunctionHandler ? void 0 : ruleValue.trim(),
+    };
+  };
+  var compareNumberValue = (videoInfoValue, comparator) => {
+    switch (comparator.operator) {
+      case ">=":
+        return videoInfoValue >= comparator.value;
+      case ">":
+        return videoInfoValue > comparator.value;
+      case "<=":
+        return videoInfoValue <= comparator.value;
+      case "<":
+        return videoInfoValue < comparator.value;
+      case "=":
+        return videoInfoValue === comparator.value;
+    }
+  };
   var FilterRuleEngine = class {
     transformer;
     diagnosticsStore;
     handlerFunctionMap = new Map();
+    preparedRuleArrayMap = new Map();
     constructor(transformer = new AwemeInfoTransformer(), diagnosticsStore = filterDiagnosticsStore) {
       this.transformer = transformer;
       this.diagnosticsStore = diagnosticsStore;
@@ -27679,6 +27745,7 @@
         this.invalidateAll();
         return;
       }
+      this.preparedRuleArrayMap.clear();
       const keyPrefix = ruleUuid + ":";
       Array.from(this.handlerFunctionMap.keys()).forEach((key) => {
         if (key.startsWith(keyPrefix)) this.handlerFunctionMap.delete(key);
@@ -27686,6 +27753,21 @@
     }
     invalidateAll() {
       this.handlerFunctionMap.clear();
+      this.preparedRuleArrayMap.clear();
+    }
+    prepareRules(rules) {
+      const cachedRules = this.preparedRuleArrayMap.get(rules);
+      if (cachedRules) return cachedRules;
+      const preparedRules = rules.map((rule) => ({
+        rule,
+        ruleNameList: normalizeRuleNameList(rule.data.ruleName),
+        mainOption: prepareFilterRuleOption(rule.data),
+        dynamicOptions: Array.isArray(rule.dynamicData)
+          ? rule.dynamicData.map((option) => prepareFilterRuleOption(option))
+          : [],
+      }));
+      this.preparedRuleArrayMap.set(rules, preparedRules);
+      return preparedRules;
     }
     getDiagnostics(ruleUuid) {
       if (ruleUuid) return this.diagnosticsStore.getRuleDiagnostic(ruleUuid);
@@ -27755,19 +27837,22 @@
           return handlerResult;
         }
         if (typeof config.videoInfoValue === "string") {
-          if (config.videoInfoValue.match(config.ruleValue)) return true;
+          const ruleValue = config.stringRuleValue ?? config.ruleValue;
+          if (config.videoInfoValue.match(ruleValue)) return true;
         } else if (typeof config.videoInfoValue === "object") {
           if (Array.isArray(config.videoInfoValue)) {
             if (
               config.videoInfoValue.find((awemeInfoDictValue) => {
-                if (typeof awemeInfoDictValue === "string" && config.ruleValue != null)
-                  return Boolean(awemeInfoDictValue.match(config.ruleValue));
-                else return false;
+                if (typeof awemeInfoDictValue === "string" && config.ruleValue != null) {
+                  const ruleValue = config.stringRuleValue ?? config.ruleValue;
+                  return Boolean(awemeInfoDictValue.match(ruleValue));
+                } else return false;
               })
             )
               return true;
           }
         } else if (typeof config.videoInfoValue === "number") {
+          if (config.numberComparator) return compareNumberValue(config.videoInfoValue, config.numberComparator);
           if (typeof config.ruleValue === "string") {
             const ruleValue = config.ruleValue.trim();
             const compareNumberMatch = ruleValue.match(/(\d+)/);
@@ -27793,7 +27878,7 @@
           }
         } else if (typeof config.videoInfoValue === "boolean") {
           if (typeof config.ruleValue === "string") {
-            const trimRuleValue = config.ruleValue.trim();
+            const trimRuleValue = config.booleanRuleValue ?? config.ruleValue.trim();
             return config.videoInfoValue.toString() === trimRuleValue;
           }
         }
@@ -27819,12 +27904,12 @@
       let matchedFilterOption = null;
       const matchedFilterOptionList = [];
       const notMatchedFilterRule = [];
-      outerLoop: for (let index = 0; index < rules.length; index++) {
-        const filterRule = rules[index];
+      const preparedRules = this.prepareRules(rules);
+      outerLoop: for (let index = 0; index < preparedRules.length; index++) {
+        const preparedRule = preparedRules[index];
+        const filterRule = preparedRule.rule;
         const ruleStartTime = performance.now();
-        const ruleNameList = Array.isArray(filterRule.data.ruleName)
-          ? filterRule.data.ruleName
-          : [filterRule.data.ruleName];
+        const ruleNameList = preparedRule.ruleNameList;
         for (let ruleNameIndex = 0; ruleNameIndex < ruleNameList.length; ruleNameIndex++) {
           const ruleName = ruleNameList[ruleNameIndex];
           if (!Reflect.has(transformAwemeInfo, ruleName)) continue;
@@ -27834,6 +27919,9 @@
             videoInfoValue: transformAwemeInfo[tagKey],
             ruleKey: filterRule.data.ruleName,
             ruleValue: filterRule.data.ruleValue,
+            stringRuleValue: preparedRule.mainOption.stringRuleValue,
+            numberComparator: preparedRule.mainOption.numberComparator,
+            booleanRuleValue: preparedRule.mainOption.booleanRuleValue,
             awemeInfo,
             transformAwemeInfo,
             rule: filterRule,
@@ -27844,13 +27932,17 @@
             if (Array.isArray(filterRule.dynamicData) && filterRule.dynamicData.length) {
               const dynamicConfigList = [];
               for (let dynamicIndex = 0; dynamicIndex < filterRule.dynamicData.length; dynamicIndex++) {
-                const dynamicOption = filterRule.dynamicData[dynamicIndex];
+                const dynamicPreparedOption = preparedRule.dynamicOptions[dynamicIndex];
+                const dynamicOption = dynamicPreparedOption.option;
                 const dynamicTagKey = dynamicOption.ruleName;
                 const dynamicConfig = {
                   videoInfoKey: dynamicTagKey,
                   videoInfoValue: transformAwemeInfo[dynamicTagKey],
                   ruleKey: dynamicOption.ruleName,
                   ruleValue: dynamicOption.ruleValue,
+                  stringRuleValue: dynamicPreparedOption.stringRuleValue,
+                  numberComparator: dynamicPreparedOption.numberComparator,
+                  booleanRuleValue: dynamicPreparedOption.booleanRuleValue,
                   awemeInfo,
                   transformAwemeInfo,
                   rule: filterRule,
@@ -28651,14 +28743,23 @@
           ruleCache = {
             version: this.__filterRuleVersion,
             sortedRules,
+            filteredRulesByCacheKey: new Map(),
           };
           this.__filterRuleCache = ruleCache;
         }
         const videoFilterRules = ruleCache.sortedRules;
-        if (!videoFilterRules.length) return [];
+        const ruleCacheKey = `${useEnableRule ? "enabled" : "all"}:${scopeKey}`;
+        const cachedRules = ruleCache.filteredRulesByCacheKey.get(ruleCacheKey);
+        if (cachedRules) return cachedRules;
+        if (!videoFilterRules.length) {
+          const emptyRules = [];
+          ruleCache.filteredRulesByCacheKey.set(ruleCacheKey, emptyRules);
+          return emptyRules;
+        }
+        let filteredRules;
         if (typeof scopeName === "string") {
           const scopeNameList = Array.isArray(scopeName) ? scopeName : [scopeName];
-          return videoFilterRules.filter((it) => {
+          filteredRules = videoFilterRules.filter((it) => {
             if (typeof useEnableRule === "boolean" && useEnableRule) {
               if (!it.enable) return false;
             }
@@ -28666,13 +28767,15 @@
               it.data.scope.includes("all") || scopeNameList.findIndex((item) => it.data.scope.includes(item)) !== -1
             );
           });
-        }
-        return videoFilterRules.filter((it) => {
-          if (typeof useEnableRule === "boolean" && useEnableRule) {
-            if (!it.enable) return false;
-          }
-          return true;
-        });
+        } else
+          filteredRules = videoFilterRules.filter((it) => {
+            if (typeof useEnableRule === "boolean" && useEnableRule) {
+              if (!it.enable) return false;
+            }
+            return true;
+          });
+        ruleCache.filteredRulesByCacheKey.set(ruleCacheKey, filteredRules);
+        return filteredRules;
       });
       DouYinPerformance.gauge(`filter.rules.${scopeKey}.count`, rules.length, {
         scopeName: scopeKey,
@@ -28683,7 +28786,18 @@
   };
   function registerVideoFilterNetworkHook(state = DouYinVideoFilterState) {
     const filterBase = state.filterBase;
-    const checkFilterCallBack = (awemeFilterInfoResult) => {
+    const createNetworkAwemeInfoBatch = () => ({ recordedCount: 0 });
+    const getNetworkAwemeInfoMaxLength = () => (window.innerWidth > 768 ? 500 : 250);
+    const flushNetworkAwemeInfoBatch = (batch) => {
+      if (batch.recordedCount === 0) return;
+      const maxLength = getNetworkAwemeInfoMaxLength();
+      state.trimNetworkAwemeInfoMap(maxLength);
+      DouYinPerformance.gauge("filter.cache.networkAwemeInfoMap.size", state.networkAwemeInfoMap.length, {
+        maxLength,
+        recordedCount: batch.recordedCount,
+      });
+    };
+    const checkFilterCallBack = (awemeFilterInfoResult, batch) => {
       if (state.onlyShowFilteredVideo.value) {
         awemeFilterInfoResult.isFilter = !awemeFilterInfoResult.isFilter;
         if (
@@ -28707,11 +28821,7 @@
           transformAwemeInfo: awemeFilterInfoResult.transformAwemeInfo,
           index: performance.now(),
         });
-        const MAX_LENGTH = window.innerWidth > 768 ? 500 : 250;
-        state.trimNetworkAwemeInfoMap(MAX_LENGTH);
-        DouYinPerformance.gauge("filter.cache.networkAwemeInfoMap.size", state.networkAwemeInfoMap.length, {
-          maxLength: MAX_LENGTH,
-        });
+        batch.recordedCount++;
       }
     };
     const parseResponseData = (scopeName, response) => {
@@ -28723,6 +28833,9 @@
     };
     const stringifyResponseData = (scopeName, data) => {
       return DouYinPerformance.measure(`filter.response.${scopeName}.jsonStringify`, () => JSON.stringify(data));
+    };
+    const writeResponseDataIfChanged = (scopeName, response, data, changed) => {
+      if (changed) response.responseText = stringifyResponseData(scopeName, data);
     };
     const getSafeResponseMeta = (scopeName, finalUrl) => {
       if (typeof finalUrl !== "string")
@@ -28758,6 +28871,7 @@
             const data = parseResponseData(scopeName, response);
             const aweme_list = data.aweme_list;
             if (Array.isArray(aweme_list)) {
+              const batch = createNetworkAwemeInfoBatch();
               const filterInfo = {
                 filter: 0,
                 count: aweme_list.length,
@@ -28774,7 +28888,7 @@
                       false,
                       scopeName
                     );
-                    checkFilterCallBack(filterResult);
+                    checkFilterCallBack(filterResult, batch);
                     if (filterResult.isFilter) {
                       filterInfo.filter++;
                       filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
@@ -28788,8 +28902,9 @@
                 log.info(
                   `xhr_hook_callback_1 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
                 );
+              flushNetworkAwemeInfoBatch(batch);
               recordFilterResponseResult(scopeName, filterInfo);
-              response.responseText = stringifyResponseData(scopeName, data);
+              writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
             }
           },
           () => getSafeResponseMeta(scopeName, response.finalUrl)
@@ -28805,6 +28920,7 @@
             const data = parseResponseData(scopeName, response);
             const aweme_list = data.data;
             if (Array.isArray(aweme_list)) {
+              const batch = createNetworkAwemeInfoBatch();
               const filterInfo = {
                 filter: 0,
                 count: aweme_list.length,
@@ -28824,7 +28940,7 @@
                       false,
                       scopeName
                     );
-                    checkFilterCallBack(filterResult);
+                    checkFilterCallBack(filterResult, batch);
                     if (filterResult.isFilter) {
                       filterInfo.filter++;
                       filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
@@ -28838,8 +28954,9 @@
                 log.info(
                   `xhr_hook_callback_2 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
                 );
+              flushNetworkAwemeInfoBatch(batch);
               recordFilterResponseResult(scopeName, filterInfo);
-              response.responseText = stringifyResponseData(scopeName, data);
+              writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
             }
           },
           () => getSafeResponseMeta(scopeName, response.finalUrl)
@@ -28855,6 +28972,7 @@
             const data = parseResponseData(scopeName, response);
             const cards = data["cards"];
             if (Array.isArray(cards)) {
+              const batch = createNetworkAwemeInfoBatch();
               const filterInfo = {
                 filter: 0,
                 count: cards.length,
@@ -28876,7 +28994,7 @@
                       false,
                       scopeName
                     );
-                    checkFilterCallBack(filterResult);
+                    checkFilterCallBack(filterResult, batch);
                     if (filterResult.isFilter) {
                       filterInfo.filter++;
                       filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
@@ -28890,8 +29008,9 @@
                 log.info(
                   `xhr_hook_callback_3 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
                 );
+              flushNetworkAwemeInfoBatch(batch);
               recordFilterResponseResult(scopeName, filterInfo);
-              response.responseText = stringifyResponseData(scopeName, data);
+              writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
             }
           },
           () => getSafeResponseMeta(scopeName, response.finalUrl)
@@ -28907,6 +29026,7 @@
             const data = parseResponseData(scopeName, response);
             const aweme_list = data["data"];
             if (Array.isArray(aweme_list)) {
+              const batch = createNetworkAwemeInfoBatch();
               const filterInfo = {
                 filter: 0,
                 count: aweme_list.length,
@@ -28930,7 +29050,7 @@
                             false,
                             scopeName
                           );
-                          checkFilterCallBack(filterResult);
+                          checkFilterCallBack(filterResult, batch);
                           if (filterResult.isFilter) {
                             filterInfo.filter++;
                             filterBase.sendDislikeVideo(filterResult.matchedFilterRule, mixItem);
@@ -28947,7 +29067,7 @@
                         false,
                         scopeName
                       );
-                      checkFilterCallBack(filterResult);
+                      checkFilterCallBack(filterResult, batch);
                       if (filterResult.isFilter) {
                         filterInfo.filter++;
                         filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
@@ -28962,8 +29082,9 @@
                 log.info(
                   `xhr_hook_callback_4 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
                 );
+              flushNetworkAwemeInfoBatch(batch);
               recordFilterResponseResult(scopeName, filterInfo);
-              response.responseText = stringifyResponseData(scopeName, data);
+              writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
             }
           },
           () => getSafeResponseMeta(scopeName, response.finalUrl)
@@ -28976,43 +29097,86 @@
           async () => {
             const filterRules = state.getFilterRules(scopeName);
             if (!filterRules.length) return;
-            const data = parseResponseData(scopeName, response);
-            const awemeInfo = data["aweme_detail"];
+            const awemeInfo = parseResponseData(scopeName, response)["aweme_detail"];
             if (typeof awemeInfo === "object" && awemeInfo != null) {
+              const batch = createNetworkAwemeInfoBatch();
               const filterResult = await DouYinPerformance.measure(
                 `filter.response.${scopeName}.awemeLoop`,
                 () => filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "network", false, scopeName),
                 { count: 1 }
               );
-              checkFilterCallBack(filterResult);
+              checkFilterCallBack(filterResult, batch);
               if (filterResult.isFilter) filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
+              flushNetworkAwemeInfoBatch(batch);
               recordFilterResponseResult(scopeName, {
                 count: 1,
                 filter: filterResult.isFilter ? 1 : 0,
               });
-              response.responseText = stringifyResponseData(scopeName, data);
             }
           },
           () => getSafeResponseMeta(scopeName, response.finalUrl)
         );
     };
+    const responseRouteList = [
+      {
+        scopeName: "xhr-tab",
+        pathPrefixes: ["/aweme/v1/web/tab/feed"],
+        registerResponse: xhr_hook_callback_1,
+      },
+      {
+        scopeName: "xhr-userHome",
+        pathPrefixes: ["/aweme/v1/web/aweme/post/"],
+        registerResponse: xhr_hook_callback_1,
+      },
+      {
+        scopeName: "xhr-mix",
+        pathPrefixes: ["/aweme/v1/web/mix/aweme/"],
+        registerResponse: xhr_hook_callback_1,
+      },
+      {
+        scopeName: "xhr-related",
+        pathPrefixes: ["/aweme/v1/web/aweme/related/"],
+        registerResponse: xhr_hook_callback_1,
+      },
+      {
+        scopeName: "xhr-follow",
+        pathPrefixes: ["/aweme/v1/web/follow/feed"],
+        registerResponse: xhr_hook_callback_2,
+      },
+      {
+        scopeName: "xhr-familiar",
+        pathPrefixes: ["/aweme/v1/web/familiar/feed"],
+        registerResponse: xhr_hook_callback_2,
+      },
+      {
+        scopeName: "xhr-module",
+        pathPrefixes: ["/aweme/v1/web/module/feed"],
+        registerResponse: xhr_hook_callback_3,
+      },
+      {
+        scopeName: "xhr-module",
+        pathPrefixes: ["/aweme/v2/web/module/feed"],
+        registerResponse: xhr_hook_callback_1,
+      },
+      {
+        scopeName: "xhr-search",
+        pathPrefixes: ["/aweme/v1/web/general/search/single/", "/aweme/v1/web/search/item/"],
+        registerResponse: xhr_hook_callback_4,
+      },
+      {
+        scopeName: "xhr-video",
+        pathPrefixes: ["/aweme/v1/web/aweme/detail/"],
+        registerResponse: xhr_hook_callback_5,
+      },
+    ];
     const hookResult = DouYinNetWorkHook.ajaxHooker.hook((request) => {
       const url = CommonUtil.fixUrl(request.url);
       const urlInst = new URL(url);
-      if (urlInst.pathname.startsWith("/aweme/v1/web/tab/feed")) xhr_hook_callback_1("xhr-tab", request);
-      else if (urlInst.pathname.startsWith("/aweme/v1/web/aweme/post/")) xhr_hook_callback_1("xhr-userHome", request);
-      else if (urlInst.pathname.startsWith("/aweme/v1/web/mix/aweme/")) xhr_hook_callback_1("xhr-mix", request);
-      else if (urlInst.pathname.startsWith("/aweme/v1/web/aweme/related/")) xhr_hook_callback_1("xhr-related", request);
-      else if (urlInst.pathname.startsWith("/aweme/v1/web/follow/feed")) xhr_hook_callback_2("xhr-follow", request);
-      else if (urlInst.pathname.startsWith("/aweme/v1/web/familiar/feed")) xhr_hook_callback_2("xhr-familiar", request);
-      else if (urlInst.pathname.startsWith("/aweme/v1/web/module/feed")) xhr_hook_callback_3("xhr-module", request);
-      else if (urlInst.pathname.startsWith("/aweme/v2/web/module/feed")) xhr_hook_callback_1("xhr-module", request);
-      else if (
-        urlInst.pathname.startsWith("/aweme/v1/web/general/search/single/") ||
-        urlInst.pathname.startsWith("/aweme/v1/web/search/item/")
-      )
-        xhr_hook_callback_4("xhr-search", request);
-      else if (urlInst.pathname.startsWith("/aweme/v1/web/aweme/detail/")) xhr_hook_callback_5("xhr-video", request);
+      const responseRoute = responseRouteList.find((route) =>
+        route.pathPrefixes.some((pathPrefix) => urlInst.pathname.startsWith(pathPrefix))
+      );
+      if (!responseRoute) return;
+      responseRoute.registerResponse(responseRoute.scopeName, request);
     });
     return () => {
       hookResult.remove();
@@ -29160,7 +29324,8 @@
         "filter.parseButton.scan",
         () => {
           if (DouYinRouter.isLive()) return;
-          $$(".basePlayerContainer xg-right-grid:not(:has(.gm-video-filter-parse-btn))").forEach(($xgRightGrid) => {
+          $$(".basePlayerContainer xg-right-grid").forEach(($xgRightGrid) => {
+            if ($xgRightGrid.querySelector(".gm-video-filter-parse-btn")) return;
             const $gmFilterParseBtn = createButton();
             domUtils.on($gmFilterParseBtn, "click", async (event) => {
               domUtils.preventEvent(event);
@@ -29174,11 +29339,10 @@
             domUtils.prepend($xgRightGrid, $gmFilterParseBtn);
           });
           [
-            ...Array.from($$('[data-e2e="feed-live"] xg-right-grid:not(:has(.gm-video-filter-parse-btn))')),
-            ...Array.from(
-              $$('[data-e2e="feed-live"] .douyin-player-controls-right:not(:has(.gm-video-filter-parse-btn))')
-            ),
+            ...Array.from($$('[data-e2e="feed-live"] xg-right-grid')),
+            ...Array.from($$('[data-e2e="feed-live"] .douyin-player-controls-right')),
           ].forEach(($xgRightGrid) => {
+            if ($xgRightGrid.querySelector(".gm-video-filter-parse-btn")) return;
             if (!utils.isVisible($xgRightGrid, false)) return;
             const $gmFilterParseBtn = createButton();
             domUtils.on($gmFilterParseBtn, "click", async (event) => {

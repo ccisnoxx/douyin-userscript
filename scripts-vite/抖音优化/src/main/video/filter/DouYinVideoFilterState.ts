@@ -46,6 +46,7 @@ export const DouYinVideoFilterState = {
   __filterRuleCache: null as null | {
     version: number;
     sortedRules: DouYinVideoFilterRule[];
+    filteredRulesByCacheKey: Map<string, DouYinVideoFilterRule[]>;
   },
   get videoFilterRuleStorage() {
     if (this.__videoFilterRuleStorage == null) {
@@ -139,18 +140,27 @@ export const DouYinVideoFilterState = {
         ruleCache = {
           version: this.__filterRuleVersion,
           sortedRules,
+          filteredRulesByCacheKey: new Map(),
         };
         this.__filterRuleCache = ruleCache;
       }
       const videoFilterRules = ruleCache.sortedRules;
+      const ruleCacheKey = `${useEnableRule ? "enabled" : "all"}:${scopeKey}`;
+      const cachedRules = ruleCache.filteredRulesByCacheKey.get(ruleCacheKey);
+      if (cachedRules) {
+        return cachedRules;
+      }
       if (!videoFilterRules.length) {
         // 无规则，不过滤
-        return [];
+        const emptyRules: DouYinVideoFilterRule[] = [];
+        ruleCache.filteredRulesByCacheKey.set(ruleCacheKey, emptyRules);
+        return emptyRules;
       }
+      let filteredRules: DouYinVideoFilterRule[];
       if (typeof scopeName === "string") {
         // 获取在作用域内的规则（该规则为启用状态）
         const scopeNameList: DouYinVideoFilterRuleOptionScope[] = Array.isArray(scopeName) ? scopeName : [scopeName];
-        return videoFilterRules.filter((it) => {
+        filteredRules = videoFilterRules.filter((it) => {
           if (typeof useEnableRule === "boolean" && useEnableRule) {
             if (!it.enable) {
               return false;
@@ -160,15 +170,18 @@ export const DouYinVideoFilterState = {
             it.data.scope.includes("all") || scopeNameList.findIndex((item) => it.data.scope.includes(item)) !== -1
           );
         });
-      }
-      return videoFilterRules.filter((it) => {
-        if (typeof useEnableRule === "boolean" && useEnableRule) {
-          if (!it.enable) {
-            return false;
+      } else {
+        filteredRules = videoFilterRules.filter((it) => {
+          if (typeof useEnableRule === "boolean" && useEnableRule) {
+            if (!it.enable) {
+              return false;
+            }
           }
-        }
-        return true;
-      });
+          return true;
+        });
+      }
+      ruleCache.filteredRulesByCacheKey.set(ruleCacheKey, filteredRules);
+      return filteredRules;
     });
     DouYinPerformance.gauge(`filter.rules.${scopeKey}.count`, rules.length, {
       scopeName: scopeKey,
