@@ -26,6 +26,17 @@ export function changeBackgroundColor(color: string) {
 		`);
 }
 
+// 一个锚点可能位于嵌套播放器中；保留原选择器可命中的全部父容器。
+const getPlayerChildContainers = ($anchor: Element): HTMLElement[] => {
+  const containers: HTMLElement[] = [];
+  let $container = $anchor.closest<HTMLElement>(".douyin-player > div");
+  while ($container) {
+    containers.push($container);
+    $container = $container.parentElement?.closest<HTMLElement>(".douyin-player > div") ?? null;
+  }
+  return containers;
+};
+
 /**
  * 自动隐藏视频底部的控件
  */
@@ -42,7 +53,19 @@ export function autoHideBottomControls(value: "info" | "controls" | "info-contro
           // 直播
           '.douyin-player > div:has([aria-label*="直播"])',
         ],
-        false
+        false,
+        {
+          selectors: ["#video-info-wrap", ".player-position-box-bottom", '.douyin-player [aria-label*="直播"]'],
+          resolveTargets: ($anchor) => {
+            if ($anchor.id === "video-info-wrap") {
+              return [$anchor.parentElement];
+            }
+            if ($anchor.matches(".player-position-box-bottom")) {
+              return [$anchor as HTMLElement];
+            }
+            return getPlayerChildContainers($anchor);
+          },
+        }
       ),
     controls: () =>
       DouYinVideoElementAutoHide(delayTimeKey, [
@@ -81,11 +104,18 @@ export function autoHideBottomControls(value: "info" | "controls" | "info-contro
  */
 export function rightToolBarAutoHide() {
   log.info(`自动隐藏右侧工具栏`);
-  const result = DouYinVideoElementAutoHide(DouYinVideoPlayerSettingRegistry.rightToolBarAutoHideDelayTime.key, [
-    ".positionBox",
-    // 直播
-    '[data-e2e="feed-live"] .douyin-player > div:has(svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"])',
-  ]);
+  const liveToolbarIconSelector =
+    'svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"]';
+  const result = DouYinVideoElementAutoHide(
+    DouYinVideoPlayerSettingRegistry.rightToolBarAutoHideDelayTime.key,
+    [".positionBox", `[data-e2e="feed-live"] .douyin-player > div:has(${liveToolbarIconSelector})`],
+    true,
+    {
+      selectors: [".positionBox", `[data-e2e="feed-live"] .douyin-player ${liveToolbarIconSelector}`],
+      resolveTargets: ($anchor) =>
+        $anchor.matches(".positionBox") ? [$anchor as HTMLElement] : getPlayerChildContainers($anchor),
+    }
+  );
   result.push(
     addStyle(/*css*/ `
 			.positionBox{

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         抖音优化
 // @namespace    https://github.com/ccisnoxx/douyin-userscript
-// @version      2026.12.7.21
+// @version      2026.12.7.22
 // @author       WhiteSevs
 // @description  视频过滤，包括广告、直播或自定义规则，屏蔽登录弹窗、自定义视频清晰度、禁止自动播放、自动进入全屏、双击进入全屏、屏蔽弹幕和礼物特效、手机模式、自定义视频和评论区背景色等
 // @license      GPL-3.0-only
@@ -26623,7 +26623,7 @@
     for (let index = 0; index < text.length; index++) hash = (hash * 31 + text.charCodeAt(index)) | 0;
     return `player.elementAutoHide.${delayTimeKey}.${Math.abs(hash).toString(36)}`;
   };
-  var DouYinVideoElementAutoHide = (delayTimeKey, selectors, opacityIsImportant = true) => {
+  var DouYinVideoElementAutoHide = (delayTimeKey, selectors, opacityIsImportant = true, candidateScan) => {
     const opacityShowAttrName = "data-opacity-show";
     const opacityHideAttrName = "data-opacity-hide";
     const result = [];
@@ -26700,16 +26700,43 @@
     const uninjectedSelectors = selectors.map(
       (selector) => `${selector.trim()}:not([${DouYinVideoElementAutoHideInjectAttr}])`
     );
+    const uninjectedSelector = uninjectedSelectors.join(", ");
+    const collectAutoHideElements = (batch) => {
+      if (!candidateScan)
+        return DouYinMutationScheduler.collectElements(batch, uninjectedSelectors, { root: observerTarget });
+      const anchors = DouYinMutationScheduler.collectElements(batch, candidateScan.selectors, { root: observerTarget });
+      const targets = new Set();
+      anchors.forEach(($anchor) => {
+        candidateScan.resolveTargets($anchor).forEach(($target) => {
+          if ($target) targets.add($target);
+        });
+      });
+      elementStates.forEach((_, $el) => {
+        if (!$el.hasAttribute("data-is-inject-mouse-hide")) targets.add($el);
+      });
+      return Array.from(targets)
+        .filter(($el) => $el.matches(uninjectedSelector))
+        .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    };
     const scanAutoHideElements = (batch) => {
       let candidateCount = 0;
       DouYinPerformance.measure(
         "player.observer.elementAutoHide.scan",
         () => {
           if (DouYinRouter.isLive()) return;
-          cleanupDisconnectedElements();
-          const $elements = DouYinMutationScheduler.collectElements(batch, uninjectedSelectors, {
-            root: observerTarget,
-          });
+          DouYinPerformance.measure(
+            "player.observer.elementAutoHide.cleanupDisconnectedElements",
+            cleanupDisconnectedElements
+          );
+          const $elements = DouYinPerformance.measure(
+            "player.observer.elementAutoHide.collectElements",
+            () => collectAutoHideElements(batch),
+            () => ({
+              selectorCount: selectors.length,
+              isFullScan: batch.isFullScan,
+              recordCount: batch.recordCount,
+            })
+          );
           candidateCount = $elements.length;
           $elements.forEach(($el) => {
             if ($el.hasAttribute("data-is-inject-mouse-hide")) return;
@@ -26808,6 +26835,15 @@
 		}
 		`);
   }
+  var getPlayerChildContainers = ($anchor) => {
+    const containers = [];
+    let $container = $anchor.closest(".douyin-player > div");
+    while ($container) {
+      containers.push($container);
+      $container = $container.parentElement?.closest(".douyin-player > div") ?? null;
+    }
+    return containers;
+  };
   function autoHideBottomControls(value) {
     log.info(`自动隐藏视频底部的控件`);
     const delayTimeKey = DouYinVideoPlayerSettingRegistry.autoHideBottomControlsDelayTime.key;
@@ -26820,7 +26856,15 @@
             ".player-position-box-bottom",
             '.douyin-player > div:has([aria-label*="直播"])',
           ],
-          false
+          false,
+          {
+            selectors: ["#video-info-wrap", ".player-position-box-bottom", '.douyin-player [aria-label*="直播"]'],
+            resolveTargets: ($anchor) => {
+              if ($anchor.id === "video-info-wrap") return [$anchor.parentElement];
+              if ($anchor.matches(".player-position-box-bottom")) return [$anchor];
+              return getPlayerChildContainers($anchor);
+            },
+          }
         ),
       controls: () =>
         DouYinVideoElementAutoHide(delayTimeKey, ["xg-controls.xgplayer-controls", ".douyin-player-controls"]),
@@ -26848,10 +26892,17 @@
   }
   function rightToolBarAutoHide() {
     log.info(`自动隐藏右侧工具栏`);
-    const result = DouYinVideoElementAutoHide(DouYinVideoPlayerSettingRegistry.rightToolBarAutoHideDelayTime.key, [
-      ".positionBox",
-      '[data-e2e="feed-live"] .douyin-player > div:has(svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"])',
-    ]);
+    const liveToolbarIconSelector =
+      'svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"]';
+    const result = DouYinVideoElementAutoHide(
+      DouYinVideoPlayerSettingRegistry.rightToolBarAutoHideDelayTime.key,
+      [".positionBox", `[data-e2e="feed-live"] .douyin-player > div:has(${liveToolbarIconSelector})`],
+      true,
+      {
+        selectors: [".positionBox", `[data-e2e="feed-live"] .douyin-player ${liveToolbarIconSelector}`],
+        resolveTargets: ($anchor) => ($anchor.matches(".positionBox") ? [$anchor] : getPlayerChildContainers($anchor)),
+      }
+    );
     result.push(
       addStyle(`
 			.positionBox{

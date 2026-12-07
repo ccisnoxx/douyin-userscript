@@ -20,11 +20,16 @@ const createElementAutoHideTaskId = (delayTimeKey: string, selectors: string[]) 
  * @param delayTimeKey 延迟时间
  * @param selectors 选择器
  * @param opacityIsImportant 是否强制应用透明度
+ * @param candidateScan 用简单锚点定位含 :has() 的隐藏容器，避免逐层执行关系选择器
  */
 export const DouYinVideoElementAutoHide = (
   delayTimeKey: string,
   selectors: string[],
-  opacityIsImportant: boolean = true
+  opacityIsImportant: boolean = true,
+  candidateScan?: {
+    selectors: string[];
+    resolveTargets: (anchor: Element) => (HTMLElement | null)[];
+  }
 ) => {
   const opacityShowAttrName = "data-opacity-show";
   const opacityHideAttrName = "data-opacity-hide";
@@ -119,6 +124,37 @@ export const DouYinVideoElementAutoHide = (
   const uninjectedSelectors = selectors.map(
     (selector) => `${selector.trim()}:not([${DouYinVideoElementAutoHideInjectAttr}])`
   );
+  const uninjectedSelector = uninjectedSelectors.join(", ");
+  const collectAutoHideElements = (batch: DouYinMutationBatch) => {
+    if (!candidateScan) {
+      return DouYinMutationScheduler.collectElements<HTMLElement>(batch, uninjectedSelectors, {
+        root: observerTarget,
+      });
+    }
+    const anchors = DouYinMutationScheduler.collectElements(batch, candidateScan.selectors, {
+      root: observerTarget,
+    });
+    const targets = new Set<HTMLElement>();
+    anchors.forEach(($anchor) => {
+      candidateScan.resolveTargets($anchor).forEach(($target) => {
+        if ($target) {
+          targets.add($target);
+        }
+      });
+    });
+    // React 可能只重建容器属性而保留锚点；此时仍需恢复已有的隐藏状态。
+    elementStates.forEach((_, $el) => {
+      if (!$el.hasAttribute(DouYinVideoElementAutoHideInjectAttr)) {
+        targets.add($el);
+      }
+    });
+    return (
+      Array.from(targets)
+        .filter(($el) => $el.matches(uninjectedSelector))
+        // 与原 querySelectorAll 的父容器优先顺序一致，保留嵌套元素去重行为。
+        .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+    );
+  };
   const scanAutoHideElements = (batch: DouYinMutationBatch) => {
     let candidateCount = 0;
     DouYinPerformance.measure(
@@ -127,10 +163,15 @@ export const DouYinVideoElementAutoHide = (
         if (DouYinRouter.isLive()) {
           return;
         }
-        cleanupDisconnectedElements();
-        const $elements = DouYinMutationScheduler.collectElements<HTMLElement>(batch, uninjectedSelectors, {
-          root: observerTarget,
-        });
+        DouYinPerformance.measure(
+          "player.observer.elementAutoHide.cleanupDisconnectedElements",
+          cleanupDisconnectedElements
+        );
+        const $elements = DouYinPerformance.measure(
+          "player.observer.elementAutoHide.collectElements",
+          () => collectAutoHideElements(batch),
+          () => ({ selectorCount: selectors.length, isFullScan: batch.isFullScan, recordCount: batch.recordCount })
+        );
         candidateCount = $elements.length;
         $elements.forEach(($el) => {
           if ($el.hasAttribute(DouYinVideoElementAutoHideInjectAttr)) return;
