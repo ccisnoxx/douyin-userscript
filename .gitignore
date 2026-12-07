@@ -10,3 +10,8 @@ vite.config.ts.timestamp*
 /**/*.meta.local.user.js
 /**/package-lock.json
 /**/**/package-lock.json
+.trellis/
+.agents/
+.codex/
+AGENTS.md
+.pnpm-store/
