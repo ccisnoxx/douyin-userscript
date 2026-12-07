@@ -24,14 +24,6 @@ export const DouYinElementUtil = {
           return;
         }
         log.info(`启用观察器观察加载的视频`);
-        const lockFn = new utils.LockFunction(() => {
-          $os = $os || this.selectorRootOSNode();
-          if (!$os) {
-            log.error("watchVideDataListChange：获取osElement失败");
-            return;
-          }
-          callback($os);
-        }, 50);
         stopObserver = DouYinMutationScheduler.register({
           id: "account.feedVideoList",
           scope: "account",
@@ -43,8 +35,16 @@ export const DouYinElementUtil = {
           mutationSelectors: ["#slidelist", '#search-content-area ul[data-e2e="scroll-list"]'],
           immediate: true,
           minIntervalMs: 100,
+          priority: "frame",
           run: () => {
-            lockFn.run();
+            if (!$os?.isConnected) {
+              $os = this.selectorRootOSNode();
+            }
+            if (!$os) {
+              log.error("watchVideDataListChange：获取osElement失败");
+              return;
+            }
+            callback($os);
           },
           meta: () => {
             return {

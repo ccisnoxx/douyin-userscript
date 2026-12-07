@@ -1,8 +1,8 @@
 /**
  * Video downloader parse button, popup, and GM_download flow.
  */
-import { $$, DOMUtils, log, pops, utils } from "@/env";
-import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
+import { DOMUtils, log, pops, utils } from "@/env";
+import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { DouYinUtils } from "@/utils/DouYinUtils";
@@ -646,7 +646,11 @@ export function supportVideoDownloader($parseNode?: Element) {
       return false;
     };
 
-    const lockFn = new utils.LockFunction(() => {
+    const controlGridSelectors = [
+      ".basePlayerContainer xg-right-grid",
+      ".basePlayerContainer .douyin-player-controls-right",
+    ];
+    const scanDownloadButtons = (batch: DouYinMutationBatch) => {
       let candidateCount = 0;
       let insertedCount = 0;
       DouYinPerformance.measure(
@@ -655,18 +659,11 @@ export function supportVideoDownloader($parseNode?: Element) {
           if (DouYinRouter.isLive()) {
             return;
           }
-          // 普通视频
-          const xgRightGrids = $$<HTMLElement>(".basePlayerContainer xg-right-grid");
-          const dyRightGrids = $$<HTMLElement>(".basePlayerContainer .douyin-player-controls-right");
-          candidateCount = xgRightGrids.length + dyRightGrids.length;
-          xgRightGrids.forEach(($xgRightGrid) => {
-            if (ensureDownloadButton($xgRightGrid, false)) {
-              insertedCount++;
-            }
-          });
-          // 新版
-          dyRightGrids.forEach(($playerControlsRight) => {
-            if (ensureDownloadButton($playerControlsRight, true)) {
+          const rightGrids = DouYinMutationScheduler.collectElements<HTMLElement>(batch, controlGridSelectors);
+          candidateCount = rightGrids.length;
+          rightGrids.forEach(($rightGrid) => {
+            const isDyPlayer = $rightGrid.classList.contains("douyin-player-controls-right");
+            if (ensureDownloadButton($rightGrid, isDyPlayer)) {
               insertedCount++;
             }
           });
@@ -675,9 +672,10 @@ export function supportVideoDownloader($parseNode?: Element) {
           pathname: window.location.pathname,
           candidateCount,
           insertedCount,
+          isFullScan: batch.isFullScan,
         })
       );
-    });
+    };
     const stopObserver = DouYinMutationScheduler.register({
       id: "player.downloadButton",
       scope: "player",
@@ -686,12 +684,11 @@ export function supportVideoDownloader($parseNode?: Element) {
         subtree: true,
         childList: true,
       },
-      mutationSelectors: [".basePlayerContainer xg-right-grid", ".basePlayerContainer .douyin-player-controls-right"],
+      mutationSelectors: controlGridSelectors,
       immediate: true,
       minIntervalMs: 100,
-      run: () => {
-        lockFn.run();
-      },
+      priority: "idle",
+      run: scanDownloadButtons,
       meta: () => ({
         pathname: window.location.pathname,
       }),

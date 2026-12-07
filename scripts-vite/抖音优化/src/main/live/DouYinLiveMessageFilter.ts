@@ -74,11 +74,16 @@ export const DouYinLiveMessageFilter = {
   },
   /**
    * 通知消息改变(可能是新增)
+   * @param messageQueue 可选的增量消息节点队列，缺省时全量扫描聊天室消息节点
    */
-  change() {
-    this.execMessageFilterWithNode(
-      Array.from($$<HTMLElement>("#chatroom .webcast-chatroom .webcast-chatroom___item:not([data-is-filter])"))
-    );
+  change(messageQueue?: HTMLElement[]) {
+    const targetNodes =
+      messageQueue ??
+      Array.from($$<HTMLElement>("#chatroom .webcast-chatroom .webcast-chatroom___item:not([data-is-filter])"));
+    if (!targetNodes.length) {
+      return;
+    }
+    this.execMessageFilterWithNode(targetNodes);
   },
   /**
    * 执行过滤

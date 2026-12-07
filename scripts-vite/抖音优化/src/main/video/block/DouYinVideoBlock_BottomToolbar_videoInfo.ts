@@ -1,5 +1,5 @@
-import { $$, DOMUtils, log, utils } from "@/env";
-import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
+import { $$, DOMUtils, log } from "@/env";
+import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { addBlockCSS } from "@components/env.base";
 import { Panel } from "@components/setting/panel";
@@ -112,24 +112,38 @@ export const DouYinVideoBlock_BottomToolbar_videoInfo = {
    * 【屏蔽】及时接收作品更新提醒
    */
   blockClickUpdateReminder() {
-    const lockFn = new utils.LockFunction(() => {
-      if (DouYinRouter.isLive()) {
-        return;
+    const reminderKeyword = "及时接收作品更新提醒";
+    const collectReminderElements = (batch: DouYinMutationBatch): HTMLElement[] => {
+      if (batch.isFullScan) {
+        return Array.from($$<HTMLElement>(".basePlayerContainer div:has(>div>div):contains('及时接收作品更新提醒')"));
       }
-      const $reminder = $$<HTMLElement>(".basePlayerContainer div:has(>div>div):contains('及时接收作品更新提醒')");
-      // 修复因移除导致视频信息为归为问题
-      if ($reminder.length) {
-        for (const $reminderItem of $reminder) {
-          const $basePlayerContainer = $reminderItem.closest<HTMLElement>(".basePlayerContainer");
-          const $videoInfoDetail = $basePlayerContainer?.querySelector<HTMLElement>(".video-info-detail");
-          if ($videoInfoDetail) {
-            DOMUtils.css($videoInfoDetail, "padding-bottom", "8px");
-          }
+      const affectedContainers = new Set<HTMLElement>();
+      const inspectNode = ($el: Element) => {
+        if (!$el.textContent?.includes(reminderKeyword)) {
+          return;
         }
-        DOMUtils.remove($reminder);
-        log.success(`【屏蔽】及时接收作品更新提醒`);
+        const $container = $el.closest<HTMLElement>(".basePlayerContainer");
+        if ($container) {
+          affectedContainers.add($container);
+          return;
+        }
+        $el.querySelectorAll<HTMLElement>(".basePlayerContainer").forEach(($childContainer) => {
+          affectedContainers.add($childContainer);
+        });
+      };
+      batch.addedElements.forEach(inspectNode);
+      batch.mutationTargets.forEach(inspectNode);
+      if (affectedContainers.size === 0) {
+        return [];
       }
-    });
+      const reminders = new Set<HTMLElement>();
+      affectedContainers.forEach(($container) => {
+        $$<HTMLElement>("div:has(>div>div):contains('及时接收作品更新提醒')", $container).forEach(($el) => {
+          reminders.add($el);
+        });
+      });
+      return Array.from(reminders);
+    };
     const stopObserver = DouYinMutationScheduler.register({
       id: "video.block.clickUpdateReminder",
       scope: "player",
@@ -140,8 +154,24 @@ export const DouYinVideoBlock_BottomToolbar_videoInfo = {
       },
       mutationSelectors: [".basePlayerContainer"],
       immediate: true,
-      run: () => {
-        lockFn.run();
+      priority: "idle",
+      run: (batch) => {
+        if (DouYinRouter.isLive()) {
+          return;
+        }
+        const $reminder = collectReminderElements(batch);
+        // 修复因移除导致视频信息为归为问题
+        if ($reminder.length) {
+          for (const $reminderItem of $reminder) {
+            const $basePlayerContainer = $reminderItem.closest<HTMLElement>(".basePlayerContainer");
+            const $videoInfoDetail = $basePlayerContainer?.querySelector<HTMLElement>(".video-info-detail");
+            if ($videoInfoDetail) {
+              DOMUtils.css($videoInfoDetail, "padding-bottom", "8px");
+            }
+          }
+          DOMUtils.remove($reminder);
+          log.success(`【屏蔽】及时接收作品更新提醒`);
+        }
       },
       meta: () => ({
         pathname: window.location.pathname,

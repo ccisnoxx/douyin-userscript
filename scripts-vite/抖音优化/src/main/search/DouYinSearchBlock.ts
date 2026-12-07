@@ -1,4 +1,4 @@
-import { $, $$, addStyle, DOMUtils, log, utils } from "@/env";
+import { $, addStyle, DOMUtils, log } from "@/env";
 import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { addBlockCSS } from "@components/env.base";
@@ -121,16 +121,7 @@ export const DouYinSearchBlock = {
    */
   shieldReleatedSearches() {
     log.info("【屏蔽】相关搜索");
-    const lockFn = new utils.LockFunction(() => {
-      if (!DouYinRouter.isSearch()) return;
-      $$<HTMLElement>('[id^="waterfall_item"]:has(.search-result-card p)').forEach(($el) => {
-        const $p = $el.querySelector("p")!;
-        const text = DOMUtils.text($p);
-        if (text.includes("相关搜索")) {
-          DOMUtils.remove($el);
-        }
-      });
-    });
+    const relatedItemSelector = '[id^="waterfall_item"]:has(.search-result-card p)';
     const stopObserver = DouYinMutationScheduler.register({
       id: "search.relatedSearches",
       scope: "search",
@@ -142,8 +133,17 @@ export const DouYinSearchBlock = {
       mutationSelectors: ['[id^="waterfall_item"]'],
       immediate: true,
       minIntervalMs: 100,
-      run: () => {
-        lockFn.run();
+      priority: "idle",
+      run: (batch) => {
+        if (!DouYinRouter.isSearch()) return;
+        DouYinMutationScheduler.collectElements<HTMLElement>(batch, relatedItemSelector).forEach(($el) => {
+          const $p = $el.querySelector("p");
+          if (!$p) return;
+          const text = DOMUtils.text($p);
+          if (text.includes("相关搜索")) {
+            DOMUtils.remove($el);
+          }
+        });
       },
       meta: () => ({
         pathname: window.location.pathname,

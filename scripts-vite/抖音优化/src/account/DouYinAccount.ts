@@ -1,5 +1,5 @@
 import { $, addStyle, DOMUtils, log, utils } from "@/env";
-import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
+import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { addBlockCSS } from "@components/env.base";
 import { Panel } from "@components/setting/panel";
@@ -150,13 +150,6 @@ export const DouYinAccount = {
           if (cleaned) {
             return;
           }
-          const lockFn = new utils.LockFunction(() => {
-            const $os = DouYinElementUtil.selectorRootOSNode();
-            if (!$os) {
-              return;
-            }
-            setLogin($os);
-          }, 70);
           stopObserver = DouYinMutationScheduler.register({
             id: "account.disguiseLogin.feedRoot",
             scope: "account",
@@ -168,8 +161,13 @@ export const DouYinAccount = {
             mutationSelectors: ["#root div[class*='-os']", "#douyin-right-container"],
             immediate: true,
             minIntervalMs: 100,
+            priority: "frame",
             run: () => {
-              lockFn.run();
+              const $os = DouYinElementUtil.selectorRootOSNode();
+              if (!$os) {
+                return;
+              }
+              setLogin($os);
             },
             meta: () => ({
               pathname: window.location.pathname,
@@ -196,13 +194,6 @@ export const DouYinAccount = {
         if (cleaned) {
           return;
         }
-        const lockFn = new utils.LockFunction(() => {
-          const $header = $<HTMLDivElement>(`[id^="douyin-header"]`);
-          if (!$header) {
-            return;
-          }
-          setLogin($header);
-        }, 70);
         stopObserver = DouYinMutationScheduler.register({
           id: "account.disguiseLogin.liveHeader",
           scope: "account",
@@ -214,8 +205,13 @@ export const DouYinAccount = {
           mutationSelectors: [`[id^="douyin-header"]`, ".dy-tip-container"],
           immediate: true,
           minIntervalMs: 100,
+          priority: "frame",
           run: () => {
-            lockFn.run();
+            const $header = $<HTMLDivElement>(`[id^="douyin-header"]`);
+            if (!$header) {
+              return;
+            }
+            setLogin($header);
           },
           meta: () => ({
             pathname: window.location.pathname,
@@ -251,9 +247,7 @@ export const DouYinAccount = {
           }
           return;
         }
-        const lockFn = new utils.LockFunction(() => {
-          setUserInfoBySearch($rootDiv);
-        }, 70);
+        let $currentRootDiv: HTMLDivElement | null | undefined = $rootDiv;
         stopObserver = DouYinMutationScheduler.register({
           id: "account.disguiseLogin.searchRoot",
           scope: "account",
@@ -265,8 +259,15 @@ export const DouYinAccount = {
           mutationSelectors: ["#root > div"],
           immediate: true,
           minIntervalMs: 100,
+          priority: "frame",
           run: () => {
-            lockFn.run();
+            if (!$currentRootDiv?.isConnected) {
+              $currentRootDiv = $<HTMLDivElement>("#root > div");
+            }
+            if (!$currentRootDiv) {
+              return;
+            }
+            setUserInfoBySearch($currentRootDiv);
           },
           meta: () => ({
             pathname: window.location.pathname,
@@ -304,49 +305,99 @@ export const DouYinAccount = {
     log.info("监听登录弹窗并关闭");
     const watchLoginDialogToClose = Panel.getDynamicValue("watchLoginDialogToClose");
     const disguiseLogin = Panel.getDynamicValue("disguiseLogin");
-    const lockFn = new utils.LockFunction(() => {
+    const otherDialogKeyword = "为保障更好的访问体验，请在登录后继续使用抖音";
+    const closeLoginPanel = ($loginDialog: HTMLElement) => {
+      if (!$loginDialog.children.length) {
+        return;
+      }
+      const $loginDialogCloseBtn =
+        $loginDialog.querySelector<HTMLElement>(".dy-account-close") ||
+        $loginDialog.querySelector<HTMLElement>(
+          'div:has(>svg path[d="M12.7929 22.2426C12.4024 22.6331 12.4024 23.2663 12.7929 23.6568C13.1834 24.0474 13.8166 24.0474 14.2071 23.6568L18.5 19.3639L22.7929 23.6568C23.1834 24.0474 23.8166 24.0474 24.2071 23.6568C24.5976 23.2663 24.5976 22.6331 24.2071 22.2426L19.9142 17.9497L24.1066 13.7573C24.4971 13.3668 24.4971 12.7336 24.1066 12.3431C23.7161 11.9526 23.0829 11.9526 22.6924 12.3431L18.5 16.5355L14.3076 12.3431C13.9171 11.9526 13.2839 11.9526 12.8934 12.3431C12.5029 12.7336 12.5029 13.3668 12.8934 13.7573L17.0858 17.9497L12.7929 22.2426Z"])'
+        );
+      if ($loginDialogCloseBtn) {
+        const reactInst = utils.getReactInstance($loginDialogCloseBtn);
+        const onClick = reactInst?.reactProps?.onClick;
+        if (typeof onClick === "function") {
+          onClick(new Event("click"));
+          log.success(`调用onClick触发关闭弹窗`);
+        } else {
+          log.error("监听到登录弹窗但是关闭失败，原因：未获取到onClick函数");
+        }
+      } else {
+        const $logPanelNew = $loginDialog.querySelector<HTMLDivElement>("#login-panel-new > div");
+        if (!$logPanelNew || ($logPanelNew && $logPanelNew.children.length)) {
+          log.error(
+            "未找到登录弹出的关闭按钮，此时键盘被聚焦在登录弹窗上从而导致'快捷键'失效",
+            $loginDialog.cloneNode(true)
+          );
+        }
+      }
+    };
+    const closeOtherDialog = ($otherDialog: HTMLElement) => {
+      const reactInst = utils.getReactInstance($otherDialog);
+      const onClick = reactInst?.reactProps?.onClick;
+      if (typeof onClick === "function") {
+        onClick(new Event("click"));
+      } else {
+        log.error("监听到【为保障更好的访问体验，请在登录后继续使用抖音】但是关闭失败，原因：未获取到onClick函数");
+      }
+    };
+    const scanLoginDialogs = (batch: DouYinMutationBatch) => {
       if (!watchLoginDialogToClose.value && !disguiseLogin.value) {
         // 当伪装登录和屏蔽登录弹窗都关闭时，则取消监听
         return;
       }
-      DOMUtils.remove(".douyin_login_iframe:has(iframe)");
-      const $loginDialog = $<HTMLElement>('div[id^="login-full-panel-"]');
-      if ($loginDialog && $loginDialog.children.length) {
-        const $loginDialogCloseBtn =
-          $loginDialog.querySelector<HTMLElement>(".dy-account-close") ||
-          $loginDialog.querySelector<HTMLElement>(
-            'div:has(>svg path[d="M12.7929 22.2426C12.4024 22.6331 12.4024 23.2663 12.7929 23.6568C13.1834 24.0474 13.8166 24.0474 14.2071 23.6568L18.5 19.3639L22.7929 23.6568C23.1834 24.0474 23.8166 24.0474 24.2071 23.6568C24.5976 23.2663 24.5976 22.6331 24.2071 22.2426L19.9142 17.9497L24.1066 13.7573C24.4971 13.3668 24.4971 12.7336 24.1066 12.3431C23.7161 11.9526 23.0829 11.9526 22.6924 12.3431L18.5 16.5355L14.3076 12.3431C13.9171 11.9526 13.2839 11.9526 12.8934 12.3431C12.5029 12.7336 12.5029 13.3668 12.8934 13.7573L17.0858 17.9497L12.7929 22.2426Z"])'
-          );
-        if ($loginDialogCloseBtn) {
-          const reactInst = utils.getReactInstance($loginDialogCloseBtn);
-          const onClick = reactInst?.reactProps?.onClick;
-          if (typeof onClick === "function") {
-            onClick(new Event("click"));
-            log.success(`调用onClick触发关闭弹窗`);
-          } else {
-            log.error("监听到登录弹窗但是关闭失败，原因：未获取到onClick函数");
-          }
-        } else {
-          const $logPanelNew = $loginDialog.querySelector<HTMLDivElement>("#login-panel-new > div");
-          if (!$logPanelNew || ($logPanelNew && $logPanelNew.children.length)) {
-            log.error(
-              "未找到登录弹出的关闭按钮，此时键盘被聚焦在登录弹窗上从而导致'快捷键'失效",
-              $loginDialog.cloneNode(true)
-            );
-          }
+      if (batch.isFullScan) {
+        DOMUtils.remove(".douyin_login_iframe:has(iframe)");
+        const $loginDialog = $<HTMLElement>('div[id^="login-full-panel-"]');
+        if ($loginDialog) {
+          closeLoginPanel($loginDialog);
         }
-      }
-      const $ohterDialog = $<HTMLElement>("body > div > div:contains('为保障更好的访问体验，请在登录后继续使用抖音')");
-      if ($ohterDialog) {
-        const reactInst = utils.getReactInstance($ohterDialog);
-        const onClick = reactInst?.reactProps?.onClick;
-        if (typeof onClick === "function") {
-          onClick(new Event("click"));
-        } else {
-          log.error("监听到【为保障更好的访问体验，请在登录后继续使用抖音】但是关闭失败，原因：未获取到onClick函数");
+        const $otherDialog = $<HTMLElement>(`body > div > div:contains('${otherDialogKeyword}')`);
+        if ($otherDialog) {
+          closeOtherDialog($otherDialog);
         }
+        return;
       }
-    });
+      DouYinMutationScheduler.collectElements<HTMLElement>(batch, ".douyin_login_iframe:has(iframe)").forEach(
+        ($iframeBox) => {
+          DOMUtils.remove($iframeBox);
+        }
+      );
+      DouYinMutationScheduler.collectElements<HTMLElement>(batch, 'div[id^="login-full-panel-"]').forEach(
+        ($loginDialog) => {
+          closeLoginPanel($loginDialog);
+        }
+      );
+      const otherDialogs = new Set<HTMLElement>();
+      const inspectOtherDialogNode = ($el: Element) => {
+        if ($el.id === "root" || $el === document.body || $el === document.documentElement) {
+          return;
+        }
+        if (!$el.textContent?.includes(otherDialogKeyword)) {
+          return;
+        }
+        const $dialog = $el.matches("body > div > div") ? $el : $el.closest("body > div > div");
+        if ($dialog instanceof HTMLElement && !$dialog.matches('#root > div[class*="-os"]')) {
+          otherDialogs.add($dialog);
+          return;
+        }
+        $el.querySelectorAll<HTMLElement>("body > div > div").forEach(($candidate) => {
+          if (
+            !$candidate.matches('#root > div[class*="-os"]') &&
+            $candidate.textContent?.includes(otherDialogKeyword)
+          ) {
+            otherDialogs.add($candidate);
+          }
+        });
+      };
+      batch.addedElements.forEach(inspectOtherDialogNode);
+      batch.mutationTargets.forEach(inspectOtherDialogNode);
+      otherDialogs.forEach(($otherDialog) => {
+        closeOtherDialog($otherDialog);
+      });
+    };
     const stopObserver = DouYinMutationScheduler.register({
       id: "account.loginDialog",
       scope: "account",
@@ -355,12 +406,16 @@ export const DouYinAccount = {
         subtree: true,
         childList: true,
       },
-      mutationSelectors: [".douyin_login_iframe", 'div[id^="login-full-panel-"]', "body > div"],
+      mutationSelectors: [
+        ".douyin_login_iframe",
+        'div[id^="login-full-panel-"]',
+        "body > div:not(#root)",
+        '#root > div:not([class*="-os"])',
+      ],
       immediate: true,
       minIntervalMs: 100,
-      run: () => {
-        lockFn.run();
-      },
+      priority: "idle",
+      run: scanLoginDialogs,
       meta: () => ({
         pathname: window.location.pathname,
       }),
@@ -379,19 +434,7 @@ export const DouYinAccount = {
    * 关闭评论区的登录遮罩层
    */
   watchCommentDialogToClose() {
-    const lockFn = new utils.LockFunction(() => {
-      // 评论区的登录屏蔽罩
-      const $cardLoginGuide = $<HTMLElement>('[id^="related-video-card-login-guide"]');
-      if (!$cardLoginGuide) {
-        return;
-      }
-      const $close = $cardLoginGuide.querySelector<HTMLElement>(".related-video-card-login-guide__footer-close");
-      if (!$close) {
-        log.error("监听到评论区的登录遮罩层但是未获取到关闭按钮");
-        return;
-      }
-      $close.click();
-    });
+    const loginGuideSelector = '[id^="related-video-card-login-guide"]';
     const stopObserver = DouYinMutationScheduler.register({
       id: "account.commentLoginGuide",
       scope: "account",
@@ -400,11 +443,21 @@ export const DouYinAccount = {
         subtree: true,
         childList: true,
       },
-      mutationSelectors: ['[id^="related-video-card-login-guide"]'],
+      mutationSelectors: [loginGuideSelector],
       immediate: true,
       minIntervalMs: 100,
-      run: () => {
-        lockFn.run();
+      priority: "idle",
+      run: (batch) => {
+        // 评论区的登录屏蔽罩
+        const $guides = DouYinMutationScheduler.collectElements<HTMLElement>(batch, loginGuideSelector);
+        $guides.forEach(($cardLoginGuide) => {
+          const $close = $cardLoginGuide.querySelector<HTMLElement>(".related-video-card-login-guide__footer-close");
+          if (!$close) {
+            log.error("监听到评论区的登录遮罩层但是未获取到关闭按钮");
+            return;
+          }
+          $close.click();
+        });
       },
       meta: () => ({
         pathname: window.location.pathname,

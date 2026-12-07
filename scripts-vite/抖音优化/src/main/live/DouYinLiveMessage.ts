@@ -1,4 +1,4 @@
-import { addStyle, log, utils } from "@/env";
+import { addStyle, log } from "@/env";
 import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { DouYinLiveMessageFilter } from "./DouYinLiveMessageFilter";
@@ -9,15 +9,13 @@ export const DouYinLiveMessage = {
    */
   filterMessage() {
     log.info("消息过滤");
-    const lockFn = new utils.LockFunction(() => {
-      if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-      DouYinLiveMessageFilter.change();
-    });
+    const observerTarget = document.body || document.documentElement;
+    const chatItemSelector = "#chatroom .webcast-chatroom .webcast-chatroom___item:not([data-is-filter])";
     DouYinLiveMessageFilter.init();
     const stopObserver = DouYinMutationScheduler.register({
       id: "live.messageFilter",
       scope: "live",
-      target: document.body || document.documentElement,
+      target: observerTarget,
       config: {
         childList: true,
         subtree: true,
@@ -25,8 +23,15 @@ export const DouYinLiveMessage = {
       mutationSelectors: [".webcast-chatroom___list"],
       immediate: true,
       minIntervalMs: 100,
-      run: () => {
-        lockFn.run();
+      priority: "frame",
+      run: (batch) => {
+        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+        const messageNodes = DouYinMutationScheduler.collectElements<HTMLElement>(batch, chatItemSelector, {
+          root: observerTarget,
+        });
+        if (messageNodes.length) {
+          DouYinLiveMessageFilter.change(messageNodes);
+        }
       },
       meta: () => ({
         pathname: window.location.pathname,

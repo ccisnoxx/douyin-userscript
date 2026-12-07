@@ -2,7 +2,7 @@
  * Playback quality, rate, and video fit commands.
  */
 import { $$, addStyle, log, utils } from "@/env";
-import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
+import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { DouYinElementUtil } from "@/utils/DouYinElementUtil";
@@ -243,12 +243,28 @@ export function chooseQuality(mode = 0) {
   }
 }
 
+const PLAYBACK_RATE_SESSION_KEY = "player_playbackratio";
+const PLAYBACK_SETTING_SELECTORS = ["xg-icon.xgplayer-playback-setting", ".douyin-player-playback-setting"];
+
+const applyRateToPlaybackSetting = ($playbackSetting: Element, numericRate: number, ignoreLive: boolean = false) => {
+  const $video = DouYinElementUtil.findUpward<HTMLVideoElement>($playbackSetting, "video");
+  if ($video && (!ignoreLive || !$video.closest('[data-e2e="feed-live"]'))) {
+    $video.playbackRate = numericRate;
+  }
+  const $container = utils.getReactInstance($playbackSetting).reactContainer;
+  const updatePlayBackRatio = $container?.memoizedState?.element?.props?.xgCase?.updatePlayBackRatio;
+  if (typeof updatePlayBackRatio === "function") {
+    updatePlayBackRatio();
+    return true;
+  }
+  return false;
+};
+
 /**
  * 选择视频倍速
  * @param [rate="1"] 倍速
  */
 export function chooseVideoRate(rate: VideoPlayerRate = "1", options?: { silent?: boolean }) {
-  const Definition_Key = "player_playbackratio";
   /**
    * 设置播放倍速
    *
@@ -256,7 +272,7 @@ export function chooseVideoRate(rate: VideoPlayerRate = "1", options?: { silent?
    * @param value
    */
   const setRate = function (value: VideoPlayerRate = "1") {
-    unsafeWindow.sessionStorage.setItem(Definition_Key, String(value));
+    unsafeWindow.sessionStorage.setItem(PLAYBACK_RATE_SESSION_KEY, String(value));
     let isSuccess = false;
     const $$playbackSetting = [
       ...$$<HTMLLIElement>("xg-icon.xgplayer-playback-setting"),
@@ -268,15 +284,9 @@ export function chooseVideoRate(rate: VideoPlayerRate = "1", options?: { silent?
       }
       return false;
     }
+    const numericRate = Number(value);
     $$playbackSetting.forEach(($playbackSetting) => {
-      const $video = DouYinElementUtil.findUpward<HTMLVideoElement>($playbackSetting, "video");
-      if ($video) {
-        $video.playbackRate = Number(value);
-      }
-      const $container = utils.getReactInstance($playbackSetting).reactContainer;
-      const updatePlayBackRatio = $container?.memoizedState?.element?.props?.xgCase?.updatePlayBackRatio;
-      if (typeof updatePlayBackRatio === "function") {
-        updatePlayBackRatio();
+      if (applyRateToPlaybackSetting($playbackSetting, numericRate)) {
         isSuccess = true;
       }
     });
@@ -317,27 +327,70 @@ export function playbackrate(rate: number | string) {
   if (utils.isNull(rate) || Number.isNaN(numericRate)) return;
   log.info(`自定义播放倍速：${rate}`);
   const rateStr = String(rate) as VideoPlayerRate;
-  const lockFn = new utils.LockFunction(() => {
+  const scanPlaybackRate = (batch: DouYinMutationBatch) => {
     let applied = false;
     DouYinPerformance.measure(
       "player.playbackRate.scan",
       () => {
         if (DouYinRouter.isLive()) return;
-        applied = Boolean(chooseVideoRate(rateStr, { silent: true }));
-        if (!applied) {
-          $$<HTMLVideoElement>("video").forEach(($video) => {
-            if ($video.closest('[data-e2e="feed-live"]')) return;
-            $video.playbackRate = numericRate;
-          });
+        if (batch.isFullScan) {
+          applied = Boolean(chooseVideoRate(rateStr, { silent: true }));
+          if (!applied) {
+            $$<HTMLVideoElement>("video").forEach(($video) => {
+              if ($video.closest('[data-e2e="feed-live"]')) return;
+              $video.playbackRate = numericRate;
+            });
+          }
+          return;
         }
+        const $playbackSettings = DouYinMutationScheduler.collectElements<HTMLElement>(
+          batch,
+          PLAYBACK_SETTING_SELECTORS
+        );
+        const $videos = DouYinMutationScheduler.collectElements<HTMLVideoElement>(batch, "video");
+        if (!$playbackSettings.length && !$videos.length) {
+          return;
+        }
+        unsafeWindow.sessionStorage.setItem(PLAYBACK_RATE_SESSION_KEY, rateStr);
+        $playbackSettings.forEach(($playbackSetting) => {
+          if (applyRateToPlaybackSetting($playbackSetting, numericRate, true)) {
+            applied = true;
+          }
+        });
+        $videos.forEach(($video) => {
+          if ($video.closest('[data-e2e="feed-live"]')) return;
+          if ($video.playbackRate !== numericRate) {
+            $video.playbackRate = numericRate;
+          }
+        });
       },
       () => ({
         pathname: window.location.pathname,
         rate: numericRate,
         applied,
+        isFullScan: batch.isFullScan,
       })
     );
-  });
+  };
+  // Handle reused <video> elements (e.g. #slideMode collections or recycled feed slides)
+  // whose src changes without triggering childList mutations.
+  const applyRateOnMediaEvent = (event: Event) => {
+    if (DouYinRouter.isLive()) return;
+    const target = event.target;
+    if (!(target instanceof HTMLVideoElement)) return;
+    if (target.closest('[data-e2e="feed-live"]')) return;
+    if (target.playbackRate !== numericRate) {
+      target.playbackRate = numericRate;
+    }
+    unsafeWindow.sessionStorage.setItem(PLAYBACK_RATE_SESSION_KEY, rateStr);
+    const $container = target.closest(".basePlayerContainer, .xgplayer, .douyin-player");
+    const $playbackSetting = $container?.querySelector(PLAYBACK_SETTING_SELECTORS.join(", "));
+    if ($playbackSetting) {
+      applyRateToPlaybackSetting($playbackSetting, numericRate, true);
+    }
+  };
+  document.addEventListener("loadedmetadata", applyRateOnMediaEvent, true);
+  document.addEventListener("play", applyRateOnMediaEvent, true);
   const stopObserver = DouYinMutationScheduler.register({
     id: "player.playbackRate",
     scope: "player",
@@ -346,15 +399,16 @@ export function playbackrate(rate: number | string) {
       subtree: true,
       childList: true,
     },
-    mutationSelectors: ["video", "xg-icon.xgplayer-playback-setting", ".douyin-player-playback-setting"],
+    mutationSelectors: ["video", ...PLAYBACK_SETTING_SELECTORS],
     immediate: true,
     minIntervalMs: 200,
-    run: () => {
-      lockFn.run();
-    },
+    priority: "frame",
+    run: scanPlaybackRate,
   });
   return [
     () => {
+      document.removeEventListener("loadedmetadata", applyRateOnMediaEvent, true);
+      document.removeEventListener("play", applyRateOnMediaEvent, true);
       stopObserver();
     },
     () => {

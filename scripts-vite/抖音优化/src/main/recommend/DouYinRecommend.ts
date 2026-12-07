@@ -1,5 +1,5 @@
 import { $, $$, DOMUtils, log, utils } from "@/env";
-import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
+import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { DouYinUtils } from "@/utils/DouYinUtils";
@@ -210,7 +210,34 @@ export const DouYinRecommend = {
         $currentRelated: $relatedList[currentRelatedPlayIndex],
       };
     };
-    const lockFn = new utils.LockFunction(() => {
+    const activeVideoContainerSelector =
+      '.page-recommend-container:not(:has([data-e2e="feed-live"])) [data-e2e="feed-active-video"]';
+    const collectActiveVideos = (batch: DouYinMutationBatch): HTMLVideoElement[] => {
+      if (batch.isFullScan) {
+        return queryActiveVideo(false, true);
+      }
+      const activeContainers = DouYinMutationScheduler.collectElements<HTMLElement>(
+        batch,
+        activeVideoContainerSelector
+      );
+      const videos = new Set<HTMLVideoElement>();
+      activeContainers.forEach(($container) => {
+        const $video = $container.querySelector<HTMLVideoElement>("video");
+        if ($video) {
+          videos.add($video);
+        }
+      });
+      if (videos.size === 0) {
+        // Pre-rendered slide switched to feed-active-video via attribute reuse while
+        // sibling/ancestor nodes mutated; check only for an unattached active video.
+        const $unattachedActiveVideo = queryActiveVideo(true, false);
+        if ($unattachedActiveVideo) {
+          videos.add($unattachedActiveVideo);
+        }
+      }
+      return Array.from(videos);
+    };
+    const scanAutoPlayVideo = (batch: DouYinMutationBatch) => {
       let activeVideoCount = 0;
       let didAttachListener = false;
       DouYinPerformance.measure(
@@ -220,7 +247,7 @@ export const DouYinRecommend = {
             // 必须在推荐页面
             return;
           }
-          const activeVideos = queryActiveVideo(false, true);
+          const activeVideos = collectActiveVideos(batch);
           activeVideoCount = activeVideos.length;
           const $activeVideo = activeVideos[0];
           if (!$activeVideo) {
@@ -323,9 +350,10 @@ export const DouYinRecommend = {
           isPlayCollection,
           activeVideoCount,
           didAttachListener,
+          isFullScan: batch.isFullScan,
         })
       );
-    });
+    };
     const stopObserver = DouYinMutationScheduler.register({
       id: "recommend.automaticContinuousPlayback",
       scope: "recommend",
@@ -334,12 +362,11 @@ export const DouYinRecommend = {
         subtree: true,
         childList: true,
       },
-      mutationSelectors: ['.page-recommend-container [data-e2e="feed-active-video"] video'],
+      mutationSelectors: ['.page-recommend-container [data-e2e="feed-active-video"]'],
       immediate: true,
       minIntervalMs: 100,
-      run: () => {
-        lockFn.run();
-      },
+      priority: "frame",
+      run: scanAutoPlayVideo,
       meta: () => ({
         pathname: window.location.pathname,
         isPlayCollection,

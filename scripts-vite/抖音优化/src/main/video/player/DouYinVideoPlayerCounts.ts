@@ -2,11 +2,11 @@
  * Display exact numeric like/comment/collect/share counts on video player items.
  */
 import { $, $$, DOMUtils, log, utils } from "@/env";
-import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
+import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import type { ReactFiberNode } from "@whitesev/utils/dist/types/src/types/React.js";
-import type { DouYinVideoAwemeInfoWithDOM, DouYinVideoConversionInfo } from "../../../../types/DouYinVideoType";
+import type { DouYinVideoAwemeInfoWithDOM } from "../../../../types/DouYinVideoType";
 import { DouYinVideoFilter } from "../filter/DouYinVideoFilter";
 
 /**
@@ -14,8 +14,50 @@ import { DouYinVideoFilter } from "../filter/DouYinVideoFilter";
  */
 export function showCompleteLikeCommentCollectShareCount() {
   log.info(`显示点赞、评论、收藏、分享的具体数量`);
-  const filterBase = DouYinVideoFilter.$data.filterBase;
-  const lockFn = new utils.LockFunction(() => {
+  const unprocessedPlayerSelector = ".basePlayerContainer:not([data-show-full-count])";
+  const countIconSelectors = [
+    '[data-e2e="video-player-digg"]',
+    '[data-e2e="feed-comment-icon"]',
+    '[data-e2e="video-player-collect"]',
+    '[data-e2e="video-player-share"]',
+  ];
+  const updateCountText = ($el: HTMLElement | undefined | null, value: number | undefined) => {
+    if (!$el) {
+      return;
+    }
+    const nextText = String(value ?? 0);
+    if (DOMUtils.text($el) !== nextText) {
+      DOMUtils.text($el, nextText);
+    }
+  };
+  const collectTargetContainers = (batch: DouYinMutationBatch): HTMLElement[] => {
+    if (batch.isFullScan) {
+      // On initial/overflow full scans, inspect all mounted player containers so
+      // virtual-list reused containers also reconcile after large bursts.
+      return Array.from($$<HTMLElement>(".basePlayerContainer"));
+    }
+    const containerSet = new Set<HTMLElement>(
+      DouYinMutationScheduler.collectElements<HTMLElement>(batch, unprocessedPlayerSelector)
+    );
+    // Reused player containers may already carry data-show-full-count while React
+    // re-renders count slots for a new video.
+    DouYinMutationScheduler.collectElements<HTMLElement>(batch, countIconSelectors).forEach(($icon) => {
+      const $container = $icon.closest<HTMLElement>(".basePlayerContainer");
+      if ($container) {
+        containerSet.add($container);
+      }
+    });
+    if (
+      DouYinRouter.isVideo() &&
+      DouYinMutationScheduler.collectElements(batch, '[data-e2e="detail-video-info"]').length > 0
+    ) {
+      $$<HTMLElement>(".basePlayerContainer").forEach(($container) => {
+        containerSet.add($container);
+      });
+    }
+    return Array.from(containerSet);
+  };
+  const scanFullCounts = (batch: DouYinMutationBatch) => {
     let candidateCount = 0;
     DouYinPerformance.measure(
       "player.showFullCounts.scan",
@@ -23,7 +65,7 @@ export function showCompleteLikeCommentCollectShareCount() {
         if (DouYinRouter.isLive()) {
           return;
         }
-        const $containers = $$<HTMLElement>(".basePlayerContainer:not([data-show-full-count])");
+        const $containers = collectTargetContainers(batch);
         candidateCount = $containers.length;
         $containers.forEach(($basePlayerContainer) => {
           const basePlayerContainerReactFiber = utils.getReactInstance($basePlayerContainer)?.reactFiber;
@@ -66,27 +108,27 @@ export function showCompleteLikeCommentCollectShareCount() {
           if (import.meta.env.DEV) {
             log.info("DOM上的的awemeInfo：", awemeInfo);
           }
-          let transformAwemeInfo: Required<DouYinVideoConversionInfo>;
-          const transformAwemeInfoWithDOM = filterBase.parseAwemeInfoDictData(
-            awemeInfo,
-            "dom",
-            true
-          ) as Required<DouYinVideoConversionInfo>;
-          if (import.meta.env.DEV) {
-            log.info("DOM上解析出的transformAwemeInfo：", transformAwemeInfoWithDOM);
-          }
-          if (
-            typeof transformAwemeInfoWithDOM.awemeId === "string" &&
-            DouYinVideoFilter.$data.networkAwemeInfoMap.has(transformAwemeInfoWithDOM.awemeId)
-          ) {
-            const awemeInfoMapData = DouYinVideoFilter.$data.networkAwemeInfoMap.get(transformAwemeInfoWithDOM.awemeId);
-            transformAwemeInfo = awemeInfoMapData.transformAwemeInfo as Required<DouYinVideoConversionInfo>;
+          let counts: {
+            diggCount?: number;
+            commentCount?: number;
+            collectCount?: number;
+            shareCount?: number;
+          };
+          const domAwemeId = awemeInfo.awemeId;
+          if (typeof domAwemeId === "string" && DouYinVideoFilter.$data.networkAwemeInfoMap.has(domAwemeId)) {
+            const awemeInfoMapData = DouYinVideoFilter.$data.networkAwemeInfoMap.get(domAwemeId);
+            counts = awemeInfoMapData.transformAwemeInfo;
             if (import.meta.env.DEV) {
               log.info(`网络请求的awemeInfo: `, awemeInfoMapData.awemeInfo);
               log.info(`网络请求解析出的transformAwemeInfo: `, awemeInfoMapData.transformAwemeInfo);
             }
           } else {
-            transformAwemeInfo = transformAwemeInfoWithDOM;
+            counts = {
+              diggCount: awemeInfo.stats?.diggCount ?? 0,
+              commentCount: awemeInfo.stats?.commentCount ?? 0,
+              collectCount: awemeInfo.stats?.collectCount ?? 0,
+              shareCount: awemeInfo.stats?.shareCount ?? 0,
+            };
           }
 
           // 在单个视频页面，点赞、评论、收藏、分享按钮不在右侧，在视频下面
@@ -126,27 +168,23 @@ export function showCompleteLikeCommentCollectShareCount() {
           if (!$digg && !$comment && !$collect && !$share) {
             return;
           }
-          $basePlayerContainer.setAttribute("data-show-full-count", "true");
-          if ($digg) {
-            DOMUtils.text($digg, transformAwemeInfo.diggCount);
+          const processedMark = typeof domAwemeId === "string" && domAwemeId ? domAwemeId : "true";
+          if ($basePlayerContainer.getAttribute("data-show-full-count") !== processedMark) {
+            $basePlayerContainer.setAttribute("data-show-full-count", processedMark);
           }
-          if ($comment) {
-            DOMUtils.text($comment, transformAwemeInfo.commentCount);
-          }
-          if ($collect) {
-            DOMUtils.text($collect, transformAwemeInfo.collectCount);
-          }
-          if ($share) {
-            DOMUtils.text($share, transformAwemeInfo.shareCount);
-          }
+          updateCountText($digg, counts.diggCount);
+          updateCountText($comment, counts.commentCount);
+          updateCountText($collect, counts.collectCount);
+          updateCountText($share, counts.shareCount);
         });
       },
       () => ({
         pathname: window.location.pathname,
         candidateCount,
+        isFullScan: batch.isFullScan,
       })
     );
-  });
+  };
   const stopObserver = DouYinMutationScheduler.register({
     id: "player.showFullCounts",
     scope: "player",
@@ -158,9 +196,8 @@ export function showCompleteLikeCommentCollectShareCount() {
     mutationSelectors: [".basePlayerContainer", '[data-e2e="detail-video-info"]'],
     immediate: true,
     minIntervalMs: 150,
-    run: () => {
-      lockFn.run();
-    },
+    priority: "idle",
+    run: scanFullCounts,
     meta: () => ({
       pathname: window.location.pathname,
     }),

@@ -1,8 +1,8 @@
 /**
  * Parse-button scanner and click flow for the video filter feature.
  */
-import { $$, addStyle, DOMUtils, log, pops, utils } from "@/env";
-import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
+import { addStyle, DOMUtils, log, pops, utils } from "@/env";
+import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { Panel } from "@components/setting/panel";
@@ -212,7 +212,39 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
       DOMUtils.prepend($rightGrid, $btn);
     }
   };
-  const lockFn = new utils.LockFunction(() => {
+  const videoControlSelectors = [
+    ".basePlayerContainer xg-right-grid",
+    ".basePlayerContainer .douyin-player-controls-right",
+  ];
+  const liveControlSelectors = [
+    '[data-e2e="feed-live"] xg-right-grid',
+    '[data-e2e="feed-live"] .douyin-player-controls-right',
+  ];
+  const pendingHiddenLiveGrids = new Set<HTMLElement>();
+  const ensureLiveParseButton = ($xgRightGrid: HTMLElement) => {
+    if (!$xgRightGrid.isConnected || $xgRightGrid.querySelector(".gm-video-filter-parse-btn")) {
+      pendingHiddenLiveGrids.delete($xgRightGrid);
+      return;
+    }
+    if (!utils.isVisible($xgRightGrid, false)) {
+      pendingHiddenLiveGrids.add($xgRightGrid);
+      return;
+    }
+    pendingHiddenLiveGrids.delete($xgRightGrid);
+    const $gmFilterParseBtn = createButton(false);
+    DOMUtils.on($gmFilterParseBtn, "click", async (event) => {
+      DOMUtils.preventEvent(event);
+      const $liveContainer = $xgRightGrid.closest<HTMLElement>('[data-e2e="feed-live"]');
+      if (!$liveContainer) {
+        Qmsg.error(`未找到[data-e2e="feed-live"]`);
+        return;
+      }
+      await onClick($liveContainer);
+    });
+    DOMUtils.prepend($xgRightGrid, $gmFilterParseBtn);
+  };
+  const scanParseButtons = (batch: DouYinMutationBatch) => {
+    let candidateCount = 0;
     DouYinPerformance.measure(
       "filter.parseButton.scan",
       () => {
@@ -220,43 +252,29 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
           return;
         }
         const enableVideoDownloadBtn = Boolean(Panel.getValue("dy-video-downloader-addDownloadButton"));
-        // 普通视频
-        $$<HTMLElement>(".basePlayerContainer xg-right-grid").forEach(($xgRightGrid) => {
-          ensureVideoParseButton($xgRightGrid, false, enableVideoDownloadBtn);
+        const videoRightGrids = DouYinMutationScheduler.collectElements<HTMLElement>(batch, videoControlSelectors);
+        videoRightGrids.forEach(($rightGrid) => {
+          const isDyPlayer = $rightGrid.classList.contains("douyin-player-controls-right");
+          ensureVideoParseButton($rightGrid, isDyPlayer, enableVideoDownloadBtn);
         });
-        // 新版
-        $$<HTMLElement>(".basePlayerContainer .douyin-player-controls-right").forEach(($playerControlsRight) => {
-          ensureVideoParseButton($playerControlsRight, true, enableVideoDownloadBtn);
-        });
-        // 直播间
-        [
-          ...Array.from($$<HTMLElement>('[data-e2e="feed-live"] xg-right-grid')),
-          ...Array.from($$<HTMLElement>('[data-e2e="feed-live"] .douyin-player-controls-right')),
-        ].forEach(($xgRightGrid) => {
-          if ($xgRightGrid.querySelector(".gm-video-filter-parse-btn")) {
-            return;
-          }
-          if (!utils.isVisible($xgRightGrid, false)) {
-            return;
-          }
-          const $gmFilterParseBtn = createButton(false);
-          DOMUtils.on($gmFilterParseBtn, "click", async (event) => {
-            DOMUtils.preventEvent(event);
-            const $liveContainer = $xgRightGrid.closest<HTMLElement>('[data-e2e="feed-live"]');
-            if (!$liveContainer) {
-              Qmsg.error(`未找到[data-e2e="feed-live"]`);
-              return;
-            }
-            await onClick($liveContainer);
+        if (pendingHiddenLiveGrids.size > 0) {
+          Array.from(pendingHiddenLiveGrids).forEach(($grid) => {
+            ensureLiveParseButton($grid);
           });
-          DOMUtils.prepend($xgRightGrid, $gmFilterParseBtn);
+        }
+        const liveRightGrids = DouYinMutationScheduler.collectElements<HTMLElement>(batch, liveControlSelectors);
+        liveRightGrids.forEach(($xgRightGrid) => {
+          ensureLiveParseButton($xgRightGrid);
         });
+        candidateCount = videoRightGrids.length + liveRightGrids.length;
       },
-      {
+      () => ({
         pathname: window.location.pathname,
-      }
+        candidateCount,
+        isFullScan: batch.isFullScan,
+      })
     );
-  });
+  };
   const stopObserver = DouYinMutationScheduler.register({
     id: "filter.parseButton",
     scope: "filter",
@@ -272,9 +290,8 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
     ],
     immediate: true,
     minIntervalMs: 100,
-    run: () => {
-      lockFn.run();
-    },
+    priority: "idle",
+    run: scanParseButtons,
     meta: () => ({
       pathname: window.location.pathname,
     }),
@@ -298,6 +315,7 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
 				transform: translateY(-6px) !important;
 			}`),
     () => {
+      pendingHiddenLiveGrids.clear();
       DOMUtils.remove(".gm-video-filter-parse-btn");
       stopObserver();
     },

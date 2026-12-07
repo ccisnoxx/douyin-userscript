@@ -1,7 +1,7 @@
 import { $, $$, addStyle, DOMUtils, log, utils } from "@/env";
 import { DouYin } from "@/main/DouYin";
 import { DouYinGestureBackHashConfig } from "@/main/DouYinGestureBackConfig";
-import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
+import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { DouYinUtils } from "@/utils/DouYinUtils";
@@ -123,34 +123,103 @@ export const DouYinVideoMobileMode = {
     const isPortraitViewport = () => {
       return portraitMediaQuery ? portraitMediaQuery.matches : DouYinUtils.isVerticalScreen();
     };
-    const lockFn = new utils.LockFunction(() => {
-      DouYinPerformance.measure("player.mobileMode.commentSplit.scan", () => {
-        if (DouYinRouter.isLive()) {
-          $$("[data-comment-show]").forEach(($el) => {
-            $el.removeAttribute("data-comment-show");
-          });
-          return;
+    const activeCommentSelector = '[data-e2e="feed-active-video"] #videoSideCard';
+    const incrementalCommentSelectors = [
+      activeCommentSelector,
+      '#sliderVideo[data-e2e="feed-active-video"]',
+      '#slideMode[data-e2e="feed-active-video"]',
+    ];
+    let activeCommentEl: HTMLElement | null = null;
+    let viewportSyncRafId: number | undefined;
+    const clearActiveCommentShow = (fullCleanup: boolean = false) => {
+      if (activeCommentEl) {
+        activeCommentEl.removeAttribute("data-comment-show");
+        activeCommentEl = null;
+      }
+      if (fullCleanup) {
+        $$("[data-comment-show]").forEach(($el) => {
+          $el.removeAttribute("data-comment-show");
+        });
+      }
+    };
+    const resolveCommentFromBatch = (batch?: DouYinMutationBatch): HTMLElement | null => {
+      if (!batch || batch.isFullScan) {
+        return $<HTMLElement>(activeCommentSelector) ?? null;
+      }
+      const matchedNodes = DouYinMutationScheduler.collectElements<HTMLElement>(batch, incrementalCommentSelectors);
+      for (let index = 0; index < matchedNodes.length; index++) {
+        const $node = matchedNodes[index];
+        if ($node.id === "videoSideCard") {
+          return $node;
         }
-        const $comment = $<HTMLElement>('[data-e2e="feed-active-video"] #videoSideCard');
-        if (!$comment) {
-          return;
+        const $sideCard = $node.querySelector<HTMLElement>("#videoSideCard");
+        if ($sideCard) {
+          return $sideCard;
         }
-        // 仅在竖屏视口下与 @media (orientation: portrait) 联动切换分屏状态
-        if (!isPortraitViewport()) {
-          $comment.removeAttribute("data-comment-show");
-          return;
-        }
-        const width = DOMUtils.width($comment, true);
-        const opacity = DOMUtils.css($comment, "opacity");
-        if (width && opacity != "0") {
-          // 可见
-          $comment.setAttribute("data-comment-show", "");
-        } else {
-          // 不可见
-          $comment.removeAttribute("data-comment-show");
-        }
-      });
-    }, 100);
+      }
+      if (activeCommentEl?.isConnected && activeCommentEl.closest('[data-e2e="feed-active-video"]')) {
+        return activeCommentEl;
+      }
+      return $<HTMLElement>(activeCommentSelector) ?? null;
+    };
+    const syncCommentSplit = (batch?: DouYinMutationBatch) => {
+      DouYinPerformance.measure(
+        "player.mobileMode.commentSplit.scan",
+        () => {
+          if (DouYinRouter.isLive()) {
+            clearActiveCommentShow(!batch || batch.isFullScan);
+            return;
+          }
+          // 仅在竖屏视口下与 @media (orientation: portrait) 联动切换分屏状态
+          if (!isPortraitViewport()) {
+            clearActiveCommentShow(false);
+            return;
+          }
+          const $comment = resolveCommentFromBatch(batch);
+          if (activeCommentEl && activeCommentEl !== $comment) {
+            activeCommentEl.removeAttribute("data-comment-show");
+            activeCommentEl = null;
+          }
+          if (!$comment) {
+            return;
+          }
+          const width = DOMUtils.width($comment, true);
+          const opacity = DOMUtils.css($comment, "opacity");
+          if (width && opacity != "0") {
+            // 可见
+            if (!$comment.hasAttribute("data-comment-show")) {
+              $comment.setAttribute("data-comment-show", "");
+            }
+            activeCommentEl = $comment;
+          } else {
+            // 不可见
+            if ($comment.hasAttribute("data-comment-show")) {
+              $comment.removeAttribute("data-comment-show");
+            }
+            if (activeCommentEl === $comment) {
+              activeCommentEl = null;
+            }
+          }
+        },
+        () => ({
+          pathname: window.location.pathname,
+          isFullScan: batch ? batch.isFullScan : true,
+        })
+      );
+    };
+    const scheduleViewportSync = () => {
+      if (viewportSyncRafId != null) {
+        return;
+      }
+      if (typeof requestAnimationFrame === "function") {
+        viewportSyncRafId = requestAnimationFrame(() => {
+          viewportSyncRafId = undefined;
+          syncCommentSplit();
+        });
+        return;
+      }
+      syncCommentSplit();
+    };
     const stopObserver = DouYinMutationScheduler.register({
       id: "player.mobileMode.commentSplit",
       scope: "player",
@@ -162,29 +231,28 @@ export const DouYinVideoMobileMode = {
         attributeFilter: ["class"],
       },
       mutationSelectors: [
-        '[data-e2e="feed-active-video"] #videoSideCard',
+        activeCommentSelector,
         "#videoSideCard",
         '#sliderVideo[data-e2e="feed-active-video"]',
         '#slideMode[data-e2e="feed-active-video"]',
       ],
       immediate: true,
       minIntervalMs: 100,
-      run: () => {
-        lockFn.run();
-      },
+      priority: "frame",
+      run: syncCommentSplit,
       meta: () => ({
         pathname: window.location.pathname,
       }),
     });
 
     const visibilityChangeListener = DOMUtils.on(document, "visibilitychange", () => {
-      if (!document.hidden) lockFn.run();
+      if (!document.hidden) scheduleViewportSync();
     });
     const pageChangeListener = DOMUtils.on(
       window,
       ["resize", "pageshow"],
       () => {
-        lockFn.run();
+        scheduleViewportSync();
       },
       {
         passive: true,
@@ -192,12 +260,14 @@ export const DouYinVideoMobileMode = {
     );
 
     results.push(() => {
+      if (viewportSyncRafId != null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(viewportSyncRafId);
+        viewportSyncRafId = undefined;
+      }
       stopObserver();
       visibilityChangeListener.off();
       pageChangeListener.off();
-      $$("[data-comment-show]").forEach(($el) => {
-        $el.removeAttribute("data-comment-show");
-      });
+      clearActiveCommentShow(true);
     });
     return results;
   },

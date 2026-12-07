@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         抖音优化
 // @namespace    https://github.com/ccisnoxx/douyin-userscript
-// @version      2026.12.7
+// @version      2026.12.7.17
 // @author       WhiteSevs
 // @description  视频过滤，包括广告、直播或自定义规则，屏蔽登录弹窗、自定义视频清晰度、禁止自动播放、自动进入全屏、双击进入全屏、屏蔽弹幕和礼物特效、手机模式、自定义视频和评论区背景色等
 // @license      GPL-3.0-only
@@ -23120,7 +23120,7 @@
     maxMs: roundMs(entry.maxMs),
     lastMs: roundMs(entry.lastMs),
   });
-  var isThenable = (value) => {
+  var isThenable$1 = (value) => {
     return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
   };
   var pushPerfEvent = (kind, key, meta, durationMs) => {
@@ -23264,7 +23264,7 @@
       const startedAt = performance.now();
       try {
         const result = fn();
-        if (isThenable(result))
+        if (isThenable$1(result))
           return result.then(
             (value) => {
               this.record(key, performance.now() - startedAt, meta);
@@ -23493,8 +23493,16 @@
     },
   };
   var DEFAULT_MIN_INTERVAL_MS = 100;
+  var DEFAULT_PRIORITY = "frame";
   var MAX_SELECTOR_GATE_MUTATION_RECORDS = 40;
+  var MAX_PENDING_RECORDS_PER_TASK = 300;
+  var FRAME_SLICE_BUDGET_MS = 5;
+  var IDLE_SLICE_BUDGET_MS = 4;
+  var IDLE_CALLBACK_TIMEOUT_MS = 150;
+  var IDLE_FALLBACK_DELAY_MS = 32;
   var MAX_DIAGNOSTIC_TASK_ID_SAMPLE = 5;
+  var EMPTY_RECORDS = Object.freeze([]);
+  var EMPTY_ELEMENTS = Object.freeze([]);
   var groupsByTarget = new WeakMap();
   var tasksById = new Map();
   var getMutationObserverCtor = () => {
@@ -23502,6 +23510,20 @@
       globalThis.MutationObserver ?? globalThis.webkitMutationObserver ?? globalThis.MozMutationObserver;
     if (!mutationObserverCtor) throw new Error("MutationObserver is not available");
     return mutationObserverCtor;
+  };
+  var getRequestIdleCallback = () => {
+    const fn = globalThis.requestIdleCallback;
+    return typeof fn === "function" ? fn : void 0;
+  };
+  var getCancelIdleCallback = () => {
+    const fn = globalThis.cancelIdleCallback;
+    return typeof fn === "function" ? fn : void 0;
+  };
+  var isThenable = (value) => {
+    return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
+  };
+  var isElement = (node) => {
+    return typeof Element !== "undefined" && node instanceof Element;
   };
   var normalizeConfig = (config) => ({
     childList: config.childList === true,
@@ -23519,7 +23541,7 @@
       if (target === document.body) return "document.body";
       if (target === document.documentElement) return "document.documentElement";
     }
-    if (typeof Element !== "undefined" && target instanceof Element) return `element:${target.tagName.toLowerCase()}`;
+    if (isElement(target)) return `element:${target.tagName.toLowerCase()}`;
     return target.nodeName || "node";
   };
   var getGroupScopes = (group) => {
@@ -23543,16 +23565,133 @@
       scopes: getGroupScopes(group).join(","),
     });
   };
-  var markPending = (task, reason) => {
-    if (task.cleaned) return;
-    if (task.pending) {
+  var isElementStillRelevant = (element, targetRoot) => {
+    if (targetRoot.isConnected) return element.isConnected;
+    return element === targetRoot || targetRoot.contains(element);
+  };
+  var extractAddedElements = (records, targetRoot) => {
+    if (records.length === 0) return EMPTY_ELEMENTS;
+    const seen = new Set();
+    for (let recordIndex = 0; recordIndex < records.length; recordIndex++) {
+      const addedNodes = records[recordIndex].addedNodes;
+      for (let nodeIndex = 0; nodeIndex < addedNodes.length; nodeIndex++) {
+        const node = addedNodes[nodeIndex];
+        if (isElement(node) && isElementStillRelevant(node, targetRoot)) seen.add(node);
+      }
+    }
+    return seen.size > 0 ? Array.from(seen) : EMPTY_ELEMENTS;
+  };
+  var extractMutationTargets = (records, targetRoot) => {
+    if (records.length === 0) return EMPTY_ELEMENTS;
+    const seen = new Set();
+    for (let recordIndex = 0; recordIndex < records.length; recordIndex++) {
+      const rawTarget = records[recordIndex].target;
+      const element = isElement(rawTarget) ? rawTarget : rawTarget.parentElement;
+      if (element && isElementStillRelevant(element, targetRoot)) seen.add(element);
+    }
+    return seen.size > 0 ? Array.from(seen) : EMPTY_ELEMENTS;
+  };
+  var extractAttributeTargets = (records, targetRoot) => {
+    if (records.length === 0) return EMPTY_ELEMENTS;
+    const seen = new Set();
+    for (let recordIndex = 0; recordIndex < records.length; recordIndex++) {
+      const record = records[recordIndex];
+      if (record.type === "attributes" && isElement(record.target) && isElementStillRelevant(record.target, targetRoot))
+        seen.add(record.target);
+    }
+    return seen.size > 0 ? Array.from(seen) : EMPTY_ELEMENTS;
+  };
+  var createMutationBatch = (isFullScan, reason, recordCount, records, targetRoot) => {
+    if (isFullScan || records.length === 0)
+      return {
+        isFullScan,
+        reason,
+        recordCount,
+        records: EMPTY_RECORDS,
+        addedElements: EMPTY_ELEMENTS,
+        mutationTargets: EMPTY_ELEMENTS,
+        attributeTargets: EMPTY_ELEMENTS,
+      };
+    let cachedAddedElements;
+    let cachedMutationTargets;
+    let cachedAttributeTargets;
+    return {
+      isFullScan: false,
+      reason,
+      recordCount,
+      records,
+      get addedElements() {
+        if (cachedAddedElements === void 0) cachedAddedElements = extractAddedElements(records, targetRoot);
+        return cachedAddedElements;
+      },
+      get mutationTargets() {
+        if (cachedMutationTargets === void 0) cachedMutationTargets = extractMutationTargets(records, targetRoot);
+        return cachedMutationTargets;
+      },
+      get attributeTargets() {
+        if (cachedAttributeTargets === void 0) cachedAttributeTargets = extractAttributeTargets(records, targetRoot);
+        return cachedAttributeTargets;
+      },
+    };
+  };
+  var clearTaskBatch = (task) => {
+    task.pendingFullScan = false;
+    task.pendingReason = void 0;
+    task.pendingRecords = [];
+    task.pendingRecordCount = 0;
+  };
+  var takeTaskBatch = (task) => {
+    const isFullScan = task.pendingFullScan;
+    const reason = task.pendingReason ?? (isFullScan ? "immediate" : "mutation");
+    const recordCount = task.pendingRecordCount;
+    const records = isFullScan ? EMPTY_RECORDS : task.pendingRecords;
+    clearTaskBatch(task);
+    return createMutationBatch(isFullScan, reason, recordCount, records, task.group.target);
+  };
+  var markTaskQueued = (task, reason) => {
+    if (task.cleaned) return false;
+    if (task.running) {
+      if (task.dirty)
+        DouYinPerformance.increment(`observer.scheduler.${task.scope}.coalesced`, 1, {
+          taskId: task.id,
+          priority: task.priority,
+          reason,
+        });
+      else task.dirty = true;
+      if (reason === "immediate") {
+        task.pendingFullScan = true;
+        task.pendingReason = "immediate";
+        task.pendingRecords = [];
+      } else if (!task.pendingFullScan) task.pendingReason = "dirty";
+      return false;
+    }
+    if (task.pending)
       DouYinPerformance.increment(`observer.scheduler.${task.scope}.coalesced`, 1, {
         taskId: task.id,
+        priority: task.priority,
         reason,
       });
-      return;
+    else task.pending = true;
+    if (reason === "immediate") {
+      task.pendingFullScan = true;
+      task.pendingReason = "immediate";
+      task.pendingRecords = [];
+    } else if (task.pendingReason == null) task.pendingReason = "mutation";
+    return true;
+  };
+  var enqueueTaskMutations = (task, mutations) => {
+    const shouldSchedule = markTaskQueued(task, "mutation");
+    if (task.cleaned || mutations.length === 0) return shouldSchedule;
+    task.pendingRecordCount += mutations.length;
+    if (task.pendingFullScan) return shouldSchedule;
+    if (task.pendingRecords.length + mutations.length > MAX_PENDING_RECORDS_PER_TASK) {
+      task.pendingFullScan = true;
+      task.pendingReason = "overflow";
+      task.pendingRecords = [];
+      return shouldSchedule;
     }
-    task.pending = true;
+    for (let index = 0; index < mutations.length; index++) task.pendingRecords.push(mutations[index]);
+    return shouldSchedule;
   };
   var incrementCounterAggregate = (aggregates, task) => {
     const aggregate = aggregates.get(task.scope) ?? {
@@ -23573,27 +23712,47 @@
       });
     });
   };
-  var cancelFlush = (group) => {
-    if (group.flushFrameId != null) {
-      cancelAnimationFrame(group.flushFrameId);
-      group.flushFrameId = void 0;
+  var getQueueFlushState = (group, priority) => {
+    return priority === "idle" ? group.idleFlush : group.frameFlush;
+  };
+  var cancelQueueFlush = (group, priority) => {
+    const state = getQueueFlushState(group, priority);
+    if (state.callbackId != null) {
+      if (priority === "idle") {
+        const cancelIdle = getCancelIdleCallback();
+        if (cancelIdle) cancelIdle(state.callbackId);
+      } else if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(state.callbackId);
+      state.callbackId = void 0;
     }
-    if (group.flushTimerId != null) {
-      clearTimeout(group.flushTimerId);
-      group.flushTimerId = void 0;
+    if (state.timerId != null) {
+      clearTimeout(state.timerId);
+      state.timerId = void 0;
+      state.timerDueAt = void 0;
     }
   };
-  var hasPendingTasks = (group) => [...group.tasks.values()].some((task) => task.pending && !task.cleaned);
+  var cancelFlush = (group) => {
+    cancelQueueFlush(group, "frame");
+    cancelQueueFlush(group, "idle");
+  };
+  var hasPendingTasks = (group, priority) => {
+    for (const task of group.tasks.values())
+      if (task.priority === priority && task.pending && !task.cleaned && !task.running) return true;
+    return false;
+  };
   var reportTaskError = (error) => {
     setTimeout(() => {
       throw error;
     }, 0);
   };
-  var getTaskRunMeta = (task, pendingTaskCount) => ({
+  var getTaskRunMeta = (task, pendingTaskCount, batch) => ({
     target: describeTarget(task.group.target),
     configKey: task.group.configKey,
     taskId: task.id,
+    priority: task.priority,
     pendingTaskCount,
+    batchReason: batch.reason,
+    isFullScan: batch.isFullScan,
+    batchRecordCount: batch.recordCount,
     ...(task.meta?.() ?? {}),
   });
   var validateMutationSelectors = (taskId, selectors) => {
@@ -23612,12 +23771,11 @@
     return element.matches(selector) || element.closest(selector) != null;
   };
   var targetNodeMatchesMutationSelector = (node, selector) => {
-    if (typeof Element !== "undefined" && node instanceof Element) return elementMatchesSelfOrAncestor(node, selector);
+    if (isElement(node)) return elementMatchesSelfOrAncestor(node, selector);
     return node.parentElement != null && elementMatchesSelfOrAncestor(node.parentElement, selector);
   };
   var addedNodeMatchesMutationSelector = (node, selector) => {
-    if (typeof Element !== "undefined" && node instanceof Element)
-      return node.matches(selector) || node.querySelector(selector) != null;
+    if (isElement(node)) return node.matches(selector) || node.querySelector(selector) != null;
     return (
       typeof DocumentFragment !== "undefined" &&
       node instanceof DocumentFragment &&
@@ -23625,84 +23783,198 @@
     );
   };
   var mutationMatchesSelectors = (mutation, selectors) => {
-    const addedNodes = mutation.addedNodes.length > 0 ? Array.from(mutation.addedNodes) : [];
-    return selectors.some((selector) => {
-      if (targetNodeMatchesMutationSelector(mutation.target, selector)) return true;
-      return addedNodes.some((node) => addedNodeMatchesMutationSelector(node, selector));
-    });
+    const { addedNodes, target } = mutation;
+    for (let selectorIndex = 0; selectorIndex < selectors.length; selectorIndex++) {
+      const selector = selectors[selectorIndex];
+      if (targetNodeMatchesMutationSelector(target, selector)) return true;
+      for (let nodeIndex = 0; nodeIndex < addedNodes.length; nodeIndex++)
+        if (addedNodeMatchesMutationSelector(addedNodes[nodeIndex], selector)) return true;
+    }
+    return false;
   };
-  var taskMatchesMutations = (task, mutations, bypassSelectorGate) => {
+  var collectMatchingMutations = (task, mutations, bypassSelectorGate) => {
     const selectors = task.mutationSelectors;
-    if (!selectors?.length) return true;
-    if (bypassSelectorGate) return true;
-    return mutations.some((mutation) => mutationMatchesSelectors(mutation, selectors));
-  };
-  var scheduleFlush = (group, delayMs = 0) => {
-    if (group.tasks.size === 0 || !hasPendingTasks(group)) return;
-    if (delayMs <= 0 && group.flushTimerId != null) {
-      clearTimeout(group.flushTimerId);
-      group.flushTimerId = void 0;
+    if (!selectors?.length || bypassSelectorGate) return mutations;
+    let matched;
+    for (let index = 0; index < mutations.length; index++) {
+      const mutation = mutations[index];
+      if (mutationMatchesSelectors(mutation, selectors))
+        if (matched === void 0) matched = [mutation];
+        else matched.push(mutation);
     }
-    if (group.flushFrameId != null || group.flushTimerId != null) return;
-    if (delayMs > 0) {
-      group.flushTimerId = setTimeout(() => {
-        group.flushTimerId = void 0;
-        scheduleFlush(group);
-      }, delayMs);
+    return matched;
+  };
+  var scheduleFlush = (group, priority, delayMs = 0) => {
+    if (group.tasks.size === 0 || !hasPendingTasks(group, priority)) return;
+    const state = getQueueFlushState(group, priority);
+    if (delayMs <= 0) {
+      if (state.timerId != null) {
+        clearTimeout(state.timerId);
+        state.timerId = void 0;
+        state.timerDueAt = void 0;
+      }
+      if (state.callbackId != null) return;
+      if (priority === "idle") {
+        const requestIdle = getRequestIdleCallback();
+        if (requestIdle) {
+          state.callbackId = requestIdle(
+            (deadline) => {
+              state.callbackId = void 0;
+              flushQueue(group, "idle", deadline);
+            },
+            { timeout: IDLE_CALLBACK_TIMEOUT_MS }
+          );
+          return;
+        }
+        state.timerDueAt = performance.now() + IDLE_FALLBACK_DELAY_MS;
+        state.timerId = setTimeout(() => {
+          state.timerId = void 0;
+          state.timerDueAt = void 0;
+          flushQueue(group, "idle");
+        }, IDLE_FALLBACK_DELAY_MS);
+        return;
+      }
+      if (typeof requestAnimationFrame === "function") {
+        state.callbackId = requestAnimationFrame(() => {
+          state.callbackId = void 0;
+          flushQueue(group, "frame");
+        });
+        return;
+      }
+      state.timerDueAt = performance.now() + 16;
+      state.timerId = setTimeout(() => {
+        state.timerId = void 0;
+        state.timerDueAt = void 0;
+        flushQueue(group, "frame");
+      }, 16);
       return;
     }
-    if (typeof requestAnimationFrame === "function") {
-      group.flushFrameId = requestAnimationFrame(() => {
-        group.flushFrameId = void 0;
-        flushGroup(group);
-      });
+    if (state.callbackId != null) return;
+    const dueAt = performance.now() + delayMs;
+    if (state.timerId != null) {
+      if (state.timerDueAt != null && state.timerDueAt <= dueAt) return;
+      clearTimeout(state.timerId);
+      state.timerId = void 0;
+      state.timerDueAt = void 0;
+    }
+    state.timerDueAt = dueAt;
+    state.timerId = setTimeout(() => {
+      state.timerId = void 0;
+      state.timerDueAt = void 0;
+      scheduleFlush(group, priority);
+    }, delayMs);
+  };
+  var finishTaskRun = (task) => {
+    task.running = false;
+    if (task.cleaned) {
+      task.dirty = false;
+      clearTaskBatch(task);
       return;
     }
-    group.flushTimerId = setTimeout(() => {
-      group.flushTimerId = void 0;
-      flushGroup(group);
-    }, 16);
+    if (!task.dirty) return;
+    task.dirty = false;
+    task.pending = true;
+    if (task.pendingReason == null) task.pendingReason = task.pendingFullScan ? "overflow" : "dirty";
+    const remainingWaitMs = task.lastRunAt + task.minIntervalMs - performance.now();
+    scheduleFlush(task.group, task.priority, remainingWaitMs > 0 ? Math.ceil(remainingWaitMs) : 0);
   };
-  var flushGroup = (group) => {
+  var executeTask = (task, pendingTaskCount) => {
+    const batch = takeTaskBatch(task);
+    task.pending = false;
+    task.running = true;
+    task.lastRunAt = performance.now();
+    try {
+      const result = DouYinPerformance.measure(
+        `observer.scheduler.${task.scope}.taskRun`,
+        () => task.run(batch),
+        () => getTaskRunMeta(task, pendingTaskCount, batch)
+      );
+      if (isThenable(result)) {
+        result.then(
+          () => {
+            finishTaskRun(task);
+          },
+          (error) => {
+            reportTaskError(error);
+            finishTaskRun(task);
+          }
+        );
+        return;
+      }
+      finishTaskRun(task);
+    } catch (error) {
+      reportTaskError(error);
+      finishTaskRun(task);
+    }
+  };
+  var shouldYieldSlice = (sliceStartedAt, sliceBudgetMs, deadline) => {
+    if (deadline && !deadline.didTimeout && deadline.timeRemaining() <= 1) return true;
+    return performance.now() - sliceStartedAt >= sliceBudgetMs;
+  };
+  var rescheduleQueueAfterFlush = (group, priority, yielded) => {
+    if (yielded) {
+      scheduleFlush(group, priority, 0);
+      return;
+    }
     const now = performance.now();
-    const pendingTaskCount = [...group.tasks.values()].filter((task) => task.pending && !task.cleaned).length;
-    let nextDelayMs;
-    [...group.tasks.values()].forEach((task) => {
-      if (!task.pending || task.cleaned) return;
+    let minWaitMs;
+    for (const task of group.tasks.values()) {
+      if (task.priority !== priority || !task.pending || task.cleaned || task.running) continue;
+      const waitMs = task.lastRunAt + task.minIntervalMs - now;
+      if (waitMs <= 0) {
+        scheduleFlush(group, priority, 0);
+        return;
+      }
+      minWaitMs = minWaitMs == null ? waitMs : Math.min(minWaitMs, waitMs);
+    }
+    if (minWaitMs != null) scheduleFlush(group, priority, Math.max(1, Math.ceil(minWaitMs)));
+  };
+  var flushQueue = (group, priority, deadline) => {
+    const sliceStartedAt = performance.now();
+    const sliceBudgetMs = priority === "idle" ? IDLE_SLICE_BUDGET_MS : FRAME_SLICE_BUDGET_MS;
+    const tasksSnapshot = Array.from(group.tasks.values());
+    let pendingTaskCount = 0;
+    for (let index = 0; index < tasksSnapshot.length; index++) {
+      const task = tasksSnapshot[index];
+      if (task.priority === priority && task.pending && !task.cleaned && !task.running) pendingTaskCount++;
+    }
+    if (pendingTaskCount === 0) return;
+    let executedCount = 0;
+    let yielded = false;
+    for (let index = 0; index < tasksSnapshot.length; index++) {
+      const task = tasksSnapshot[index];
+      if (task.priority !== priority || !task.pending || task.cleaned || task.running) continue;
+      const now = performance.now();
       const waitMs = task.lastRunAt + task.minIntervalMs - now;
       if (waitMs > 0) {
         DouYinPerformance.increment(`observer.scheduler.${task.scope}.skipped`, 1, {
           taskId: task.id,
+          priority,
           reason: "minInterval",
           waitMs: Math.ceil(waitMs),
         });
-        nextDelayMs = nextDelayMs == null ? waitMs : Math.min(nextDelayMs, waitMs);
-        return;
+        continue;
       }
-      task.pending = false;
-      task.lastRunAt = performance.now();
-      try {
-        DouYinPerformance.measure(
-          `observer.scheduler.${task.scope}.taskRun`,
-          () => {
-            task.run();
-          },
-          () => getTaskRunMeta(task, pendingTaskCount)
-        );
-      } catch (error) {
-        reportTaskError(error);
+      if (executedCount > 0 && shouldYieldSlice(sliceStartedAt, sliceBudgetMs, deadline)) {
+        yielded = true;
+        DouYinPerformance.increment(`observer.scheduler.${task.scope}.yielded`, 1, {
+          taskId: task.id,
+          priority,
+          executedCount,
+        });
+        break;
       }
-    });
-    if (nextDelayMs != null) {
-      scheduleFlush(group, Math.max(1, nextDelayMs));
-      return;
+      executedCount++;
+      executeTask(task, pendingTaskCount);
     }
-    if (hasPendingTasks(group)) scheduleFlush(group);
+    rescheduleQueueAfterFlush(group, priority, yielded);
   };
   var handleMutationRecords = (group, mutations) => {
     let matchedTaskCount = 0;
     let gatedTaskCount = 0;
     let bypassedTaskCount = 0;
+    let shouldScheduleFrame = false;
+    let shouldScheduleIdle = false;
     const bypassSelectorGate = mutations.length > MAX_SELECTOR_GATE_MUTATION_RECORDS;
     const diagnosticsEnabled = DouYinPerformance.isEnabled();
     const gatedCounterAggregates = diagnosticsEnabled ? new Map() : void 0;
@@ -23711,20 +23983,27 @@
       getCallbackKey(group),
       () => {
         group.tasks.forEach((task) => {
+          let taskMutations;
           if (bypassSelectorGate && task.mutationSelectors?.length) {
+            taskMutations = mutations;
             if (bypassedCounterAggregates) {
               bypassedTaskCount++;
               incrementCounterAggregate(bypassedCounterAggregates, task);
             }
-          } else if (!taskMatchesMutations(task, mutations, bypassSelectorGate)) {
-            if (gatedCounterAggregates) {
-              gatedTaskCount++;
-              incrementCounterAggregate(gatedCounterAggregates, task);
+          } else {
+            taskMutations = collectMatchingMutations(task, mutations, bypassSelectorGate);
+            if (!taskMutations) {
+              if (gatedCounterAggregates) {
+                gatedTaskCount++;
+                incrementCounterAggregate(gatedCounterAggregates, task);
+              }
+              return;
             }
-            return;
           }
           matchedTaskCount++;
-          markPending(task, "mutation");
+          if (enqueueTaskMutations(task, taskMutations))
+            if (task.priority === "idle") shouldScheduleIdle = true;
+            else shouldScheduleFrame = true;
         });
         if (bypassedCounterAggregates)
           recordCounterAggregates("gateBypassed", bypassedCounterAggregates, {
@@ -23732,7 +24011,8 @@
             mutationCount: mutations.length,
           });
         if (gatedCounterAggregates) recordCounterAggregates("gated", gatedCounterAggregates, { reason: "selector" });
-        scheduleFlush(group);
+        if (shouldScheduleFrame) scheduleFlush(group, "frame");
+        if (shouldScheduleIdle) scheduleFlush(group, "idle");
       },
       () => ({
         ...getGroupMeta(group, mutations),
@@ -23763,6 +24043,8 @@
       configKey,
       observer,
       tasks: new Map(),
+      frameFlush: {},
+      idleFlush: {},
     };
     targetGroups.set(configKey, group);
     return group;
@@ -23771,6 +24053,8 @@
     if (task.cleaned) return;
     task.cleaned = true;
     task.pending = false;
+    task.dirty = false;
+    clearTaskBatch(task);
     if (tasksById.get(task.id) === task) tasksById.delete(task.id);
     const group = task.group;
     group.tasks.delete(task.id);
@@ -23781,32 +24065,101 @@
       const targetGroups = groupsByTarget.get(group.target);
       targetGroups?.delete(group.configKey);
       if (targetGroups?.size === 0) groupsByTarget.delete(group.target);
-    }
+    } else if (!hasPendingTasks(group, task.priority)) cancelQueueFlush(group, task.priority);
   };
   var register = (task) => {
     if (!task.id.trim()) throw new Error("DouYinMutationScheduler task id is required");
     validateMutationSelectors(task.id, task.mutationSelectors);
     tasksById.get(task.id)?.cleanup();
     const group = getOrCreateGroup(task.target, task.config);
+    const priority = task.priority ?? DEFAULT_PRIORITY;
     const scheduledTask = {
       ...task,
       group,
+      priority,
       cleaned: false,
       pending: false,
+      running: false,
+      dirty: false,
       lastRunAt: Number.NEGATIVE_INFINITY,
       minIntervalMs: Math.max(0, task.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS),
+      pendingFullScan: false,
+      pendingReason: void 0,
+      pendingRecords: [],
+      pendingRecordCount: 0,
       cleanup: () => removeTask(scheduledTask),
     };
     group.tasks.set(task.id, scheduledTask);
     tasksById.set(task.id, scheduledTask);
     updateActiveTaskGauge(group);
     if (task.immediate) {
-      markPending(scheduledTask, "immediate");
-      scheduleFlush(group);
+      if (markTaskQueued(scheduledTask, "immediate")) scheduleFlush(group, priority);
     }
     return scheduledTask.cleanup;
   };
-  var DouYinMutationScheduler = { register };
+  var isWithinRoot = (element, root) => {
+    if (typeof document !== "undefined" && root === document) return true;
+    return element === root || root.contains(element);
+  };
+  var normalizeCombinedSelector = (selectors) => {
+    if (typeof selectors === "string") return selectors.trim();
+    const parts = [];
+    for (let index = 0; index < selectors.length; index++) {
+      const trimmed = selectors[index].trim();
+      if (trimmed) parts.push(trimmed);
+    }
+    return parts.join(", ");
+  };
+  var pruneNestedElements = (elements, root) => {
+    if (elements.length === 0) return [];
+    if (elements.length === 1) return isWithinRoot(elements[0], root) ? [elements[0]] : [];
+    const elementSet = new Set();
+    for (let index = 0; index < elements.length; index++) {
+      const element = elements[index];
+      if (isWithinRoot(element, root)) elementSet.add(element);
+    }
+    if (elementSet.size <= 1) return Array.from(elementSet);
+    const topLevel = [];
+    elementSet.forEach((element) => {
+      let parent = element.parentElement;
+      while (parent) {
+        if (elementSet.has(parent)) return;
+        if (parent === root) break;
+        parent = parent.parentElement;
+      }
+      topLevel.push(element);
+    });
+    return topLevel;
+  };
+  var collectElements = (batch, selectors, options = {}) => {
+    const combinedSelector = normalizeCombinedSelector(selectors);
+    if (!combinedSelector) return [];
+    const root = options.root ?? (typeof document !== "undefined" ? document : void 0);
+    if (!root) return [];
+    if (batch.isFullScan) return Array.from(root.querySelectorAll(combinedSelector));
+    const matched = new Set();
+    const topLevelAdded = pruneNestedElements(batch.addedElements, root);
+    for (let index = 0; index < topLevelAdded.length; index++) {
+      const element = topLevelAdded[index];
+      if (element.matches(combinedSelector)) matched.add(element);
+      const descendants = element.querySelectorAll(combinedSelector);
+      for (let childIndex = 0; childIndex < descendants.length; childIndex++) matched.add(descendants[childIndex]);
+    }
+    if (options.includeTargets !== false) {
+      const targets = batch.mutationTargets;
+      for (let index = 0; index < targets.length; index++) {
+        const target = targets[index];
+        if (!isWithinRoot(target, root)) continue;
+        const match = target.matches(combinedSelector) ? target : target.closest(combinedSelector);
+        if (match && isWithinRoot(match, root)) matched.add(match);
+      }
+    }
+    return Array.from(matched);
+  };
+  var DouYinMutationScheduler = {
+    register,
+    collectElements,
+  };
   var DouYinUtils = {
     isIgnoreKeyboardTarget($target) {
       const $shadowRootActive = document.activeElement?.shadowRoot?.activeElement;
@@ -23960,14 +24313,6 @@
         domUtils.waitAnyNode(["#slidelist", '#search-content-area ul[data-e2e="scroll-list"]']).then(($ele) => {
           if (cleaned || !$ele) return;
           log.info(`启用观察器观察加载的视频`);
-          const lockFn = new utils.LockFunction(() => {
-            $os = $os || this.selectorRootOSNode();
-            if (!$os) {
-              log.error("watchVideDataListChange：获取osElement失败");
-              return;
-            }
-            callback($os);
-          }, 50);
           stopObserver = DouYinMutationScheduler.register({
             id: "account.feedVideoList",
             scope: "account",
@@ -23979,8 +24324,14 @@
             mutationSelectors: ["#slidelist", '#search-content-area ul[data-e2e="scroll-list"]'],
             immediate: true,
             minIntervalMs: 100,
+            priority: "frame",
             run: () => {
-              lockFn.run();
+              if (!$os?.isConnected) $os = this.selectorRootOSNode();
+              if (!$os) {
+                log.error("watchVideDataListChange：获取osElement失败");
+                return;
+              }
+              callback($os);
             },
             meta: () => {
               return { pathname: window.location.pathname };
@@ -24198,11 +24549,6 @@
           .waitNode("#root div[class*='-os']", WAIT_TIME)
           .then(() => {
             if (cleaned) return;
-            const lockFn = new utils.LockFunction(() => {
-              const $os = DouYinElementUtil.selectorRootOSNode();
-              if (!$os) return;
-              setLogin($os);
-            }, 70);
             stopObserver = DouYinMutationScheduler.register({
               id: "account.disguiseLogin.feedRoot",
               scope: "account",
@@ -24214,8 +24560,11 @@
               mutationSelectors: ["#root div[class*='-os']", "#douyin-right-container"],
               immediate: true,
               minIntervalMs: 100,
+              priority: "frame",
               run: () => {
-                lockFn.run();
+                const $os = DouYinElementUtil.selectorRootOSNode();
+                if (!$os) return;
+                setLogin($os);
               },
               meta: () => ({ pathname: window.location.pathname }),
             });
@@ -24234,11 +24583,6 @@
         let stopObserver;
         domUtils.waitNode(`[id^="douyin-header"] div:has(.dy-tip-container)`, WAIT_TIME).then(() => {
           if (cleaned) return;
-          const lockFn = new utils.LockFunction(() => {
-            const $header = $(`[id^="douyin-header"]`);
-            if (!$header) return;
-            setLogin($header);
-          }, 70);
           stopObserver = DouYinMutationScheduler.register({
             id: "account.disguiseLogin.liveHeader",
             scope: "account",
@@ -24250,8 +24594,11 @@
             mutationSelectors: [`[id^="douyin-header"]`, ".dy-tip-container"],
             immediate: true,
             minIntervalMs: 100,
+            priority: "frame",
             run: () => {
-              lockFn.run();
+              const $header = $(`[id^="douyin-header"]`);
+              if (!$header) return;
+              setLogin($header);
             },
             meta: () => ({ pathname: window.location.pathname }),
           });
@@ -24278,9 +24625,7 @@
             if (!$rootDiv) log.error("#root > div获取失败");
             return;
           }
-          const lockFn = new utils.LockFunction(() => {
-            setUserInfoBySearch($rootDiv);
-          }, 70);
+          let $currentRootDiv = $rootDiv;
           stopObserver = DouYinMutationScheduler.register({
             id: "account.disguiseLogin.searchRoot",
             scope: "account",
@@ -24292,8 +24637,11 @@
             mutationSelectors: ["#root > div"],
             immediate: true,
             minIntervalMs: 100,
+            priority: "frame",
             run: () => {
-              lockFn.run();
+              if (!$currentRootDiv?.isConnected) $currentRootDiv = $("#root > div");
+              if (!$currentRootDiv) return;
+              setUserInfoBySearch($currentRootDiv);
             },
             meta: () => ({ pathname: window.location.pathname }),
           });
@@ -24321,39 +24669,73 @@
       log.info("监听登录弹窗并关闭");
       const watchLoginDialogToClose = Panel.getDynamicValue("watchLoginDialogToClose");
       const disguiseLogin = Panel.getDynamicValue("disguiseLogin");
-      const lockFn = new utils.LockFunction(() => {
-        if (!watchLoginDialogToClose.value && !disguiseLogin.value) return;
-        domUtils.remove(".douyin_login_iframe:has(iframe)");
-        const $loginDialog = $('div[id^="login-full-panel-"]');
-        if ($loginDialog && $loginDialog.children.length) {
-          const $loginDialogCloseBtn =
-            $loginDialog.querySelector(".dy-account-close") ||
-            $loginDialog.querySelector(
-              'div:has(>svg path[d="M12.7929 22.2426C12.4024 22.6331 12.4024 23.2663 12.7929 23.6568C13.1834 24.0474 13.8166 24.0474 14.2071 23.6568L18.5 19.3639L22.7929 23.6568C23.1834 24.0474 23.8166 24.0474 24.2071 23.6568C24.5976 23.2663 24.5976 22.6331 24.2071 22.2426L19.9142 17.9497L24.1066 13.7573C24.4971 13.3668 24.4971 12.7336 24.1066 12.3431C23.7161 11.9526 23.0829 11.9526 22.6924 12.3431L18.5 16.5355L14.3076 12.3431C13.9171 11.9526 13.2839 11.9526 12.8934 12.3431C12.5029 12.7336 12.5029 13.3668 12.8934 13.7573L17.0858 17.9497L12.7929 22.2426Z"])'
+      const otherDialogKeyword = "为保障更好的访问体验，请在登录后继续使用抖音";
+      const closeLoginPanel = ($loginDialog) => {
+        if (!$loginDialog.children.length) return;
+        const $loginDialogCloseBtn =
+          $loginDialog.querySelector(".dy-account-close") ||
+          $loginDialog.querySelector(
+            'div:has(>svg path[d="M12.7929 22.2426C12.4024 22.6331 12.4024 23.2663 12.7929 23.6568C13.1834 24.0474 13.8166 24.0474 14.2071 23.6568L18.5 19.3639L22.7929 23.6568C23.1834 24.0474 23.8166 24.0474 24.2071 23.6568C24.5976 23.2663 24.5976 22.6331 24.2071 22.2426L19.9142 17.9497L24.1066 13.7573C24.4971 13.3668 24.4971 12.7336 24.1066 12.3431C23.7161 11.9526 23.0829 11.9526 22.6924 12.3431L18.5 16.5355L14.3076 12.3431C13.9171 11.9526 13.2839 11.9526 12.8934 12.3431C12.5029 12.7336 12.5029 13.3668 12.8934 13.7573L17.0858 17.9497L12.7929 22.2426Z"])'
+          );
+        if ($loginDialogCloseBtn) {
+          const onClick = utils.getReactInstance($loginDialogCloseBtn)?.reactProps?.onClick;
+          if (typeof onClick === "function") {
+            onClick(new Event("click"));
+            log.success(`调用onClick触发关闭弹窗`);
+          } else log.error("监听到登录弹窗但是关闭失败，原因：未获取到onClick函数");
+        } else {
+          const $logPanelNew = $loginDialog.querySelector("#login-panel-new > div");
+          if (!$logPanelNew || ($logPanelNew && $logPanelNew.children.length))
+            log.error(
+              "未找到登录弹出的关闭按钮，此时键盘被聚焦在登录弹窗上从而导致'快捷键'失效",
+              $loginDialog.cloneNode(true)
             );
-          if ($loginDialogCloseBtn) {
-            const onClick = utils.getReactInstance($loginDialogCloseBtn)?.reactProps?.onClick;
-            if (typeof onClick === "function") {
-              onClick(new Event("click"));
-              log.success(`调用onClick触发关闭弹窗`);
-            } else log.error("监听到登录弹窗但是关闭失败，原因：未获取到onClick函数");
-          } else {
-            const $logPanelNew = $loginDialog.querySelector("#login-panel-new > div");
-            if (!$logPanelNew || ($logPanelNew && $logPanelNew.children.length))
-              log.error(
-                "未找到登录弹出的关闭按钮，此时键盘被聚焦在登录弹窗上从而导致'快捷键'失效",
-                $loginDialog.cloneNode(true)
-              );
+        }
+      };
+      const closeOtherDialog = ($otherDialog) => {
+        const onClick = utils.getReactInstance($otherDialog)?.reactProps?.onClick;
+        if (typeof onClick === "function") onClick(new Event("click"));
+        else log.error("监听到【为保障更好的访问体验，请在登录后继续使用抖音】但是关闭失败，原因：未获取到onClick函数");
+      };
+      const scanLoginDialogs = (batch) => {
+        if (!watchLoginDialogToClose.value && !disguiseLogin.value) return;
+        if (batch.isFullScan) {
+          domUtils.remove(".douyin_login_iframe:has(iframe)");
+          const $loginDialog = $('div[id^="login-full-panel-"]');
+          if ($loginDialog) closeLoginPanel($loginDialog);
+          const $otherDialog = $(`body > div > div:contains('${otherDialogKeyword}')`);
+          if ($otherDialog) closeOtherDialog($otherDialog);
+          return;
+        }
+        DouYinMutationScheduler.collectElements(batch, ".douyin_login_iframe:has(iframe)").forEach(($iframeBox) => {
+          domUtils.remove($iframeBox);
+        });
+        DouYinMutationScheduler.collectElements(batch, 'div[id^="login-full-panel-"]').forEach(($loginDialog) => {
+          closeLoginPanel($loginDialog);
+        });
+        const otherDialogs = new Set();
+        const inspectOtherDialogNode = ($el) => {
+          if ($el.id === "root" || $el === document.body || $el === document.documentElement) return;
+          if (!$el.textContent?.includes(otherDialogKeyword)) return;
+          const $dialog = $el.matches("body > div > div") ? $el : $el.closest("body > div > div");
+          if ($dialog instanceof HTMLElement && !$dialog.matches('#root > div[class*="-os"]')) {
+            otherDialogs.add($dialog);
+            return;
           }
-        }
-        const $ohterDialog = $("body > div > div:contains('为保障更好的访问体验，请在登录后继续使用抖音')");
-        if ($ohterDialog) {
-          const onClick = utils.getReactInstance($ohterDialog)?.reactProps?.onClick;
-          if (typeof onClick === "function") onClick(new Event("click"));
-          else
-            log.error("监听到【为保障更好的访问体验，请在登录后继续使用抖音】但是关闭失败，原因：未获取到onClick函数");
-        }
-      });
+          $el.querySelectorAll("body > div > div").forEach(($candidate) => {
+            if (
+              !$candidate.matches('#root > div[class*="-os"]') &&
+              $candidate.textContent?.includes(otherDialogKeyword)
+            )
+              otherDialogs.add($candidate);
+          });
+        };
+        batch.addedElements.forEach(inspectOtherDialogNode);
+        batch.mutationTargets.forEach(inspectOtherDialogNode);
+        otherDialogs.forEach(($otherDialog) => {
+          closeOtherDialog($otherDialog);
+        });
+      };
       const stopObserver = DouYinMutationScheduler.register({
         id: "account.loginDialog",
         scope: "account",
@@ -24362,12 +24744,16 @@
           subtree: true,
           childList: true,
         },
-        mutationSelectors: [".douyin_login_iframe", 'div[id^="login-full-panel-"]', "body > div"],
+        mutationSelectors: [
+          ".douyin_login_iframe",
+          'div[id^="login-full-panel-"]',
+          "body > div:not(#root)",
+          '#root > div:not([class*="-os"])',
+        ],
         immediate: true,
         minIntervalMs: 100,
-        run: () => {
-          lockFn.run();
-        },
+        priority: "idle",
+        run: scanLoginDialogs,
         meta: () => ({ pathname: window.location.pathname }),
       });
       return [
@@ -24380,16 +24766,7 @@
       ];
     },
     watchCommentDialogToClose() {
-      const lockFn = new utils.LockFunction(() => {
-        const $cardLoginGuide = $('[id^="related-video-card-login-guide"]');
-        if (!$cardLoginGuide) return;
-        const $close = $cardLoginGuide.querySelector(".related-video-card-login-guide__footer-close");
-        if (!$close) {
-          log.error("监听到评论区的登录遮罩层但是未获取到关闭按钮");
-          return;
-        }
-        $close.click();
-      });
+      const loginGuideSelector = '[id^="related-video-card-login-guide"]';
       const stopObserver = DouYinMutationScheduler.register({
         id: "account.commentLoginGuide",
         scope: "account",
@@ -24398,11 +24775,19 @@
           subtree: true,
           childList: true,
         },
-        mutationSelectors: ['[id^="related-video-card-login-guide"]'],
+        mutationSelectors: [loginGuideSelector],
         immediate: true,
         minIntervalMs: 100,
-        run: () => {
-          lockFn.run();
+        priority: "idle",
+        run: (batch) => {
+          DouYinMutationScheduler.collectElements(batch, loginGuideSelector).forEach(($cardLoginGuide) => {
+            const $close = $cardLoginGuide.querySelector(".related-video-card-login-guide__footer-close");
+            if (!$close) {
+              log.error("监听到评论区的登录遮罩层但是未获取到关闭按钮");
+              return;
+            }
+            $close.click();
+          });
         },
         meta: () => ({ pathname: window.location.pathname }),
       });
@@ -24482,10 +24867,11 @@
           this.$data.rule.push(itemRegExp);
         });
     },
-    change() {
-      this.execMessageFilterWithNode(
-        Array.from($$("#chatroom .webcast-chatroom .webcast-chatroom___item:not([data-is-filter])"))
-      );
+    change(messageQueue) {
+      const targetNodes =
+        messageQueue ?? Array.from($$("#chatroom .webcast-chatroom .webcast-chatroom___item:not([data-is-filter])"));
+      if (!targetNodes.length) return;
+      this.execMessageFilterWithNode(targetNodes);
     },
     execMessageFilterWithNode(messageQueue) {
       for (let index = 0; index < messageQueue.length; index++) {
@@ -24556,15 +24942,13 @@
   var DouYinLiveMessage = {
     filterMessage() {
       log.info("消息过滤");
-      const lockFn = new utils.LockFunction(() => {
-        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-        DouYinLiveMessageFilter.change();
-      });
+      const observerTarget = document.body || document.documentElement;
+      const chatItemSelector = "#chatroom .webcast-chatroom .webcast-chatroom___item:not([data-is-filter])";
       DouYinLiveMessageFilter.init();
       const stopObserver = DouYinMutationScheduler.register({
         id: "live.messageFilter",
         scope: "live",
-        target: document.body || document.documentElement,
+        target: observerTarget,
         config: {
           childList: true,
           subtree: true,
@@ -24572,8 +24956,13 @@
         mutationSelectors: [".webcast-chatroom___list"],
         immediate: true,
         minIntervalMs: 100,
-        run: () => {
-          lockFn.run();
+        priority: "frame",
+        run: (batch) => {
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+          const messageNodes = DouYinMutationScheduler.collectElements(batch, chatItemSelector, {
+            root: observerTarget,
+          });
+          if (messageNodes.length) DouYinLiveMessageFilter.change(messageNodes);
         },
         meta: () => ({ pathname: window.location.pathname }),
       });
@@ -26042,37 +26431,73 @@
     result.push(() => {
       Panel.removeValueChangeListener(listenerId);
     });
-    const elementCleanups = new Map();
+    const elementStates = new Map();
+    const sharedInterObserver = new IntersectionObserver(
+      (entries) => {
+        DouYinPerformance.measure("player.observer.elementAutoHide.intersection", () => {
+          for (let index = 0; index < entries.length; index++) {
+            const entry = entries[index];
+            if (!entry.isIntersecting) continue;
+            const state = elementStates.get(entry.target);
+            if (!state) continue;
+            state.show();
+            state.hide(true);
+          }
+        });
+      },
+      {
+        root: null,
+        rootMargin: "50px",
+        threshold: 0.1,
+      }
+    );
     const cleanupDisconnectedElements = () => {
-      elementCleanups.forEach((cleanup, $el) => {
-        if (!$el.isConnected) cleanup();
+      elementStates.forEach((state, $el) => {
+        if (!$el.isConnected) state.cleanup();
       });
     };
-    const lockFn = new utils.LockFunction(() => {
+    const observerTarget = document.body || document.documentElement;
+    const uninjectedSelectors = selectors.map(
+      (selector) => `${selector.trim()}:not([${DouYinVideoElementAutoHideInjectAttr}])`
+    );
+    const scanAutoHideElements = (batch) => {
+      let candidateCount = 0;
       DouYinPerformance.measure(
         "player.observer.elementAutoHide.scan",
         () => {
           if (DouYinRouter.isLive()) return;
           cleanupDisconnectedElements();
-          selectors.forEach((selector) => {
-            $$(`${selector.trim()}:not([${DouYinVideoElementAutoHideInjectAttr}])`).forEach(($el) => {
-              if ($el.querySelector(`[data-is-inject-mouse-hide]`)) return;
-              if ($el.closest(`[data-is-inject-mouse-hide]`)) return;
+          const $elements = DouYinMutationScheduler.collectElements(batch, uninjectedSelectors, {
+            root: observerTarget,
+          });
+          candidateCount = $elements.length;
+          $elements.forEach(($el) => {
+            if ($el.hasAttribute("data-is-inject-mouse-hide")) return;
+            const existingState = elementStates.get($el);
+            if (existingState) {
               $el.setAttribute(DouYinVideoElementAutoHideInjectAttr, "");
-              let timeId;
-              const show = () => {
-                clearTimeout(timeId);
+              existingState.show();
+              existingState.hide(true);
+              return;
+            }
+            if ($el.querySelector(`[data-is-inject-mouse-hide]`)) return;
+            if ($el.closest(`[data-is-inject-mouse-hide]`)) return;
+            $el.setAttribute(DouYinVideoElementAutoHideInjectAttr, "");
+            const state = {
+              timerId: void 0,
+              show() {
+                clearTimeout(state.timerId);
                 if (delayTime.value === 0) $el.setAttribute(opacityShowAttrName, "");
                 else {
                   $el.removeAttribute(opacityHideAttrName);
                   $el.setAttribute(opacityShowAttrName, "");
                 }
-              };
-              const hide = (isEnableDelayTime = false) => {
-                clearTimeout(timeId);
+              },
+              hide(isEnableDelayTime = false) {
+                clearTimeout(state.timerId);
                 if (isEnableDelayTime) {
-                  timeId = setTimeout(() => {
-                    hide(!isEnableDelayTime);
+                  state.timerId = setTimeout(() => {
+                    state.hide(!isEnableDelayTime);
                   }, delayTime.value);
                   return;
                 }
@@ -26081,43 +26506,31 @@
                   $el.setAttribute(opacityHideAttrName, "");
                   $el.removeAttribute(opacityShowAttrName);
                 }
-              };
-              const interObserver = new IntersectionObserver(
-                (entries) => {
-                  DouYinPerformance.measure("player.observer.elementAutoHide.intersection", () => {
-                    if (entries[0].isIntersecting) {
-                      show();
-                      hide(true);
-                    }
-                  });
-                },
-                {
-                  root: null,
-                  rootMargin: "50px",
-                  threshold: 0.1,
-                }
-              );
-              interObserver.observe($el);
-              const cleanupElement = () => {
-                clearTimeout(timeId);
-                interObserver.unobserve($el);
-                interObserver.disconnect();
+              },
+              cleanup() {
+                clearTimeout(state.timerId);
+                sharedInterObserver.unobserve($el);
                 $el.removeAttribute(DouYinVideoElementAutoHideInjectAttr);
                 $el.removeAttribute(opacityShowAttrName);
                 $el.removeAttribute(opacityHideAttrName);
-                elementCleanups.delete($el);
-              };
-              elementCleanups.set($el, cleanupElement);
-            });
+                elementStates.delete($el);
+              },
+            };
+            elementStates.set($el, state);
+            sharedInterObserver.observe($el);
           });
         },
-        { selectorCount: selectors.length }
+        () => ({
+          selectorCount: selectors.length,
+          candidateCount,
+          isFullScan: batch.isFullScan,
+        })
       );
-    });
+    };
     const stopObserver = DouYinMutationScheduler.register({
       id: createElementAutoHideTaskId(delayTimeKey, selectors),
       scope: "player",
-      target: document.body || document.documentElement,
+      target: observerTarget,
       config: {
         subtree: true,
         childList: true,
@@ -26125,17 +26538,17 @@
       mutationSelectors: selectors,
       immediate: true,
       minIntervalMs: 100,
-      run: () => {
-        lockFn.run();
-      },
+      priority: "idle",
+      run: scanAutoHideElements,
       meta: () => ({ selectorCount: selectors.length }),
     });
     result.push(() => {
       stopObserver();
-      [...elementCleanups.values()].forEach((cleanup) => {
-        cleanup();
+      [...elementStates.values()].forEach((state) => {
+        state.cleanup();
       });
-      elementCleanups.clear();
+      elementStates.clear();
+      sharedInterObserver.disconnect();
     });
     return result;
   };
@@ -26574,18 +26987,33 @@
       ];
     },
     blockClickUpdateReminder() {
-      const lockFn = new utils.LockFunction(() => {
-        if (DouYinRouter.isLive()) return;
-        const $reminder = $$(".basePlayerContainer div:has(>div>div):contains('及时接收作品更新提醒')");
-        if ($reminder.length) {
-          for (const $reminderItem of $reminder) {
-            const $videoInfoDetail = $reminderItem.closest(".basePlayerContainer")?.querySelector(".video-info-detail");
-            if ($videoInfoDetail) domUtils.css($videoInfoDetail, "padding-bottom", "8px");
+      const reminderKeyword = "及时接收作品更新提醒";
+      const collectReminderElements = (batch) => {
+        if (batch.isFullScan)
+          return Array.from($$(".basePlayerContainer div:has(>div>div):contains('及时接收作品更新提醒')"));
+        const affectedContainers = new Set();
+        const inspectNode = ($el) => {
+          if (!$el.textContent?.includes(reminderKeyword)) return;
+          const $container = $el.closest(".basePlayerContainer");
+          if ($container) {
+            affectedContainers.add($container);
+            return;
           }
-          domUtils.remove($reminder);
-          log.success(`【屏蔽】及时接收作品更新提醒`);
-        }
-      });
+          $el.querySelectorAll(".basePlayerContainer").forEach(($childContainer) => {
+            affectedContainers.add($childContainer);
+          });
+        };
+        batch.addedElements.forEach(inspectNode);
+        batch.mutationTargets.forEach(inspectNode);
+        if (affectedContainers.size === 0) return [];
+        const reminders = new Set();
+        affectedContainers.forEach(($container) => {
+          $$("div:has(>div>div):contains('及时接收作品更新提醒')", $container).forEach(($el) => {
+            reminders.add($el);
+          });
+        });
+        return Array.from(reminders);
+      };
       const stopObserver = DouYinMutationScheduler.register({
         id: "video.block.clickUpdateReminder",
         scope: "player",
@@ -26596,8 +27024,20 @@
         },
         mutationSelectors: [".basePlayerContainer"],
         immediate: true,
-        run: () => {
-          lockFn.run();
+        priority: "idle",
+        run: (batch) => {
+          if (DouYinRouter.isLive()) return;
+          const $reminder = collectReminderElements(batch);
+          if ($reminder.length) {
+            for (const $reminderItem of $reminder) {
+              const $videoInfoDetail = $reminderItem
+                .closest(".basePlayerContainer")
+                ?.querySelector(".video-info-detail");
+              if ($videoInfoDetail) domUtils.css($videoInfoDetail, "padding-bottom", "8px");
+            }
+            domUtils.remove($reminder);
+            log.success(`【屏蔽】及时接收作品更新提醒`);
+          }
         },
         meta: () => ({ pathname: window.location.pathname }),
       });
@@ -27395,10 +27835,18 @@
       log.info(`【屏蔽】ESC或Y可退出网页全屏`);
       let cleaned = false;
       let stopObserver;
-      const lockFn = new utils.LockFunction(() => {
+      const fullScreenTipSelector = 'body>div:has(>div:only-child)[style*="z-index"]:not(.semi-portal)';
+      const scanFullScreenTip = (batch) => {
         if (cleaned || DouYinRouter.isLive()) return;
-        domUtils.remove('body>div:has(>div:only-child)[style*="z-index"]:not(.semi-portal):contains("可退出网页全屏")');
-      });
+        if (batch.isFullScan) {
+          domUtils.remove(`${fullScreenTipSelector}:contains("可退出网页全屏")`);
+          return;
+        }
+        batch.addedElements.forEach(($el) => {
+          if (!$el.textContent?.includes("可退出网页全屏")) return;
+          if ($el.matches(fullScreenTipSelector)) domUtils.remove($el);
+        });
+      };
       domUtils.onReady(() => {
         if (cleaned) return;
         stopObserver = DouYinMutationScheduler.register({
@@ -27408,9 +27856,8 @@
           config: { childList: true },
           mutationSelectors: ["body > div"],
           immediate: true,
-          run: () => {
-            lockFn.run();
-          },
+          priority: "idle",
+          run: scanFullScreenTip,
           meta: () => ({ pathname: window.location.pathname }),
         });
       });
@@ -27594,26 +28041,82 @@
       const isPortraitViewport = () => {
         return portraitMediaQuery ? portraitMediaQuery.matches : DouYinUtils.isVerticalScreen();
       };
-      const lockFn = new utils.LockFunction(() => {
-        DouYinPerformance.measure("player.mobileMode.commentSplit.scan", () => {
-          if (DouYinRouter.isLive()) {
-            $$("[data-comment-show]").forEach(($el) => {
-              $el.removeAttribute("data-comment-show");
-            });
-            return;
-          }
-          const $comment = $('[data-e2e="feed-active-video"] #videoSideCard');
-          if (!$comment) return;
-          if (!isPortraitViewport()) {
-            $comment.removeAttribute("data-comment-show");
-            return;
-          }
-          const width = domUtils.width($comment, true);
-          const opacity = domUtils.css($comment, "opacity");
-          if (width && opacity != "0") $comment.setAttribute("data-comment-show", "");
-          else $comment.removeAttribute("data-comment-show");
-        });
-      }, 100);
+      const activeCommentSelector = '[data-e2e="feed-active-video"] #videoSideCard';
+      const incrementalCommentSelectors = [
+        activeCommentSelector,
+        '#sliderVideo[data-e2e="feed-active-video"]',
+        '#slideMode[data-e2e="feed-active-video"]',
+      ];
+      let activeCommentEl = null;
+      let viewportSyncRafId;
+      const clearActiveCommentShow = (fullCleanup = false) => {
+        if (activeCommentEl) {
+          activeCommentEl.removeAttribute("data-comment-show");
+          activeCommentEl = null;
+        }
+        if (fullCleanup)
+          $$("[data-comment-show]").forEach(($el) => {
+            $el.removeAttribute("data-comment-show");
+          });
+      };
+      const resolveCommentFromBatch = (batch) => {
+        if (!batch || batch.isFullScan) return $(activeCommentSelector) ?? null;
+        const matchedNodes = DouYinMutationScheduler.collectElements(batch, incrementalCommentSelectors);
+        for (let index = 0; index < matchedNodes.length; index++) {
+          const $node = matchedNodes[index];
+          if ($node.id === "videoSideCard") return $node;
+          const $sideCard = $node.querySelector("#videoSideCard");
+          if ($sideCard) return $sideCard;
+        }
+        if (activeCommentEl?.isConnected && activeCommentEl.closest('[data-e2e="feed-active-video"]'))
+          return activeCommentEl;
+        return $(activeCommentSelector) ?? null;
+      };
+      const syncCommentSplit = (batch) => {
+        DouYinPerformance.measure(
+          "player.mobileMode.commentSplit.scan",
+          () => {
+            if (DouYinRouter.isLive()) {
+              clearActiveCommentShow(!batch || batch.isFullScan);
+              return;
+            }
+            if (!isPortraitViewport()) {
+              clearActiveCommentShow(false);
+              return;
+            }
+            const $comment = resolveCommentFromBatch(batch);
+            if (activeCommentEl && activeCommentEl !== $comment) {
+              activeCommentEl.removeAttribute("data-comment-show");
+              activeCommentEl = null;
+            }
+            if (!$comment) return;
+            const width = domUtils.width($comment, true);
+            const opacity = domUtils.css($comment, "opacity");
+            if (width && opacity != "0") {
+              if (!$comment.hasAttribute("data-comment-show")) $comment.setAttribute("data-comment-show", "");
+              activeCommentEl = $comment;
+            } else {
+              if ($comment.hasAttribute("data-comment-show")) $comment.removeAttribute("data-comment-show");
+              if (activeCommentEl === $comment) activeCommentEl = null;
+            }
+          },
+          () => ({
+            pathname: window.location.pathname,
+            isFullScan: batch ? batch.isFullScan : true,
+          })
+        );
+      };
+      const scheduleViewportSync = () => {
+        if (viewportSyncRafId != null) return;
+        if (typeof requestAnimationFrame === "function") {
+          viewportSyncRafId = requestAnimationFrame(() => {
+            viewportSyncRafId = void 0;
+            syncCommentSplit();
+          });
+          return;
+        }
+        syncCommentSplit();
+      };
       const stopObserver = DouYinMutationScheduler.register({
         id: "player.mobileMode.commentSplit",
         scope: "player",
@@ -27625,36 +28128,37 @@
           attributeFilter: ["class"],
         },
         mutationSelectors: [
-          '[data-e2e="feed-active-video"] #videoSideCard',
+          activeCommentSelector,
           "#videoSideCard",
           '#sliderVideo[data-e2e="feed-active-video"]',
           '#slideMode[data-e2e="feed-active-video"]',
         ],
         immediate: true,
         minIntervalMs: 100,
-        run: () => {
-          lockFn.run();
-        },
+        priority: "frame",
+        run: syncCommentSplit,
         meta: () => ({ pathname: window.location.pathname }),
       });
       const visibilityChangeListener = domUtils.on(document, "visibilitychange", () => {
-        if (!document.hidden) lockFn.run();
+        if (!document.hidden) scheduleViewportSync();
       });
       const pageChangeListener = domUtils.on(
         window,
         ["resize", "pageshow"],
         () => {
-          lockFn.run();
+          scheduleViewportSync();
         },
         { passive: true }
       );
       results.push(() => {
+        if (viewportSyncRafId != null && typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(viewportSyncRafId);
+          viewportSyncRafId = void 0;
+        }
         stopObserver();
         visibilityChangeListener.off();
         pageChangeListener.off();
-        $$("[data-comment-show]").forEach(($el) => {
-          $el.removeAttribute("data-comment-show");
-        });
+        clearActiveCommentShow(true);
       });
       return results;
     },
@@ -27907,14 +28411,21 @@
       return (timeArr.length === 3 ? parseInt(timeArr[0]) : 0) * 60 * 60 + minute * 60 + second;
     };
     const timePatterns = [/(\d{1,2}:[0-5][0-9]:[0-5][0-9])/g, /([0-5]{0,1}[0-9]:[0-5][0-9])/g];
-    const processCommentElement = ($comment) => {
-      if ($comment.hasAttribute("data-dy-time-processed")) return 0;
-      $comment.setAttribute("data-dy-time-processed", "true");
+    const TIME_WRAPPER_ATTR = "data-dy-time-wrapper";
+    const processCommentSubtree = ($root, markProcessedTarget) => {
+      if (markProcessedTarget) {
+        if (markProcessedTarget.hasAttribute("data-dy-time-processed")) return 0;
+        markProcessedTarget.setAttribute("data-dy-time-processed", "true");
+      }
       let replacedTextNodeCount = 0;
-      const walker = document.createTreeWalker($comment, NodeFilter.SHOW_TEXT, {
+      const walker = document.createTreeWalker($root, NodeFilter.SHOW_TEXT, {
         acceptNode: (node) => {
+          if (node.parentElement?.closest(`.dy-comment-time, [${TIME_WRAPPER_ATTR}]`)) return NodeFilter.FILTER_REJECT;
           const text = node.textContent || "";
-          const result = timePatterns.some((pattern) => pattern.test(text))
+          const result = timePatterns.some((pattern) => {
+            pattern.lastIndex = 0;
+            return pattern.test(text);
+          })
             ? NodeFilter.FILTER_ACCEPT
             : NodeFilter.FILTER_REJECT;
           if (result === NodeFilter.FILTER_ACCEPT) {
@@ -27931,6 +28442,7 @@
         let hasTimeMatch = false;
         let processedText = originalText;
         timePatterns.forEach((pattern) => {
+          pattern.lastIndex = 0;
           processedText = processedText.replace(pattern, (match) => {
             const timestamp = transformTime(match);
             if (typeof timestamp === "number" && !isNaN(timestamp)) {
@@ -27941,7 +28453,7 @@
           });
         });
         if (hasTimeMatch && processedText !== originalText) {
-          const wrapper = domUtils.createElement("span", { innerHTML: processedText });
+          const wrapper = domUtils.createElement("span", { innerHTML: processedText }, { [TIME_WRAPPER_ATTR]: "true" });
           const parent = textNode.parentNode;
           if (parent) {
             parent.replaceChild(wrapper, textNode);
@@ -27987,7 +28499,8 @@
       capture: true,
       overrideTarget: false,
     });
-    const lockFn = new utils.LockFunction(() => {
+    const commentSelector = '[data-e2e="comment-item"]:not([data-dy-time-processed])';
+    const scanCommentTimestamps = (batch) => {
       let candidateCount = 0;
       let processedCount = 0;
       let replacedTextNodeCount = 0;
@@ -27995,22 +28508,40 @@
         "player.commentTimeJump.scan",
         () => {
           if (DouYinRouter.isLive()) return;
-          const $commentItems = $$('[data-e2e="comment-item"]:not([data-dy-time-processed])');
+          const $commentItems = DouYinMutationScheduler.collectElements(batch, commentSelector);
+          const processedCommentSet = new Set($commentItems);
           candidateCount = $commentItems.length;
           $commentItems.forEach(($commentItem) => {
-            const replacedCount = processCommentElement($commentItem);
+            const replacedCount = processCommentSubtree($commentItem, $commentItem);
             processedCount++;
             replacedTextNodeCount += replacedCount;
           });
+          if (!batch.isFullScan)
+            batch.addedElements.forEach(($added) => {
+              if ($added.matches(`.dy-comment-time, [${TIME_WRAPPER_ATTR}]`)) return;
+              if ($added.closest(`.dy-comment-time, [${TIME_WRAPPER_ATTR}]`)) return;
+              const $ownerComment = $added.closest('[data-e2e="comment-item"]');
+              if (
+                !$ownerComment ||
+                processedCommentSet.has($ownerComment) ||
+                !$ownerComment.hasAttribute("data-dy-time-processed")
+              )
+                return;
+              candidateCount++;
+              const replacedCount = processCommentSubtree($added);
+              processedCount++;
+              replacedTextNodeCount += replacedCount;
+            });
         },
         () => ({
           pathname: window.location.pathname,
           candidateCount,
           processedCount,
           replacedTextNodeCount,
+          isFullScan: batch.isFullScan,
         })
       );
-    });
+    };
     const stopObserver = DouYinMutationScheduler.register({
       id: "player.commentTimeJump",
       scope: "player",
@@ -28022,9 +28553,8 @@
       mutationSelectors: ['[data-e2e="comment-item"]'],
       immediate: true,
       minIntervalMs: 200,
-      run: () => {
-        lockFn.run();
-      },
+      priority: "idle",
+      run: scanCommentTimestamps,
     });
     return [
       addStyle(`
@@ -28040,6 +28570,9 @@
         stopObserver();
         $$('[data-e2e="comment-item"] .dy-comment-time').forEach(($time) => {
           domUtils.html($time, domUtils.text($time));
+        });
+        $$('[data-e2e="comment-item"][data-dy-time-processed]').forEach(($comment) => {
+          $comment.removeAttribute("data-dy-time-processed");
         });
       },
     ];
@@ -30402,40 +30935,66 @@
         } else if (!$btn.parentElement) domUtils.prepend($rightGrid, $btn);
       } else if ($rightGrid.firstElementChild !== $btn) domUtils.prepend($rightGrid, $btn);
     };
-    const lockFn = new utils.LockFunction(() => {
+    const videoControlSelectors = [
+      ".basePlayerContainer xg-right-grid",
+      ".basePlayerContainer .douyin-player-controls-right",
+    ];
+    const liveControlSelectors = [
+      '[data-e2e="feed-live"] xg-right-grid',
+      '[data-e2e="feed-live"] .douyin-player-controls-right',
+    ];
+    const pendingHiddenLiveGrids = new Set();
+    const ensureLiveParseButton = ($xgRightGrid) => {
+      if (!$xgRightGrid.isConnected || $xgRightGrid.querySelector(".gm-video-filter-parse-btn")) {
+        pendingHiddenLiveGrids.delete($xgRightGrid);
+        return;
+      }
+      if (!utils.isVisible($xgRightGrid, false)) {
+        pendingHiddenLiveGrids.add($xgRightGrid);
+        return;
+      }
+      pendingHiddenLiveGrids.delete($xgRightGrid);
+      const $gmFilterParseBtn = createButton(false);
+      domUtils.on($gmFilterParseBtn, "click", async (event) => {
+        domUtils.preventEvent(event);
+        const $liveContainer = $xgRightGrid.closest('[data-e2e="feed-live"]');
+        if (!$liveContainer) {
+          qmsg.error(`未找到[data-e2e="feed-live"]`);
+          return;
+        }
+        await onClick($liveContainer);
+      });
+      domUtils.prepend($xgRightGrid, $gmFilterParseBtn);
+    };
+    const scanParseButtons = (batch) => {
+      let candidateCount = 0;
       DouYinPerformance.measure(
         "filter.parseButton.scan",
         () => {
           if (DouYinRouter.isLive()) return;
           const enableVideoDownloadBtn = Boolean(Panel.getValue("dy-video-downloader-addDownloadButton"));
-          $$(".basePlayerContainer xg-right-grid").forEach(($xgRightGrid) => {
-            ensureVideoParseButton($xgRightGrid, false, enableVideoDownloadBtn);
+          const videoRightGrids = DouYinMutationScheduler.collectElements(batch, videoControlSelectors);
+          videoRightGrids.forEach(($rightGrid) => {
+            const isDyPlayer = $rightGrid.classList.contains("douyin-player-controls-right");
+            ensureVideoParseButton($rightGrid, isDyPlayer, enableVideoDownloadBtn);
           });
-          $$(".basePlayerContainer .douyin-player-controls-right").forEach(($playerControlsRight) => {
-            ensureVideoParseButton($playerControlsRight, true, enableVideoDownloadBtn);
-          });
-          [
-            ...Array.from($$('[data-e2e="feed-live"] xg-right-grid')),
-            ...Array.from($$('[data-e2e="feed-live"] .douyin-player-controls-right')),
-          ].forEach(($xgRightGrid) => {
-            if ($xgRightGrid.querySelector(".gm-video-filter-parse-btn")) return;
-            if (!utils.isVisible($xgRightGrid, false)) return;
-            const $gmFilterParseBtn = createButton(false);
-            domUtils.on($gmFilterParseBtn, "click", async (event) => {
-              domUtils.preventEvent(event);
-              const $liveContainer = $xgRightGrid.closest('[data-e2e="feed-live"]');
-              if (!$liveContainer) {
-                qmsg.error(`未找到[data-e2e="feed-live"]`);
-                return;
-              }
-              await onClick($liveContainer);
+          if (pendingHiddenLiveGrids.size > 0)
+            Array.from(pendingHiddenLiveGrids).forEach(($grid) => {
+              ensureLiveParseButton($grid);
             });
-            domUtils.prepend($xgRightGrid, $gmFilterParseBtn);
+          const liveRightGrids = DouYinMutationScheduler.collectElements(batch, liveControlSelectors);
+          liveRightGrids.forEach(($xgRightGrid) => {
+            ensureLiveParseButton($xgRightGrid);
           });
+          candidateCount = videoRightGrids.length + liveRightGrids.length;
         },
-        { pathname: window.location.pathname }
+        () => ({
+          pathname: window.location.pathname,
+          candidateCount,
+          isFullScan: batch.isFullScan,
+        })
       );
-    });
+    };
     const stopObserver = DouYinMutationScheduler.register({
       id: "filter.parseButton",
       scope: "filter",
@@ -30451,9 +31010,8 @@
       ],
       immediate: true,
       minIntervalMs: 100,
-      run: () => {
-        lockFn.run();
-      },
+      priority: "idle",
+      run: scanParseButtons,
       meta: () => ({ pathname: window.location.pathname }),
     });
     return [
@@ -30475,6 +31033,7 @@
 				transform: translateY(-6px) !important;
 			}`),
       () => {
+        pendingHiddenLiveGrids.clear();
         domUtils.remove(".gm-video-filter-parse-btn");
         stopObserver();
       },
@@ -32366,14 +32925,41 @@
   };
   function showCompleteLikeCommentCollectShareCount() {
     log.info(`显示点赞、评论、收藏、分享的具体数量`);
-    const filterBase = DouYinVideoFilter.$data.filterBase;
-    const lockFn = new utils.LockFunction(() => {
+    const unprocessedPlayerSelector = ".basePlayerContainer:not([data-show-full-count])";
+    const countIconSelectors = [
+      '[data-e2e="video-player-digg"]',
+      '[data-e2e="feed-comment-icon"]',
+      '[data-e2e="video-player-collect"]',
+      '[data-e2e="video-player-share"]',
+    ];
+    const updateCountText = ($el, value) => {
+      if (!$el) return;
+      const nextText = String(value ?? 0);
+      if (domUtils.text($el) !== nextText) domUtils.text($el, nextText);
+    };
+    const collectTargetContainers = (batch) => {
+      if (batch.isFullScan) return Array.from($$(".basePlayerContainer"));
+      const containerSet = new Set(DouYinMutationScheduler.collectElements(batch, unprocessedPlayerSelector));
+      DouYinMutationScheduler.collectElements(batch, countIconSelectors).forEach(($icon) => {
+        const $container = $icon.closest(".basePlayerContainer");
+        if ($container) containerSet.add($container);
+      });
+      if (
+        DouYinRouter.isVideo() &&
+        DouYinMutationScheduler.collectElements(batch, '[data-e2e="detail-video-info"]').length > 0
+      )
+        $$(".basePlayerContainer").forEach(($container) => {
+          containerSet.add($container);
+        });
+      return Array.from(containerSet);
+    };
+    const scanFullCounts = (batch) => {
       let candidateCount = 0;
       DouYinPerformance.measure(
         "player.showFullCounts.scan",
         () => {
           if (DouYinRouter.isLive()) return;
-          const $containers = $$(".basePlayerContainer:not([data-show-full-count])");
+          const $containers = collectTargetContainers(batch);
           candidateCount = $containers.length;
           $containers.forEach(($basePlayerContainer) => {
             const basePlayerContainerReactFiber = utils.getReactInstance($basePlayerContainer)?.reactFiber;
@@ -32402,16 +32988,17 @@
                 };
             });
             if (!awemeInfo) return;
-            let transformAwemeInfo;
-            const transformAwemeInfoWithDOM = filterBase.parseAwemeInfoDictData(awemeInfo, "dom", true);
-            if (
-              typeof transformAwemeInfoWithDOM.awemeId === "string" &&
-              DouYinVideoFilter.$data.networkAwemeInfoMap.has(transformAwemeInfoWithDOM.awemeId)
-            )
-              transformAwemeInfo = DouYinVideoFilter.$data.networkAwemeInfoMap.get(
-                transformAwemeInfoWithDOM.awemeId
-              ).transformAwemeInfo;
-            else transformAwemeInfo = transformAwemeInfoWithDOM;
+            let counts;
+            const domAwemeId = awemeInfo.awemeId;
+            if (typeof domAwemeId === "string" && DouYinVideoFilter.$data.networkAwemeInfoMap.has(domAwemeId))
+              counts = DouYinVideoFilter.$data.networkAwemeInfoMap.get(domAwemeId).transformAwemeInfo;
+            else
+              counts = {
+                diggCount: awemeInfo.stats?.diggCount ?? 0,
+                commentCount: awemeInfo.stats?.commentCount ?? 0,
+                collectCount: awemeInfo.stats?.collectCount ?? 0,
+                shareCount: awemeInfo.stats?.shareCount ?? 0,
+              };
             let $digg, $comment, $collect, $share;
             if (DouYinRouter.isVideo()) {
               $digg = $(
@@ -32441,19 +33028,22 @@
               );
             }
             if (!$digg && !$comment && !$collect && !$share) return;
-            $basePlayerContainer.setAttribute("data-show-full-count", "true");
-            if ($digg) domUtils.text($digg, transformAwemeInfo.diggCount);
-            if ($comment) domUtils.text($comment, transformAwemeInfo.commentCount);
-            if ($collect) domUtils.text($collect, transformAwemeInfo.collectCount);
-            if ($share) domUtils.text($share, transformAwemeInfo.shareCount);
+            const processedMark = typeof domAwemeId === "string" && domAwemeId ? domAwemeId : "true";
+            if ($basePlayerContainer.getAttribute("data-show-full-count") !== processedMark)
+              $basePlayerContainer.setAttribute("data-show-full-count", processedMark);
+            updateCountText($digg, counts.diggCount);
+            updateCountText($comment, counts.commentCount);
+            updateCountText($collect, counts.collectCount);
+            updateCountText($share, counts.shareCount);
           });
         },
         () => ({
           pathname: window.location.pathname,
           candidateCount,
+          isFullScan: batch.isFullScan,
         })
       );
-    });
+    };
     const stopObserver = DouYinMutationScheduler.register({
       id: "player.showFullCounts",
       scope: "player",
@@ -32465,9 +33055,8 @@
       mutationSelectors: [".basePlayerContainer", '[data-e2e="detail-video-info"]'],
       immediate: true,
       minIntervalMs: 150,
-      run: () => {
-        lockFn.run();
-      },
+      priority: "idle",
+      run: scanFullCounts,
       meta: () => ({ pathname: window.location.pathname }),
     });
     return () => {
@@ -33102,30 +33691,32 @@
         }
         return false;
       };
-      const lockFn = new utils.LockFunction(() => {
+      const controlGridSelectors = [
+        ".basePlayerContainer xg-right-grid",
+        ".basePlayerContainer .douyin-player-controls-right",
+      ];
+      const scanDownloadButtons = (batch) => {
         let candidateCount = 0;
         let insertedCount = 0;
         DouYinPerformance.measure(
           "player.downloadButton.scan",
           () => {
             if (DouYinRouter.isLive()) return;
-            const xgRightGrids = $$(".basePlayerContainer xg-right-grid");
-            const dyRightGrids = $$(".basePlayerContainer .douyin-player-controls-right");
-            candidateCount = xgRightGrids.length + dyRightGrids.length;
-            xgRightGrids.forEach(($xgRightGrid) => {
-              if (ensureDownloadButton($xgRightGrid, false)) insertedCount++;
-            });
-            dyRightGrids.forEach(($playerControlsRight) => {
-              if (ensureDownloadButton($playerControlsRight, true)) insertedCount++;
+            const rightGrids = DouYinMutationScheduler.collectElements(batch, controlGridSelectors);
+            candidateCount = rightGrids.length;
+            rightGrids.forEach(($rightGrid) => {
+              const isDyPlayer = $rightGrid.classList.contains("douyin-player-controls-right");
+              if (ensureDownloadButton($rightGrid, isDyPlayer)) insertedCount++;
             });
           },
           () => ({
             pathname: window.location.pathname,
             candidateCount,
             insertedCount,
+            isFullScan: batch.isFullScan,
           })
         );
-      });
+      };
       const stopObserver = DouYinMutationScheduler.register({
         id: "player.downloadButton",
         scope: "player",
@@ -33134,12 +33725,11 @@
           subtree: true,
           childList: true,
         },
-        mutationSelectors: [".basePlayerContainer xg-right-grid", ".basePlayerContainer .douyin-player-controls-right"],
+        mutationSelectors: controlGridSelectors,
         immediate: true,
         minIntervalMs: 100,
-        run: () => {
-          lockFn.run();
-        },
+        priority: "idle",
+        run: scanDownloadButtons,
         meta: () => ({ pathname: window.location.pathname }),
       });
       return {
@@ -33518,7 +34108,49 @@
       return false;
     };
     const waitToRemovePauseDialog = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key);
-    const lockFn = new utils.LockFunction(() => {
+    const hasPauseDialogKeyword = ($el) => {
+      const text = $el.textContent;
+      return Boolean(text && (text.includes("长时间无操作") || text.includes("暂停播放")));
+    };
+    const collectAffectedPlayerContainers = (batch) => {
+      const affected = new Set();
+      const inspectNode = ($el) => {
+        if (!hasPauseDialogKeyword($el)) return;
+        const $container = $el.closest(".basePlayerContainer");
+        if ($container) {
+          affected.add($container);
+          return;
+        }
+        $el.querySelectorAll(".basePlayerContainer").forEach(($childContainer) => {
+          affected.add($childContainer);
+        });
+      };
+      batch.addedElements.forEach(inspectNode);
+      batch.mutationTargets.forEach(inspectNode);
+      return affected;
+    };
+    const collectDialogCandidates = (batch) => {
+      const candidates = new Set();
+      if (batch.isFullScan) {
+        $$(`.basePlayerContainer xg-bar.xg-right-bar + div`).forEach(($el) => {
+          candidates.add($el);
+        });
+        $$(`.basePlayerContainer div:has(>div):contains("长时间无操作")`).forEach(($el) => {
+          candidates.add($el);
+        });
+        return candidates;
+      }
+      collectAffectedPlayerContainers(batch).forEach(($container) => {
+        $container.querySelectorAll("xg-bar.xg-right-bar + div").forEach(($el) => {
+          candidates.add($el);
+        });
+        $$(`div:has(>div):contains("长时间无操作")`, $container).forEach(($el) => {
+          candidates.add($el);
+        });
+      });
+      return candidates;
+    };
+    const scanPauseDialog = (batch) => {
       let candidateCount = 0;
       let closedCount = 0;
       DouYinPerformance.measure(
@@ -33526,11 +34158,8 @@
         () => {
           if (DouYinRouter.isLive()) return;
           if (!waitToRemovePauseDialog.value) return;
-          const candidates = [
-            ...Array.from($$(`.basePlayerContainer xg-bar.xg-right-bar + div`)),
-            ...Array.from($$(`.basePlayerContainer div:has(>div):contains("长时间无操作")`)),
-          ];
-          candidateCount = candidates.length;
+          const candidates = collectDialogCandidates(batch);
+          candidateCount = candidates.size;
           candidates.forEach(($elementTiming) => {
             if (checkDialogToClose($elementTiming)) closedCount++;
           });
@@ -33540,9 +34169,10 @@
           enabled: Boolean(waitToRemovePauseDialog.value),
           candidateCount,
           closedCount,
+          isFullScan: batch.isFullScan,
         })
       );
-    });
+    };
     const stopObserver = DouYinMutationScheduler.register({
       id: "player.pauseDialog",
       scope: "player",
@@ -33551,12 +34181,11 @@
         subtree: true,
         childList: true,
       },
-      mutationSelectors: [".basePlayerContainer xg-bar.xg-right-bar + div", ".basePlayerContainer div:has(> div)"],
+      mutationSelectors: [".basePlayerContainer"],
       immediate: true,
       minIntervalMs: 100,
-      run: () => {
-        lockFn.run();
-      },
+      priority: "idle",
+      run: scanPauseDialog,
     });
     return [
       () => {
@@ -33773,26 +34402,32 @@
       };
     } else log.error("该清晰度不存在: " + mode);
   }
+  var PLAYBACK_RATE_SESSION_KEY = "player_playbackratio";
+  var PLAYBACK_SETTING_SELECTORS = ["xg-icon.xgplayer-playback-setting", ".douyin-player-playback-setting"];
+  var applyRateToPlaybackSetting = ($playbackSetting, numericRate, ignoreLive = false) => {
+    const $video = DouYinElementUtil.findUpward($playbackSetting, "video");
+    if ($video && (!ignoreLive || !$video.closest('[data-e2e="feed-live"]'))) $video.playbackRate = numericRate;
+    const updatePlayBackRatio =
+      utils.getReactInstance($playbackSetting).reactContainer?.memoizedState?.element?.props?.xgCase
+        ?.updatePlayBackRatio;
+    if (typeof updatePlayBackRatio === "function") {
+      updatePlayBackRatio();
+      return true;
+    }
+    return false;
+  };
   function chooseVideoRate(rate = "1", options) {
-    const Definition_Key = "player_playbackratio";
     const setRate = function (value = "1") {
-      _unsafeWindow.sessionStorage.setItem(Definition_Key, String(value));
+      _unsafeWindow.sessionStorage.setItem(PLAYBACK_RATE_SESSION_KEY, String(value));
       let isSuccess = false;
       const $$playbackSetting = [...$$("xg-icon.xgplayer-playback-setting"), ...$$(".douyin-player-playback-setting")];
       if (!$$playbackSetting.length) {
         if (!options?.silent) qmsg.error("未找到倍速按钮元素");
         return false;
       }
+      const numericRate = Number(value);
       $$playbackSetting.forEach(($playbackSetting) => {
-        const $video = DouYinElementUtil.findUpward($playbackSetting, "video");
-        if ($video) $video.playbackRate = Number(value);
-        const updatePlayBackRatio =
-          utils.getReactInstance($playbackSetting).reactContainer?.memoizedState?.element?.props?.xgCase
-            ?.updatePlayBackRatio;
-        if (typeof updatePlayBackRatio === "function") {
-          updatePlayBackRatio();
-          isSuccess = true;
-        }
+        if (applyRateToPlaybackSetting($playbackSetting, numericRate)) isSuccess = true;
       });
       if (!isSuccess) {
         if (!options?.silent) qmsg.error("设置倍速失败，原因：未找到更新播放倍速的函数");
@@ -33816,26 +34451,55 @@
     if (utils.isNull(rate) || Number.isNaN(numericRate)) return;
     log.info(`自定义播放倍速：${rate}`);
     const rateStr = String(rate);
-    const lockFn = new utils.LockFunction(() => {
+    const scanPlaybackRate = (batch) => {
       let applied = false;
       DouYinPerformance.measure(
         "player.playbackRate.scan",
         () => {
           if (DouYinRouter.isLive()) return;
-          applied = Boolean(chooseVideoRate(rateStr, { silent: true }));
-          if (!applied)
-            $$("video").forEach(($video) => {
-              if ($video.closest('[data-e2e="feed-live"]')) return;
-              $video.playbackRate = numericRate;
-            });
+          if (batch.isFullScan) {
+            applied = Boolean(chooseVideoRate(rateStr, { silent: true }));
+            if (!applied)
+              $$("video").forEach(($video) => {
+                if ($video.closest('[data-e2e="feed-live"]')) return;
+                $video.playbackRate = numericRate;
+              });
+            return;
+          }
+          const $playbackSettings = DouYinMutationScheduler.collectElements(batch, PLAYBACK_SETTING_SELECTORS);
+          const $videos = DouYinMutationScheduler.collectElements(batch, "video");
+          if (!$playbackSettings.length && !$videos.length) return;
+          _unsafeWindow.sessionStorage.setItem(PLAYBACK_RATE_SESSION_KEY, rateStr);
+          $playbackSettings.forEach(($playbackSetting) => {
+            if (applyRateToPlaybackSetting($playbackSetting, numericRate, true)) applied = true;
+          });
+          $videos.forEach(($video) => {
+            if ($video.closest('[data-e2e="feed-live"]')) return;
+            if ($video.playbackRate !== numericRate) $video.playbackRate = numericRate;
+          });
         },
         () => ({
           pathname: window.location.pathname,
           rate: numericRate,
           applied,
+          isFullScan: batch.isFullScan,
         })
       );
-    });
+    };
+    const applyRateOnMediaEvent = (event) => {
+      if (DouYinRouter.isLive()) return;
+      const target = event.target;
+      if (!(target instanceof HTMLVideoElement)) return;
+      if (target.closest('[data-e2e="feed-live"]')) return;
+      if (target.playbackRate !== numericRate) target.playbackRate = numericRate;
+      _unsafeWindow.sessionStorage.setItem(PLAYBACK_RATE_SESSION_KEY, rateStr);
+      const $playbackSetting = target
+        .closest(".basePlayerContainer, .xgplayer, .douyin-player")
+        ?.querySelector(PLAYBACK_SETTING_SELECTORS.join(", "));
+      if ($playbackSetting) applyRateToPlaybackSetting($playbackSetting, numericRate, true);
+    };
+    document.addEventListener("loadedmetadata", applyRateOnMediaEvent, true);
+    document.addEventListener("play", applyRateOnMediaEvent, true);
     const stopObserver = DouYinMutationScheduler.register({
       id: "player.playbackRate",
       scope: "player",
@@ -33844,15 +34508,16 @@
         subtree: true,
         childList: true,
       },
-      mutationSelectors: ["video", "xg-icon.xgplayer-playback-setting", ".douyin-player-playback-setting"],
+      mutationSelectors: ["video", ...PLAYBACK_SETTING_SELECTORS],
       immediate: true,
       minIntervalMs: 200,
-      run: () => {
-        lockFn.run();
-      },
+      priority: "frame",
+      run: scanPlaybackRate,
     });
     return [
       () => {
+        document.removeEventListener("loadedmetadata", applyRateOnMediaEvent, true);
+        document.removeEventListener("play", applyRateOnMediaEvent, true);
         stopObserver();
       },
       () => {
@@ -35136,7 +35801,8 @@
         return false;
       };
       const waitToRemovePauseDialog = Panel.getDynamicValue("live-waitToRemovePauseDialog");
-      const lockFn = new utils.LockFunction(() => {
+      const observerTarget = document.body || document.documentElement;
+      const scanLivePauseDialog = (batch) => {
         let elementTimingCount = 0;
         let bodyDialogCount = 0;
         let tipsLayoutCount = 0;
@@ -35145,9 +35811,19 @@
           "live.pauseDialog.scan",
           () => {
             if (!waitToRemovePauseDialog.value || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-            const elementTimingList = $$("body > div[elementtiming='element-timing']");
-            const bodyDialogList = $$('body > div:not([id="root"]):not(:empty)');
-            const tipsLayoutList = $$("#TipsLayout > div");
+            const elementTimingList = DouYinMutationScheduler.collectElements(
+              batch,
+              "body > div[elementtiming='element-timing']",
+              { root: observerTarget }
+            );
+            const bodyDialogList = DouYinMutationScheduler.collectElements(
+              batch,
+              'body > div:not([id="root"]):not(:empty)',
+              { root: observerTarget }
+            );
+            const tipsLayoutList = DouYinMutationScheduler.collectElements(batch, "#TipsLayout > div", {
+              root: observerTarget,
+            });
             elementTimingCount = elementTimingList.length;
             bodyDialogCount = bodyDialogList.length;
             tipsLayoutCount = tipsLayoutList.length;
@@ -35168,23 +35844,23 @@
             bodyDialogCount,
             tipsLayoutCount,
             closedCount,
+            isFullScan: batch.isFullScan,
           })
         );
-      });
+      };
       const stopObserver = DouYinMutationScheduler.register({
         id: "live.pauseDialog",
         scope: "live",
-        target: document.body || document.documentElement,
+        target: observerTarget,
         config: {
           subtree: true,
           childList: true,
         },
-        mutationSelectors: ["body > div", "#TipsLayout > div"],
+        mutationSelectors: ["body > div:not(#root)", "body > div[elementtiming='element-timing']", "#TipsLayout > div"],
         immediate: true,
         minIntervalMs: 100,
-        run() {
-          lockFn.run();
-        },
+        priority: "idle",
+        run: scanLivePauseDialog,
         meta: () => ({ pathname: window.location.pathname }),
       });
       return [
@@ -35411,9 +36087,24 @@
           log.error("未找到react实例");
           return;
         }
-        const lockFn = new utils.LockFunction(async () => {
-          if (cleaned || !$audience.isConnected || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-          const display_value = utils.queryProperty(react, (target) => {
+        const observerTarget = document.body || document.documentElement;
+        let currentAudience = $audience;
+        let currentReact = react;
+        const updateRoomUserCount = async (batch) => {
+          if (cleaned || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+          if (!currentAudience?.isConnected) {
+            const nextAudience =
+              DouYinMutationScheduler.collectElements(batch, '[data-e2e="live-room-audience"]', {
+                root: observerTarget,
+              })[0] ?? null;
+            if (!nextAudience || !nextAudience.closest('[data-e2e="living-container"]')) return;
+            currentAudience = nextAudience;
+            currentReact = utils.getReactInstance(nextAudience)?.reactFiber;
+          }
+          const activeReact = utils.getReactInstance(currentAudience)?.reactFiber ?? currentReact;
+          if (!activeReact) return;
+          currentReact = activeReact;
+          const display_value = utils.queryProperty(activeReact, (target) => {
             const __display_value__ =
               target?.memoizedProps?.value?.store?.roomStore?.roomInfo?.room?.room_view_stats?.display_value;
             if (typeof __display_value__ === "number")
@@ -35429,17 +36120,17 @@
           });
           if (typeof display_value === "number") {
             const displayText = String(display_value);
-            if ($audience.textContent !== displayText) {
-              domUtils.text($audience, displayText);
+            if (currentAudience.textContent !== displayText) {
+              domUtils.text(currentAudience, displayText);
               log.info(`更新人数：${displayText}`);
               await utils.sleep(500);
             }
           }
-        });
+        };
         stopObserver = DouYinMutationScheduler.register({
           id: "live.showRoomUserCount",
           scope: "live",
-          target: document.body || document.documentElement,
+          target: observerTarget,
           config: {
             subtree: true,
             childList: true,
@@ -35447,9 +36138,8 @@
           mutationSelectors: ['[data-e2e="live-room-audience"]', '[data-e2e="living-container"]'],
           immediate: true,
           minIntervalMs: 200,
-          run: () => {
-            lockFn.run();
-          },
+          priority: "idle",
+          run: updateRoomUserCount,
           meta: () => ({ pathname: window.location.pathname }),
         });
       });
@@ -35609,14 +36299,30 @@
           $currentRelated: $relatedList[currentRelatedPlayIndex],
         };
       };
-      const lockFn = new utils.LockFunction(() => {
+      const activeVideoContainerSelector =
+        '.page-recommend-container:not(:has([data-e2e="feed-live"])) [data-e2e="feed-active-video"]';
+      const collectActiveVideos = (batch) => {
+        if (batch.isFullScan) return queryActiveVideo(false, true);
+        const activeContainers = DouYinMutationScheduler.collectElements(batch, activeVideoContainerSelector);
+        const videos = new Set();
+        activeContainers.forEach(($container) => {
+          const $video = $container.querySelector("video");
+          if ($video) videos.add($video);
+        });
+        if (videos.size === 0) {
+          const $unattachedActiveVideo = queryActiveVideo(true, false);
+          if ($unattachedActiveVideo) videos.add($unattachedActiveVideo);
+        }
+        return Array.from(videos);
+      };
+      const scanAutoPlayVideo = (batch) => {
         let activeVideoCount = 0;
         let didAttachListener = false;
         DouYinPerformance.measure(
           "dom.observer.recommend.autoPlay.scan",
           () => {
             if (!DouYinRouter.isRecommend()) return;
-            const activeVideos = queryActiveVideo(false, true);
+            const activeVideos = collectActiveVideos(batch);
             activeVideoCount = activeVideos.length;
             const $activeVideo = activeVideos[0];
             if (!$activeVideo) return;
@@ -35696,9 +36402,10 @@
             isPlayCollection,
             activeVideoCount,
             didAttachListener,
+            isFullScan: batch.isFullScan,
           })
         );
-      });
+      };
       const stopObserver = DouYinMutationScheduler.register({
         id: "recommend.automaticContinuousPlayback",
         scope: "recommend",
@@ -35707,12 +36414,11 @@
           subtree: true,
           childList: true,
         },
-        mutationSelectors: ['.page-recommend-container [data-e2e="feed-active-video"] video'],
+        mutationSelectors: ['.page-recommend-container [data-e2e="feed-active-video"]'],
         immediate: true,
         minIntervalMs: 100,
-        run: () => {
-          lockFn.run();
-        },
+        priority: "frame",
+        run: scanAutoPlayVideo,
         meta: () => ({
           pathname: window.location.pathname,
           isPlayCollection,
@@ -35845,13 +36551,7 @@
     },
     shieldReleatedSearches() {
       log.info("【屏蔽】相关搜索");
-      const lockFn = new utils.LockFunction(() => {
-        if (!DouYinRouter.isSearch()) return;
-        $$('[id^="waterfall_item"]:has(.search-result-card p)').forEach(($el) => {
-          const $p = $el.querySelector("p");
-          if (domUtils.text($p).includes("相关搜索")) domUtils.remove($el);
-        });
-      });
+      const relatedItemSelector = '[id^="waterfall_item"]:has(.search-result-card p)';
       const stopObserver = DouYinMutationScheduler.register({
         id: "search.relatedSearches",
         scope: "search",
@@ -35863,8 +36563,14 @@
         mutationSelectors: ['[id^="waterfall_item"]'],
         immediate: true,
         minIntervalMs: 100,
-        run: () => {
-          lockFn.run();
+        priority: "idle",
+        run: (batch) => {
+          if (!DouYinRouter.isSearch()) return;
+          DouYinMutationScheduler.collectElements(batch, relatedItemSelector).forEach(($el) => {
+            const $p = $el.querySelector("p");
+            if (!$p) return;
+            if (domUtils.text($p).includes("相关搜索")) domUtils.remove($el);
+          });
         },
         meta: () => ({ pathname: window.location.pathname }),
       });

@@ -1,7 +1,7 @@
 import { addStyle, log } from "@/env";
-import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
+import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinRouter } from "@/router/DouYinRouter";
-import { addBlockCSS, DOMUtils, utils } from "@components/env.base";
+import { addBlockCSS, DOMUtils } from "@components/env.base";
 import { Panel } from "@components/setting/panel";
 import { DouYinVideoBlock_BottomToolbar_PlayerComponents } from "./DouYinVideoBlock_BottomToolbar_PlayerComponents";
 import { DouYinVideoBlock_BottomToolbar_videoInfo } from "./DouYinVideoBlock_BottomToolbar_videoInfo";
@@ -203,10 +203,22 @@ export const DouYinVideoBlock = {
     log.info(`【屏蔽】ESC或Y可退出网页全屏`);
     let cleaned = false;
     let stopObserver: (() => void) | undefined;
-    const lockFn = new utils.LockFunction(() => {
+    const fullScreenTipSelector = 'body>div:has(>div:only-child)[style*="z-index"]:not(.semi-portal)';
+    const scanFullScreenTip = (batch: DouYinMutationBatch) => {
       if (cleaned || DouYinRouter.isLive()) return;
-      DOMUtils.remove('body>div:has(>div:only-child)[style*="z-index"]:not(.semi-portal):contains("可退出网页全屏")');
-    });
+      if (batch.isFullScan) {
+        DOMUtils.remove(`${fullScreenTipSelector}:contains("可退出网页全屏")`);
+        return;
+      }
+      batch.addedElements.forEach(($el) => {
+        if (!$el.textContent?.includes("可退出网页全屏")) {
+          return;
+        }
+        if ($el.matches(fullScreenTipSelector)) {
+          DOMUtils.remove($el);
+        }
+      });
+    };
     DOMUtils.onReady(() => {
       if (cleaned) {
         return;
@@ -220,9 +232,8 @@ export const DouYinVideoBlock = {
         },
         mutationSelectors: ["body > div"],
         immediate: true,
-        run: () => {
-          lockFn.run();
-        },
+        priority: "idle",
+        run: scanFullScreenTip,
         meta: () => ({
           pathname: window.location.pathname,
         }),

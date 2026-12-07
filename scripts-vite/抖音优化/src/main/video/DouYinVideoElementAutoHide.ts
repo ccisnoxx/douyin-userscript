@@ -1,5 +1,5 @@
-import { $$, addStyle, DOMUtils, utils } from "@/env";
-import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
+import { addStyle, DOMUtils } from "@/env";
+import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { Panel } from "@components/setting/panel";
@@ -77,15 +77,50 @@ export const DouYinVideoElementAutoHide = (
   result.push(() => {
     Panel.removeValueChangeListener(listenerId);
   });
-  const elementCleanups = new Map<HTMLElement, () => void>();
+  type ElementAutoHideState = {
+    timerId?: ReturnType<typeof setTimeout>;
+    show: () => void;
+    hide: (isEnableDelayTime?: boolean) => void;
+    cleanup: () => void;
+  };
+  const elementStates = new Map<HTMLElement, ElementAutoHideState>();
+  const sharedInterObserver = new IntersectionObserver(
+    (entries) => {
+      DouYinPerformance.measure("player.observer.elementAutoHide.intersection", () => {
+        for (let index = 0; index < entries.length; index++) {
+          const entry = entries[index];
+          if (!entry.isIntersecting) {
+            continue;
+          }
+          const state = elementStates.get(entry.target as HTMLElement);
+          if (!state) {
+            continue;
+          }
+          // 进入视图 强制显示，然后延迟隐藏
+          state.show();
+          state.hide(true);
+        }
+      });
+    },
+    {
+      root: null,
+      rootMargin: "50px",
+      threshold: 0.1,
+    }
+  );
   const cleanupDisconnectedElements = () => {
-    elementCleanups.forEach((cleanup, $el) => {
+    elementStates.forEach((state, $el) => {
       if (!$el.isConnected) {
-        cleanup();
+        state.cleanup();
       }
     });
   };
-  const lockFn = new utils.LockFunction(() => {
+  const observerTarget = document.body || document.documentElement;
+  const uninjectedSelectors = selectors.map(
+    (selector) => `${selector.trim()}:not([${DouYinVideoElementAutoHideInjectAttr}])`
+  );
+  const scanAutoHideElements = (batch: DouYinMutationBatch) => {
+    let candidateCount = 0;
     DouYinPerformance.measure(
       "player.observer.elementAutoHide.scan",
       () => {
@@ -93,19 +128,28 @@ export const DouYinVideoElementAutoHide = (
           return;
         }
         cleanupDisconnectedElements();
-        /** 视频信息列表 */
-        selectors.forEach((selector) => {
-          $$<HTMLElement>(`${selector.trim()}:not([${DouYinVideoElementAutoHideInjectAttr}])`).forEach(($el) => {
-            if ($el.querySelector(`[${DouYinVideoElementAutoHideInjectAttr}]`)) return;
-            if ($el.closest(`[${DouYinVideoElementAutoHideInjectAttr}]`)) return;
+        const $elements = DouYinMutationScheduler.collectElements<HTMLElement>(batch, uninjectedSelectors, {
+          root: observerTarget,
+        });
+        candidateCount = $elements.length;
+        $elements.forEach(($el) => {
+          if ($el.hasAttribute(DouYinVideoElementAutoHideInjectAttr)) return;
+          const existingState = elementStates.get($el);
+          if (existingState) {
+            // Reused element whose injected attribute was stripped by React re-render.
             $el.setAttribute(DouYinVideoElementAutoHideInjectAttr, "");
+            existingState.show();
+            existingState.hide(true);
+            return;
+          }
+          if ($el.querySelector(`[${DouYinVideoElementAutoHideInjectAttr}]`)) return;
+          if ($el.closest(`[${DouYinVideoElementAutoHideInjectAttr}]`)) return;
+          $el.setAttribute(DouYinVideoElementAutoHideInjectAttr, "");
 
-            let timeId: ReturnType<typeof setTimeout> | undefined;
-            /**
-             * 显示
-             */
-            const show = () => {
-              clearTimeout(timeId);
+          const state: ElementAutoHideState = {
+            timerId: undefined,
+            show() {
+              clearTimeout(state.timerId);
               if (delayTime.value === 0) {
                 // 默认隐藏的，强制显示
                 $el.setAttribute(opacityShowAttrName, "");
@@ -115,15 +159,12 @@ export const DouYinVideoElementAutoHide = (
                 // 添加强制显示
                 $el.setAttribute(opacityShowAttrName, "");
               }
-            };
-            /**
-             * 隐藏
-             */
-            const hide = (isEnableDelayTime: boolean = false) => {
-              clearTimeout(timeId);
+            },
+            hide(isEnableDelayTime: boolean = false) {
+              clearTimeout(state.timerId);
               if (isEnableDelayTime) {
-                timeId = setTimeout(() => {
-                  hide(!isEnableDelayTime);
+                state.timerId = setTimeout(() => {
+                  state.hide(!isEnableDelayTime);
                 }, delayTime.value);
                 return;
               }
@@ -136,48 +177,31 @@ export const DouYinVideoElementAutoHide = (
                 // 移除强制显示
                 $el.removeAttribute(opacityShowAttrName);
               }
-            };
-            const interObserver = new IntersectionObserver(
-              (entries) => {
-                DouYinPerformance.measure("player.observer.elementAutoHide.intersection", () => {
-                  const intersection = entries[0];
-                  if (intersection.isIntersecting) {
-                    // 进入视图 强制显示，然后延迟隐藏
-                    show();
-                    hide(true);
-                  }
-                });
-              },
-              {
-                root: null,
-                rootMargin: "50px",
-                threshold: 0.1,
-              }
-            );
-            interObserver.observe($el);
-
-            const cleanupElement = () => {
-              clearTimeout(timeId);
-              interObserver.unobserve($el);
-              interObserver.disconnect();
+            },
+            cleanup() {
+              clearTimeout(state.timerId);
+              sharedInterObserver.unobserve($el);
               $el.removeAttribute(DouYinVideoElementAutoHideInjectAttr);
               $el.removeAttribute(opacityShowAttrName);
               $el.removeAttribute(opacityHideAttrName);
-              elementCleanups.delete($el);
-            };
-            elementCleanups.set($el, cleanupElement);
-          });
+              elementStates.delete($el);
+            },
+          };
+          elementStates.set($el, state);
+          sharedInterObserver.observe($el);
         });
       },
-      {
+      () => ({
         selectorCount: selectors.length,
-      }
+        candidateCount,
+        isFullScan: batch.isFullScan,
+      })
     );
-  });
+  };
   const stopObserver = DouYinMutationScheduler.register({
     id: createElementAutoHideTaskId(delayTimeKey, selectors),
     scope: "player",
-    target: document.body || document.documentElement,
+    target: observerTarget,
     config: {
       subtree: true,
       childList: true,
@@ -185,9 +209,8 @@ export const DouYinVideoElementAutoHide = (
     mutationSelectors: selectors,
     immediate: true,
     minIntervalMs: 100,
-    run: () => {
-      lockFn.run();
-    },
+    priority: "idle",
+    run: scanAutoHideElements,
     meta: () => ({
       selectorCount: selectors.length,
     }),
@@ -195,10 +218,11 @@ export const DouYinVideoElementAutoHide = (
 
   result.push(() => {
     stopObserver();
-    [...elementCleanups.values()].forEach((cleanup) => {
-      cleanup();
+    [...elementStates.values()].forEach((state) => {
+      state.cleanup();
     });
-    elementCleanups.clear();
+    elementStates.clear();
+    sharedInterObserver.disconnect();
   });
 
   return result;

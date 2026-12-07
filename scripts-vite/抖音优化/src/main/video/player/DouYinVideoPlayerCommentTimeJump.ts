@@ -1,8 +1,8 @@
 /**
  * Comment timestamp scan and click-to-seek behavior.
  */
-import { $$, DOMUtils, addStyle, log, utils } from "@/env";
-import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
+import { $$, DOMUtils, addStyle, log } from "@/env";
+import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { DouYinUtils } from "@/utils/DouYinUtils";
@@ -30,21 +30,28 @@ export function commentTimeJump() {
     /(\d{1,2}:[0-5][0-9]:[0-5][0-9])/g, // HH:MM:SS
     /([0-5]{0,1}[0-9]:[0-5][0-9])/g, // MM:SS
   ]; // 处理单个评论元素
-  const processCommentElement = ($comment: Element) => {
-    // 检查是否已经处理过
-    if ($comment.hasAttribute("data-dy-time-processed")) {
-      return 0;
+  const TIME_WRAPPER_ATTR = "data-dy-time-wrapper";
+  // 处理单个评论元素或评论内新增子树（兼容复用节点与展开回复）
+  const processCommentSubtree = ($root: Element, markProcessedTarget?: Element) => {
+    if (markProcessedTarget) {
+      if (markProcessedTarget.hasAttribute("data-dy-time-processed")) {
+        return 0;
+      }
+      markProcessedTarget.setAttribute("data-dy-time-processed", "true");
     }
-
-    // 标记为已处理，避免重复处理
-    $comment.setAttribute("data-dy-time-processed", "true");
     let replacedTextNodeCount = 0;
 
     // 递归查找所有包含时间的文本节点
-    const walker = document.createTreeWalker($comment, NodeFilter.SHOW_TEXT, {
+    const walker = document.createTreeWalker($root, NodeFilter.SHOW_TEXT, {
       acceptNode: (node) => {
+        if (node.parentElement?.closest(`.dy-comment-time, [${TIME_WRAPPER_ATTR}]`)) {
+          return NodeFilter.FILTER_REJECT;
+        }
         const text = node.textContent || "";
-        const result = timePatterns.some((pattern) => pattern.test(text))
+        const result = timePatterns.some((pattern) => {
+          pattern.lastIndex = 0;
+          return pattern.test(text);
+        })
           ? NodeFilter.FILTER_ACCEPT
           : NodeFilter.FILTER_REJECT;
         if (result === NodeFilter.FILTER_ACCEPT) {
@@ -71,6 +78,7 @@ export function commentTimeJump() {
       let processedText = originalText;
 
       timePatterns.forEach((pattern) => {
+        pattern.lastIndex = 0;
         processedText = processedText.replace(pattern, (match) => {
           const timestamp = transformTime(match);
           if (typeof timestamp === "number" && !isNaN(timestamp)) {
@@ -83,9 +91,15 @@ export function commentTimeJump() {
 
       // 只有当文本实际发生变化时才替换
       if (hasTimeMatch && processedText !== originalText) {
-        const wrapper = DOMUtils.createElement("span", {
-          innerHTML: processedText,
-        });
+        const wrapper = DOMUtils.createElement(
+          "span",
+          {
+            innerHTML: processedText,
+          },
+          {
+            [TIME_WRAPPER_ATTR]: "true",
+          }
+        );
 
         const parent = textNode.parentNode;
         if (parent) {
@@ -137,7 +151,8 @@ export function commentTimeJump() {
     capture: true,
     overrideTarget: false,
   });
-  const lockFn = new utils.LockFunction(() => {
+  const commentSelector = '[data-e2e="comment-item"]:not([data-dy-time-processed])';
+  const scanCommentTimestamps = (batch: DouYinMutationBatch) => {
     let candidateCount = 0;
     let processedCount = 0;
     let replacedTextNodeCount = 0;
@@ -145,22 +160,48 @@ export function commentTimeJump() {
       "player.commentTimeJump.scan",
       () => {
         if (DouYinRouter.isLive()) return;
-        const $commentItems = $$('[data-e2e="comment-item"]:not([data-dy-time-processed])');
+        const $commentItems = DouYinMutationScheduler.collectElements<HTMLElement>(batch, commentSelector);
+        const processedCommentSet = new Set<Element>($commentItems);
         candidateCount = $commentItems.length;
         $commentItems.forEach(($commentItem) => {
-          const replacedCount = processCommentElement($commentItem);
+          const replacedCount = processCommentSubtree($commentItem, $commentItem);
           processedCount++;
           replacedTextNodeCount += replacedCount;
         });
+        // Reused comment-item nodes or dynamically expanded replies insert new subtrees
+        // inside already-marked comment items; scan only those newly added non-wrapper nodes.
+        if (!batch.isFullScan) {
+          batch.addedElements.forEach(($added) => {
+            if ($added.matches(`.dy-comment-time, [${TIME_WRAPPER_ATTR}]`)) {
+              return;
+            }
+            if ($added.closest(`.dy-comment-time, [${TIME_WRAPPER_ATTR}]`)) {
+              return;
+            }
+            const $ownerComment = $added.closest('[data-e2e="comment-item"]');
+            if (
+              !$ownerComment ||
+              processedCommentSet.has($ownerComment) ||
+              !$ownerComment.hasAttribute("data-dy-time-processed")
+            ) {
+              return;
+            }
+            candidateCount++;
+            const replacedCount = processCommentSubtree($added);
+            processedCount++;
+            replacedTextNodeCount += replacedCount;
+          });
+        }
       },
       () => ({
         pathname: window.location.pathname,
         candidateCount,
         processedCount,
         replacedTextNodeCount,
+        isFullScan: batch.isFullScan,
       })
     );
-  });
+  };
   const stopObserver = DouYinMutationScheduler.register({
     id: "player.commentTimeJump",
     scope: "player",
@@ -172,9 +213,8 @@ export function commentTimeJump() {
     mutationSelectors: ['[data-e2e="comment-item"]'],
     immediate: true,
     minIntervalMs: 200,
-    run: () => {
-      lockFn.run();
-    },
+    priority: "idle",
+    run: scanCommentTimestamps,
   });
   return [
     addStyle(/*css*/ `
@@ -190,6 +230,9 @@ export function commentTimeJump() {
       stopObserver();
       $$('[data-e2e="comment-item"] .dy-comment-time').forEach(($time) => {
         DOMUtils.html($time, DOMUtils.text($time));
+      });
+      $$('[data-e2e="comment-item"][data-dy-time-processed]').forEach(($comment) => {
+        $comment.removeAttribute("data-dy-time-processed");
       });
     },
   ];

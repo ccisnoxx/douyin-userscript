@@ -2,7 +2,7 @@
  * Pause-dialog auto-close behavior for inactive video playback.
  */
 import { $$, DOMUtils, log, utils } from "@/env";
-import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
+import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { Panel } from "@components/setting/panel";
@@ -51,7 +51,52 @@ export function waitToRemovePauseDialog() {
     return false;
   };
   const waitToRemovePauseDialog = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key);
-  const lockFn = new utils.LockFunction(() => {
+  const hasPauseDialogKeyword = ($el: Element) => {
+    const text = $el.textContent;
+    return Boolean(text && (text.includes("长时间无操作") || text.includes("暂停播放")));
+  };
+  const collectAffectedPlayerContainers = (batch: DouYinMutationBatch) => {
+    const affected = new Set<HTMLElement>();
+    const inspectNode = ($el: Element) => {
+      if (!hasPauseDialogKeyword($el)) {
+        return;
+      }
+      const $container = $el.closest<HTMLElement>(".basePlayerContainer");
+      if ($container) {
+        affected.add($container);
+        return;
+      }
+      $el.querySelectorAll<HTMLElement>(".basePlayerContainer").forEach(($childContainer) => {
+        affected.add($childContainer);
+      });
+    };
+    batch.addedElements.forEach(inspectNode);
+    batch.mutationTargets.forEach(inspectNode);
+    return affected;
+  };
+  const collectDialogCandidates = (batch: DouYinMutationBatch) => {
+    const candidates = new Set<HTMLElement>();
+    if (batch.isFullScan) {
+      $$<HTMLDivElement>(`.basePlayerContainer xg-bar.xg-right-bar + div`).forEach(($el) => {
+        candidates.add($el);
+      });
+      $$<HTMLElement>(`.basePlayerContainer div:has(>div):contains("长时间无操作")`).forEach(($el) => {
+        candidates.add($el);
+      });
+      return candidates;
+    }
+    const affectedContainers = collectAffectedPlayerContainers(batch);
+    affectedContainers.forEach(($container) => {
+      $container.querySelectorAll<HTMLDivElement>("xg-bar.xg-right-bar + div").forEach(($el) => {
+        candidates.add($el);
+      });
+      $$<HTMLElement>(`div:has(>div):contains("长时间无操作")`, $container).forEach(($el) => {
+        candidates.add($el);
+      });
+    });
+    return candidates;
+  };
+  const scanPauseDialog = (batch: DouYinMutationBatch) => {
     let candidateCount = 0;
     let closedCount = 0;
     DouYinPerformance.measure(
@@ -63,11 +108,8 @@ export function waitToRemovePauseDialog() {
         if (!waitToRemovePauseDialog.value) {
           return;
         }
-        const candidates = [
-          ...Array.from($$<HTMLDivElement>(`.basePlayerContainer xg-bar.xg-right-bar + div`)),
-          ...Array.from($$<HTMLElement>(`.basePlayerContainer div:has(>div):contains("长时间无操作")`)),
-        ];
-        candidateCount = candidates.length;
+        const candidates = collectDialogCandidates(batch);
+        candidateCount = candidates.size;
         candidates.forEach(($elementTiming) => {
           if (checkDialogToClose($elementTiming)) {
             closedCount++;
@@ -79,9 +121,10 @@ export function waitToRemovePauseDialog() {
         enabled: Boolean(waitToRemovePauseDialog.value),
         candidateCount,
         closedCount,
+        isFullScan: batch.isFullScan,
       })
     );
-  });
+  };
   const stopObserver = DouYinMutationScheduler.register({
     id: "player.pauseDialog",
     scope: "player",
@@ -90,12 +133,11 @@ export function waitToRemovePauseDialog() {
       subtree: true,
       childList: true,
     },
-    mutationSelectors: [".basePlayerContainer xg-bar.xg-right-bar + div", ".basePlayerContainer div:has(> div)"],
+    mutationSelectors: [".basePlayerContainer"],
     immediate: true,
     minIntervalMs: 100,
-    run: () => {
-      lockFn.run();
-    },
+    priority: "idle",
+    run: scanPauseDialog,
   });
   return [
     () => {

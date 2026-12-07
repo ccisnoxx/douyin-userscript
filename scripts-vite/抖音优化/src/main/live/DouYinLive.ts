@@ -1,7 +1,7 @@
-import { $$, DOMUtils, MenuRegister, addStyle, cookieManager, log, utils } from "@/env";
+import { DOMUtils, MenuRegister, addStyle, cookieManager, log, utils } from "@/env";
 import { DouYinHook } from "@/hook/DouYinHook";
 import { DouYinLifecycle } from "@/lifecycle/DouYinLifecycle";
-import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
+import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { DouYinUtils } from "@/utils/DouYinUtils";
@@ -476,7 +476,8 @@ export const DouYinLive = {
       return false;
     };
     const waitToRemovePauseDialog = Panel.getDynamicValue("live-waitToRemovePauseDialog");
-    const lockFn = new utils.LockFunction(() => {
+    const observerTarget = document.body || document.documentElement;
+    const scanLivePauseDialog = (batch: DouYinMutationBatch) => {
       let elementTimingCount = 0;
       let bodyDialogCount = 0;
       let tipsLayoutCount = 0;
@@ -487,9 +488,19 @@ export const DouYinLive = {
           if (!waitToRemovePauseDialog.value || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
             return;
           }
-          const elementTimingList = $$<HTMLDivElement>("body > div[elementtiming='element-timing']");
-          const bodyDialogList = $$<HTMLDivElement>('body > div:not([id="root"]):not(:empty)');
-          const tipsLayoutList = $$<HTMLDivElement>("#TipsLayout > div");
+          const elementTimingList = DouYinMutationScheduler.collectElements<HTMLDivElement>(
+            batch,
+            "body > div[elementtiming='element-timing']",
+            { root: observerTarget }
+          );
+          const bodyDialogList = DouYinMutationScheduler.collectElements<HTMLDivElement>(
+            batch,
+            'body > div:not([id="root"]):not(:empty)',
+            { root: observerTarget }
+          );
+          const tipsLayoutList = DouYinMutationScheduler.collectElements<HTMLDivElement>(batch, "#TipsLayout > div", {
+            root: observerTarget,
+          });
           elementTimingCount = elementTimingList.length;
           bodyDialogCount = bodyDialogList.length;
           tipsLayoutCount = tipsLayoutList.length;
@@ -516,24 +527,24 @@ export const DouYinLive = {
           bodyDialogCount,
           tipsLayoutCount,
           closedCount,
+          isFullScan: batch.isFullScan,
         })
       );
-    });
+    };
 
     const stopObserver = DouYinMutationScheduler.register({
       id: "live.pauseDialog",
       scope: "live",
-      target: document.body || document.documentElement,
+      target: observerTarget,
       config: {
         subtree: true,
         childList: true,
       },
-      mutationSelectors: ["body > div", "#TipsLayout > div"],
+      mutationSelectors: ["body > div:not(#root)", "body > div[elementtiming='element-timing']", "#TipsLayout > div"],
       immediate: true,
       minIntervalMs: 100,
-      run() {
-        lockFn.run();
-      },
+      priority: "idle",
+      run: scanLivePauseDialog,
       meta: () => ({
         pathname: window.location.pathname,
       }),
@@ -879,11 +890,30 @@ export const DouYinLive = {
         log.error("未找到react实例");
         return;
       }
-      const lockFn = new utils.LockFunction(async () => {
-        if (cleaned || !$audience.isConnected || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+      const observerTarget = document.body || document.documentElement;
+      let currentAudience: HTMLElement | null = $audience;
+      let currentReact: typeof react | undefined = react;
+      const updateRoomUserCount = async (batch: DouYinMutationBatch) => {
+        if (cleaned || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
           return;
         }
-        const display_value = utils.queryProperty(react, (target) => {
+        if (!currentAudience?.isConnected) {
+          const nextAudience =
+            DouYinMutationScheduler.collectElements<HTMLElement>(batch, '[data-e2e="live-room-audience"]', {
+              root: observerTarget,
+            })[0] ?? null;
+          if (!nextAudience || !nextAudience.closest('[data-e2e="living-container"]')) {
+            return;
+          }
+          currentAudience = nextAudience;
+          currentReact = utils.getReactInstance(nextAudience)?.reactFiber;
+        }
+        const activeReact = utils.getReactInstance(currentAudience)?.reactFiber ?? currentReact;
+        if (!activeReact) {
+          return;
+        }
+        currentReact = activeReact;
+        const display_value = utils.queryProperty(activeReact, (target) => {
           // {
           //     "display_long": "10万+在线观众",
           //     "display_middle": "10万+",
@@ -909,17 +939,17 @@ export const DouYinLive = {
         });
         if (typeof display_value === "number") {
           const displayText = String(display_value);
-          if ($audience.textContent !== displayText) {
-            DOMUtils.text($audience, displayText);
+          if (currentAudience.textContent !== displayText) {
+            DOMUtils.text(currentAudience, displayText);
             log.info(`更新人数：${displayText}`);
             await utils.sleep(500);
           }
         }
-      });
+      };
       stopObserver = DouYinMutationScheduler.register({
         id: "live.showRoomUserCount",
         scope: "live",
-        target: document.body || document.documentElement,
+        target: observerTarget,
         config: {
           subtree: true,
           childList: true,
@@ -927,9 +957,8 @@ export const DouYinLive = {
         mutationSelectors: ['[data-e2e="live-room-audience"]', '[data-e2e="living-container"]'],
         immediate: true,
         minIntervalMs: 200,
-        run: () => {
-          lockFn.run();
-        },
+        priority: "idle",
+        run: updateRoomUserCount,
         meta: () => ({
           pathname: window.location.pathname,
         }),
