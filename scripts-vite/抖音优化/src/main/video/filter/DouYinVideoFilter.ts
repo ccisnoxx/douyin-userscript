@@ -57,7 +57,10 @@ export const DouYinVideoFilter = {
     };
   },
   trimNetworkAwemeInfoMap(maxLength: number) {
-    this.$data.trimNetworkAwemeInfoMap(maxLength);
+    return this.$data.trimNetworkAwemeInfoMap(maxLength);
+  },
+  resetDiagnosticsAndCaches() {
+    this.$data.resetDiagnosticsAndCaches();
   },
   /**
    * 获取过滤规则（启用状态）

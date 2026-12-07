@@ -9,6 +9,18 @@ import { unsafeWindow } from "ViteGM";
 
 export type DouYinPerformanceMeta = Record<string, unknown>;
 
+export type DouYinPerformanceLevel = "off" | "aggregate" | "trace";
+
+export type DouYinPerformanceActiveLevel = Exclude<DouYinPerformanceLevel, "off">;
+
+export type DouYinPerformanceAggregateStats = {
+  count: number;
+  totalMs: number;
+  maxMs: number;
+  lastMs?: number;
+  slowCount?: number;
+};
+
 type MetaInput = DouYinPerformanceMeta | (() => DouYinPerformanceMeta | undefined) | undefined;
 
 type DurationEntry = {
@@ -101,11 +113,14 @@ const SENSITIVE_META_KEYS = new Set(["webid", "uifid", "verifyfp", "fp", "mstoke
 const durationMap = new Map<string, DurationEntry>();
 const counterMap = new Map<string, CounterEntry>();
 const gaugeMap = new Map<string, GaugeEntry>();
+const benchmarkResetHooks = new Map<string, () => void>();
 const recentSlowCalls: SlowCallEntry[] = [];
 const longTasks: LongTaskEntry[] = [];
-const recentEvents: PerfEvent[] = [];
+const recentEventBuffer: Array<PerfEvent | undefined> = Array.from({ length: MAX_RECENT_EVENTS });
+let recentEventStart = 0;
+let recentEventCount = 0;
 
-let enabled = false;
+let level: DouYinPerformanceLevel = "off";
 let longTaskObserver: PerformanceObserver | undefined;
 let longTaskSupported: boolean | undefined;
 let longTaskUnavailableReason: string | undefined;
@@ -113,6 +128,37 @@ let longTaskUnavailableReason: string | undefined;
 const nowTime = () => new Date().toISOString();
 
 const roundMs = (value: number) => Math.round(value * 100) / 100;
+
+const pushRecentEvent = (event: PerfEvent) => {
+  if (recentEventCount < MAX_RECENT_EVENTS) {
+    recentEventBuffer[(recentEventStart + recentEventCount) % MAX_RECENT_EVENTS] = event;
+    recentEventCount++;
+    return;
+  }
+  recentEventBuffer[recentEventStart] = event;
+  recentEventStart = (recentEventStart + 1) % MAX_RECENT_EVENTS;
+};
+
+const clearRecentEvents = () => {
+  recentEventBuffer.fill(undefined);
+  recentEventStart = 0;
+  recentEventCount = 0;
+};
+
+const getRecentEvents = (): PerfEvent[] => {
+  if (recentEventCount === 0) {
+    return [];
+  }
+  const result: PerfEvent[] = [];
+  for (let index = 0; index < recentEventCount; index++) {
+    result.push(recentEventBuffer[(recentEventStart + index) % MAX_RECENT_EVENTS]!);
+  }
+  return result;
+};
+
+const normalizeActiveLevel = (nextLevel?: DouYinPerformanceActiveLevel): DouYinPerformanceActiveLevel => {
+  return nextLevel === "trace" ? "trace" : "aggregate";
+};
 
 const pushBounded = <T>(list: T[], value: T, maxLength: number) => {
   list.push(value);
@@ -146,12 +192,15 @@ const summarizeUrl = (value: string): DouYinPerformanceMeta | undefined => {
 };
 
 const sanitizeString = (value: string, key?: string): unknown => {
-  const urlSummary = summarizeUrl(value);
-  if (urlSummary && (isUrlMetaKey(key ?? "") || /https?:\/\//i.test(value))) {
-    return urlSummary;
-  }
-  if (key != null && isUrlMetaKey(key)) {
-    return "[redacted-url]";
+  const isUrlKey = key != null && isUrlMetaKey(key);
+  if (isUrlKey || /https?:\/\//i.test(value)) {
+    const urlSummary = summarizeUrl(value);
+    if (urlSummary) {
+      return urlSummary;
+    }
+    if (isUrlKey) {
+      return "[redacted-url]";
+    }
   }
   if (/([?&](webid|uifid|verifyFp|fp|msToken|a_bogus|token)=)/i.test(value)) {
     return "[redacted-sensitive-string]";
@@ -289,22 +338,24 @@ const isThenable = <T>(value: T | PromiseLike<T>): value is PromiseLike<T> => {
   return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
 };
 
-const pushPerfEvent = (kind: PerfEventKind, key: string, meta?: DouYinPerformanceMeta, durationMs?: number) => {
-  if (!enabled) {
+const pushPerfEvent = (
+  kind: PerfEventKind,
+  key: string,
+  meta: DouYinPerformanceMeta | undefined,
+  durationMs: number | undefined,
+  timestamp: string
+) => {
+  if (level !== "trace") {
     return;
   }
-  pushBounded(
-    recentEvents,
-    {
-      key,
-      kind,
-      time: nowTime(),
-      timeOriginOffsetMs: roundMs(performance.now()),
-      durationMs: durationMs == null ? undefined : roundMs(durationMs),
-      meta,
-    },
-    MAX_RECENT_EVENTS
-  );
+  pushRecentEvent({
+    key,
+    kind,
+    time: timestamp,
+    timeOriginOffsetMs: roundMs(performance.now()),
+    durationMs: durationMs == null ? undefined : roundMs(durationMs),
+    meta,
+  });
 };
 
 const withLongTaskDelta = (event: PerfEvent, longTaskStartTime: number): PerfEventWithDelta => ({
@@ -312,16 +363,26 @@ const withLongTaskDelta = (event: PerfEvent, longTaskStartTime: number): PerfEve
   deltaMsFromLongTaskStart: roundMs(event.timeOriginOffsetMs - longTaskStartTime),
 });
 
-const formatLongTaskEntry = (entry: LongTaskEntry): FormattedLongTaskEntry => {
+const formatLongTaskEntry = (entry: LongTaskEntry, allRecentEvents: readonly PerfEvent[]): FormattedLongTaskEntry => {
   // Long-task attribution is an evidence window, not an automatic blame rule:
   // keep bounded plugin events from 2s before the task through 500ms after it.
   const windowStart = entry.startTime - LONG_TASK_EVENT_BEFORE_WINDOW_MS;
   const windowEnd = entry.startTime + entry.durationMs + LONG_TASK_EVENT_AFTER_WINDOW_MS;
-  const nearbyEvents = recentEvents
-    .filter((event) => event.timeOriginOffsetMs >= windowStart && event.timeOriginOffsetMs <= windowEnd)
-    .map((event) => withLongTaskDelta(event, entry.startTime));
-  const beforeEvent = [...recentEvents].reverse().find((event) => event.timeOriginOffsetMs <= entry.startTime);
-  const afterEvent = recentEvents.find((event) => event.timeOriginOffsetMs >= entry.startTime);
+  const nearbyEvents: PerfEventWithDelta[] = [];
+  let beforeEvent: PerfEvent | undefined;
+  let afterEvent: PerfEvent | undefined;
+  for (let index = 0; index < allRecentEvents.length; index++) {
+    const event = allRecentEvents[index];
+    if (event.timeOriginOffsetMs >= windowStart && event.timeOriginOffsetMs <= windowEnd) {
+      nearbyEvents.push(withLongTaskDelta(event, entry.startTime));
+    }
+    if (event.timeOriginOffsetMs <= entry.startTime) {
+      beforeEvent = event;
+    }
+    if (afterEvent === undefined && event.timeOriginOffsetMs >= entry.startTime) {
+      afterEvent = event;
+    }
+  }
 
   return {
     ...entry,
@@ -363,7 +424,7 @@ const startLongTaskObserver = () => {
   }
   try {
     longTaskObserver = new PerformanceObserver((list) => {
-      if (!enabled) {
+      if (level === "off") {
         return;
       }
       list.getEntries().forEach((entry) => {
@@ -393,21 +454,53 @@ const startLongTaskObserver = () => {
   }
 };
 
+const getOrCreateDurationEntry = (key: string): DurationEntry => {
+  let entry = durationMap.get(key);
+  if (!entry) {
+    entry = {
+      key,
+      count: 0,
+      totalMs: 0,
+      maxMs: 0,
+      lastMs: 0,
+      slowCount: 0,
+      lastTime: "",
+    };
+    durationMap.set(key, entry);
+  }
+  return entry;
+};
+
 export const DouYinPerformance = {
-  enable() {
-    enabled = true;
+  enable(nextLevel: DouYinPerformanceActiveLevel = "aggregate") {
+    level = normalizeActiveLevel(nextLevel);
     startLongTaskObserver();
     return this.snapshot();
   },
 
+  setLevel(nextLevel: DouYinPerformanceLevel) {
+    if (nextLevel === "off") {
+      return this.disable();
+    }
+    return this.enable(nextLevel);
+  },
+
+  getLevel(): DouYinPerformanceLevel {
+    return level;
+  },
+
   disable() {
-    enabled = false;
+    level = "off";
     stopLongTaskObserver();
     return this.snapshot();
   },
 
   isEnabled() {
-    return enabled;
+    return level !== "off";
+  },
+
+  isTraceEnabled() {
+    return level === "trace";
   },
 
   reset() {
@@ -416,33 +509,91 @@ export const DouYinPerformance = {
     gaugeMap.clear();
     recentSlowCalls.length = 0;
     longTasks.length = 0;
-    recentEvents.length = 0;
+    clearRecentEvents();
     return this.snapshot();
   },
 
+  registerBenchmarkReset(key: string, resetFn: () => void) {
+    benchmarkResetHooks.set(key, resetFn);
+    return () => {
+      if (benchmarkResetHooks.get(key) === resetFn) {
+        benchmarkResetHooks.delete(key);
+      }
+    };
+  },
+
+  resetBenchmarkState() {
+    const executedHooks: string[] = [];
+    benchmarkResetHooks.forEach((resetFn, key) => {
+      resetFn();
+      executedHooks.push(key);
+    });
+    return {
+      ...this.reset(),
+      resetHooks: executedHooks,
+    };
+  },
+
   record(key: string, durationMs: number, meta?: MetaInput) {
-    if (!enabled || !Number.isFinite(durationMs)) {
+    if (level === "off" || !Number.isFinite(durationMs)) {
       return;
     }
-    const resolvedMeta = resolveMeta(meta);
-    const entry =
-      durationMap.get(key) ??
-      ({
-        key,
-        count: 0,
-        totalMs: 0,
-        maxMs: 0,
-        lastMs: 0,
-        slowCount: 0,
-        lastTime: "",
-      } satisfies DurationEntry);
+    const entry = getOrCreateDurationEntry(key);
     entry.count++;
     entry.totalMs += durationMs;
     entry.maxMs = Math.max(entry.maxMs, durationMs);
     entry.lastMs = durationMs;
-    entry.lastTime = nowTime();
-    entry.lastMeta = resolvedMeta;
-    pushPerfEvent("duration", key, resolvedMeta, durationMs);
+    const isSlow = durationMs >= SLOW_THRESHOLD_MS;
+    if (isSlow) {
+      entry.slowCount++;
+    }
+    if (level === "trace") {
+      const resolvedMeta = resolveMeta(meta);
+      const timestamp = nowTime();
+      entry.lastTime = timestamp;
+      entry.lastMeta = resolvedMeta;
+      pushPerfEvent("duration", key, resolvedMeta, durationMs, timestamp);
+      if (isSlow) {
+        pushBounded(
+          recentSlowCalls,
+          {
+            key,
+            durationMs: roundMs(durationMs),
+            time: timestamp,
+            meta: resolvedMeta,
+          },
+          MAX_RECENT_SLOW_CALLS
+        );
+      }
+      return;
+    }
+    if (isSlow) {
+      pushBounded(
+        recentSlowCalls,
+        {
+          key,
+          durationMs: roundMs(durationMs),
+          time: nowTime(),
+          meta: resolveMeta(meta),
+        },
+        MAX_RECENT_SLOW_CALLS
+      );
+    }
+  },
+
+  /**
+   * Low-overhead hot-path duration recording: always updates numeric aggregates
+   * only, avoiding per-call metadata sanitization, ISO timestamps, and event logs.
+   */
+  recordHot(key: string, durationMs: number) {
+    if (level === "off" || !Number.isFinite(durationMs)) {
+      return;
+    }
+    const entry = getOrCreateDurationEntry(key);
+    entry.count++;
+    entry.totalMs += durationMs;
+    entry.maxMs = Math.max(entry.maxMs, durationMs);
+    entry.lastMs = durationMs;
     if (durationMs >= SLOW_THRESHOLD_MS) {
       entry.slowCount++;
       pushBounded(
@@ -450,17 +601,75 @@ export const DouYinPerformance = {
         {
           key,
           durationMs: roundMs(durationMs),
-          time: entry.lastTime,
-          meta: resolvedMeta,
+          time: nowTime(),
         },
         MAX_RECENT_SLOW_CALLS
       );
     }
-    durationMap.set(key, entry);
+  },
+
+  /**
+   * Commit pre-aggregated duration stats once per batch instead of recording
+   * every inner-loop iteration individually.
+   */
+  recordAggregate(key: string, stats: DouYinPerformanceAggregateStats, meta?: MetaInput) {
+    if (
+      level === "off" ||
+      !Number.isFinite(stats.count) ||
+      stats.count <= 0 ||
+      !Number.isFinite(stats.totalMs) ||
+      !Number.isFinite(stats.maxMs)
+    ) {
+      return;
+    }
+    const entry = getOrCreateDurationEntry(key);
+    entry.count += stats.count;
+    entry.totalMs += stats.totalMs;
+    entry.maxMs = Math.max(entry.maxMs, stats.maxMs);
+    entry.lastMs = stats.lastMs != null && Number.isFinite(stats.lastMs) ? stats.lastMs : stats.maxMs;
+    const slowCount =
+      stats.slowCount != null && Number.isFinite(stats.slowCount)
+        ? Math.max(0, stats.slowCount)
+        : stats.maxMs >= SLOW_THRESHOLD_MS
+          ? 1
+          : 0;
+    entry.slowCount += slowCount;
+    if (level === "trace") {
+      const resolvedMeta = resolveMeta(meta);
+      const timestamp = nowTime();
+      entry.lastTime = timestamp;
+      entry.lastMeta = resolvedMeta;
+      pushPerfEvent("duration", key, resolvedMeta, stats.totalMs, timestamp);
+      if (slowCount > 0) {
+        pushBounded(
+          recentSlowCalls,
+          {
+            key,
+            durationMs: roundMs(stats.maxMs),
+            time: timestamp,
+            meta: resolvedMeta,
+          },
+          MAX_RECENT_SLOW_CALLS
+        );
+      }
+      return;
+    }
+    if (slowCount > 0) {
+      pushBounded(
+        recentSlowCalls,
+        {
+          key,
+          durationMs: roundMs(stats.maxMs),
+          time: nowTime(),
+          meta: resolveMeta(meta),
+        },
+        MAX_RECENT_SLOW_CALLS
+      );
+    }
   },
 
   measure<T>(key: string, fn: () => T, meta?: MetaInput): T {
-    if (!enabled) {
+    if (level === "off") {
       return fn();
     }
     const startedAt = performance.now();
@@ -473,10 +682,16 @@ export const DouYinPerformance = {
             return value;
           },
           (error) => {
-            this.record(key, performance.now() - startedAt, () => ({
-              ...resolveMeta(meta),
-              errored: true,
-            }));
+            this.record(
+              key,
+              performance.now() - startedAt,
+              level === "trace"
+                ? () => ({
+                    ...resolveMeta(meta),
+                    errored: true,
+                  })
+                : meta
+            );
             throw error;
           }
         ) as T;
@@ -484,58 +699,74 @@ export const DouYinPerformance = {
       this.record(key, performance.now() - startedAt, meta);
       return result;
     } catch (error) {
-      this.record(key, performance.now() - startedAt, () => ({
-        ...resolveMeta(meta),
-        errored: true,
-      }));
+      this.record(
+        key,
+        performance.now() - startedAt,
+        level === "trace"
+          ? () => ({
+              ...resolveMeta(meta),
+              errored: true,
+            })
+          : meta
+      );
       throw error;
     }
   },
 
   increment(key: string, count: number = 1, meta?: MetaInput) {
-    if (!enabled || !Number.isFinite(count)) {
+    if (level === "off" || !Number.isFinite(count)) {
       return;
     }
-    const entry =
-      counterMap.get(key) ??
-      ({
+    let entry = counterMap.get(key);
+    if (!entry) {
+      entry = {
         key,
         count: 0,
         total: 0,
         last: 0,
         lastTime: "",
-      } satisfies CounterEntry);
+      };
+      counterMap.set(key, entry);
+    }
     entry.count++;
     entry.total += count;
     entry.last = count;
-    entry.lastTime = nowTime();
-    entry.lastMeta = resolveMeta(meta);
-    pushPerfEvent("counter", key, entry.lastMeta);
-    counterMap.set(key, entry);
+    if (level === "trace") {
+      const timestamp = nowTime();
+      const resolvedMeta = resolveMeta(meta);
+      entry.lastTime = timestamp;
+      entry.lastMeta = resolvedMeta;
+      pushPerfEvent("counter", key, resolvedMeta, undefined, timestamp);
+    }
   },
 
   gauge(key: string, value: number, meta?: MetaInput) {
-    if (!enabled || !Number.isFinite(value)) {
+    if (level === "off" || !Number.isFinite(value)) {
       return;
     }
-    const entry =
-      gaugeMap.get(key) ??
-      ({
+    let entry = gaugeMap.get(key);
+    if (!entry) {
+      entry = {
         key,
         value,
         max: value,
         min: value,
         count: 0,
         lastTime: "",
-      } satisfies GaugeEntry);
+      };
+      gaugeMap.set(key, entry);
+    }
     entry.value = value;
     entry.max = Math.max(entry.max, value);
     entry.min = Math.min(entry.min, value);
     entry.count++;
-    entry.lastTime = nowTime();
-    entry.lastMeta = resolveMeta(meta);
-    pushPerfEvent("gauge", key, entry.lastMeta);
-    gaugeMap.set(key, entry);
+    if (level === "trace") {
+      const timestamp = nowTime();
+      const resolvedMeta = resolveMeta(meta);
+      entry.lastTime = timestamp;
+      entry.lastMeta = resolvedMeta;
+      pushPerfEvent("gauge", key, resolvedMeta, undefined, timestamp);
+    }
   },
 
   snapshot() {
@@ -544,14 +775,16 @@ export const DouYinPerformance = {
       .sort((a, b) => b.totalMs - a.totalMs);
     const counters = Array.from(counterMap.values()).sort((a, b) => b.total - a.total);
     const gauges = Array.from(gaugeMap.values()).sort((a, b) => b.value - a.value);
+    const allRecentEvents = getRecentEvents();
     return {
-      enabled,
+      enabled: level !== "off",
+      level,
       slowThresholdMs: SLOW_THRESHOLD_MS,
       durations,
       counters,
       gauges,
       recentSlowCalls: [...recentSlowCalls],
-      events: recentEvents.slice(-SNAPSHOT_RECENT_EVENT_COUNT),
+      events: allRecentEvents.slice(-SNAPSHOT_RECENT_EVENT_COUNT),
       longTask: {
         supported: detectLongTaskSupport(),
         active: Boolean(longTaskObserver),
@@ -561,7 +794,7 @@ export const DouYinPerformance = {
           before: LONG_TASK_EVENT_BEFORE_WINDOW_MS,
           after: LONG_TASK_EVENT_AFTER_WINDOW_MS,
         },
-        recent: longTasks.map((entry) => formatLongTaskEntry(entry)),
+        recent: longTasks.map((entry) => formatLongTaskEntry(entry, allRecentEvents)),
       },
       privacy: {
         urlQueryRedacted: true,

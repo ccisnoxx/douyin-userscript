@@ -6,7 +6,12 @@ import type {
 } from "../../../../types/DouYinVideoType";
 import type { DouYinVideoFilterRule, DouYinVideoFilterRuleDynamicOption } from "./DouYinVideoFilterTypes";
 import { AwemeInfoTransformer } from "./AwemeInfoTransformer";
-import { FilterRuleEngine, type FilterRuleCheckConfig } from "./FilterRuleEngine";
+import {
+  FilterRuleEngine,
+  type FilterAwemeCheckResult,
+  type FilterBatchPerfMetrics,
+  type FilterRuleCheckConfig,
+} from "./FilterRuleEngine";
 import type { FilterRuleDiagnostic } from "./FilterDiagnosticsStore";
 
 export class DouYinVideoFilterBase {
@@ -55,6 +60,29 @@ export class DouYinVideoFilterBase {
   ): Promise<boolean> {
     return this.ruleEngine.checkFilterWithRule(config, ruleDynamicOption);
   }
+  hasAsyncHandler(rules: DouYinVideoFilterRule[]): boolean {
+    return this.ruleEngine.hasAsyncHandler(rules);
+  }
+  /**
+   * 纯同步检测视频是否可以屏蔽（仅用于不含自定义函数规则的快路径）
+   */
+  checkAwemeInfoIsFilterSync<T extends boolean = false>(
+    rules: DouYinVideoFilterRule[],
+    awemeInfo: DouYinVideoAwemeInfoWithNetWork,
+    from: "dom" | "network",
+    isQueryAllMatchedFilterRules?: T,
+    scopeName?: string,
+    batchMetrics?: FilterBatchPerfMetrics
+  ): FilterAwemeCheckResult<T> {
+    return this.ruleEngine.checkAwemeInfoIsFilterSync(
+      rules,
+      awemeInfo,
+      from,
+      isQueryAllMatchedFilterRules,
+      scopeName,
+      batchMetrics
+    );
+  }
   /**
    * 检测视频是否可以屏蔽，可以屏蔽返回true
    * @param rules 规则
@@ -67,26 +95,26 @@ export class DouYinVideoFilterBase {
     awemeInfo: DouYinVideoAwemeInfoWithNetWork,
     from: "dom" | "network",
     isQueryAllMatchedFilterRules?: T,
-    scopeName?: string
-  ): Promise<{
-    /** 是否允许过滤 */
-    isFilter: boolean;
-    /** 命中的过滤规则 */
-    matchedFilterRule: T extends true ? DouYinVideoFilterRule[] : DouYinVideoFilterRule | null;
-    /** 未命中的过滤规则 */
-    notMatchedFilterRule: T extends true ? DouYinVideoFilterRule[] : null;
-    /** 解析出的视频信息 */
-    transformAwemeInfo: DouYinVideoConversionInfo;
-    /** 原始视频信息 */
-    awemeInfo: DouYinVideoAwemeInfoWithNetWork;
-  }> {
-    return this.ruleEngine.checkAwemeInfoIsFilter(rules, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName);
+    scopeName?: string,
+    batchMetrics?: FilterBatchPerfMetrics
+  ): Promise<FilterAwemeCheckResult<T>> {
+    return this.ruleEngine.checkAwemeInfoIsFilter(
+      rules,
+      awemeInfo,
+      from,
+      isQueryAllMatchedFilterRules,
+      scopeName,
+      batchMetrics
+    );
   }
   invalidateRule(ruleUuid?: string) {
     this.ruleEngine.invalidateRule(ruleUuid);
   }
   invalidateAllRules() {
     this.ruleEngine.invalidateAll();
+  }
+  clearRuleDiagnostics() {
+    this.ruleEngine.clearDiagnostics();
   }
   getRuleDiagnostics(ruleUuid: string): FilterRuleDiagnostic | undefined;
   getRuleDiagnostics(): FilterRuleDiagnostic[];

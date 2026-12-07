@@ -9,11 +9,20 @@ import type { UtilsAjaxHookRequestOptions } from "@whitesev/utils/dist/types/src
 import type { DouYinVideoAwemeInfoWithNetWork } from "../../../../types/DouYinVideoType";
 import { DouYinVideoFilterBase } from "./DouYinVideoFilterBase";
 import { DouYinVideoFilterState } from "./DouYinVideoFilterState";
+import {
+  createFilterBatchPerfMetrics,
+  flushFilterBatchPerfMetrics,
+  type FilterBatchPerfMetrics,
+} from "./FilterRuleEngine";
 import type {
   DouYinVideoFilterRule,
   DouYinVideoFilterRuleOptionScope,
   FilterResponseProcessResult,
 } from "./DouYinVideoFilterTypes";
+
+const isThenable = (value: unknown): value is PromiseLike<unknown> => {
+  return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
+};
 
 export function registerVideoFilterNetworkHook(state: typeof DouYinVideoFilterState = DouYinVideoFilterState) {
   const filterBase = state.filterBase;
@@ -67,10 +76,9 @@ export function registerVideoFilterNetworkHook(state: typeof DouYinVideoFilterSt
     }
     // 添加网络接口的视频信息字典映射
     if (typeof awemeFilterInfoResult.transformAwemeInfo.awemeId === "string") {
-      state.networkAwemeInfoMap.set(awemeFilterInfoResult.transformAwemeInfo.awemeId, {
+      state.setNetworkAwemeInfo(awemeFilterInfoResult.transformAwemeInfo.awemeId, {
         awemeInfo: awemeFilterInfoResult.awemeInfo,
         transformAwemeInfo: awemeFilterInfoResult.transformAwemeInfo,
-        index: performance.now(),
       });
       batch.recordedCount++;
     }
@@ -131,79 +139,144 @@ export function registerVideoFilterNetworkHook(state: typeof DouYinVideoFilterSt
       count: result.count,
     });
   };
+  const finalizeResponseBatch = (
+    scopeName: DouYinVideoFilterRuleOptionScope,
+    response: { responseText: string },
+    data: unknown,
+    batch: NetworkAwemeInfoBatch,
+    filterInfo: FilterResponseProcessResult,
+    batchPerfMetrics: FilterBatchPerfMetrics | undefined,
+    logPrefix?: string,
+    shouldWriteResponse: boolean = true
+  ) => {
+    flushFilterBatchPerfMetrics(batchPerfMetrics);
+    if (logPrefix && filterInfo.filter) {
+      log.info(`${logPrefix} ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`);
+    }
+    flushNetworkAwemeInfoBatch(batch);
+    recordFilterResponseResult(scopeName, filterInfo);
+    if (shouldWriteResponse) {
+      writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
+    }
+  };
+  const processAwemeList = (
+    scopeName: DouYinVideoFilterRuleOptionScope,
+    logPrefix: string,
+    response: { responseText: string },
+    data: unknown,
+    list: any[],
+    extractAwemeInfo: (item: any) => DouYinVideoAwemeInfoWithNetWork,
+    filterRules: DouYinVideoFilterRule[]
+  ): void | Promise<void> => {
+    const batch = createNetworkAwemeInfoBatch();
+    const filterInfo: FilterResponseProcessResult = {
+      filter: 0,
+      count: list.length,
+    };
+    const batchPerfMetrics = DouYinPerformance.isEnabled()
+      ? createFilterBatchPerfMetrics(scopeName, filterRules.length, list.length)
+      : undefined;
+    const hasAsyncRules = filterBase.hasAsyncHandler(filterRules);
+
+    if (!hasAsyncRules) {
+      DouYinPerformance.measure(
+        `filter.response.${scopeName}.awemeLoop`,
+        () => {
+          for (let index = 0; index < list.length; index++) {
+            const awemeInfo = extractAwemeInfo(list[index]);
+            const filterResult = filterBase.checkAwemeInfoIsFilterSync(
+              filterRules,
+              awemeInfo,
+              "network",
+              false,
+              scopeName,
+              batchPerfMetrics
+            );
+            checkFilterCallBack(filterResult, batch);
+            if (filterResult.isFilter) {
+              filterInfo.filter++;
+              filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, awemeInfo);
+              filterBase.removeAweme(list, index--);
+            }
+          }
+        },
+        {
+          count: filterInfo.count,
+        }
+      );
+      finalizeResponseBatch(scopeName, response, data, batch, filterInfo, batchPerfMetrics, logPrefix);
+      return;
+    }
+
+    return (async () => {
+      await DouYinPerformance.measure(
+        `filter.response.${scopeName}.awemeLoop`,
+        async () => {
+          for (let index = 0; index < list.length; index++) {
+            const awemeInfo = extractAwemeInfo(list[index]);
+            if (batchPerfMetrics) {
+              batchPerfMetrics.awaitCount++;
+            }
+            const filterResult = await filterBase.checkAwemeInfoIsFilter(
+              filterRules,
+              awemeInfo,
+              "network",
+              false,
+              scopeName,
+              batchPerfMetrics
+            );
+            checkFilterCallBack(filterResult, batch);
+            if (filterResult.isFilter) {
+              filterInfo.filter++;
+              filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, awemeInfo);
+              filterBase.removeAweme(list, index--);
+            }
+          }
+        },
+        {
+          count: filterInfo.count,
+        }
+      );
+      finalizeResponseBatch(scopeName, response, data, batch, filterInfo, batchPerfMetrics, logPrefix);
+    })();
+  };
   /**
    * 类型1接口结果的hook
    */
   const xhr_hook_callback_1 = (scopeName: DouYinVideoFilterRuleOptionScope, request: UtilsAjaxHookRequestOptions) => {
     const originResponse = request.response;
-    request.response = async (response) => {
-      if (typeof originResponse === "function") {
-        await originResponse(response);
-      }
-      return DouYinPerformance.measure(
-        `filter.response.${scopeName}.total`,
-        async () => {
-          const filterRules = state.getFilterRules(scopeName);
-          if (!filterRules.length) {
-            return;
-          }
-          // if (isVisitor && scopeName === "xhr-tab") {
-          //   const urlInst = new URL(CommonUtil.fixUrl(response.finalUrl));
-          //   const fullUrl = urlInst.toString();
-          //   const monkeyRequest = await httpx.get(fullUrl, {
-          //     fetch: false,
-          //     headers: {
-          //       referer: "https://www.douyin.com/?recommend=1",
-          //       "sec-fetch-site": "same-origin",
-          //       Cookie: "uid_tt=; uid_tt_ss=; ttwid=; sid_guard=; sid_tt=; sid_ucp_v1=; ssid_ucp_v1=;",
-          //     },
-          //   });
-          //   response.responseText = monkeyRequest.data.responseText;
-          // }
-          const data = parseResponseData(scopeName, response);
-          const aweme_list = data.aweme_list;
-          if (Array.isArray(aweme_list)) {
-            const batch = createNetworkAwemeInfoBatch();
-            const filterInfo = {
-              filter: 0,
-              count: aweme_list.length,
-            };
-            await DouYinPerformance.measure(
-              `filter.response.${scopeName}.awemeLoop`,
-              async () => {
-                for (let index = 0; index < aweme_list.length; index++) {
-                  const awemeInfo: DouYinVideoAwemeInfoWithNetWork = aweme_list[index] || {};
-                  const filterResult = await filterBase.checkAwemeInfoIsFilter(
-                    filterRules,
-                    awemeInfo,
-                    "network",
-                    false,
-                    scopeName
-                  );
-                  checkFilterCallBack(filterResult, batch);
-                  if (filterResult.isFilter) {
-                    filterInfo.filter++;
-                    filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, awemeInfo);
-                    filterBase.removeAweme(aweme_list, index--);
-                  }
-                }
-              },
-              {
-                count: filterInfo.count,
-              }
-            );
-            if (filterInfo.filter) {
-              log.info(
-                `xhr_hook_callback_1 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
+    request.response = (response) => {
+      const processResponse = () =>
+        DouYinPerformance.measure(
+          `filter.response.${scopeName}.total`,
+          () => {
+            const filterRules = state.getFilterRules(scopeName);
+            if (!filterRules.length) {
+              return;
+            }
+            const data = parseResponseData(scopeName, response);
+            const aweme_list = data.aweme_list;
+            if (Array.isArray(aweme_list)) {
+              return processAwemeList(
+                scopeName,
+                "xhr_hook_callback_1",
+                response,
+                data,
+                aweme_list,
+                (item) => item || {},
+                filterRules
               );
             }
-            flushNetworkAwemeInfoBatch(batch);
-            recordFilterResponseResult(scopeName, filterInfo);
-            writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
-          }
-        },
-        () => getSafeResponseMeta(scopeName, response.finalUrl)
-      );
+          },
+          () => getSafeResponseMeta(scopeName, response.finalUrl)
+        );
+      if (typeof originResponse === "function") {
+        const originResult = originResponse(response) as unknown;
+        if (isThenable(originResult)) {
+          return originResult.then(() => processResponse()) as unknown as void;
+        }
+      }
+      return processResponse() as unknown as void;
     };
   };
 
@@ -214,7 +287,7 @@ export function registerVideoFilterNetworkHook(state: typeof DouYinVideoFilterSt
     request.response = (response) =>
       DouYinPerformance.measure(
         `filter.response.${scopeName}.total`,
-        async () => {
+        () => {
           const filterRules = state.getFilterRules(scopeName);
           if (!filterRules.length) {
             return;
@@ -222,52 +295,26 @@ export function registerVideoFilterNetworkHook(state: typeof DouYinVideoFilterSt
           const data = parseResponseData(scopeName, response);
           const aweme_list = data.data;
           if (Array.isArray(aweme_list)) {
-            const batch = createNetworkAwemeInfoBatch();
-            const filterInfo = {
-              filter: 0,
-              count: aweme_list.length,
-            };
-            await DouYinPerformance.measure(
-              `filter.response.${scopeName}.awemeLoop`,
-              async () => {
-                for (let index = 0; index < aweme_list.length; index++) {
-                  const awemeItem = aweme_list[index];
-                  const awemeInfo: DouYinVideoAwemeInfoWithNetWork = awemeItem["aweme"] || {};
-                  // 如果cell_room不为空，这时候aweme是空的
-                  if (typeof awemeItem?.["cell_room"] === "object" && awemeItem?.["cell_room"] != null) {
-                    (awemeInfo as any)["cell_room"] = awemeItem?.["cell_room"];
-                  }
-                  const filterResult = await filterBase.checkAwemeInfoIsFilter(
-                    filterRules,
-                    awemeInfo,
-                    "network",
-                    false,
-                    scopeName
-                  );
-                  checkFilterCallBack(filterResult, batch);
-                  if (filterResult.isFilter) {
-                    filterInfo.filter++;
-                    filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, awemeInfo);
-                    filterBase.removeAweme(aweme_list, index--);
-                  }
+            return processAwemeList(
+              scopeName,
+              "xhr_hook_callback_2",
+              response,
+              data,
+              aweme_list,
+              (awemeItem) => {
+                const awemeInfo: DouYinVideoAwemeInfoWithNetWork = awemeItem["aweme"] || {};
+                // 如果cell_room不为空，这时候aweme是空的
+                if (typeof awemeItem?.["cell_room"] === "object" && awemeItem?.["cell_room"] != null) {
+                  (awemeInfo as any)["cell_room"] = awemeItem?.["cell_room"];
                 }
+                return awemeInfo;
               },
-              {
-                count: filterInfo.count,
-              }
+              filterRules
             );
-            if (filterInfo.filter) {
-              log.info(
-                `xhr_hook_callback_2 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
-              );
-            }
-            flushNetworkAwemeInfoBatch(batch);
-            recordFilterResponseResult(scopeName, filterInfo);
-            writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
           }
         },
         () => getSafeResponseMeta(scopeName, response.finalUrl)
-      );
+      ) as unknown as void;
   };
 
   /**
@@ -277,7 +324,7 @@ export function registerVideoFilterNetworkHook(state: typeof DouYinVideoFilterSt
     request.response = (response) =>
       DouYinPerformance.measure(
         `filter.response.${scopeName}.total`,
-        async () => {
+        () => {
           const filterRules = state.getFilterRules(scopeName);
           if (!filterRules.length) {
             return;
@@ -285,54 +332,26 @@ export function registerVideoFilterNetworkHook(state: typeof DouYinVideoFilterSt
           const data = parseResponseData(scopeName, response);
           const cards = data["cards"];
           if (Array.isArray(cards)) {
-            const batch = createNetworkAwemeInfoBatch();
-            const filterInfo = {
-              filter: 0,
-              count: cards.length,
-            };
-            await DouYinPerformance.measure(
-              `filter.response.${scopeName}.awemeLoop`,
-              async () => {
-                for (let index = 0; index < cards.length; index++) {
-                  const awemeItem = cards[index];
-                  const awemeInfo: DouYinVideoAwemeInfoWithNetWork = DouYinPerformance.measure(
-                    `filter.response.${scopeName}.jsonParse`,
-                    () => utils.toJSON(awemeItem?.["aweme"] || "{}"),
-                    {
-                      nestedField: "cards.aweme",
-                    }
-                  );
-                  const filterResult = await filterBase.checkAwemeInfoIsFilter(
-                    filterRules,
-                    awemeInfo,
-                    "network",
-                    false,
-                    scopeName
-                  );
-                  checkFilterCallBack(filterResult, batch);
-                  if (filterResult.isFilter) {
-                    filterInfo.filter++;
-                    filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, awemeInfo);
-                    filterBase.removeAweme(cards, index--);
+            return processAwemeList(
+              scopeName,
+              "xhr_hook_callback_3",
+              response,
+              data,
+              cards,
+              (awemeItem) =>
+                DouYinPerformance.measure(
+                  `filter.response.${scopeName}.jsonParse`,
+                  () => utils.toJSON(awemeItem?.["aweme"] || "{}"),
+                  {
+                    nestedField: "cards.aweme",
                   }
-                }
-              },
-              {
-                count: filterInfo.count,
-              }
+                ),
+              filterRules
             );
-            if (filterInfo.filter) {
-              log.info(
-                `xhr_hook_callback_3 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
-              );
-            }
-            flushNetworkAwemeInfoBatch(batch);
-            recordFilterResponseResult(scopeName, filterInfo);
-            writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
           }
         },
         () => getSafeResponseMeta(scopeName, response.finalUrl)
-      );
+      ) as unknown as void;
   };
 
   /**
@@ -342,22 +361,30 @@ export function registerVideoFilterNetworkHook(state: typeof DouYinVideoFilterSt
     request.response = (response) =>
       DouYinPerformance.measure(
         `filter.response.${scopeName}.total`,
-        async () => {
+        () => {
           const filterRules = state.getFilterRules(scopeName);
           if (!filterRules.length) {
             return;
           }
           const data = parseResponseData(scopeName, response);
           const aweme_list = data["data"];
-          if (Array.isArray(aweme_list)) {
-            const batch = createNetworkAwemeInfoBatch();
-            const filterInfo = {
-              filter: 0,
-              count: aweme_list.length,
-            };
-            await DouYinPerformance.measure(
+          if (!Array.isArray(aweme_list)) {
+            return;
+          }
+          const batch = createNetworkAwemeInfoBatch();
+          const filterInfo: FilterResponseProcessResult = {
+            filter: 0,
+            count: aweme_list.length,
+          };
+          const batchPerfMetrics = DouYinPerformance.isEnabled()
+            ? createFilterBatchPerfMetrics(scopeName, filterRules.length, aweme_list.length)
+            : undefined;
+          const hasAsyncRules = filterBase.hasAsyncHandler(filterRules);
+
+          if (!hasAsyncRules) {
+            DouYinPerformance.measure(
               `filter.response.${scopeName}.awemeLoop`,
-              async () => {
+              () => {
                 for (let index = 0; index < aweme_list.length; index++) {
                   const awemeItem = aweme_list[index];
                   const awemeInfo: DouYinVideoAwemeInfoWithNetWork = awemeItem["aweme_info"] || {};
@@ -368,12 +395,13 @@ export function registerVideoFilterNetworkHook(state: typeof DouYinVideoFilterSt
                     if (Array.isArray(awemeMixInfoItems)) {
                       for (let mixIndex = 0; mixIndex < awemeMixInfoItems.length; mixIndex++) {
                         const mixItem: DouYinVideoAwemeInfoWithNetWork = awemeMixInfoItems[mixIndex];
-                        const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                        const filterResult = filterBase.checkAwemeInfoIsFilterSync(
                           filterRules,
                           mixItem,
                           "network",
                           false,
-                          scopeName
+                          scopeName,
+                          batchPerfMetrics
                         );
                         checkFilterCallBack(filterResult, batch);
                         if (filterResult.isFilter) {
@@ -389,12 +417,13 @@ export function registerVideoFilterNetworkHook(state: typeof DouYinVideoFilterSt
                       }
                     }
                   } else {
-                    const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                    const filterResult = filterBase.checkAwemeInfoIsFilterSync(
                       filterRules,
                       awemeInfo,
                       "network",
                       false,
-                      scopeName
+                      scopeName,
+                      batchPerfMetrics
                     );
                     checkFilterCallBack(filterResult, batch);
                     if (filterResult.isFilter) {
@@ -409,18 +438,94 @@ export function registerVideoFilterNetworkHook(state: typeof DouYinVideoFilterSt
                 count: filterInfo.count,
               }
             );
-            if (filterInfo.filter) {
-              log.info(
-                `xhr_hook_callback_4 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
-              );
-            }
-            flushNetworkAwemeInfoBatch(batch);
-            recordFilterResponseResult(scopeName, filterInfo);
-            writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
+            finalizeResponseBatch(
+              scopeName,
+              response,
+              data,
+              batch,
+              filterInfo,
+              batchPerfMetrics,
+              "xhr_hook_callback_4"
+            );
+            return;
           }
+
+          return (async () => {
+            await DouYinPerformance.measure(
+              `filter.response.${scopeName}.awemeLoop`,
+              async () => {
+                for (let index = 0; index < aweme_list.length; index++) {
+                  const awemeItem = aweme_list[index];
+                  const awemeInfo: DouYinVideoAwemeInfoWithNetWork = awemeItem["aweme_info"] || {};
+                  const awemeMixInfo = awemeItem?.["aweme_mix_info"];
+                  if (awemeInfo == null && typeof awemeMixInfo && awemeMixInfo != null) {
+                    // 对混合的信息进行过滤
+                    const awemeMixInfoItems = awemeMixInfo?.["mix_items"];
+                    if (Array.isArray(awemeMixInfoItems)) {
+                      for (let mixIndex = 0; mixIndex < awemeMixInfoItems.length; mixIndex++) {
+                        const mixItem: DouYinVideoAwemeInfoWithNetWork = awemeMixInfoItems[mixIndex];
+                        if (batchPerfMetrics) {
+                          batchPerfMetrics.awaitCount++;
+                        }
+                        const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                          filterRules,
+                          mixItem,
+                          "network",
+                          false,
+                          scopeName,
+                          batchPerfMetrics
+                        );
+                        checkFilterCallBack(filterResult, batch);
+                        if (filterResult.isFilter) {
+                          filterInfo.filter++;
+                          filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, mixItem);
+                          filterBase.removeAweme(awemeMixInfoItems, mixIndex--);
+                        }
+                      }
+                      // 混合的信息都被过滤掉了
+                      if (awemeMixInfoItems.length === 0) {
+                        // 移除整个
+                        filterBase.removeAweme(aweme_list, index--);
+                      }
+                    }
+                  } else {
+                    if (batchPerfMetrics) {
+                      batchPerfMetrics.awaitCount++;
+                    }
+                    const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                      filterRules,
+                      awemeInfo,
+                      "network",
+                      false,
+                      scopeName,
+                      batchPerfMetrics
+                    );
+                    checkFilterCallBack(filterResult, batch);
+                    if (filterResult.isFilter) {
+                      filterInfo.filter++;
+                      filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, awemeInfo);
+                      filterBase.removeAweme(aweme_list, index--);
+                    }
+                  }
+                }
+              },
+              {
+                count: filterInfo.count,
+              }
+            );
+            finalizeResponseBatch(
+              scopeName,
+              response,
+              data,
+              batch,
+              filterInfo,
+              batchPerfMetrics,
+              "xhr_hook_callback_4"
+            );
+          })();
         },
         () => getSafeResponseMeta(scopeName, response.finalUrl)
-      );
+      ) as unknown as void;
   };
   /**
    * 类型5接口结果的hook
@@ -433,7 +538,7 @@ export function registerVideoFilterNetworkHook(state: typeof DouYinVideoFilterSt
     request.response = (response) =>
       DouYinPerformance.measure(
         `filter.response.${scopeName}.total`,
-        async () => {
+        () => {
           const filterRules = state.getFilterRules(scopeName);
           if (!filterRules.length) {
             return;
@@ -441,11 +546,27 @@ export function registerVideoFilterNetworkHook(state: typeof DouYinVideoFilterSt
           const data = parseResponseData(scopeName, response);
           // 单个记录
           const awemeInfo: DouYinVideoAwemeInfoWithNetWork = data["aweme_detail"];
-          if (typeof awemeInfo === "object" && awemeInfo != null) {
-            const batch = createNetworkAwemeInfoBatch();
-            const filterResult = await DouYinPerformance.measure(
+          if (typeof awemeInfo !== "object" || awemeInfo == null) {
+            return;
+          }
+          const batch = createNetworkAwemeInfoBatch();
+          const batchPerfMetrics = DouYinPerformance.isEnabled()
+            ? createFilterBatchPerfMetrics(scopeName, filterRules.length, 1)
+            : undefined;
+          const hasAsyncRules = filterBase.hasAsyncHandler(filterRules);
+
+          if (!hasAsyncRules) {
+            const filterResult = DouYinPerformance.measure(
               `filter.response.${scopeName}.awemeLoop`,
-              () => filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "network", false, scopeName),
+              () =>
+                filterBase.checkAwemeInfoIsFilterSync(
+                  filterRules,
+                  awemeInfo,
+                  "network",
+                  false,
+                  scopeName,
+                  batchPerfMetrics
+                ),
               {
                 count: 1,
               }
@@ -455,15 +576,63 @@ export function registerVideoFilterNetworkHook(state: typeof DouYinVideoFilterSt
               // 只记录，不移除
               filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, awemeInfo);
             }
-            flushNetworkAwemeInfoBatch(batch);
-            recordFilterResponseResult(scopeName, {
-              count: 1,
-              filter: filterResult.isFilter ? 1 : 0,
-            });
+            finalizeResponseBatch(
+              scopeName,
+              response,
+              data,
+              batch,
+              {
+                count: 1,
+                filter: filterResult.isFilter ? 1 : 0,
+              },
+              batchPerfMetrics,
+              undefined,
+              false
+            );
+            return;
           }
+
+          return (async () => {
+            if (batchPerfMetrics) {
+              batchPerfMetrics.awaitCount++;
+            }
+            const filterResult = await DouYinPerformance.measure(
+              `filter.response.${scopeName}.awemeLoop`,
+              () =>
+                filterBase.checkAwemeInfoIsFilter(
+                  filterRules,
+                  awemeInfo,
+                  "network",
+                  false,
+                  scopeName,
+                  batchPerfMetrics
+                ),
+              {
+                count: 1,
+              }
+            );
+            checkFilterCallBack(filterResult, batch);
+            if (filterResult.isFilter) {
+              // 只记录，不移除
+              filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, awemeInfo);
+            }
+            finalizeResponseBatch(
+              scopeName,
+              response,
+              data,
+              batch,
+              {
+                count: 1,
+                filter: filterResult.isFilter ? 1 : 0,
+              },
+              batchPerfMetrics,
+              undefined,
+              false
+            );
+          })();
         },
         () => getSafeResponseMeta(scopeName, response.finalUrl)
-      );
+      ) as unknown as void;
   };
   const responseRouteList: FilterResponseRoute[] = [
     {

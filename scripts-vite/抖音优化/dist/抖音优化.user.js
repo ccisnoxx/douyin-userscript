@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         抖音优化
 // @namespace    https://github.com/ccisnoxx/douyin-userscript
-// @version      2026.12.7.17
+// @version      2026.12.7.21
 // @author       WhiteSevs
 // @description  视频过滤，包括广告、直播或自定义规则，屏蔽登录弹窗、自定义视频清晰度、禁止自动播放、自动进入全屏、双击进入全屏、屏蔽弹幕和礼物特效、手机模式、自定义视频和评论区背景色等
 // @license      GPL-3.0-only
@@ -23002,15 +23002,42 @@
   var durationMap = new Map();
   var counterMap = new Map();
   var gaugeMap = new Map();
+  var benchmarkResetHooks = new Map();
   var recentSlowCalls = [];
   var longTasks = [];
-  var recentEvents = [];
-  var enabled = false;
+  var recentEventBuffer = Array.from({ length: MAX_RECENT_EVENTS });
+  var recentEventStart = 0;
+  var recentEventCount = 0;
+  var level = "off";
   var longTaskObserver;
   var longTaskSupported;
   var longTaskUnavailableReason;
   var nowTime = () => new Date().toISOString();
   var roundMs = (value) => Math.round(value * 100) / 100;
+  var pushRecentEvent = (event) => {
+    if (recentEventCount < MAX_RECENT_EVENTS) {
+      recentEventBuffer[(recentEventStart + recentEventCount) % MAX_RECENT_EVENTS] = event;
+      recentEventCount++;
+      return;
+    }
+    recentEventBuffer[recentEventStart] = event;
+    recentEventStart = (recentEventStart + 1) % MAX_RECENT_EVENTS;
+  };
+  var clearRecentEvents = () => {
+    recentEventBuffer.fill(void 0);
+    recentEventStart = 0;
+    recentEventCount = 0;
+  };
+  var getRecentEvents = () => {
+    if (recentEventCount === 0) return [];
+    const result = [];
+    for (let index = 0; index < recentEventCount; index++)
+      result.push(recentEventBuffer[(recentEventStart + index) % MAX_RECENT_EVENTS]);
+    return result;
+  };
+  var normalizeActiveLevel = (nextLevel) => {
+    return nextLevel === "trace" ? "trace" : "aggregate";
+  };
   var pushBounded = (list, value, maxLength) => {
     list.push(value);
     if (list.length > maxLength) list.splice(0, list.length - maxLength);
@@ -23036,9 +23063,12 @@
     }
   };
   var sanitizeString = (value, key) => {
-    const urlSummary = summarizeUrl(value);
-    if (urlSummary && (isUrlMetaKey(key ?? "") || /https?:\/\//i.test(value))) return urlSummary;
-    if (key != null && isUrlMetaKey(key)) return "[redacted-url]";
+    const isUrlKey = key != null && isUrlMetaKey(key);
+    if (isUrlKey || /https?:\/\//i.test(value)) {
+      const urlSummary = summarizeUrl(value);
+      if (urlSummary) return urlSummary;
+      if (isUrlKey) return "[redacted-url]";
+    }
     if (/([?&](webid|uifid|verifyFp|fp|msToken|a_bogus|token)=)/i.test(value)) return "[redacted-sensitive-string]";
     return value.length > MAX_META_STRING_LENGTH ? `${value.slice(0, MAX_META_STRING_LENGTH)}...` : value;
   };
@@ -23120,36 +23150,37 @@
     maxMs: roundMs(entry.maxMs),
     lastMs: roundMs(entry.lastMs),
   });
-  var isThenable$1 = (value) => {
+  var isThenable$2 = (value) => {
     return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
   };
-  var pushPerfEvent = (kind, key, meta, durationMs) => {
-    if (!enabled) return;
-    pushBounded(
-      recentEvents,
-      {
-        key,
-        kind,
-        time: nowTime(),
-        timeOriginOffsetMs: roundMs(performance.now()),
-        durationMs: durationMs == null ? void 0 : roundMs(durationMs),
-        meta,
-      },
-      MAX_RECENT_EVENTS
-    );
+  var pushPerfEvent = (kind, key, meta, durationMs, timestamp) => {
+    if (level !== "trace") return;
+    pushRecentEvent({
+      key,
+      kind,
+      time: timestamp,
+      timeOriginOffsetMs: roundMs(performance.now()),
+      durationMs: durationMs == null ? void 0 : roundMs(durationMs),
+      meta,
+    });
   };
   var withLongTaskDelta = (event, longTaskStartTime) => ({
     ...event,
     deltaMsFromLongTaskStart: roundMs(event.timeOriginOffsetMs - longTaskStartTime),
   });
-  var formatLongTaskEntry = (entry) => {
+  var formatLongTaskEntry = (entry, allRecentEvents) => {
     const windowStart = entry.startTime - LONG_TASK_EVENT_BEFORE_WINDOW_MS;
     const windowEnd = entry.startTime + entry.durationMs + LONG_TASK_EVENT_AFTER_WINDOW_MS;
-    const nearbyEvents = recentEvents
-      .filter((event) => event.timeOriginOffsetMs >= windowStart && event.timeOriginOffsetMs <= windowEnd)
-      .map((event) => withLongTaskDelta(event, entry.startTime));
-    const beforeEvent = [...recentEvents].reverse().find((event) => event.timeOriginOffsetMs <= entry.startTime);
-    const afterEvent = recentEvents.find((event) => event.timeOriginOffsetMs >= entry.startTime);
+    const nearbyEvents = [];
+    let beforeEvent;
+    let afterEvent;
+    for (let index = 0; index < allRecentEvents.length; index++) {
+      const event = allRecentEvents[index];
+      if (event.timeOriginOffsetMs >= windowStart && event.timeOriginOffsetMs <= windowEnd)
+        nearbyEvents.push(withLongTaskDelta(event, entry.startTime));
+      if (event.timeOriginOffsetMs <= entry.startTime) beforeEvent = event;
+      if (afterEvent === void 0 && event.timeOriginOffsetMs >= entry.startTime) afterEvent = event;
+    }
     return {
       ...entry,
       nearbyEventCount: nearbyEvents.length,
@@ -23179,7 +23210,7 @@
     if (longTaskObserver || !detectLongTaskSupport()) return;
     try {
       longTaskObserver = new PerformanceObserver((list) => {
-        if (!enabled) return;
+        if (level === "off") return;
         list.getEntries().forEach((entry) => {
           if (entry.duration < 50) return;
           pushBounded(
@@ -23202,33 +23233,10 @@
       stopLongTaskObserver();
     }
   };
-  var DouYinPerformance = {
-    enable() {
-      enabled = true;
-      startLongTaskObserver();
-      return this.snapshot();
-    },
-    disable() {
-      enabled = false;
-      stopLongTaskObserver();
-      return this.snapshot();
-    },
-    isEnabled() {
-      return enabled;
-    },
-    reset() {
-      durationMap.clear();
-      counterMap.clear();
-      gaugeMap.clear();
-      recentSlowCalls.length = 0;
-      longTasks.length = 0;
-      recentEvents.length = 0;
-      return this.snapshot();
-    },
-    record(key, durationMs, meta) {
-      if (!enabled || !Number.isFinite(durationMs)) return;
-      const resolvedMeta = resolveMeta(meta);
-      const entry = durationMap.get(key) ?? {
+  var getOrCreateDurationEntry = (key) => {
+    let entry = durationMap.get(key);
+    if (!entry) {
+      entry = {
         key,
         count: 0,
         totalMs: 0,
@@ -23237,13 +23245,107 @@
         slowCount: 0,
         lastTime: "",
       };
+      durationMap.set(key, entry);
+    }
+    return entry;
+  };
+  var DouYinPerformance = {
+    enable(nextLevel = "aggregate") {
+      level = normalizeActiveLevel(nextLevel);
+      startLongTaskObserver();
+      return this.snapshot();
+    },
+    setLevel(nextLevel) {
+      if (nextLevel === "off") return this.disable();
+      return this.enable(nextLevel);
+    },
+    getLevel() {
+      return level;
+    },
+    disable() {
+      level = "off";
+      stopLongTaskObserver();
+      return this.snapshot();
+    },
+    isEnabled() {
+      return level !== "off";
+    },
+    isTraceEnabled() {
+      return level === "trace";
+    },
+    reset() {
+      durationMap.clear();
+      counterMap.clear();
+      gaugeMap.clear();
+      recentSlowCalls.length = 0;
+      longTasks.length = 0;
+      clearRecentEvents();
+      return this.snapshot();
+    },
+    registerBenchmarkReset(key, resetFn) {
+      benchmarkResetHooks.set(key, resetFn);
+      return () => {
+        if (benchmarkResetHooks.get(key) === resetFn) benchmarkResetHooks.delete(key);
+      };
+    },
+    resetBenchmarkState() {
+      const executedHooks = [];
+      benchmarkResetHooks.forEach((resetFn, key) => {
+        resetFn();
+        executedHooks.push(key);
+      });
+      return {
+        ...this.reset(),
+        resetHooks: executedHooks,
+      };
+    },
+    record(key, durationMs, meta) {
+      if (level === "off" || !Number.isFinite(durationMs)) return;
+      const entry = getOrCreateDurationEntry(key);
       entry.count++;
       entry.totalMs += durationMs;
       entry.maxMs = Math.max(entry.maxMs, durationMs);
       entry.lastMs = durationMs;
-      entry.lastTime = nowTime();
-      entry.lastMeta = resolvedMeta;
-      pushPerfEvent("duration", key, resolvedMeta, durationMs);
+      const isSlow = durationMs >= SLOW_THRESHOLD_MS;
+      if (isSlow) entry.slowCount++;
+      if (level === "trace") {
+        const resolvedMeta = resolveMeta(meta);
+        const timestamp = nowTime();
+        entry.lastTime = timestamp;
+        entry.lastMeta = resolvedMeta;
+        pushPerfEvent("duration", key, resolvedMeta, durationMs, timestamp);
+        if (isSlow)
+          pushBounded(
+            recentSlowCalls,
+            {
+              key,
+              durationMs: roundMs(durationMs),
+              time: timestamp,
+              meta: resolvedMeta,
+            },
+            MAX_RECENT_SLOW_CALLS
+          );
+        return;
+      }
+      if (isSlow)
+        pushBounded(
+          recentSlowCalls,
+          {
+            key,
+            durationMs: roundMs(durationMs),
+            time: nowTime(),
+            meta: resolveMeta(meta),
+          },
+          MAX_RECENT_SLOW_CALLS
+        );
+    },
+    recordHot(key, durationMs) {
+      if (level === "off" || !Number.isFinite(durationMs)) return;
+      const entry = getOrCreateDurationEntry(key);
+      entry.count++;
+      entry.totalMs += durationMs;
+      entry.maxMs = Math.max(entry.maxMs, durationMs);
+      entry.lastMs = durationMs;
       if (durationMs >= SLOW_THRESHOLD_MS) {
         entry.slowCount++;
         pushBounded(
@@ -23251,78 +23353,154 @@
           {
             key,
             durationMs: roundMs(durationMs),
-            time: entry.lastTime,
-            meta: resolvedMeta,
+            time: nowTime(),
           },
           MAX_RECENT_SLOW_CALLS
         );
       }
-      durationMap.set(key, entry);
+    },
+    recordAggregate(key, stats, meta) {
+      if (
+        level === "off" ||
+        !Number.isFinite(stats.count) ||
+        stats.count <= 0 ||
+        !Number.isFinite(stats.totalMs) ||
+        !Number.isFinite(stats.maxMs)
+      )
+        return;
+      const entry = getOrCreateDurationEntry(key);
+      entry.count += stats.count;
+      entry.totalMs += stats.totalMs;
+      entry.maxMs = Math.max(entry.maxMs, stats.maxMs);
+      entry.lastMs = stats.lastMs != null && Number.isFinite(stats.lastMs) ? stats.lastMs : stats.maxMs;
+      const slowCount =
+        stats.slowCount != null && Number.isFinite(stats.slowCount)
+          ? Math.max(0, stats.slowCount)
+          : stats.maxMs >= SLOW_THRESHOLD_MS
+            ? 1
+            : 0;
+      entry.slowCount += slowCount;
+      if (level === "trace") {
+        const resolvedMeta = resolveMeta(meta);
+        const timestamp = nowTime();
+        entry.lastTime = timestamp;
+        entry.lastMeta = resolvedMeta;
+        pushPerfEvent("duration", key, resolvedMeta, stats.totalMs, timestamp);
+        if (slowCount > 0)
+          pushBounded(
+            recentSlowCalls,
+            {
+              key,
+              durationMs: roundMs(stats.maxMs),
+              time: timestamp,
+              meta: resolvedMeta,
+            },
+            MAX_RECENT_SLOW_CALLS
+          );
+        return;
+      }
+      if (slowCount > 0)
+        pushBounded(
+          recentSlowCalls,
+          {
+            key,
+            durationMs: roundMs(stats.maxMs),
+            time: nowTime(),
+            meta: resolveMeta(meta),
+          },
+          MAX_RECENT_SLOW_CALLS
+        );
     },
     measure(key, fn, meta) {
-      if (!enabled) return fn();
+      if (level === "off") return fn();
       const startedAt = performance.now();
       try {
         const result = fn();
-        if (isThenable$1(result))
+        if (isThenable$2(result))
           return result.then(
             (value) => {
               this.record(key, performance.now() - startedAt, meta);
               return value;
             },
             (error) => {
-              this.record(key, performance.now() - startedAt, () => ({
-                ...resolveMeta(meta),
-                errored: true,
-              }));
+              this.record(
+                key,
+                performance.now() - startedAt,
+                level === "trace"
+                  ? () => ({
+                      ...resolveMeta(meta),
+                      errored: true,
+                    })
+                  : meta
+              );
               throw error;
             }
           );
         this.record(key, performance.now() - startedAt, meta);
         return result;
       } catch (error) {
-        this.record(key, performance.now() - startedAt, () => ({
-          ...resolveMeta(meta),
-          errored: true,
-        }));
+        this.record(
+          key,
+          performance.now() - startedAt,
+          level === "trace"
+            ? () => ({
+                ...resolveMeta(meta),
+                errored: true,
+              })
+            : meta
+        );
         throw error;
       }
     },
     increment(key, count = 1, meta) {
-      if (!enabled || !Number.isFinite(count)) return;
-      const entry = counterMap.get(key) ?? {
-        key,
-        count: 0,
-        total: 0,
-        last: 0,
-        lastTime: "",
-      };
+      if (level === "off" || !Number.isFinite(count)) return;
+      let entry = counterMap.get(key);
+      if (!entry) {
+        entry = {
+          key,
+          count: 0,
+          total: 0,
+          last: 0,
+          lastTime: "",
+        };
+        counterMap.set(key, entry);
+      }
       entry.count++;
       entry.total += count;
       entry.last = count;
-      entry.lastTime = nowTime();
-      entry.lastMeta = resolveMeta(meta);
-      pushPerfEvent("counter", key, entry.lastMeta);
-      counterMap.set(key, entry);
+      if (level === "trace") {
+        const timestamp = nowTime();
+        const resolvedMeta = resolveMeta(meta);
+        entry.lastTime = timestamp;
+        entry.lastMeta = resolvedMeta;
+        pushPerfEvent("counter", key, resolvedMeta, void 0, timestamp);
+      }
     },
     gauge(key, value, meta) {
-      if (!enabled || !Number.isFinite(value)) return;
-      const entry = gaugeMap.get(key) ?? {
-        key,
-        value,
-        max: value,
-        min: value,
-        count: 0,
-        lastTime: "",
-      };
+      if (level === "off" || !Number.isFinite(value)) return;
+      let entry = gaugeMap.get(key);
+      if (!entry) {
+        entry = {
+          key,
+          value,
+          max: value,
+          min: value,
+          count: 0,
+          lastTime: "",
+        };
+        gaugeMap.set(key, entry);
+      }
       entry.value = value;
       entry.max = Math.max(entry.max, value);
       entry.min = Math.min(entry.min, value);
       entry.count++;
-      entry.lastTime = nowTime();
-      entry.lastMeta = resolveMeta(meta);
-      pushPerfEvent("gauge", key, entry.lastMeta);
-      gaugeMap.set(key, entry);
+      if (level === "trace") {
+        const timestamp = nowTime();
+        const resolvedMeta = resolveMeta(meta);
+        entry.lastTime = timestamp;
+        entry.lastMeta = resolvedMeta;
+        pushPerfEvent("gauge", key, resolvedMeta, void 0, timestamp);
+      }
     },
     snapshot() {
       const durations = Array.from(durationMap.values())
@@ -23330,14 +23508,16 @@
         .sort((a, b) => b.totalMs - a.totalMs);
       const counters = Array.from(counterMap.values()).sort((a, b) => b.total - a.total);
       const gauges = Array.from(gaugeMap.values()).sort((a, b) => b.value - a.value);
+      const allRecentEvents = getRecentEvents();
       return {
-        enabled,
+        enabled: level !== "off",
+        level,
         slowThresholdMs: SLOW_THRESHOLD_MS,
         durations,
         counters,
         gauges,
         recentSlowCalls: [...recentSlowCalls],
-        events: recentEvents.slice(-50),
+        events: allRecentEvents.slice(-50),
         longTask: {
           supported: detectLongTaskSupport(),
           active: Boolean(longTaskObserver),
@@ -23347,7 +23527,7 @@
             before: LONG_TASK_EVENT_BEFORE_WINDOW_MS,
             after: LONG_TASK_EVENT_AFTER_WINDOW_MS,
           },
-          recent: longTasks.map((entry) => formatLongTaskEntry(entry)),
+          recent: longTasks.map((entry) => formatLongTaskEntry(entry, allRecentEvents)),
         },
         privacy: {
           urlQueryRedacted: true,
@@ -23495,6 +23675,7 @@
   var DEFAULT_MIN_INTERVAL_MS = 100;
   var DEFAULT_PRIORITY = "frame";
   var MAX_SELECTOR_GATE_MUTATION_RECORDS = 40;
+  var SELECTOR_GATE_BUDGET_MS = 2;
   var MAX_PENDING_RECORDS_PER_TASK = 300;
   var FRAME_SLICE_BUDGET_MS = 5;
   var IDLE_SLICE_BUDGET_MS = 4;
@@ -23519,7 +23700,7 @@
     const fn = globalThis.cancelIdleCallback;
     return typeof fn === "function" ? fn : void 0;
   };
-  var isThenable = (value) => {
+  var isThenable$1 = (value) => {
     return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
   };
   var isElement = (node) => {
@@ -23693,23 +23874,31 @@
     for (let index = 0; index < mutations.length; index++) task.pendingRecords.push(mutations[index]);
     return shouldSchedule;
   };
-  var incrementCounterAggregate = (aggregates, task) => {
+  var incrementCounterAggregate = (aggregates, task, collectTaskIdSample) => {
     const aggregate = aggregates.get(task.scope) ?? {
       count: 0,
       taskIdSample: [],
     };
     aggregate.count++;
-    if (aggregate.taskIdSample.length < MAX_DIAGNOSTIC_TASK_ID_SAMPLE) aggregate.taskIdSample.push(task.id);
+    if (collectTaskIdSample && aggregate.taskIdSample.length < MAX_DIAGNOSTIC_TASK_ID_SAMPLE)
+      aggregate.taskIdSample.push(task.id);
     aggregates.set(task.scope, aggregate);
   };
-  var recordCounterAggregates = (counterName, aggregates, meta) => {
+  var recordCounterAggregates = (counterName, aggregates, meta, reasonSuffix) => {
     aggregates.forEach((aggregate, scope) => {
-      DouYinPerformance.increment(`observer.scheduler.${scope}.${counterName}`, aggregate.count, {
+      const counterMeta = {
         ...meta,
         affectedTaskCount: aggregate.count,
         taskIdSample: aggregate.taskIdSample,
         truncatedTaskIdCount: Math.max(0, aggregate.count - aggregate.taskIdSample.length),
-      });
+      };
+      DouYinPerformance.increment(`observer.scheduler.${scope}.${counterName}`, aggregate.count, counterMeta);
+      if (reasonSuffix)
+        DouYinPerformance.increment(
+          `observer.scheduler.${scope}.${counterName}.${reasonSuffix}`,
+          aggregate.count,
+          counterMeta
+        );
     });
   };
   var getQueueFlushState = (group, priority) => {
@@ -23792,17 +23981,27 @@
     }
     return false;
   };
-  var collectMatchingMutations = (task, mutations, bypassSelectorGate) => {
+  var collectMatchingMutations = (task, mutations, gateStartedAt) => {
     const selectors = task.mutationSelectors;
-    if (!selectors?.length || bypassSelectorGate) return mutations;
+    if (!selectors?.length)
+      return {
+        status: "matched",
+        mutations,
+      };
     let matched;
     for (let index = 0; index < mutations.length; index++) {
+      if (index > 0 && performance.now() - gateStartedAt >= SELECTOR_GATE_BUDGET_MS)
+        return { status: "timeBudgetExceeded" };
       const mutation = mutations[index];
       if (mutationMatchesSelectors(mutation, selectors))
         if (matched === void 0) matched = [mutation];
         else matched.push(mutation);
     }
-    return matched;
+    if (!matched) return { status: "gated" };
+    return {
+      status: "matched",
+      mutations: matched,
+    };
   };
   var scheduleFlush = (group, priority, delayMs = 0) => {
     if (group.tasks.size === 0 || !hasPendingTasks(group, priority)) return;
@@ -23889,7 +24088,7 @@
         () => task.run(batch),
         () => getTaskRunMeta(task, pendingTaskCount, batch)
       );
-      if (isThenable(result)) {
+      if (isThenable$1(result)) {
         result.then(
           () => {
             finishTaskRun(task);
@@ -23970,34 +24169,54 @@
     rescheduleQueueAfterFlush(group, priority, yielded);
   };
   var handleMutationRecords = (group, mutations) => {
+    let checkedTaskCount = 0;
     let matchedTaskCount = 0;
     let gatedTaskCount = 0;
     let bypassedTaskCount = 0;
     let shouldScheduleFrame = false;
     let shouldScheduleIdle = false;
-    const bypassSelectorGate = mutations.length > MAX_SELECTOR_GATE_MUTATION_RECORDS;
+    const bypassByRecordCount = mutations.length > MAX_SELECTOR_GATE_MUTATION_RECORDS;
+    let bypassRemainingTasks = bypassByRecordCount;
+    let bypassReason = bypassByRecordCount ? "recordCount" : void 0;
     const diagnosticsEnabled = DouYinPerformance.isEnabled();
+    const traceEnabled = diagnosticsEnabled && DouYinPerformance.isTraceEnabled();
     const gatedCounterAggregates = diagnosticsEnabled ? new Map() : void 0;
     const bypassedCounterAggregates = diagnosticsEnabled ? new Map() : void 0;
+    let gateElapsedMs = 0;
     DouYinPerformance.measure(
       getCallbackKey(group),
       () => {
+        const gateStartedAt = bypassByRecordCount ? 0 : performance.now();
         group.tasks.forEach((task) => {
           let taskMutations;
-          if (bypassSelectorGate && task.mutationSelectors?.length) {
-            taskMutations = mutations;
-            if (bypassedCounterAggregates) {
-              bypassedTaskCount++;
-              incrementCounterAggregate(bypassedCounterAggregates, task);
+          if (!Boolean(task.mutationSelectors?.length)) taskMutations = mutations;
+          else {
+            if (
+              !bypassRemainingTasks &&
+              checkedTaskCount > 0 &&
+              performance.now() - gateStartedAt >= SELECTOR_GATE_BUDGET_MS
+            ) {
+              bypassRemainingTasks = true;
+              bypassReason = "timeBudget";
             }
-          } else {
-            taskMutations = collectMatchingMutations(task, mutations, bypassSelectorGate);
-            if (!taskMutations) {
-              if (gatedCounterAggregates) {
+            if (bypassRemainingTasks) {
+              taskMutations = mutations;
+              bypassedTaskCount++;
+              if (bypassedCounterAggregates) incrementCounterAggregate(bypassedCounterAggregates, task, traceEnabled);
+            } else {
+              checkedTaskCount++;
+              const matchResult = collectMatchingMutations(task, mutations, gateStartedAt);
+              if (matchResult.status === "timeBudgetExceeded") {
+                bypassRemainingTasks = true;
+                bypassReason = "timeBudget";
+                taskMutations = mutations;
+                bypassedTaskCount++;
+                if (bypassedCounterAggregates) incrementCounterAggregate(bypassedCounterAggregates, task, traceEnabled);
+              } else if (matchResult.status === "gated") {
                 gatedTaskCount++;
-                incrementCounterAggregate(gatedCounterAggregates, task);
-              }
-              return;
+                if (gatedCounterAggregates) incrementCounterAggregate(gatedCounterAggregates, task, traceEnabled);
+                return;
+              } else taskMutations = matchResult.mutations;
             }
           }
           matchedTaskCount++;
@@ -24005,23 +24224,44 @@
             if (task.priority === "idle") shouldScheduleIdle = true;
             else shouldScheduleFrame = true;
         });
-        if (bypassedCounterAggregates)
-          recordCounterAggregates("gateBypassed", bypassedCounterAggregates, {
-            reason: "largeMutationBatch",
-            mutationCount: mutations.length,
-          });
-        if (gatedCounterAggregates) recordCounterAggregates("gated", gatedCounterAggregates, { reason: "selector" });
+        gateElapsedMs = bypassByRecordCount ? 0 : Math.round((performance.now() - gateStartedAt) * 100) / 100;
+        if (bypassedCounterAggregates && bypassedCounterAggregates.size > 0 && bypassReason)
+          recordCounterAggregates(
+            "gateBypassed",
+            bypassedCounterAggregates,
+            {
+              reason: bypassReason,
+              mutationCount: mutations.length,
+              gateBudgetMs: SELECTOR_GATE_BUDGET_MS,
+              gateElapsedMs,
+            },
+            bypassReason
+          );
+        if (gatedCounterAggregates && gatedCounterAggregates.size > 0)
+          recordCounterAggregates("gated", gatedCounterAggregates, { reason: "selector" });
         if (shouldScheduleFrame) scheduleFlush(group, "frame");
         if (shouldScheduleIdle) scheduleFlush(group, "idle");
       },
-      () => ({
-        ...getGroupMeta(group, mutations),
-        matchedTaskCount,
-        gatedTaskCount,
-        bypassedTaskCount,
-        selectorGateMode: bypassSelectorGate ? "bypassed-large-batch" : "selector",
-        selectorGateThreshold: MAX_SELECTOR_GATE_MUTATION_RECORDS,
-      })
+      () => {
+        const effectiveBypassReason = bypassedTaskCount > 0 ? bypassReason : void 0;
+        return {
+          ...getGroupMeta(group, mutations),
+          checkedTaskCount,
+          matchedTaskCount,
+          gatedTaskCount,
+          bypassedTaskCount,
+          selectorGateMode:
+            effectiveBypassReason === "recordCount"
+              ? "bypassed-record-count"
+              : effectiveBypassReason === "timeBudget"
+                ? "bypassed-time-budget"
+                : "selector",
+          selectorGateBypassReason: effectiveBypassReason,
+          selectorGateThreshold: MAX_SELECTOR_GATE_MUTATION_RECORDS,
+          selectorGateBudgetMs: SELECTOR_GATE_BUDGET_MS,
+          selectorGateElapsedMs: gateElapsedMs,
+        };
+      }
     );
   };
   var getOrCreateGroup = (target, config) => {
@@ -29235,6 +29475,85 @@
     }
   };
   var filterDiagnosticsStore = new FilterDiagnosticsStore();
+  var createFilterBatchPerfMetrics = (scopeName, ruleCount, itemCount) => ({
+    scopeName,
+    ruleCount,
+    itemCount,
+    evaluatedAwemeCount: 0,
+    ruleAttemptCount: 0,
+    dynamicConditionAttemptCount: 0,
+    customFunctionAttemptCount: 0,
+    awaitCount: 0,
+    ruleCpuMs: 0,
+    maxRuleSliceMs: 0,
+    lastRuleSliceMs: 0,
+    slowRuleSliceCount: 0,
+  });
+  var FILTER_RULE_SLOW_THRESHOLD_MS = 16;
+  var commitRuleMatchAggregate = (metrics) => {
+    if (metrics.ruleAttemptCount <= 0) return;
+    DouYinPerformance.recordAggregate(
+      "filter.rule.match",
+      {
+        count: metrics.ruleAttemptCount,
+        totalMs: metrics.ruleCpuMs,
+        maxMs: metrics.maxRuleSliceMs,
+        lastMs: metrics.lastRuleSliceMs,
+        slowCount: metrics.slowRuleSliceCount,
+      },
+      {
+        scopeName: metrics.scopeName,
+        ruleCount: metrics.ruleCount,
+        itemCount: metrics.itemCount,
+        evaluatedAwemeCount: metrics.evaluatedAwemeCount,
+        dynamicConditionAttemptCount: metrics.dynamicConditionAttemptCount,
+        customFunctionAttemptCount: metrics.customFunctionAttemptCount,
+        awaitCount: metrics.awaitCount,
+      }
+    );
+  };
+  var flushFilterBatchPerfMetrics = (metrics) => {
+    if (!metrics || !DouYinPerformance.isEnabled()) return;
+    commitRuleMatchAggregate(metrics);
+    DouYinPerformance.record(`filter.response.${metrics.scopeName}.ruleCpu`, metrics.ruleCpuMs, {
+      scopeName: metrics.scopeName,
+      ruleCount: metrics.ruleCount,
+      itemCount: metrics.itemCount,
+      evaluatedAwemeCount: metrics.evaluatedAwemeCount,
+      ruleAttemptCount: metrics.ruleAttemptCount,
+      dynamicConditionAttemptCount: metrics.dynamicConditionAttemptCount,
+      customFunctionAttemptCount: metrics.customFunctionAttemptCount,
+      awaitCount: metrics.awaitCount,
+    });
+    DouYinPerformance.increment(`filter.response.${metrics.scopeName}.ruleAttempts`, metrics.ruleAttemptCount, {
+      scopeName: metrics.scopeName,
+      ruleCount: metrics.ruleCount,
+      evaluatedAwemeCount: metrics.evaluatedAwemeCount,
+    });
+    if (metrics.dynamicConditionAttemptCount > 0)
+      DouYinPerformance.increment(
+        `filter.response.${metrics.scopeName}.dynamicAttempts`,
+        metrics.dynamicConditionAttemptCount,
+        { scopeName: metrics.scopeName }
+      );
+    if (metrics.customFunctionAttemptCount > 0)
+      DouYinPerformance.increment(
+        `filter.response.${metrics.scopeName}.customFunctionAttempts`,
+        metrics.customFunctionAttemptCount,
+        { scopeName: metrics.scopeName }
+      );
+    DouYinPerformance.increment(`filter.response.${metrics.scopeName}.awaitCount`, metrics.awaitCount, {
+      scopeName: metrics.scopeName,
+      ruleCount: metrics.ruleCount,
+    });
+  };
+  var recordRuleCpuSlice = (metrics, sliceStartedAt) => {
+    const elapsedMs = performance.now() - sliceStartedAt;
+    metrics.ruleCpuMs += elapsedMs;
+    metrics.lastRuleSliceMs = elapsedMs;
+    if (elapsedMs > metrics.maxRuleSliceMs) metrics.maxRuleSliceMs = elapsedMs;
+    if (elapsedMs >= FILTER_RULE_SLOW_THRESHOLD_MS) metrics.slowRuleSliceCount++;
+  };
   var normalizeRuleNameList = (ruleName) => (Array.isArray(ruleName) ? ruleName : [ruleName]);
   var parseNumberComparator = (ruleValue) => {
     const trimRuleValue = ruleValue.trim();
@@ -29277,10 +29596,12 @@
     }
   };
   var prepareFilterRuleOption = (option) => {
-    const isFunctionHandler = Boolean(option.isFunctionHandler);
+    const isFunctionHandler = Boolean(option.isFunctionHandler) && typeof option.ruleValue === "string";
     const ruleValue = option.ruleValue;
     return {
       option,
+      isFunctionHandler,
+      rawRuleValue: ruleValue,
       stringRuleValue: createStringRuleValue(ruleValue, isFunctionHandler),
       numberComparator: isFunctionHandler ? null : parseNumberComparator(ruleValue),
       booleanRuleValue: isFunctionHandler ? void 0 : ruleValue.trim(),
@@ -29304,7 +29625,7 @@
     transformer;
     diagnosticsStore;
     handlerFunctionMap = new Map();
-    preparedRuleArrayMap = new Map();
+    preparedRulePlanMap = new Map();
     constructor(transformer = new AwemeInfoTransformer(), diagnosticsStore = filterDiagnosticsStore) {
       this.transformer = transformer;
       this.diagnosticsStore = diagnosticsStore;
@@ -29314,7 +29635,7 @@
         this.invalidateAll();
         return;
       }
-      this.preparedRuleArrayMap.clear();
+      this.preparedRulePlanMap.clear();
       const keyPrefix = ruleUuid + ":";
       Array.from(this.handlerFunctionMap.keys()).forEach((key) => {
         if (key.startsWith(keyPrefix)) this.handlerFunctionMap.delete(key);
@@ -29322,21 +29643,40 @@
     }
     invalidateAll() {
       this.handlerFunctionMap.clear();
-      this.preparedRuleArrayMap.clear();
+      this.preparedRulePlanMap.clear();
     }
-    prepareRules(rules) {
-      const cachedRules = this.preparedRuleArrayMap.get(rules);
-      if (cachedRules) return cachedRules;
-      const preparedRules = rules.map((rule) => ({
-        rule,
-        ruleNameList: normalizeRuleNameList(rule.data.ruleName),
-        mainOption: prepareFilterRuleOption(rule.data),
-        dynamicOptions: Array.isArray(rule.dynamicData)
-          ? rule.dynamicData.map((option) => prepareFilterRuleOption(option))
-          : [],
-      }));
-      this.preparedRuleArrayMap.set(rules, preparedRules);
-      return preparedRules;
+    clearDiagnostics() {
+      this.diagnosticsStore.clearAll();
+    }
+    prepareRulePlan(rules) {
+      const cachedPlan = this.preparedRulePlanMap.get(rules);
+      if (cachedPlan) return cachedPlan;
+      let hasAsyncHandler = false;
+      const plan = {
+        rules: rules.map((rule) => {
+          const mainOption = prepareFilterRuleOption(rule.data);
+          const dynamicOptions = Array.isArray(rule.dynamicData)
+            ? rule.dynamicData.map((option) => prepareFilterRuleOption(option))
+            : [];
+          const ruleHasAsyncHandler =
+            mainOption.isFunctionHandler || dynamicOptions.some((dynamicOption) => dynamicOption.isFunctionHandler);
+          if (ruleHasAsyncHandler) hasAsyncHandler = true;
+          return {
+            rule,
+            ruleNameList: normalizeRuleNameList(rule.data.ruleName),
+            mainOption,
+            dynamicOptions,
+            hasAsyncHandler: ruleHasAsyncHandler,
+          };
+        }),
+        hasAsyncHandler,
+      };
+      this.preparedRulePlanMap.set(rules, plan);
+      return plan;
+    }
+    hasAsyncHandler(rules) {
+      if (!rules.length) return false;
+      return this.prepareRulePlan(rules).hasAsyncHandler;
     }
     getDiagnostics(ruleUuid) {
       if (ruleUuid) return this.diagnosticsStore.getRuleDiagnostic(ruleUuid);
@@ -29358,206 +29698,474 @@
         ...extraLogData,
       });
     }
+    buildRuleCheckConfig(videoInfoKey, videoInfoValue, preparedOption, awemeInfo, transformAwemeInfo, rule, scopeName) {
+      return {
+        videoInfoKey,
+        videoInfoValue,
+        ruleKey: preparedOption.option.ruleName,
+        ruleValue: preparedOption.rawRuleValue,
+        stringRuleValue: preparedOption.stringRuleValue,
+        numberComparator: preparedOption.numberComparator,
+        booleanRuleValue: preparedOption.booleanRuleValue,
+        awemeInfo,
+        transformAwemeInfo,
+        rule,
+        scopeName,
+      };
+    }
+    checkDeclarativeRule(videoInfoValue, prepared, createLazyConfig) {
+      if (videoInfoValue == null) return false;
+      const rawRuleValue = prepared.rawRuleValue;
+      if (rawRuleValue == null) return false;
+      if (typeof videoInfoValue === "string") {
+        const ruleValue = prepared.stringRuleValue ?? rawRuleValue;
+        if (ruleValue instanceof RegExp) return ruleValue.test(videoInfoValue);
+        return Boolean(videoInfoValue.match(ruleValue));
+      }
+      if (typeof videoInfoValue === "object") {
+        if (Array.isArray(videoInfoValue)) {
+          const ruleValue = prepared.stringRuleValue ?? rawRuleValue;
+          if (ruleValue instanceof RegExp)
+            for (let index = 0; index < videoInfoValue.length; index++) {
+              const awemeInfoDictValue = videoInfoValue[index];
+              if (
+                typeof awemeInfoDictValue === "string" &&
+                awemeInfoDictValue.length > 0 &&
+                ruleValue.test(awemeInfoDictValue)
+              )
+                return true;
+            }
+          else
+            for (let index = 0; index < videoInfoValue.length; index++) {
+              const awemeInfoDictValue = videoInfoValue[index];
+              if (
+                typeof awemeInfoDictValue === "string" &&
+                awemeInfoDictValue.length > 0 &&
+                awemeInfoDictValue.match(ruleValue)
+              )
+                return true;
+            }
+        }
+        return false;
+      }
+      if (typeof videoInfoValue === "number") {
+        if (prepared.numberComparator) return compareNumberValue(videoInfoValue, prepared.numberComparator);
+        if (typeof rawRuleValue === "string") {
+          if (!rawRuleValue.trim().match(/(\d+)/)) {
+            log.warn(
+              "过滤器-解析比较大小的数字失败: ",
+              createLazyConfig?.() ?? {
+                videoInfoValue,
+                ruleValue: rawRuleValue,
+              }
+            );
+            return false;
+          }
+          log.warn(
+            "视频过滤器-未经允许的比较符号: ",
+            createLazyConfig?.() ?? {
+              videoInfoValue,
+              ruleValue: rawRuleValue,
+            }
+          );
+          return false;
+        }
+        return false;
+      }
+      if (typeof videoInfoValue === "boolean") {
+        if (typeof rawRuleValue === "string") {
+          const trimRuleValue = prepared.booleanRuleValue ?? rawRuleValue.trim();
+          return (videoInfoValue ? "true" : "false") === trimRuleValue;
+        }
+        return false;
+      }
+      return false;
+    }
+    async checkFunctionRule(config, ruleDynamicOption, metrics) {
+      if (config.videoInfoValue == null || config.ruleValue == null) return false;
+      if (metrics) {
+        metrics.customFunctionAttemptCount++;
+        metrics.awaitCount++;
+      }
+      const data = {
+        ruleKey: config.ruleKey,
+        transformAwemeInfo: config.transformAwemeInfo,
+        awemeInfo: config.awemeInfo,
+      };
+      const functionCacheKey = `${config.rule.uuid}:${ruleDynamicOption.ruleValue}`;
+      let handlerFunction;
+      let handlerResult;
+      try {
+        if (this.handlerFunctionMap.has(functionCacheKey))
+          handlerFunction = this.handlerFunctionMap.get(functionCacheKey);
+        else {
+          handlerFunction = utils.createFunction("data", ruleDynamicOption.ruleValue, true).bind({
+            utils,
+            DOMUtils: domUtils$2,
+            httpx,
+            Qmsg: qmsg,
+            pops: __pops__,
+            log,
+            window,
+            unsafeWindow: _unsafeWindow,
+          });
+          this.handlerFunctionMap.set(functionCacheKey, handlerFunction);
+        }
+        handlerResult = await DouYinPerformance.measure("filter.rule.customFunction", () => handlerFunction(data), {
+          scopeName: config.scopeName,
+          ruleUuid: config.rule.uuid,
+          ruleName: config.rule.name,
+          ruleKey: config.ruleKey,
+        });
+      } catch (error) {
+        this.recordFunctionRuleError(config, ruleDynamicOption, error);
+        return false;
+      }
+      if (typeof handlerResult !== "boolean") {
+        const error = new TypeError("视频过滤器规则: 函数返回值类型必须为boolean类型");
+        this.recordFunctionRuleError(config, ruleDynamicOption, error, { handlerResult });
+        return false;
+      }
+      return handlerResult;
+    }
     async checkFilterWithRule(config, ruleDynamicOption) {
       const matchStartedAt = DouYinPerformance.isEnabled() ? performance.now() : void 0;
       try {
-        if (config.videoInfoValue == null) return false;
-        if (config.ruleValue == null) return false;
-        if (Boolean(ruleDynamicOption.isFunctionHandler) && typeof config.ruleValue === "string") {
-          const data = {
-            ruleKey: config.ruleKey,
-            transformAwemeInfo: config.transformAwemeInfo,
-            awemeInfo: config.awemeInfo,
-          };
-          const functionCacheKey = `${config.rule.uuid}:${ruleDynamicOption.ruleValue}`;
-          let handlerFunction;
-          let handlerResult;
-          try {
-            if (this.handlerFunctionMap.has(functionCacheKey))
-              handlerFunction = this.handlerFunctionMap.get(functionCacheKey);
-            else {
-              handlerFunction = utils.createFunction("data", ruleDynamicOption.ruleValue, true).bind({
-                utils,
-                DOMUtils: domUtils$2,
-                httpx,
-                Qmsg: qmsg,
-                pops: __pops__,
-                log,
-                window,
-                unsafeWindow: _unsafeWindow,
-              });
-              this.handlerFunctionMap.set(functionCacheKey, handlerFunction);
-            }
-            handlerResult = await DouYinPerformance.measure("filter.rule.customFunction", () => handlerFunction(data), {
-              scopeName: config.scopeName,
-              ruleUuid: config.rule.uuid,
-              ruleName: config.rule.name,
-              ruleKey: config.ruleKey,
-            });
-          } catch (error) {
-            this.recordFunctionRuleError(config, ruleDynamicOption, error);
-            return false;
-          }
-          if (typeof handlerResult !== "boolean") {
-            const error = new TypeError("视频过滤器规则: 函数返回值类型必须为boolean类型");
-            this.recordFunctionRuleError(config, ruleDynamicOption, error, { handlerResult });
-            return false;
-          }
-          return handlerResult;
-        }
-        if (typeof config.videoInfoValue === "string") {
-          const ruleValue = config.stringRuleValue ?? config.ruleValue;
-          if (config.videoInfoValue.match(ruleValue)) return true;
-        } else if (typeof config.videoInfoValue === "object") {
-          if (Array.isArray(config.videoInfoValue)) {
-            if (
-              config.videoInfoValue.find((awemeInfoDictValue) => {
-                if (typeof awemeInfoDictValue === "string" && config.ruleValue != null) {
-                  const ruleValue = config.stringRuleValue ?? config.ruleValue;
-                  return Boolean(awemeInfoDictValue.match(ruleValue));
-                } else return false;
-              })
-            )
-              return true;
-          }
-        } else if (typeof config.videoInfoValue === "number") {
-          if (config.numberComparator) return compareNumberValue(config.videoInfoValue, config.numberComparator);
-          if (typeof config.ruleValue === "string") {
-            const ruleValue = config.ruleValue.trim();
-            const compareNumberMatch = ruleValue.match(/(\d+)/);
-            if (!compareNumberMatch) {
-              log.warn("过滤器-解析比较大小的数字失败: ", config);
-              return false;
-            }
-            const compareNumber = Number(compareNumberMatch[1]);
-            if (ruleValue.startsWith(">")) {
-              if (ruleValue.startsWith(">=")) {
-                if (config.videoInfoValue >= compareNumber) return true;
-              } else if (config.videoInfoValue > compareNumber) return true;
-            } else if (ruleValue.startsWith("<")) {
-              if (ruleValue.startsWith("<=")) {
-                if (config.videoInfoValue <= compareNumber) return true;
-              } else if (config.videoInfoValue < compareNumber) return true;
-            } else if (ruleValue.startsWith("=")) {
-              if (config.videoInfoValue === compareNumber) return true;
-            } else {
-              log.warn("视频过滤器-未经允许的比较符号: ", config);
-              return false;
-            }
-          }
-        } else if (typeof config.videoInfoValue === "boolean") {
-          if (typeof config.ruleValue === "string") {
-            const trimRuleValue = config.booleanRuleValue ?? config.ruleValue.trim();
-            return config.videoInfoValue.toString() === trimRuleValue;
-          }
-        }
-        return false;
+        if (config.videoInfoValue == null || config.ruleValue == null) return false;
+        if (Boolean(ruleDynamicOption.isFunctionHandler) && typeof config.ruleValue === "string")
+          return await this.checkFunctionRule(config, ruleDynamicOption);
+        const preparedOption = {
+          option: ruleDynamicOption,
+          isFunctionHandler: false,
+          rawRuleValue: config.ruleValue,
+          stringRuleValue:
+            config.stringRuleValue !== void 0
+              ? config.stringRuleValue
+              : config.ruleValue instanceof RegExp
+                ? config.ruleValue
+                : createStringRuleValue(config.ruleValue, false),
+          numberComparator:
+            config.numberComparator !== void 0
+              ? config.numberComparator
+              : typeof config.ruleValue === "string"
+                ? parseNumberComparator(config.ruleValue)
+                : null,
+          booleanRuleValue:
+            config.booleanRuleValue !== void 0
+              ? config.booleanRuleValue
+              : typeof config.ruleValue === "string"
+                ? config.ruleValue.trim()
+                : void 0,
+        };
+        return this.checkDeclarativeRule(config.videoInfoValue, preparedOption, () => config);
       } finally {
         if (matchStartedAt != null)
-          DouYinPerformance.record("filter.rule.match", performance.now() - matchStartedAt, {
-            scopeName: config.scopeName,
-            ruleUuid: config.rule.uuid,
-            ruleName: config.rule.name,
-            ruleKey: config.ruleKey,
-            isFunctionHandler: Boolean(ruleDynamicOption.isFunctionHandler),
-          });
+          DouYinPerformance.recordHot("filter.rule.match", performance.now() - matchStartedAt);
       }
     }
-    async checkAwemeInfoIsFilter(rules, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName = from) {
+    logMatchedRule(filterRule, tagKey, tagValue, mainOption, dynamicOptions, awemeInfo, transformAwemeInfo, scopeName) {
+      const config = this.buildRuleCheckConfig(
+        tagKey,
+        tagValue,
+        mainOption,
+        awemeInfo,
+        transformAwemeInfo,
+        filterRule,
+        scopeName
+      );
+      if (dynamicOptions.length > 0) {
+        const dynamicConfigList = dynamicOptions.map((dynamicPreparedOption) => {
+          const dynamicTagKey = dynamicPreparedOption.option.ruleName;
+          const dynamicTagValue = transformAwemeInfo[dynamicTagKey];
+          return this.buildRuleCheckConfig(
+            dynamicTagKey,
+            dynamicTagValue,
+            dynamicPreparedOption,
+            awemeInfo,
+            transformAwemeInfo,
+            filterRule,
+            scopeName
+          );
+        });
+        log.success(`视频过滤器-多组 ==> ${filterRule.name}`, {
+          transformAwemeInfo,
+          config,
+          awemeInfo,
+          filterRule,
+          dynamicConfigList,
+        });
+        return;
+      }
+      log.success(`视频过滤器 ==> ${filterRule.name}`, {
+        transformAwemeInfo,
+        config,
+        awemeInfo,
+        filterRule,
+      });
+    }
+    checkAwemeWithPlanSync(plan, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, metrics) {
       const transformAwemeInfo = DouYinPerformance.measure(
         `filter.transform.${from}`,
         () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false),
         { scopeName }
       );
-      let flag = false;
       let matchedFilterOption = null;
       const matchedFilterOptionList = [];
       const notMatchedFilterRule = [];
-      const preparedRules = this.prepareRules(rules);
-      outerLoop: for (let index = 0; index < preparedRules.length; index++) {
-        const preparedRule = preparedRules[index];
-        const filterRule = preparedRule.rule;
-        const ruleStartTime = performance.now();
-        const ruleNameList = preparedRule.ruleNameList;
-        for (let ruleNameIndex = 0; ruleNameIndex < ruleNameList.length; ruleNameIndex++) {
-          const ruleName = ruleNameList[ruleNameIndex];
-          if (!Reflect.has(transformAwemeInfo, ruleName)) continue;
-          const tagKey = ruleName;
-          const config = {
-            videoInfoKey: tagKey,
-            videoInfoValue: transformAwemeInfo[tagKey],
-            ruleKey: filterRule.data.ruleName,
-            ruleValue: filterRule.data.ruleValue,
-            stringRuleValue: preparedRule.mainOption.stringRuleValue,
-            numberComparator: preparedRule.mainOption.numberComparator,
-            booleanRuleValue: preparedRule.mainOption.booleanRuleValue,
-            awemeInfo,
-            transformAwemeInfo,
-            rule: filterRule,
-            scopeName,
-          };
-          flag = await this.checkFilterWithRule(config, filterRule.data);
-          if (flag)
-            if (Array.isArray(filterRule.dynamicData) && filterRule.dynamicData.length) {
-              const dynamicConfigList = [];
-              for (let dynamicIndex = 0; dynamicIndex < filterRule.dynamicData.length; dynamicIndex++) {
-                const dynamicPreparedOption = preparedRule.dynamicOptions[dynamicIndex];
-                const dynamicOption = dynamicPreparedOption.option;
-                const dynamicTagKey = dynamicOption.ruleName;
-                const dynamicConfig = {
-                  videoInfoKey: dynamicTagKey,
-                  videoInfoValue: transformAwemeInfo[dynamicTagKey],
-                  ruleKey: dynamicOption.ruleName,
-                  ruleValue: dynamicOption.ruleValue,
-                  stringRuleValue: dynamicPreparedOption.stringRuleValue,
-                  numberComparator: dynamicPreparedOption.numberComparator,
-                  booleanRuleValue: dynamicPreparedOption.booleanRuleValue,
-                  awemeInfo,
-                  transformAwemeInfo,
-                  rule: filterRule,
-                  scopeName,
-                };
-                dynamicConfigList.push(dynamicConfig);
-                const dynamicCheckFlag = await this.checkFilterWithRule(dynamicConfig, dynamicOption);
-                flag = flag && dynamicCheckFlag;
+      const preparedRules = plan.rules;
+      let sliceStartedAt;
+      if (metrics) {
+        metrics.evaluatedAwemeCount++;
+        sliceStartedAt = performance.now();
+      }
+      try {
+        outerLoop: for (let index = 0; index < preparedRules.length; index++) {
+          const preparedRule = preparedRules[index];
+          const filterRule = preparedRule.rule;
+          const ruleNameList = preparedRule.ruleNameList;
+          const mainOption = preparedRule.mainOption;
+          const dynamicOptions = preparedRule.dynamicOptions;
+          for (let ruleNameIndex = 0; ruleNameIndex < ruleNameList.length; ruleNameIndex++) {
+            const ruleName = ruleNameList[ruleNameIndex];
+            if (!Reflect.has(transformAwemeInfo, ruleName)) continue;
+            const tagValue = transformAwemeInfo[ruleName];
+            if (metrics) metrics.ruleAttemptCount++;
+            let flag = this.checkDeclarativeRule(tagValue, mainOption, () =>
+              this.buildRuleCheckConfig(
+                ruleName,
+                tagValue,
+                mainOption,
+                awemeInfo,
+                transformAwemeInfo,
+                filterRule,
+                scopeName
+              )
+            );
+            if (flag && dynamicOptions.length > 0)
+              for (let dynamicIndex = 0; dynamicIndex < dynamicOptions.length; dynamicIndex++) {
+                const dynamicPreparedOption = dynamicOptions[dynamicIndex];
+                const dynamicTagKey = dynamicPreparedOption.option.ruleName;
+                const dynamicTagValue = transformAwemeInfo[dynamicTagKey];
+                if (metrics) {
+                  metrics.ruleAttemptCount++;
+                  metrics.dynamicConditionAttemptCount++;
+                }
+                flag = this.checkDeclarativeRule(dynamicTagValue, dynamicPreparedOption, () =>
+                  this.buildRuleCheckConfig(
+                    dynamicTagKey,
+                    dynamicTagValue,
+                    dynamicPreparedOption,
+                    awemeInfo,
+                    transformAwemeInfo,
+                    filterRule,
+                    scopeName
+                  )
+                );
                 if (!flag) break;
               }
-              if (flag)
-                log.success(`视频过滤器-多组 ==> ${filterRule.name}`, {
-                  transformAwemeInfo,
-                  config,
-                  awemeInfo,
-                  filterRule,
-                  dynamicConfigList,
-                });
-            } else
-              log.success(`视频过滤器 ==> ${filterRule.name}`, {
-                transformAwemeInfo,
-                config,
-                awemeInfo,
+            if (flag) {
+              this.logMatchedRule(
                 filterRule,
+                ruleName,
+                tagValue,
+                mainOption,
+                dynamicOptions,
+                awemeInfo,
+                transformAwemeInfo,
+                scopeName
+              );
+              this.diagnosticsStore.recordMatch(filterRule, {
+                scope: scopeName,
+                awemeId: transformAwemeInfo.awemeId,
+                durationMs: sliceStartedAt != null ? performance.now() - sliceStartedAt : void 0,
               });
-          if (flag) {
-            this.diagnosticsStore.recordMatch(filterRule, {
-              scope: scopeName,
-              awemeId: transformAwemeInfo.awemeId,
-              durationMs: performance.now() - ruleStartTime,
-            });
-            if (isQueryAllMatchedFilterRules) matchedFilterOptionList.push(filterRule);
-            else {
-              matchedFilterOption = filterRule;
-              break outerLoop;
-            }
-          } else if (isQueryAllMatchedFilterRules) notMatchedFilterRule.push(filterRule);
+              if (isQueryAllMatchedFilterRules) matchedFilterOptionList.push(filterRule);
+              else {
+                matchedFilterOption = filterRule;
+                break outerLoop;
+              }
+            } else if (isQueryAllMatchedFilterRules) notMatchedFilterRule.push(filterRule);
+          }
         }
+      } finally {
+        if (metrics && sliceStartedAt != null) recordRuleCpuSlice(metrics, sliceStartedAt);
       }
       return {
-        isFilter: flag,
+        isFilter: isQueryAllMatchedFilterRules ? matchedFilterOptionList.length > 0 : matchedFilterOption !== null,
         matchedFilterRule: isQueryAllMatchedFilterRules ? matchedFilterOptionList : matchedFilterOption,
         notMatchedFilterRule: isQueryAllMatchedFilterRules ? notMatchedFilterRule : null,
         transformAwemeInfo,
         awemeInfo,
       };
+    }
+    async checkAwemeWithPlanAsync(plan, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, metrics) {
+      const transformAwemeInfo = DouYinPerformance.measure(
+        `filter.transform.${from}`,
+        () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false),
+        { scopeName }
+      );
+      let matchedFilterOption = null;
+      const matchedFilterOptionList = [];
+      const notMatchedFilterRule = [];
+      const preparedRules = plan.rules;
+      let sliceStartedAt;
+      if (metrics) {
+        metrics.evaluatedAwemeCount++;
+        sliceStartedAt = performance.now();
+      }
+      const flushSyncSlice = () => {
+        if (metrics && sliceStartedAt != null) {
+          recordRuleCpuSlice(metrics, sliceStartedAt);
+          sliceStartedAt = void 0;
+        }
+      };
+      const resumeSyncSlice = () => {
+        if (metrics) sliceStartedAt = performance.now();
+      };
+      try {
+        outerLoop: for (let index = 0; index < preparedRules.length; index++) {
+          const preparedRule = preparedRules[index];
+          const filterRule = preparedRule.rule;
+          const ruleNameList = preparedRule.ruleNameList;
+          const mainOption = preparedRule.mainOption;
+          const dynamicOptions = preparedRule.dynamicOptions;
+          for (let ruleNameIndex = 0; ruleNameIndex < ruleNameList.length; ruleNameIndex++) {
+            const ruleName = ruleNameList[ruleNameIndex];
+            if (!Reflect.has(transformAwemeInfo, ruleName)) continue;
+            const tagValue = transformAwemeInfo[ruleName];
+            if (metrics) metrics.ruleAttemptCount++;
+            let flag;
+            if (mainOption.isFunctionHandler) {
+              const config = this.buildRuleCheckConfig(
+                ruleName,
+                tagValue,
+                mainOption,
+                awemeInfo,
+                transformAwemeInfo,
+                filterRule,
+                scopeName
+              );
+              flushSyncSlice();
+              flag = await this.checkFunctionRule(config, mainOption.option, metrics);
+              resumeSyncSlice();
+            } else
+              flag = this.checkDeclarativeRule(tagValue, mainOption, () =>
+                this.buildRuleCheckConfig(
+                  ruleName,
+                  tagValue,
+                  mainOption,
+                  awemeInfo,
+                  transformAwemeInfo,
+                  filterRule,
+                  scopeName
+                )
+              );
+            if (flag && dynamicOptions.length > 0)
+              for (let dynamicIndex = 0; dynamicIndex < dynamicOptions.length; dynamicIndex++) {
+                const dynamicPreparedOption = dynamicOptions[dynamicIndex];
+                const dynamicTagKey = dynamicPreparedOption.option.ruleName;
+                const dynamicTagValue = transformAwemeInfo[dynamicTagKey];
+                if (metrics) {
+                  metrics.ruleAttemptCount++;
+                  metrics.dynamicConditionAttemptCount++;
+                }
+                if (dynamicPreparedOption.isFunctionHandler) {
+                  const dynamicConfig = this.buildRuleCheckConfig(
+                    dynamicTagKey,
+                    dynamicTagValue,
+                    dynamicPreparedOption,
+                    awemeInfo,
+                    transformAwemeInfo,
+                    filterRule,
+                    scopeName
+                  );
+                  flushSyncSlice();
+                  flag = await this.checkFunctionRule(dynamicConfig, dynamicPreparedOption.option, metrics);
+                  resumeSyncSlice();
+                } else
+                  flag = this.checkDeclarativeRule(dynamicTagValue, dynamicPreparedOption, () =>
+                    this.buildRuleCheckConfig(
+                      dynamicTagKey,
+                      dynamicTagValue,
+                      dynamicPreparedOption,
+                      awemeInfo,
+                      transformAwemeInfo,
+                      filterRule,
+                      scopeName
+                    )
+                  );
+                if (!flag) break;
+              }
+            if (flag) {
+              this.logMatchedRule(
+                filterRule,
+                ruleName,
+                tagValue,
+                mainOption,
+                dynamicOptions,
+                awemeInfo,
+                transformAwemeInfo,
+                scopeName
+              );
+              this.diagnosticsStore.recordMatch(filterRule, {
+                scope: scopeName,
+                awemeId: transformAwemeInfo.awemeId,
+                durationMs: sliceStartedAt != null ? performance.now() - sliceStartedAt : void 0,
+              });
+              if (isQueryAllMatchedFilterRules) matchedFilterOptionList.push(filterRule);
+              else {
+                matchedFilterOption = filterRule;
+                break outerLoop;
+              }
+            } else if (isQueryAllMatchedFilterRules) notMatchedFilterRule.push(filterRule);
+          }
+        }
+      } finally {
+        flushSyncSlice();
+      }
+      return {
+        isFilter: isQueryAllMatchedFilterRules ? matchedFilterOptionList.length > 0 : matchedFilterOption !== null,
+        matchedFilterRule: isQueryAllMatchedFilterRules ? matchedFilterOptionList : matchedFilterOption,
+        notMatchedFilterRule: isQueryAllMatchedFilterRules ? notMatchedFilterRule : null,
+        transformAwemeInfo,
+        awemeInfo,
+      };
+    }
+    checkAwemeInfoIsFilterSync(rules, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName = from, batchMetrics) {
+      const plan = this.prepareRulePlan(rules);
+      if (plan.hasAsyncHandler)
+        throw new Error("checkAwemeInfoIsFilterSync cannot run rule plans containing async function handlers");
+      const localMetrics =
+        batchMetrics ??
+        (DouYinPerformance.isEnabled() ? createFilterBatchPerfMetrics(scopeName, rules.length, 1) : void 0);
+      const result = this.checkAwemeWithPlanSync(
+        plan,
+        awemeInfo,
+        from,
+        isQueryAllMatchedFilterRules,
+        scopeName,
+        localMetrics
+      );
+      if (!batchMetrics && localMetrics) commitRuleMatchAggregate(localMetrics);
+      return result;
+    }
+    async checkAwemeInfoIsFilter(rules, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName = from, batchMetrics) {
+      const plan = this.prepareRulePlan(rules);
+      const localMetrics =
+        batchMetrics ??
+        (DouYinPerformance.isEnabled() ? createFilterBatchPerfMetrics(scopeName, rules.length, 1) : void 0);
+      const result = plan.hasAsyncHandler
+        ? await this.checkAwemeWithPlanAsync(
+            plan,
+            awemeInfo,
+            from,
+            isQueryAllMatchedFilterRules,
+            scopeName,
+            localMetrics
+          )
+        : this.checkAwemeWithPlanSync(plan, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, localMetrics);
+      if (!batchMetrics && localMetrics) commitRuleMatchAggregate(localMetrics);
+      return result;
     }
   };
   var DouYinVideoFilterBase = class DouYinVideoFilterBase {
@@ -29579,14 +30187,37 @@
     async checkFilterWithRule(config, ruleDynamicOption) {
       return this.ruleEngine.checkFilterWithRule(config, ruleDynamicOption);
     }
-    async checkAwemeInfoIsFilter(rules, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName) {
-      return this.ruleEngine.checkAwemeInfoIsFilter(rules, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName);
+    hasAsyncHandler(rules) {
+      return this.ruleEngine.hasAsyncHandler(rules);
+    }
+    checkAwemeInfoIsFilterSync(rules, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, batchMetrics) {
+      return this.ruleEngine.checkAwemeInfoIsFilterSync(
+        rules,
+        awemeInfo,
+        from,
+        isQueryAllMatchedFilterRules,
+        scopeName,
+        batchMetrics
+      );
+    }
+    async checkAwemeInfoIsFilter(rules, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, batchMetrics) {
+      return this.ruleEngine.checkAwemeInfoIsFilter(
+        rules,
+        awemeInfo,
+        from,
+        isQueryAllMatchedFilterRules,
+        scopeName,
+        batchMetrics
+      );
     }
     invalidateRule(ruleUuid) {
       this.ruleEngine.invalidateRule(ruleUuid);
     }
     invalidateAllRules() {
       this.ruleEngine.invalidateAll();
+    }
+    clearRuleDiagnostics() {
+      this.ruleEngine.clearDiagnostics();
     }
     getRuleDiagnostics(ruleUuid) {
       if (ruleUuid) return this.ruleEngine.getDiagnostics(ruleUuid);
@@ -30260,6 +30891,7 @@
     __videoFilterRuleStorage: null,
     __filterBase: null,
     __filterRuleVersion: 0,
+    __networkAwemeCacheSeq: 0,
     __filterRuleCache: null,
     get videoFilterRuleStorage() {
       if (this.__videoFilterRuleStorage == null)
@@ -30299,16 +30931,45 @@
         this.onlyShowFilteredVideo = void 0;
       }
     },
+    setNetworkAwemeInfo(awemeId, info) {
+      const items = this.networkAwemeInfoMap.getItems();
+      if (items.has(awemeId)) items.delete(awemeId);
+      items.set(awemeId, {
+        awemeInfo: info.awemeInfo,
+        transformAwemeInfo: info.transformAwemeInfo,
+        index: info.index ?? ++this.__networkAwemeCacheSeq,
+      });
+    },
     trimNetworkAwemeInfoMap(maxLength) {
-      const overflowCount = this.networkAwemeInfoMap.length - maxLength;
-      if (overflowCount <= 0) return;
-      Array.from(this.networkAwemeInfoMap)
-        .sort(([, itemA], [, itemB]) => itemA.index - itemB.index)
-        .slice(0, overflowCount)
-        .map(([key]) => key)
-        .forEach((key) => {
-          this.networkAwemeInfoMap.delete(key);
+      const items = this.networkAwemeInfoMap.getItems();
+      const normalizedMaxLength = Math.max(0, maxLength);
+      if (items.size - normalizedMaxLength <= 0) return 0;
+      const startedAt = DouYinPerformance.isEnabled() ? performance.now() : void 0;
+      let removedCount = 0;
+      while (items.size > normalizedMaxLength) {
+        const oldest = items.keys().next();
+        if (oldest.done) break;
+        items.delete(oldest.value);
+        removedCount++;
+      }
+      if (startedAt != null && removedCount > 0) {
+        DouYinPerformance.record("filter.cache.trim", performance.now() - startedAt, {
+          maxLength: normalizedMaxLength,
+          removedCount,
+          remainingSize: items.size,
         });
+        DouYinPerformance.increment("filter.cache.trim.removedCount", removedCount, {
+          maxLength: normalizedMaxLength,
+          remainingSize: items.size,
+        });
+      }
+      return removedCount;
+    },
+    resetDiagnosticsAndCaches() {
+      this.networkAwemeInfoMap.clear();
+      this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.clear();
+      this.__networkAwemeCacheSeq = 0;
+      this.__filterBase?.clearRuleDiagnostics();
     },
     getFilterRules(scopeName, useEnableRule = true) {
       const scopeKey = scopeName ?? "all";
@@ -30365,6 +31026,12 @@
       return rules;
     },
   };
+  DouYinPerformance.registerBenchmarkReset("videoFilterState", () => {
+    DouYinVideoFilterState.resetDiagnosticsAndCaches();
+  });
+  var isThenable = (value) => {
+    return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
+  };
   function registerVideoFilterNetworkHook(state = DouYinVideoFilterState) {
     const filterBase = state.filterBase;
     const createNetworkAwemeInfoBatch = () => ({ recordedCount: 0 });
@@ -30397,10 +31064,9 @@
         }
       }
       if (typeof awemeFilterInfoResult.transformAwemeInfo.awemeId === "string") {
-        state.networkAwemeInfoMap.set(awemeFilterInfoResult.transformAwemeInfo.awemeId, {
+        state.setNetworkAwemeInfo(awemeFilterInfoResult.transformAwemeInfo.awemeId, {
           awemeInfo: awemeFilterInfoResult.awemeInfo,
           transformAwemeInfo: awemeFilterInfoResult.transformAwemeInfo,
-          index: performance.now(),
         });
         batch.recordedCount++;
       }
@@ -30442,106 +31108,142 @@
       DouYinPerformance.increment(`filter.response.${scopeName}.items`, result.count, { filtered: result.filter });
       DouYinPerformance.increment(`filter.response.${scopeName}.filtered`, result.filter, { count: result.count });
     };
-    const xhr_hook_callback_1 = (scopeName, request) => {
-      const originResponse = request.response;
-      request.response = async (response) => {
-        if (typeof originResponse === "function") await originResponse(response);
-        return DouYinPerformance.measure(
-          `filter.response.${scopeName}.total`,
-          async () => {
-            const filterRules = state.getFilterRules(scopeName);
-            if (!filterRules.length) return;
-            const data = parseResponseData(scopeName, response);
-            const aweme_list = data.aweme_list;
-            if (Array.isArray(aweme_list)) {
-              const batch = createNetworkAwemeInfoBatch();
-              const filterInfo = {
-                filter: 0,
-                count: aweme_list.length,
-              };
-              await DouYinPerformance.measure(
-                `filter.response.${scopeName}.awemeLoop`,
-                async () => {
-                  for (let index = 0; index < aweme_list.length; index++) {
-                    const awemeInfo = aweme_list[index] || {};
-                    const filterResult = await filterBase.checkAwemeInfoIsFilter(
-                      filterRules,
-                      awemeInfo,
-                      "network",
-                      false,
-                      scopeName
-                    );
-                    checkFilterCallBack(filterResult, batch);
-                    if (filterResult.isFilter) {
-                      filterInfo.filter++;
-                      filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-                      filterBase.removeAweme(aweme_list, index--);
-                    }
-                  }
-                },
-                { count: filterInfo.count }
+    const finalizeResponseBatch = (
+      scopeName,
+      response,
+      data,
+      batch,
+      filterInfo,
+      batchPerfMetrics,
+      logPrefix,
+      shouldWriteResponse = true
+    ) => {
+      flushFilterBatchPerfMetrics(batchPerfMetrics);
+      if (logPrefix && filterInfo.filter)
+        log.info(`${logPrefix} ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`);
+      flushNetworkAwemeInfoBatch(batch);
+      recordFilterResponseResult(scopeName, filterInfo);
+      if (shouldWriteResponse) writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
+    };
+    const processAwemeList = (scopeName, logPrefix, response, data, list, extractAwemeInfo, filterRules) => {
+      const batch = createNetworkAwemeInfoBatch();
+      const filterInfo = {
+        filter: 0,
+        count: list.length,
+      };
+      const batchPerfMetrics = DouYinPerformance.isEnabled()
+        ? createFilterBatchPerfMetrics(scopeName, filterRules.length, list.length)
+        : void 0;
+      if (!filterBase.hasAsyncHandler(filterRules)) {
+        DouYinPerformance.measure(
+          `filter.response.${scopeName}.awemeLoop`,
+          () => {
+            for (let index = 0; index < list.length; index++) {
+              const awemeInfo = extractAwemeInfo(list[index]);
+              const filterResult = filterBase.checkAwemeInfoIsFilterSync(
+                filterRules,
+                awemeInfo,
+                "network",
+                false,
+                scopeName,
+                batchPerfMetrics
               );
-              if (filterInfo.filter)
-                log.info(
-                  `xhr_hook_callback_1 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
-                );
-              flushNetworkAwemeInfoBatch(batch);
-              recordFilterResponseResult(scopeName, filterInfo);
-              writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
+              checkFilterCallBack(filterResult, batch);
+              if (filterResult.isFilter) {
+                filterInfo.filter++;
+                filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
+                filterBase.removeAweme(list, index--);
+              }
             }
           },
-          () => getSafeResponseMeta(scopeName, response.finalUrl)
+          { count: filterInfo.count }
         );
+        finalizeResponseBatch(scopeName, response, data, batch, filterInfo, batchPerfMetrics, logPrefix);
+        return;
+      }
+      return (async () => {
+        await DouYinPerformance.measure(
+          `filter.response.${scopeName}.awemeLoop`,
+          async () => {
+            for (let index = 0; index < list.length; index++) {
+              const awemeInfo = extractAwemeInfo(list[index]);
+              if (batchPerfMetrics) batchPerfMetrics.awaitCount++;
+              const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                filterRules,
+                awemeInfo,
+                "network",
+                false,
+                scopeName,
+                batchPerfMetrics
+              );
+              checkFilterCallBack(filterResult, batch);
+              if (filterResult.isFilter) {
+                filterInfo.filter++;
+                filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
+                filterBase.removeAweme(list, index--);
+              }
+            }
+          },
+          { count: filterInfo.count }
+        );
+        finalizeResponseBatch(scopeName, response, data, batch, filterInfo, batchPerfMetrics, logPrefix);
+      })();
+    };
+    const xhr_hook_callback_1 = (scopeName, request) => {
+      const originResponse = request.response;
+      request.response = (response) => {
+        const processResponse = () =>
+          DouYinPerformance.measure(
+            `filter.response.${scopeName}.total`,
+            () => {
+              const filterRules = state.getFilterRules(scopeName);
+              if (!filterRules.length) return;
+              const data = parseResponseData(scopeName, response);
+              const aweme_list = data.aweme_list;
+              if (Array.isArray(aweme_list))
+                return processAwemeList(
+                  scopeName,
+                  "xhr_hook_callback_1",
+                  response,
+                  data,
+                  aweme_list,
+                  (item) => item || {},
+                  filterRules
+                );
+            },
+            () => getSafeResponseMeta(scopeName, response.finalUrl)
+          );
+        if (typeof originResponse === "function") {
+          const originResult = originResponse(response);
+          if (isThenable(originResult)) return originResult.then(() => processResponse());
+        }
+        return processResponse();
       };
     };
     const xhr_hook_callback_2 = (scopeName, request) => {
       request.response = (response) =>
         DouYinPerformance.measure(
           `filter.response.${scopeName}.total`,
-          async () => {
+          () => {
             const filterRules = state.getFilterRules(scopeName);
             if (!filterRules.length) return;
             const data = parseResponseData(scopeName, response);
             const aweme_list = data.data;
-            if (Array.isArray(aweme_list)) {
-              const batch = createNetworkAwemeInfoBatch();
-              const filterInfo = {
-                filter: 0,
-                count: aweme_list.length,
-              };
-              await DouYinPerformance.measure(
-                `filter.response.${scopeName}.awemeLoop`,
-                async () => {
-                  for (let index = 0; index < aweme_list.length; index++) {
-                    const awemeItem = aweme_list[index];
-                    const awemeInfo = awemeItem["aweme"] || {};
-                    if (typeof awemeItem?.["cell_room"] === "object" && awemeItem?.["cell_room"] != null)
-                      awemeInfo["cell_room"] = awemeItem?.["cell_room"];
-                    const filterResult = await filterBase.checkAwemeInfoIsFilter(
-                      filterRules,
-                      awemeInfo,
-                      "network",
-                      false,
-                      scopeName
-                    );
-                    checkFilterCallBack(filterResult, batch);
-                    if (filterResult.isFilter) {
-                      filterInfo.filter++;
-                      filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-                      filterBase.removeAweme(aweme_list, index--);
-                    }
-                  }
+            if (Array.isArray(aweme_list))
+              return processAwemeList(
+                scopeName,
+                "xhr_hook_callback_2",
+                response,
+                data,
+                aweme_list,
+                (awemeItem) => {
+                  const awemeInfo = awemeItem["aweme"] || {};
+                  if (typeof awemeItem?.["cell_room"] === "object" && awemeItem?.["cell_room"] != null)
+                    awemeInfo["cell_room"] = awemeItem?.["cell_room"];
+                  return awemeInfo;
                 },
-                { count: filterInfo.count }
+                filterRules
               );
-              if (filterInfo.filter)
-                log.info(
-                  `xhr_hook_callback_2 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
-                );
-              flushNetworkAwemeInfoBatch(batch);
-              recordFilterResponseResult(scopeName, filterInfo);
-              writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
-            }
           },
           () => getSafeResponseMeta(scopeName, response.finalUrl)
         );
@@ -30550,52 +31252,26 @@
       request.response = (response) =>
         DouYinPerformance.measure(
           `filter.response.${scopeName}.total`,
-          async () => {
+          () => {
             const filterRules = state.getFilterRules(scopeName);
             if (!filterRules.length) return;
             const data = parseResponseData(scopeName, response);
             const cards = data["cards"];
-            if (Array.isArray(cards)) {
-              const batch = createNetworkAwemeInfoBatch();
-              const filterInfo = {
-                filter: 0,
-                count: cards.length,
-              };
-              await DouYinPerformance.measure(
-                `filter.response.${scopeName}.awemeLoop`,
-                async () => {
-                  for (let index = 0; index < cards.length; index++) {
-                    const awemeItem = cards[index];
-                    const awemeInfo = DouYinPerformance.measure(
-                      `filter.response.${scopeName}.jsonParse`,
-                      () => utils.toJSON(awemeItem?.["aweme"] || "{}"),
-                      { nestedField: "cards.aweme" }
-                    );
-                    const filterResult = await filterBase.checkAwemeInfoIsFilter(
-                      filterRules,
-                      awemeInfo,
-                      "network",
-                      false,
-                      scopeName
-                    );
-                    checkFilterCallBack(filterResult, batch);
-                    if (filterResult.isFilter) {
-                      filterInfo.filter++;
-                      filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-                      filterBase.removeAweme(cards, index--);
-                    }
-                  }
-                },
-                { count: filterInfo.count }
+            if (Array.isArray(cards))
+              return processAwemeList(
+                scopeName,
+                "xhr_hook_callback_3",
+                response,
+                data,
+                cards,
+                (awemeItem) =>
+                  DouYinPerformance.measure(
+                    `filter.response.${scopeName}.jsonParse`,
+                    () => utils.toJSON(awemeItem?.["aweme"] || "{}"),
+                    { nestedField: "cards.aweme" }
+                  ),
+                filterRules
               );
-              if (filterInfo.filter)
-                log.info(
-                  `xhr_hook_callback_3 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
-                );
-              flushNetworkAwemeInfoBatch(batch);
-              recordFilterResponseResult(scopeName, filterInfo);
-              writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
-            }
           },
           () => getSafeResponseMeta(scopeName, response.finalUrl)
         );
@@ -30604,20 +31280,24 @@
       request.response = (response) =>
         DouYinPerformance.measure(
           `filter.response.${scopeName}.total`,
-          async () => {
+          () => {
             const filterRules = state.getFilterRules(scopeName);
             if (!filterRules.length) return;
             const data = parseResponseData(scopeName, response);
             const aweme_list = data["data"];
-            if (Array.isArray(aweme_list)) {
-              const batch = createNetworkAwemeInfoBatch();
-              const filterInfo = {
-                filter: 0,
-                count: aweme_list.length,
-              };
-              await DouYinPerformance.measure(
+            if (!Array.isArray(aweme_list)) return;
+            const batch = createNetworkAwemeInfoBatch();
+            const filterInfo = {
+              filter: 0,
+              count: aweme_list.length,
+            };
+            const batchPerfMetrics = DouYinPerformance.isEnabled()
+              ? createFilterBatchPerfMetrics(scopeName, filterRules.length, aweme_list.length)
+              : void 0;
+            if (!filterBase.hasAsyncHandler(filterRules)) {
+              DouYinPerformance.measure(
                 `filter.response.${scopeName}.awemeLoop`,
-                async () => {
+                () => {
                   for (let index = 0; index < aweme_list.length; index++) {
                     const awemeItem = aweme_list[index];
                     const awemeInfo = awemeItem["aweme_info"] || {};
@@ -30627,12 +31307,13 @@
                       if (Array.isArray(awemeMixInfoItems)) {
                         for (let mixIndex = 0; mixIndex < awemeMixInfoItems.length; mixIndex++) {
                           const mixItem = awemeMixInfoItems[mixIndex];
-                          const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                          const filterResult = filterBase.checkAwemeInfoIsFilterSync(
                             filterRules,
                             mixItem,
                             "network",
                             false,
-                            scopeName
+                            scopeName,
+                            batchPerfMetrics
                           );
                           checkFilterCallBack(filterResult, batch);
                           if (filterResult.isFilter) {
@@ -30644,12 +31325,13 @@
                         if (awemeMixInfoItems.length === 0) filterBase.removeAweme(aweme_list, index--);
                       }
                     } else {
-                      const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                      const filterResult = filterBase.checkAwemeInfoIsFilterSync(
                         filterRules,
                         awemeInfo,
                         "network",
                         false,
-                        scopeName
+                        scopeName,
+                        batchPerfMetrics
                       );
                       checkFilterCallBack(filterResult, batch);
                       if (filterResult.isFilter) {
@@ -30662,14 +31344,79 @@
                 },
                 { count: filterInfo.count }
               );
-              if (filterInfo.filter)
-                log.info(
-                  `xhr_hook_callback_4 ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`
-                );
-              flushNetworkAwemeInfoBatch(batch);
-              recordFilterResponseResult(scopeName, filterInfo);
-              writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
+              finalizeResponseBatch(
+                scopeName,
+                response,
+                data,
+                batch,
+                filterInfo,
+                batchPerfMetrics,
+                "xhr_hook_callback_4"
+              );
+              return;
             }
+            return (async () => {
+              await DouYinPerformance.measure(
+                `filter.response.${scopeName}.awemeLoop`,
+                async () => {
+                  for (let index = 0; index < aweme_list.length; index++) {
+                    const awemeItem = aweme_list[index];
+                    const awemeInfo = awemeItem["aweme_info"] || {};
+                    const awemeMixInfo = awemeItem?.["aweme_mix_info"];
+                    if (awemeInfo == null && typeof awemeMixInfo && awemeMixInfo != null) {
+                      const awemeMixInfoItems = awemeMixInfo?.["mix_items"];
+                      if (Array.isArray(awemeMixInfoItems)) {
+                        for (let mixIndex = 0; mixIndex < awemeMixInfoItems.length; mixIndex++) {
+                          const mixItem = awemeMixInfoItems[mixIndex];
+                          if (batchPerfMetrics) batchPerfMetrics.awaitCount++;
+                          const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                            filterRules,
+                            mixItem,
+                            "network",
+                            false,
+                            scopeName,
+                            batchPerfMetrics
+                          );
+                          checkFilterCallBack(filterResult, batch);
+                          if (filterResult.isFilter) {
+                            filterInfo.filter++;
+                            filterBase.sendDislikeVideo(filterResult.matchedFilterRule, mixItem);
+                            filterBase.removeAweme(awemeMixInfoItems, mixIndex--);
+                          }
+                        }
+                        if (awemeMixInfoItems.length === 0) filterBase.removeAweme(aweme_list, index--);
+                      }
+                    } else {
+                      if (batchPerfMetrics) batchPerfMetrics.awaitCount++;
+                      const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                        filterRules,
+                        awemeInfo,
+                        "network",
+                        false,
+                        scopeName,
+                        batchPerfMetrics
+                      );
+                      checkFilterCallBack(filterResult, batch);
+                      if (filterResult.isFilter) {
+                        filterInfo.filter++;
+                        filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
+                        filterBase.removeAweme(aweme_list, index--);
+                      }
+                    }
+                  }
+                },
+                { count: filterInfo.count }
+              );
+              finalizeResponseBatch(
+                scopeName,
+                response,
+                data,
+                batch,
+                filterInfo,
+                batchPerfMetrics,
+                "xhr_hook_callback_4"
+              );
+            })();
           },
           () => getSafeResponseMeta(scopeName, response.finalUrl)
         );
@@ -30678,25 +31425,78 @@
       request.response = (response) =>
         DouYinPerformance.measure(
           `filter.response.${scopeName}.total`,
-          async () => {
+          () => {
             const filterRules = state.getFilterRules(scopeName);
             if (!filterRules.length) return;
-            const awemeInfo = parseResponseData(scopeName, response)["aweme_detail"];
-            if (typeof awemeInfo === "object" && awemeInfo != null) {
-              const batch = createNetworkAwemeInfoBatch();
-              const filterResult = await DouYinPerformance.measure(
+            const data = parseResponseData(scopeName, response);
+            const awemeInfo = data["aweme_detail"];
+            if (typeof awemeInfo !== "object" || awemeInfo == null) return;
+            const batch = createNetworkAwemeInfoBatch();
+            const batchPerfMetrics = DouYinPerformance.isEnabled()
+              ? createFilterBatchPerfMetrics(scopeName, filterRules.length, 1)
+              : void 0;
+            if (!filterBase.hasAsyncHandler(filterRules)) {
+              const filterResult = DouYinPerformance.measure(
                 `filter.response.${scopeName}.awemeLoop`,
-                () => filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "network", false, scopeName),
+                () =>
+                  filterBase.checkAwemeInfoIsFilterSync(
+                    filterRules,
+                    awemeInfo,
+                    "network",
+                    false,
+                    scopeName,
+                    batchPerfMetrics
+                  ),
                 { count: 1 }
               );
               checkFilterCallBack(filterResult, batch);
               if (filterResult.isFilter) filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-              flushNetworkAwemeInfoBatch(batch);
-              recordFilterResponseResult(scopeName, {
-                count: 1,
-                filter: filterResult.isFilter ? 1 : 0,
-              });
+              finalizeResponseBatch(
+                scopeName,
+                response,
+                data,
+                batch,
+                {
+                  count: 1,
+                  filter: filterResult.isFilter ? 1 : 0,
+                },
+                batchPerfMetrics,
+                void 0,
+                false
+              );
+              return;
             }
+            return (async () => {
+              if (batchPerfMetrics) batchPerfMetrics.awaitCount++;
+              const filterResult = await DouYinPerformance.measure(
+                `filter.response.${scopeName}.awemeLoop`,
+                () =>
+                  filterBase.checkAwemeInfoIsFilter(
+                    filterRules,
+                    awemeInfo,
+                    "network",
+                    false,
+                    scopeName,
+                    batchPerfMetrics
+                  ),
+                { count: 1 }
+              );
+              checkFilterCallBack(filterResult, batch);
+              if (filterResult.isFilter) filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
+              finalizeResponseBatch(
+                scopeName,
+                response,
+                data,
+                batch,
+                {
+                  count: 1,
+                  filter: filterResult.isFilter ? 1 : 0,
+                },
+                batchPerfMetrics,
+                void 0,
+                false
+              );
+            })();
           },
           () => getSafeResponseMeta(scopeName, response.finalUrl)
         );
@@ -32891,7 +33691,10 @@
       };
     },
     trimNetworkAwemeInfoMap(maxLength) {
-      this.$data.trimNetworkAwemeInfoMap(maxLength);
+      return this.$data.trimNetworkAwemeInfoMap(maxLength);
+    },
+    resetDiagnosticsAndCaches() {
+      this.$data.resetDiagnosticsAndCaches();
     },
     getFilterRules(scopeName, useEnableRule = true) {
       return this.$data.getFilterRules(scopeName, useEnableRule);

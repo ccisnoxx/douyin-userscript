@@ -43,6 +43,7 @@ export const DouYinVideoFilterState = {
   __videoFilterRuleStorage: null as null | FilterRuleRepository,
   __filterBase: null as null | DouYinVideoFilterBase,
   __filterRuleVersion: 0,
+  __networkAwemeCacheSeq: 0,
   __filterRuleCache: null as null | {
     version: number;
     sortedRules: DouYinVideoFilterRule[];
@@ -99,18 +100,52 @@ export const DouYinVideoFilterState = {
       this.onlyShowFilteredVideo = undefined;
     }
   },
-  trimNetworkAwemeInfoMap(maxLength: number) {
-    const overflowCount = this.networkAwemeInfoMap.length - maxLength;
-    if (overflowCount <= 0) {
-      return;
+  setNetworkAwemeInfo(awemeId: string, info: Omit<DouYinVideoFilterNetworkAwemeInfo, "index"> & { index?: number }) {
+    const items = this.networkAwemeInfoMap.getItems();
+    if (items.has(awemeId)) {
+      items.delete(awemeId);
     }
-    const oldestKeys = Array.from(this.networkAwemeInfoMap)
-      .sort(([, itemA], [, itemB]) => itemA.index - itemB.index)
-      .slice(0, overflowCount)
-      .map(([key]) => key);
-    oldestKeys.forEach((key) => {
-      this.networkAwemeInfoMap.delete(key);
+    items.set(awemeId, {
+      awemeInfo: info.awemeInfo,
+      transformAwemeInfo: info.transformAwemeInfo,
+      index: info.index ?? ++this.__networkAwemeCacheSeq,
     });
+  },
+  trimNetworkAwemeInfoMap(maxLength: number): number {
+    const items = this.networkAwemeInfoMap.getItems();
+    const normalizedMaxLength = Math.max(0, maxLength);
+    const overflowCount = items.size - normalizedMaxLength;
+    if (overflowCount <= 0) {
+      return 0;
+    }
+    const startedAt = DouYinPerformance.isEnabled() ? performance.now() : undefined;
+    let removedCount = 0;
+    while (items.size > normalizedMaxLength) {
+      const oldest = items.keys().next();
+      if (oldest.done) {
+        break;
+      }
+      items.delete(oldest.value);
+      removedCount++;
+    }
+    if (startedAt != null && removedCount > 0) {
+      DouYinPerformance.record("filter.cache.trim", performance.now() - startedAt, {
+        maxLength: normalizedMaxLength,
+        removedCount,
+        remainingSize: items.size,
+      });
+      DouYinPerformance.increment("filter.cache.trim.removedCount", removedCount, {
+        maxLength: normalizedMaxLength,
+        remainingSize: items.size,
+      });
+    }
+    return removedCount;
+  },
+  resetDiagnosticsAndCaches() {
+    this.networkAwemeInfoMap.clear();
+    this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.clear();
+    this.__networkAwemeCacheSeq = 0;
+    this.__filterBase?.clearRuleDiagnostics();
   },
   /**
    * 获取过滤规则（启用状态）
@@ -190,3 +225,7 @@ export const DouYinVideoFilterState = {
     return rules;
   },
 };
+
+DouYinPerformance.registerBenchmarkReset("videoFilterState", () => {
+  DouYinVideoFilterState.resetDiagnosticsAndCaches();
+});

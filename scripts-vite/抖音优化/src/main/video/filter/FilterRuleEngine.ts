@@ -36,6 +36,136 @@ export type FilterRuleCheckConfig = {
   scopeName: string;
 };
 
+export type FilterBatchPerfMetrics = {
+  scopeName: string;
+  ruleCount: number;
+  itemCount: number;
+  evaluatedAwemeCount: number;
+  ruleAttemptCount: number;
+  dynamicConditionAttemptCount: number;
+  customFunctionAttemptCount: number;
+  awaitCount: number;
+  ruleCpuMs: number;
+  maxRuleSliceMs: number;
+  lastRuleSliceMs: number;
+  slowRuleSliceCount: number;
+};
+
+export type FilterAwemeCheckResult<T extends boolean = false> = {
+  /** 是否允许过滤 */
+  isFilter: boolean;
+  /** 命中的过滤规则 */
+  matchedFilterRule: T extends true ? DouYinVideoFilterRule[] : DouYinVideoFilterRule | null;
+  /** 未命中的过滤规则 */
+  notMatchedFilterRule: T extends true ? DouYinVideoFilterRule[] : null;
+  /** 解析出的视频信息 */
+  transformAwemeInfo: DouYinVideoConversionInfo;
+  /** 原始视频信息 */
+  awemeInfo: DouYinVideoAwemeInfoWithNetWork;
+};
+
+export const createFilterBatchPerfMetrics = (
+  scopeName: string,
+  ruleCount: number,
+  itemCount: number
+): FilterBatchPerfMetrics => ({
+  scopeName,
+  ruleCount,
+  itemCount,
+  evaluatedAwemeCount: 0,
+  ruleAttemptCount: 0,
+  dynamicConditionAttemptCount: 0,
+  customFunctionAttemptCount: 0,
+  awaitCount: 0,
+  ruleCpuMs: 0,
+  maxRuleSliceMs: 0,
+  lastRuleSliceMs: 0,
+  slowRuleSliceCount: 0,
+});
+
+const FILTER_RULE_SLOW_THRESHOLD_MS = 16;
+
+const commitRuleMatchAggregate = (metrics: FilterBatchPerfMetrics) => {
+  if (metrics.ruleAttemptCount <= 0) {
+    return;
+  }
+  DouYinPerformance.recordAggregate(
+    "filter.rule.match",
+    {
+      count: metrics.ruleAttemptCount,
+      totalMs: metrics.ruleCpuMs,
+      maxMs: metrics.maxRuleSliceMs,
+      lastMs: metrics.lastRuleSliceMs,
+      slowCount: metrics.slowRuleSliceCount,
+    },
+    {
+      scopeName: metrics.scopeName,
+      ruleCount: metrics.ruleCount,
+      itemCount: metrics.itemCount,
+      evaluatedAwemeCount: metrics.evaluatedAwemeCount,
+      dynamicConditionAttemptCount: metrics.dynamicConditionAttemptCount,
+      customFunctionAttemptCount: metrics.customFunctionAttemptCount,
+      awaitCount: metrics.awaitCount,
+    }
+  );
+};
+
+export const flushFilterBatchPerfMetrics = (metrics: FilterBatchPerfMetrics | undefined) => {
+  if (!metrics || !DouYinPerformance.isEnabled()) {
+    return;
+  }
+  commitRuleMatchAggregate(metrics);
+  DouYinPerformance.record(`filter.response.${metrics.scopeName}.ruleCpu`, metrics.ruleCpuMs, {
+    scopeName: metrics.scopeName,
+    ruleCount: metrics.ruleCount,
+    itemCount: metrics.itemCount,
+    evaluatedAwemeCount: metrics.evaluatedAwemeCount,
+    ruleAttemptCount: metrics.ruleAttemptCount,
+    dynamicConditionAttemptCount: metrics.dynamicConditionAttemptCount,
+    customFunctionAttemptCount: metrics.customFunctionAttemptCount,
+    awaitCount: metrics.awaitCount,
+  });
+  DouYinPerformance.increment(`filter.response.${metrics.scopeName}.ruleAttempts`, metrics.ruleAttemptCount, {
+    scopeName: metrics.scopeName,
+    ruleCount: metrics.ruleCount,
+    evaluatedAwemeCount: metrics.evaluatedAwemeCount,
+  });
+  if (metrics.dynamicConditionAttemptCount > 0) {
+    DouYinPerformance.increment(
+      `filter.response.${metrics.scopeName}.dynamicAttempts`,
+      metrics.dynamicConditionAttemptCount,
+      {
+        scopeName: metrics.scopeName,
+      }
+    );
+  }
+  if (metrics.customFunctionAttemptCount > 0) {
+    DouYinPerformance.increment(
+      `filter.response.${metrics.scopeName}.customFunctionAttempts`,
+      metrics.customFunctionAttemptCount,
+      {
+        scopeName: metrics.scopeName,
+      }
+    );
+  }
+  DouYinPerformance.increment(`filter.response.${metrics.scopeName}.awaitCount`, metrics.awaitCount, {
+    scopeName: metrics.scopeName,
+    ruleCount: metrics.ruleCount,
+  });
+};
+
+const recordRuleCpuSlice = (metrics: FilterBatchPerfMetrics, sliceStartedAt: number) => {
+  const elapsedMs = performance.now() - sliceStartedAt;
+  metrics.ruleCpuMs += elapsedMs;
+  metrics.lastRuleSliceMs = elapsedMs;
+  if (elapsedMs > metrics.maxRuleSliceMs) {
+    metrics.maxRuleSliceMs = elapsedMs;
+  }
+  if (elapsedMs >= FILTER_RULE_SLOW_THRESHOLD_MS) {
+    metrics.slowRuleSliceCount++;
+  }
+};
+
 type FilterRuleHandlerData = {
   ruleKey: string;
   transformAwemeInfo: DouYinVideoConversionInfo;
@@ -53,6 +183,8 @@ type FilterRuleNumberComparator = {
 
 type PreparedFilterRuleOption = {
   option: DouYinVideoFilterRuleDynamicOption;
+  isFunctionHandler: boolean;
+  rawRuleValue: RegExp | string | undefined | null;
   stringRuleValue: RegExp | string | undefined | null;
   numberComparator: FilterRuleNumberComparator | null;
   booleanRuleValue: string | undefined;
@@ -63,6 +195,12 @@ type PreparedFilterRule = {
   ruleNameList: (keyof DouYinVideoConversionInfo)[];
   mainOption: PreparedFilterRuleOption;
   dynamicOptions: PreparedFilterRuleOption[];
+  hasAsyncHandler: boolean;
+};
+
+type PreparedRulePlan = {
+  rules: PreparedFilterRule[];
+  hasAsyncHandler: boolean;
 };
 
 const normalizeRuleNameList = (
@@ -110,10 +248,12 @@ const createStringRuleValue = (
 };
 
 const prepareFilterRuleOption = (option: DouYinVideoFilterRuleDynamicOption): PreparedFilterRuleOption => {
-  const isFunctionHandler = Boolean(option.isFunctionHandler);
+  const isFunctionHandler = Boolean(option.isFunctionHandler) && typeof option.ruleValue === "string";
   const ruleValue = option.ruleValue;
   return {
     option,
+    isFunctionHandler,
+    rawRuleValue: ruleValue,
     stringRuleValue: createStringRuleValue(ruleValue, isFunctionHandler),
     numberComparator: isFunctionHandler ? null : parseNumberComparator(ruleValue),
     booleanRuleValue: isFunctionHandler ? undefined : ruleValue.trim(),
@@ -139,7 +279,7 @@ export class FilterRuleEngine {
   private readonly transformer: AwemeInfoTransformer;
   private readonly diagnosticsStore: FilterDiagnosticsStore;
   private readonly handlerFunctionMap = new Map<string, FilterRuleHandler>();
-  private readonly preparedRuleArrayMap = new Map<DouYinVideoFilterRule[], PreparedFilterRule[]>();
+  private readonly preparedRulePlanMap = new Map<DouYinVideoFilterRule[], PreparedRulePlan>();
 
   constructor(transformer = new AwemeInfoTransformer(), diagnosticsStore = filterDiagnosticsStore) {
     this.transformer = transformer;
@@ -151,7 +291,7 @@ export class FilterRuleEngine {
       this.invalidateAll();
       return;
     }
-    this.preparedRuleArrayMap.clear();
+    this.preparedRulePlanMap.clear();
     const keyPrefix = ruleUuid + ":";
     Array.from(this.handlerFunctionMap.keys()).forEach((key) => {
       if (key.startsWith(keyPrefix)) {
@@ -162,24 +302,50 @@ export class FilterRuleEngine {
 
   invalidateAll() {
     this.handlerFunctionMap.clear();
-    this.preparedRuleArrayMap.clear();
+    this.preparedRulePlanMap.clear();
   }
 
-  private prepareRules(rules: DouYinVideoFilterRule[]) {
-    const cachedRules = this.preparedRuleArrayMap.get(rules);
-    if (cachedRules) {
-      return cachedRules;
+  clearDiagnostics() {
+    this.diagnosticsStore.clearAll();
+  }
+
+  private prepareRulePlan(rules: DouYinVideoFilterRule[]): PreparedRulePlan {
+    const cachedPlan = this.preparedRulePlanMap.get(rules);
+    if (cachedPlan) {
+      return cachedPlan;
     }
-    const preparedRules = rules.map((rule) => ({
-      rule,
-      ruleNameList: normalizeRuleNameList(rule.data.ruleName),
-      mainOption: prepareFilterRuleOption(rule.data),
-      dynamicOptions: Array.isArray(rule.dynamicData)
+    let hasAsyncHandler = false;
+    const preparedRules: PreparedFilterRule[] = rules.map((rule) => {
+      const mainOption = prepareFilterRuleOption(rule.data);
+      const dynamicOptions = Array.isArray(rule.dynamicData)
         ? rule.dynamicData.map((option) => prepareFilterRuleOption(option))
-        : [],
-    }));
-    this.preparedRuleArrayMap.set(rules, preparedRules);
-    return preparedRules;
+        : [];
+      const ruleHasAsyncHandler =
+        mainOption.isFunctionHandler || dynamicOptions.some((dynamicOption) => dynamicOption.isFunctionHandler);
+      if (ruleHasAsyncHandler) {
+        hasAsyncHandler = true;
+      }
+      return {
+        rule,
+        ruleNameList: normalizeRuleNameList(rule.data.ruleName),
+        mainOption,
+        dynamicOptions,
+        hasAsyncHandler: ruleHasAsyncHandler,
+      };
+    });
+    const plan: PreparedRulePlan = {
+      rules: preparedRules,
+      hasAsyncHandler,
+    };
+    this.preparedRulePlanMap.set(rules, plan);
+    return plan;
+  }
+
+  hasAsyncHandler(rules: DouYinVideoFilterRule[]): boolean {
+    if (!rules.length) {
+      return false;
+    }
+    return this.prepareRulePlan(rules).hasAsyncHandler;
   }
 
   getDiagnostics(ruleUuid: string): FilterRuleDiagnostic | undefined;
@@ -213,6 +379,176 @@ export class FilterRuleEngine {
     });
   }
 
+  private buildRuleCheckConfig(
+    videoInfoKey: string,
+    videoInfoValue: unknown,
+    preparedOption: PreparedFilterRuleOption,
+    awemeInfo: DouYinVideoAwemeInfoWithNetWork,
+    transformAwemeInfo: DouYinVideoConversionInfo,
+    rule: DouYinVideoFilterRule,
+    scopeName: string
+  ): FilterRuleCheckConfig {
+    return {
+      videoInfoKey,
+      videoInfoValue,
+      ruleKey: preparedOption.option.ruleName as string,
+      ruleValue: preparedOption.rawRuleValue,
+      stringRuleValue: preparedOption.stringRuleValue,
+      numberComparator: preparedOption.numberComparator,
+      booleanRuleValue: preparedOption.booleanRuleValue,
+      awemeInfo,
+      transformAwemeInfo,
+      rule,
+      scopeName,
+    };
+  }
+
+  /**
+   * 纯同步声明式规则匹配（字符串/数组/数字/布尔），避免热路径 Promise 与对象分配。
+   */
+  private checkDeclarativeRule(
+    videoInfoValue: unknown,
+    prepared: PreparedFilterRuleOption,
+    createLazyConfig?: () => FilterRuleCheckConfig
+  ): boolean {
+    if (videoInfoValue == null) {
+      // awemeInfo的值为空
+      return false;
+    }
+    const rawRuleValue = prepared.rawRuleValue;
+    if (rawRuleValue == null) {
+      // 自定义规则的值为空
+      return false;
+    }
+    if (typeof videoInfoValue === "string") {
+      const ruleValue = prepared.stringRuleValue ?? rawRuleValue;
+      if (ruleValue instanceof RegExp) {
+        return ruleValue.test(videoInfoValue);
+      }
+      return Boolean(videoInfoValue.match(ruleValue));
+    }
+    if (typeof videoInfoValue === "object") {
+      if (Array.isArray(videoInfoValue)) {
+        const ruleValue = prepared.stringRuleValue ?? rawRuleValue;
+        if (ruleValue instanceof RegExp) {
+          for (let index = 0; index < videoInfoValue.length; index++) {
+            const awemeInfoDictValue = videoInfoValue[index];
+            if (
+              typeof awemeInfoDictValue === "string" &&
+              awemeInfoDictValue.length > 0 &&
+              ruleValue.test(awemeInfoDictValue)
+            ) {
+              return true;
+            }
+          }
+        } else {
+          for (let index = 0; index < videoInfoValue.length; index++) {
+            const awemeInfoDictValue = videoInfoValue[index];
+            if (
+              typeof awemeInfoDictValue === "string" &&
+              awemeInfoDictValue.length > 0 &&
+              awemeInfoDictValue.match(ruleValue)
+            ) {
+              return true;
+            }
+          }
+        }
+      }
+      return false;
+    }
+    if (typeof videoInfoValue === "number") {
+      if (prepared.numberComparator) {
+        return compareNumberValue(videoInfoValue, prepared.numberComparator);
+      }
+      if (typeof rawRuleValue === "string") {
+        const ruleValue = rawRuleValue.trim();
+        const compareNumberMatch = ruleValue.match(/(\d+)/);
+        if (!compareNumberMatch) {
+          log.warn(
+            "过滤器-解析比较大小的数字失败: ",
+            createLazyConfig?.() ?? { videoInfoValue, ruleValue: rawRuleValue }
+          );
+          return false;
+        }
+        // parseNumberComparator already handled >=, >, <=, <, = when digits exist;
+        // reaching here means an unsupported operator prefix.
+        log.warn(
+          "视频过滤器-未经允许的比较符号: ",
+          createLazyConfig?.() ?? { videoInfoValue, ruleValue: rawRuleValue }
+        );
+        return false;
+      }
+      return false;
+    }
+    if (typeof videoInfoValue === "boolean") {
+      if (typeof rawRuleValue === "string") {
+        const trimRuleValue = prepared.booleanRuleValue ?? rawRuleValue.trim();
+        return (videoInfoValue ? "true" : "false") === trimRuleValue;
+      }
+      return false;
+    }
+    return false;
+  }
+
+  /**
+   * 异步自定义函数规则匹配。
+   */
+  private async checkFunctionRule(
+    config: FilterRuleCheckConfig,
+    ruleDynamicOption: DouYinVideoFilterRuleDynamicOption,
+    metrics?: FilterBatchPerfMetrics
+  ): Promise<boolean> {
+    if (config.videoInfoValue == null || config.ruleValue == null) {
+      return false;
+    }
+    if (metrics) {
+      metrics.customFunctionAttemptCount++;
+      metrics.awaitCount++;
+    }
+    const data = {
+      ruleKey: config.ruleKey,
+      transformAwemeInfo: config.transformAwemeInfo,
+      awemeInfo: config.awemeInfo,
+    };
+    const functionCacheKey = `${config.rule.uuid}:${ruleDynamicOption.ruleValue}`;
+    let handlerFunction: FilterRuleHandler;
+    let handlerResult: unknown;
+    try {
+      if (this.handlerFunctionMap.has(functionCacheKey)) {
+        handlerFunction = this.handlerFunctionMap.get(functionCacheKey)!;
+      } else {
+        handlerFunction = utils.createFunction("data", ruleDynamicOption.ruleValue, true).bind({
+          utils: utils,
+          DOMUtils: DOMUtils,
+          httpx: httpx,
+          Qmsg: Qmsg,
+          pops: pops,
+          log: log,
+          window: window,
+          unsafeWindow: unsafeWindow,
+        }) as FilterRuleHandler;
+        this.handlerFunctionMap.set(functionCacheKey, handlerFunction);
+      }
+      handlerResult = await DouYinPerformance.measure("filter.rule.customFunction", () => handlerFunction(data), {
+        scopeName: config.scopeName,
+        ruleUuid: config.rule.uuid,
+        ruleName: config.rule.name,
+        ruleKey: config.ruleKey,
+      });
+    } catch (error) {
+      this.recordFunctionRuleError(config, ruleDynamicOption, error);
+      return false;
+    }
+    if (typeof handlerResult !== "boolean") {
+      const error = new TypeError("视频过滤器规则: 函数返回值类型必须为boolean类型");
+      this.recordFunctionRuleError(config, ruleDynamicOption, error, {
+        handlerResult,
+      });
+      return false;
+    }
+    return handlerResult;
+  }
+
   /**
    * 根据视频信息，判断是否需要屏蔽
    * @param config 校验信息
@@ -224,153 +560,401 @@ export class FilterRuleEngine {
   ): Promise<boolean> {
     const matchStartedAt = DouYinPerformance.isEnabled() ? performance.now() : undefined;
     try {
-      if (config.videoInfoValue == null) {
-        // awemeInfo的值为空
+      if (config.videoInfoValue == null || config.ruleValue == null) {
         return false;
       }
-      if (config.ruleValue == null) {
-        // 自定义规则的值为空
-        return false;
+      if (Boolean(ruleDynamicOption.isFunctionHandler) && typeof config.ruleValue === "string") {
+        return await this.checkFunctionRule(config, ruleDynamicOption);
       }
-      // 判断是否是使用自定义函数处理
-      const isFunctionHandler = Boolean(ruleDynamicOption.isFunctionHandler);
-      if (isFunctionHandler && typeof config.ruleValue === "string") {
-        const data = {
-          ruleKey: config.ruleKey,
-          transformAwemeInfo: config.transformAwemeInfo,
-          awemeInfo: config.awemeInfo,
-        };
-        const functionCacheKey = `${config.rule.uuid}:${ruleDynamicOption.ruleValue}`;
-        let handlerFunction: FilterRuleHandler;
-        let handlerResult: unknown;
-        try {
-          if (this.handlerFunctionMap.has(functionCacheKey)) {
-            handlerFunction = this.handlerFunctionMap.get(functionCacheKey)!;
-          } else {
-            handlerFunction = utils.createFunction("data", ruleDynamicOption.ruleValue, true).bind({
-              utils: utils,
-              DOMUtils: DOMUtils,
-              httpx: httpx,
-              Qmsg: Qmsg,
-              pops: pops,
-              log: log,
-              window: window,
-              unsafeWindow: unsafeWindow,
-            }) as FilterRuleHandler;
-            this.handlerFunctionMap.set(functionCacheKey, handlerFunction);
-          }
-          handlerResult = await DouYinPerformance.measure("filter.rule.customFunction", () => handlerFunction(data), {
-            scopeName: config.scopeName,
-            ruleUuid: config.rule.uuid,
-            ruleName: config.rule.name,
-            ruleKey: config.ruleKey,
-          });
-        } catch (error) {
-          this.recordFunctionRuleError(config, ruleDynamicOption, error);
-          return false;
-        }
-        if (typeof handlerResult !== "boolean") {
-          const error = new TypeError("视频过滤器规则: 函数返回值类型必须为boolean类型");
-          this.recordFunctionRuleError(config, ruleDynamicOption, error, {
-            handlerResult,
-          });
-          return false;
-        }
-        return handlerResult;
-      }
-      if (typeof config.videoInfoValue === "string") {
-        // awemeInfo的值是string
-        // 使用自定义规则的值进行匹配
-        const ruleValue = config.stringRuleValue ?? config.ruleValue;
-        if (config.videoInfoValue.match(ruleValue)) {
-          return true;
-        }
-      } else if (typeof config.videoInfoValue === "object") {
-        if (Array.isArray(config.videoInfoValue)) {
-          // awemeInfo的值是string[]
-          // 使用自定义规则的值进行遍历匹配
-          const findValue = config.videoInfoValue.find((awemeInfoDictValue) => {
-            if (typeof awemeInfoDictValue === "string" && config.ruleValue != null) {
-              const ruleValue = config.stringRuleValue ?? config.ruleValue;
-              return Boolean(awemeInfoDictValue.match(ruleValue));
-            } else {
-              return false;
-            }
-          });
-          if (findValue) {
-            return true;
-          }
-        }
-      } else if (typeof config.videoInfoValue === "number") {
-        if (config.numberComparator) {
-          return compareNumberValue(config.videoInfoValue, config.numberComparator);
-        }
-        if (typeof config.ruleValue === "string") {
-          // awemeInfo的值是number类型，用于比较
-          // 自定义规则的值是number类型，用于比较
-          const ruleValue = config.ruleValue.trim();
-          const compareNumberMatch = ruleValue.match(/(\d+)/);
-          if (!compareNumberMatch) {
-            log.warn("过滤器-解析比较大小的数字失败: ", config);
-            return false;
-          }
-          const compareNumber = Number(compareNumberMatch[1]);
-          // tag的值是number类型，用于比较
-          if (ruleValue.startsWith(">")) {
-            if (ruleValue.startsWith(">=")) {
-              // >=
-              if (config.videoInfoValue >= compareNumber) {
-                return true;
-              }
-            } else {
-              // >
-              if (config.videoInfoValue > compareNumber) {
-                return true;
-              }
-            }
-          } else if (ruleValue.startsWith("<")) {
-            if (ruleValue.startsWith("<=")) {
-              // <=
-              if (config.videoInfoValue <= compareNumber) {
-                return true;
-              }
-            } else {
-              // <
-              if (config.videoInfoValue < compareNumber) {
-                return true;
-              }
-            }
-          } else if (ruleValue.startsWith("=")) {
-            // =
-            if (config.videoInfoValue === compareNumber) {
-              return true;
-            }
-          } else {
-            // 未经允许的比较符号
-            log.warn("视频过滤器-未经允许的比较符号: ", config);
-            return false;
-          }
-        }
-      } else if (typeof config.videoInfoValue === "boolean") {
-        if (typeof config.ruleValue === "string") {
-          /* awemeInfo的值是boolean */
-          const trimRuleValue = config.booleanRuleValue ?? config.ruleValue.trim();
-          return config.videoInfoValue.toString() === trimRuleValue;
-        }
-      }
-      return false;
+      const preparedOption: PreparedFilterRuleOption = {
+        option: ruleDynamicOption,
+        isFunctionHandler: false,
+        rawRuleValue: config.ruleValue,
+        stringRuleValue:
+          config.stringRuleValue !== undefined
+            ? config.stringRuleValue
+            : config.ruleValue instanceof RegExp
+              ? config.ruleValue
+              : createStringRuleValue(config.ruleValue, false),
+        numberComparator:
+          config.numberComparator !== undefined
+            ? config.numberComparator
+            : typeof config.ruleValue === "string"
+              ? parseNumberComparator(config.ruleValue)
+              : null,
+        booleanRuleValue:
+          config.booleanRuleValue !== undefined
+            ? config.booleanRuleValue
+            : typeof config.ruleValue === "string"
+              ? config.ruleValue.trim()
+              : undefined,
+      };
+      return this.checkDeclarativeRule(config.videoInfoValue, preparedOption, () => config);
     } finally {
       if (matchStartedAt != null) {
-        DouYinPerformance.record("filter.rule.match", performance.now() - matchStartedAt, {
-          scopeName: config.scopeName,
-          ruleUuid: config.rule.uuid,
-          ruleName: config.rule.name,
-          ruleKey: config.ruleKey,
-          isFunctionHandler: Boolean(ruleDynamicOption.isFunctionHandler),
-        });
+        DouYinPerformance.recordHot("filter.rule.match", performance.now() - matchStartedAt);
       }
     }
   }
+
+  private logMatchedRule(
+    filterRule: DouYinVideoFilterRule,
+    tagKey: string,
+    tagValue: unknown,
+    mainOption: PreparedFilterRuleOption,
+    dynamicOptions: PreparedFilterRuleOption[],
+    awemeInfo: DouYinVideoAwemeInfoWithNetWork,
+    transformAwemeInfo: DouYinVideoConversionInfo,
+    scopeName: string
+  ) {
+    const config = this.buildRuleCheckConfig(
+      tagKey,
+      tagValue,
+      mainOption,
+      awemeInfo,
+      transformAwemeInfo,
+      filterRule,
+      scopeName
+    );
+    if (dynamicOptions.length > 0) {
+      const dynamicConfigList = dynamicOptions.map((dynamicPreparedOption) => {
+        const dynamicTagKey = dynamicPreparedOption.option.ruleName;
+        const dynamicTagValue = transformAwemeInfo[dynamicTagKey as keyof typeof transformAwemeInfo];
+        return this.buildRuleCheckConfig(
+          dynamicTagKey as string,
+          dynamicTagValue,
+          dynamicPreparedOption,
+          awemeInfo,
+          transformAwemeInfo,
+          filterRule,
+          scopeName
+        );
+      });
+      log.success(`视频过滤器-多组 ==> ${filterRule.name}`, {
+        transformAwemeInfo,
+        config,
+        awemeInfo,
+        filterRule,
+        dynamicConfigList,
+      });
+      return;
+    }
+    log.success(`视频过滤器 ==> ${filterRule.name}`, {
+      transformAwemeInfo,
+      config,
+      awemeInfo,
+      filterRule,
+    });
+  }
+
+  private checkAwemeWithPlanSync<T extends boolean = false>(
+    plan: PreparedRulePlan,
+    awemeInfo: DouYinVideoAwemeInfoWithNetWork,
+    from: "dom" | "network",
+    isQueryAllMatchedFilterRules: T | undefined,
+    scopeName: string,
+    metrics?: FilterBatchPerfMetrics
+  ): FilterAwemeCheckResult<T> {
+    const transformAwemeInfo = DouYinPerformance.measure(
+      `filter.transform.${from}`,
+      () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false),
+      {
+        scopeName,
+      }
+    );
+    let matchedFilterOption: DouYinVideoFilterRule | null = null;
+    const matchedFilterOptionList: DouYinVideoFilterRule[] = [];
+    const notMatchedFilterRule: DouYinVideoFilterRule[] = [];
+    const preparedRules = plan.rules;
+    let sliceStartedAt: number | undefined;
+    if (metrics) {
+      metrics.evaluatedAwemeCount++;
+      sliceStartedAt = performance.now();
+    }
+    try {
+      outerLoop: for (let index = 0; index < preparedRules.length; index++) {
+        const preparedRule = preparedRules[index];
+        const filterRule = preparedRule.rule;
+        const ruleNameList = preparedRule.ruleNameList;
+        const mainOption = preparedRule.mainOption;
+        const dynamicOptions = preparedRule.dynamicOptions;
+        for (let ruleNameIndex = 0; ruleNameIndex < ruleNameList.length; ruleNameIndex++) {
+          const ruleName = ruleNameList[ruleNameIndex];
+          if (!Reflect.has(transformAwemeInfo, ruleName)) {
+            continue;
+          }
+          const tagValue = transformAwemeInfo[ruleName];
+          if (metrics) {
+            metrics.ruleAttemptCount++;
+          }
+          let flag = this.checkDeclarativeRule(tagValue, mainOption, () =>
+            this.buildRuleCheckConfig(
+              ruleName,
+              tagValue,
+              mainOption,
+              awemeInfo,
+              transformAwemeInfo,
+              filterRule,
+              scopeName
+            )
+          );
+          if (flag && dynamicOptions.length > 0) {
+            for (let dynamicIndex = 0; dynamicIndex < dynamicOptions.length; dynamicIndex++) {
+              const dynamicPreparedOption = dynamicOptions[dynamicIndex];
+              const dynamicTagKey = dynamicPreparedOption.option.ruleName;
+              const dynamicTagValue = transformAwemeInfo[dynamicTagKey as keyof typeof transformAwemeInfo];
+              if (metrics) {
+                metrics.ruleAttemptCount++;
+                metrics.dynamicConditionAttemptCount++;
+              }
+              flag = this.checkDeclarativeRule(dynamicTagValue, dynamicPreparedOption, () =>
+                this.buildRuleCheckConfig(
+                  dynamicTagKey as string,
+                  dynamicTagValue,
+                  dynamicPreparedOption,
+                  awemeInfo,
+                  transformAwemeInfo,
+                  filterRule,
+                  scopeName
+                )
+              );
+              if (!flag) {
+                break;
+              }
+            }
+          }
+          if (flag) {
+            this.logMatchedRule(
+              filterRule,
+              ruleName,
+              tagValue,
+              mainOption,
+              dynamicOptions,
+              awemeInfo,
+              transformAwemeInfo,
+              scopeName
+            );
+            this.diagnosticsStore.recordMatch(filterRule, {
+              scope: scopeName,
+              awemeId: transformAwemeInfo.awemeId,
+              durationMs: sliceStartedAt != null ? performance.now() - sliceStartedAt : undefined,
+            });
+            if (isQueryAllMatchedFilterRules) {
+              matchedFilterOptionList.push(filterRule);
+            } else {
+              matchedFilterOption = filterRule;
+              break outerLoop;
+            }
+          } else if (isQueryAllMatchedFilterRules) {
+            notMatchedFilterRule.push(filterRule);
+          }
+        }
+      }
+    } finally {
+      if (metrics && sliceStartedAt != null) {
+        recordRuleCpuSlice(metrics, sliceStartedAt);
+      }
+    }
+
+    return {
+      isFilter: isQueryAllMatchedFilterRules ? matchedFilterOptionList.length > 0 : matchedFilterOption !== null,
+      matchedFilterRule: isQueryAllMatchedFilterRules ? (matchedFilterOptionList as any) : matchedFilterOption,
+      notMatchedFilterRule: isQueryAllMatchedFilterRules ? (notMatchedFilterRule as any) : null,
+      transformAwemeInfo,
+      awemeInfo,
+    };
+  }
+
+  private async checkAwemeWithPlanAsync<T extends boolean = false>(
+    plan: PreparedRulePlan,
+    awemeInfo: DouYinVideoAwemeInfoWithNetWork,
+    from: "dom" | "network",
+    isQueryAllMatchedFilterRules: T | undefined,
+    scopeName: string,
+    metrics?: FilterBatchPerfMetrics
+  ): Promise<FilterAwemeCheckResult<T>> {
+    const transformAwemeInfo = DouYinPerformance.measure(
+      `filter.transform.${from}`,
+      () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false),
+      {
+        scopeName,
+      }
+    );
+    let matchedFilterOption: DouYinVideoFilterRule | null = null;
+    const matchedFilterOptionList: DouYinVideoFilterRule[] = [];
+    const notMatchedFilterRule: DouYinVideoFilterRule[] = [];
+    const preparedRules = plan.rules;
+    let sliceStartedAt: number | undefined;
+    if (metrics) {
+      metrics.evaluatedAwemeCount++;
+      sliceStartedAt = performance.now();
+    }
+    const flushSyncSlice = () => {
+      if (metrics && sliceStartedAt != null) {
+        recordRuleCpuSlice(metrics, sliceStartedAt);
+        sliceStartedAt = undefined;
+      }
+    };
+    const resumeSyncSlice = () => {
+      if (metrics) {
+        sliceStartedAt = performance.now();
+      }
+    };
+    try {
+      outerLoop: for (let index = 0; index < preparedRules.length; index++) {
+        const preparedRule = preparedRules[index];
+        const filterRule = preparedRule.rule;
+        const ruleNameList = preparedRule.ruleNameList;
+        const mainOption = preparedRule.mainOption;
+        const dynamicOptions = preparedRule.dynamicOptions;
+        for (let ruleNameIndex = 0; ruleNameIndex < ruleNameList.length; ruleNameIndex++) {
+          const ruleName = ruleNameList[ruleNameIndex];
+          if (!Reflect.has(transformAwemeInfo, ruleName)) {
+            continue;
+          }
+          const tagValue = transformAwemeInfo[ruleName];
+          if (metrics) {
+            metrics.ruleAttemptCount++;
+          }
+          let flag: boolean;
+          if (mainOption.isFunctionHandler) {
+            const config = this.buildRuleCheckConfig(
+              ruleName,
+              tagValue,
+              mainOption,
+              awemeInfo,
+              transformAwemeInfo,
+              filterRule,
+              scopeName
+            );
+            flushSyncSlice();
+            flag = await this.checkFunctionRule(config, mainOption.option, metrics);
+            resumeSyncSlice();
+          } else {
+            flag = this.checkDeclarativeRule(tagValue, mainOption, () =>
+              this.buildRuleCheckConfig(
+                ruleName,
+                tagValue,
+                mainOption,
+                awemeInfo,
+                transformAwemeInfo,
+                filterRule,
+                scopeName
+              )
+            );
+          }
+          if (flag && dynamicOptions.length > 0) {
+            for (let dynamicIndex = 0; dynamicIndex < dynamicOptions.length; dynamicIndex++) {
+              const dynamicPreparedOption = dynamicOptions[dynamicIndex];
+              const dynamicTagKey = dynamicPreparedOption.option.ruleName;
+              const dynamicTagValue = transformAwemeInfo[dynamicTagKey as keyof typeof transformAwemeInfo];
+              if (metrics) {
+                metrics.ruleAttemptCount++;
+                metrics.dynamicConditionAttemptCount++;
+              }
+              if (dynamicPreparedOption.isFunctionHandler) {
+                const dynamicConfig = this.buildRuleCheckConfig(
+                  dynamicTagKey as string,
+                  dynamicTagValue,
+                  dynamicPreparedOption,
+                  awemeInfo,
+                  transformAwemeInfo,
+                  filterRule,
+                  scopeName
+                );
+                flushSyncSlice();
+                flag = await this.checkFunctionRule(dynamicConfig, dynamicPreparedOption.option, metrics);
+                resumeSyncSlice();
+              } else {
+                flag = this.checkDeclarativeRule(dynamicTagValue, dynamicPreparedOption, () =>
+                  this.buildRuleCheckConfig(
+                    dynamicTagKey as string,
+                    dynamicTagValue,
+                    dynamicPreparedOption,
+                    awemeInfo,
+                    transformAwemeInfo,
+                    filterRule,
+                    scopeName
+                  )
+                );
+              }
+              if (!flag) {
+                break;
+              }
+            }
+          }
+          if (flag) {
+            this.logMatchedRule(
+              filterRule,
+              ruleName,
+              tagValue,
+              mainOption,
+              dynamicOptions,
+              awemeInfo,
+              transformAwemeInfo,
+              scopeName
+            );
+            this.diagnosticsStore.recordMatch(filterRule, {
+              scope: scopeName,
+              awemeId: transformAwemeInfo.awemeId,
+              durationMs: sliceStartedAt != null ? performance.now() - sliceStartedAt : undefined,
+            });
+            if (isQueryAllMatchedFilterRules) {
+              matchedFilterOptionList.push(filterRule);
+            } else {
+              matchedFilterOption = filterRule;
+              break outerLoop;
+            }
+          } else if (isQueryAllMatchedFilterRules) {
+            notMatchedFilterRule.push(filterRule);
+          }
+        }
+      }
+    } finally {
+      flushSyncSlice();
+    }
+
+    return {
+      isFilter: isQueryAllMatchedFilterRules ? matchedFilterOptionList.length > 0 : matchedFilterOption !== null,
+      matchedFilterRule: isQueryAllMatchedFilterRules ? (matchedFilterOptionList as any) : matchedFilterOption,
+      notMatchedFilterRule: isQueryAllMatchedFilterRules ? (notMatchedFilterRule as any) : null,
+      transformAwemeInfo,
+      awemeInfo,
+    };
+  }
+
+  /**
+   * 纯同步检测视频是否可以屏蔽（仅用于不含自定义函数规则的快路径）。
+   */
+  checkAwemeInfoIsFilterSync<T extends boolean = false>(
+    rules: DouYinVideoFilterRule[],
+    awemeInfo: DouYinVideoAwemeInfoWithNetWork,
+    from: "dom" | "network",
+    isQueryAllMatchedFilterRules?: T,
+    scopeName: string = from,
+    batchMetrics?: FilterBatchPerfMetrics
+  ): FilterAwemeCheckResult<T> {
+    const plan = this.prepareRulePlan(rules);
+    if (plan.hasAsyncHandler) {
+      throw new Error("checkAwemeInfoIsFilterSync cannot run rule plans containing async function handlers");
+    }
+    const localMetrics =
+      batchMetrics ??
+      (DouYinPerformance.isEnabled() ? createFilterBatchPerfMetrics(scopeName, rules.length, 1) : undefined);
+    const result = this.checkAwemeWithPlanSync(
+      plan,
+      awemeInfo,
+      from,
+      isQueryAllMatchedFilterRules,
+      scopeName,
+      localMetrics
+    );
+    if (!batchMetrics && localMetrics) {
+      commitRuleMatchAggregate(localMetrics);
+    }
+    return result;
+  }
+
   /**
    * 检测视频是否可以屏蔽，可以屏蔽返回true
    * @param rules 规则
@@ -383,142 +967,19 @@ export class FilterRuleEngine {
     awemeInfo: DouYinVideoAwemeInfoWithNetWork,
     from: "dom" | "network",
     isQueryAllMatchedFilterRules?: T,
-    scopeName: string = from
-  ): Promise<{
-    /** 是否允许过滤 */
-    isFilter: boolean;
-    /** 命中的过滤规则 */
-    matchedFilterRule: T extends true ? DouYinVideoFilterRule[] : DouYinVideoFilterRule | null;
-    /** 未命中的过滤规则 */
-    notMatchedFilterRule: T extends true ? DouYinVideoFilterRule[] : null;
-    /** 解析出的视频信息 */
-    transformAwemeInfo: DouYinVideoConversionInfo;
-    /** 原始视频信息 */
-    awemeInfo: DouYinVideoAwemeInfoWithNetWork;
-  }> {
-    const transformAwemeInfo = DouYinPerformance.measure(
-      `filter.transform.${from}`,
-      () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false),
-      {
-        scopeName,
-      }
-    );
-    let flag = false;
-    let matchedFilterOption: DouYinVideoFilterRule | null = null;
-    const matchedFilterOptionList: DouYinVideoFilterRule[] = [];
-    const notMatchedFilterRule: DouYinVideoFilterRule[] = [];
-    const preparedRules = this.prepareRules(rules);
-    outerLoop: for (let index = 0; index < preparedRules.length; index++) {
-      const preparedRule = preparedRules[index];
-      const filterRule = preparedRule.rule;
-      const ruleStartTime = performance.now();
-      const ruleNameList = preparedRule.ruleNameList;
-      for (let ruleNameIndex = 0; ruleNameIndex < ruleNameList.length; ruleNameIndex++) {
-        // 属性名
-        const ruleName = ruleNameList[ruleNameIndex];
-        if (!Reflect.has(transformAwemeInfo, ruleName)) {
-          continue;
-        }
-        /** 解析出的标签的名字 */
-        const tagKey = ruleName;
-        /** 解析出的标签的值 */
-        const tagValue = transformAwemeInfo[tagKey as keyof typeof transformAwemeInfo];
-        /** 配置 */
-        const config: FilterRuleCheckConfig = {
-          videoInfoKey: tagKey,
-          videoInfoValue: tagValue,
-          ruleKey: filterRule.data.ruleName as string,
-          ruleValue: filterRule.data.ruleValue,
-          stringRuleValue: preparedRule.mainOption.stringRuleValue,
-          numberComparator: preparedRule.mainOption.numberComparator,
-          booleanRuleValue: preparedRule.mainOption.booleanRuleValue,
-          awemeInfo: awemeInfo,
-          transformAwemeInfo: transformAwemeInfo,
-          rule: filterRule,
-          scopeName,
-        };
-        flag = await this.checkFilterWithRule(config, filterRule.data);
-        if (flag) {
-          if (Array.isArray(filterRule.dynamicData) && filterRule.dynamicData.length) {
-            // & 动态规则
-            const dynamicConfigList: FilterRuleCheckConfig[] = [];
-            for (let dynamicIndex = 0; dynamicIndex < filterRule.dynamicData.length; dynamicIndex++) {
-              const dynamicPreparedOption = preparedRule.dynamicOptions[dynamicIndex];
-              const dynamicOption = dynamicPreparedOption.option;
-              /** 解析出的标签的名字 */
-              const dynamicTagKey = dynamicOption.ruleName;
-              /** 解析出的标签的值 */
-              const dynamicTagValue = transformAwemeInfo[dynamicTagKey as keyof typeof transformAwemeInfo];
-              /** 配置 */
-              const dynamicConfig: FilterRuleCheckConfig = {
-                videoInfoKey: dynamicTagKey as string,
-                videoInfoValue: dynamicTagValue,
-                ruleKey: dynamicOption.ruleName as string,
-                ruleValue: dynamicOption.ruleValue,
-                stringRuleValue: dynamicPreparedOption.stringRuleValue,
-                numberComparator: dynamicPreparedOption.numberComparator,
-                booleanRuleValue: dynamicPreparedOption.booleanRuleValue,
-                awemeInfo: awemeInfo,
-                transformAwemeInfo: transformAwemeInfo,
-                rule: filterRule,
-                scopeName,
-              };
-              dynamicConfigList.push(dynamicConfig);
-              const dynamicCheckFlag = await this.checkFilterWithRule(dynamicConfig, dynamicOption);
-              flag = flag && dynamicCheckFlag;
-              if (!flag) {
-                // 多组的话有一个不成立就退出
-                break;
-              }
-            }
-            if (flag) {
-              log.success(`视频过滤器-多组 ==> ${filterRule.name}`, {
-                transformAwemeInfo,
-                config,
-                awemeInfo,
-                filterRule,
-                dynamicConfigList,
-              });
-            }
-          } else {
-            log.success(`视频过滤器 ==> ${filterRule.name}`, {
-              transformAwemeInfo,
-              config,
-              awemeInfo,
-              filterRule,
-            });
-          }
-        }
-        if (flag) {
-          this.diagnosticsStore.recordMatch(filterRule, {
-            scope: scopeName,
-            awemeId: transformAwemeInfo.awemeId,
-            durationMs: performance.now() - ruleStartTime,
-          });
-          // 存在命中屏蔽规则
-          if (isQueryAllMatchedFilterRules) {
-            // 获取所有命中的规则
-            matchedFilterOptionList.push(filterRule);
-          } else {
-            // 退出循环
-            matchedFilterOption = filterRule;
-            break outerLoop;
-          }
-        } else {
-          if (isQueryAllMatchedFilterRules) {
-            // 获取所有非命中的规则
-            notMatchedFilterRule.push(filterRule);
-          }
-        }
-      }
+    scopeName: string = from,
+    batchMetrics?: FilterBatchPerfMetrics
+  ): Promise<FilterAwemeCheckResult<T>> {
+    const plan = this.prepareRulePlan(rules);
+    const localMetrics =
+      batchMetrics ??
+      (DouYinPerformance.isEnabled() ? createFilterBatchPerfMetrics(scopeName, rules.length, 1) : undefined);
+    const result = plan.hasAsyncHandler
+      ? await this.checkAwemeWithPlanAsync(plan, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, localMetrics)
+      : this.checkAwemeWithPlanSync(plan, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, localMetrics);
+    if (!batchMetrics && localMetrics) {
+      commitRuleMatchAggregate(localMetrics);
     }
-
-    return {
-      isFilter: flag,
-      matchedFilterRule: isQueryAllMatchedFilterRules ? (matchedFilterOptionList as any) : matchedFilterOption,
-      notMatchedFilterRule: isQueryAllMatchedFilterRules ? (notMatchedFilterRule as any) : null,
-      transformAwemeInfo,
-      awemeInfo,
-    };
+    return result;
   }
 }

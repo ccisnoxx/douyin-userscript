@@ -17,6 +17,8 @@ export type DouYinMutationSchedulerPriority = "frame" | "idle";
 
 export type DouYinMutationBatchReason = "immediate" | "mutation" | "dirty" | "overflow";
 
+export type DouYinMutationGateBypassReason = "recordCount" | "timeBudget";
+
 export type DouYinMutationBatch = {
   /**
    * True when the task should scan its target root instead of relying only on
@@ -139,6 +141,9 @@ const DEFAULT_PRIORITY: DouYinMutationSchedulerPriority = "frame";
 // Selector checks can be more expensive than a coalesced UI scan during large
 // Douyin DOM bursts, especially for player selectors containing :has().
 const MAX_SELECTOR_GATE_MUTATION_RECORDS = 40;
+// Hard time budget for synchronous selector-gate work inside MutationObserver
+// callbacks; remaining tasks fall back to incremental coalesced batches.
+const SELECTOR_GATE_BUDGET_MS = 2;
 // Bound retained MutationRecords per pending task so large hydration bursts
 // downgrade cleanly to one full scan instead of accumulating detached nodes.
 const MAX_PENDING_RECORDS_PER_TASK = 300;
@@ -421,7 +426,8 @@ const enqueueTaskMutations = (task: ScheduledTask, mutations: MutationRecord[]) 
 
 const incrementCounterAggregate = (
   aggregates: Map<DouYinMutationSchedulerScope, SchedulerCounterAggregate>,
-  task: ScheduledTask
+  task: ScheduledTask,
+  collectTaskIdSample: boolean
 ) => {
   const aggregate =
     aggregates.get(task.scope) ??
@@ -430,7 +436,7 @@ const incrementCounterAggregate = (
       taskIdSample: [],
     } satisfies SchedulerCounterAggregate);
   aggregate.count++;
-  if (aggregate.taskIdSample.length < MAX_DIAGNOSTIC_TASK_ID_SAMPLE) {
+  if (collectTaskIdSample && aggregate.taskIdSample.length < MAX_DIAGNOSTIC_TASK_ID_SAMPLE) {
     aggregate.taskIdSample.push(task.id);
   }
   aggregates.set(task.scope, aggregate);
@@ -439,15 +445,24 @@ const incrementCounterAggregate = (
 const recordCounterAggregates = (
   counterName: "gated" | "gateBypassed",
   aggregates: Map<DouYinMutationSchedulerScope, SchedulerCounterAggregate>,
-  meta: DouYinPerformanceMeta
+  meta: DouYinPerformanceMeta,
+  reasonSuffix?: DouYinMutationGateBypassReason
 ) => {
   aggregates.forEach((aggregate, scope) => {
-    DouYinPerformance.increment(`observer.scheduler.${scope}.${counterName}`, aggregate.count, {
+    const counterMeta: DouYinPerformanceMeta = {
       ...meta,
       affectedTaskCount: aggregate.count,
       taskIdSample: aggregate.taskIdSample,
       truncatedTaskIdCount: Math.max(0, aggregate.count - aggregate.taskIdSample.length),
-    });
+    };
+    DouYinPerformance.increment(`observer.scheduler.${scope}.${counterName}`, aggregate.count, counterMeta);
+    if (reasonSuffix) {
+      DouYinPerformance.increment(
+        `observer.scheduler.${scope}.${counterName}.${reasonSuffix}`,
+        aggregate.count,
+        counterMeta
+      );
+    }
   });
 };
 
@@ -565,17 +580,37 @@ const mutationMatchesSelectors = (mutation: MutationRecord, selectors: string[])
   return false;
 };
 
+type SelectorGateMatchResult =
+  | {
+      status: "matched";
+      mutations: MutationRecord[];
+    }
+  | {
+      status: "gated";
+    }
+  | {
+      status: "timeBudgetExceeded";
+    };
+
 const collectMatchingMutations = (
   task: ScheduledTask,
   mutations: MutationRecord[],
-  bypassSelectorGate: boolean
-): MutationRecord[] | undefined => {
+  gateStartedAt: number
+): SelectorGateMatchResult => {
   const selectors = task.mutationSelectors;
-  if (!selectors?.length || bypassSelectorGate) {
-    return mutations;
+  if (!selectors?.length) {
+    return {
+      status: "matched",
+      mutations,
+    };
   }
   let matched: MutationRecord[] | undefined;
   for (let index = 0; index < mutations.length; index++) {
+    if (index > 0 && performance.now() - gateStartedAt >= SELECTOR_GATE_BUDGET_MS) {
+      return {
+        status: "timeBudgetExceeded",
+      };
+    }
     const mutation = mutations[index];
     if (mutationMatchesSelectors(mutation, selectors)) {
       if (matched === undefined) {
@@ -585,7 +620,15 @@ const collectMatchingMutations = (
       }
     }
   }
-  return matched;
+  if (!matched) {
+    return {
+      status: "gated",
+    };
+  }
+  return {
+    status: "matched",
+    mutations: matched,
+  };
 };
 
 const scheduleFlush = (group: ObserverGroup, priority: DouYinMutationSchedulerPriority, delayMs: number = 0) => {
@@ -793,38 +836,69 @@ const flushQueue = (group: ObserverGroup, priority: DouYinMutationSchedulerPrior
 };
 
 const handleMutationRecords = (group: ObserverGroup, mutations: MutationRecord[]) => {
+  let checkedTaskCount = 0;
   let matchedTaskCount = 0;
   let gatedTaskCount = 0;
   let bypassedTaskCount = 0;
   let shouldScheduleFrame = false;
   let shouldScheduleIdle = false;
-  const bypassSelectorGate = mutations.length > MAX_SELECTOR_GATE_MUTATION_RECORDS;
+  const bypassByRecordCount = mutations.length > MAX_SELECTOR_GATE_MUTATION_RECORDS;
+  let bypassRemainingTasks = bypassByRecordCount;
+  let bypassReason: DouYinMutationGateBypassReason | undefined = bypassByRecordCount ? "recordCount" : undefined;
   const diagnosticsEnabled = DouYinPerformance.isEnabled();
+  const traceEnabled = diagnosticsEnabled && DouYinPerformance.isTraceEnabled();
   const gatedCounterAggregates = diagnosticsEnabled
     ? new Map<DouYinMutationSchedulerScope, SchedulerCounterAggregate>()
     : undefined;
   const bypassedCounterAggregates = diagnosticsEnabled
     ? new Map<DouYinMutationSchedulerScope, SchedulerCounterAggregate>()
     : undefined;
+  let gateElapsedMs = 0;
   DouYinPerformance.measure(
     getCallbackKey(group),
     () => {
+      const gateStartedAt = bypassByRecordCount ? 0 : performance.now();
       group.tasks.forEach((task) => {
-        let taskMutations: MutationRecord[] | undefined;
-        if (bypassSelectorGate && task.mutationSelectors?.length) {
+        let taskMutations: MutationRecord[];
+        const hasSelectorGate = Boolean(task.mutationSelectors?.length);
+        if (!hasSelectorGate) {
           taskMutations = mutations;
-          if (bypassedCounterAggregates) {
-            bypassedTaskCount++;
-            incrementCounterAggregate(bypassedCounterAggregates, task);
-          }
         } else {
-          taskMutations = collectMatchingMutations(task, mutations, bypassSelectorGate);
-          if (!taskMutations) {
-            if (gatedCounterAggregates) {
-              gatedTaskCount++;
-              incrementCounterAggregate(gatedCounterAggregates, task);
+          if (
+            !bypassRemainingTasks &&
+            checkedTaskCount > 0 &&
+            performance.now() - gateStartedAt >= SELECTOR_GATE_BUDGET_MS
+          ) {
+            bypassRemainingTasks = true;
+            bypassReason = "timeBudget";
+          }
+
+          if (bypassRemainingTasks) {
+            taskMutations = mutations;
+            bypassedTaskCount++;
+            if (bypassedCounterAggregates) {
+              incrementCounterAggregate(bypassedCounterAggregates, task, traceEnabled);
             }
-            return;
+          } else {
+            checkedTaskCount++;
+            const matchResult = collectMatchingMutations(task, mutations, gateStartedAt);
+            if (matchResult.status === "timeBudgetExceeded") {
+              bypassRemainingTasks = true;
+              bypassReason = "timeBudget";
+              taskMutations = mutations;
+              bypassedTaskCount++;
+              if (bypassedCounterAggregates) {
+                incrementCounterAggregate(bypassedCounterAggregates, task, traceEnabled);
+              }
+            } else if (matchResult.status === "gated") {
+              gatedTaskCount++;
+              if (gatedCounterAggregates) {
+                incrementCounterAggregate(gatedCounterAggregates, task, traceEnabled);
+              }
+              return;
+            } else {
+              taskMutations = matchResult.mutations;
+            }
           }
         }
         matchedTaskCount++;
@@ -836,13 +910,21 @@ const handleMutationRecords = (group: ObserverGroup, mutations: MutationRecord[]
           }
         }
       });
-      if (bypassedCounterAggregates) {
-        recordCounterAggregates("gateBypassed", bypassedCounterAggregates, {
-          reason: "largeMutationBatch",
-          mutationCount: mutations.length,
-        });
+      gateElapsedMs = bypassByRecordCount ? 0 : Math.round((performance.now() - gateStartedAt) * 100) / 100;
+      if (bypassedCounterAggregates && bypassedCounterAggregates.size > 0 && bypassReason) {
+        recordCounterAggregates(
+          "gateBypassed",
+          bypassedCounterAggregates,
+          {
+            reason: bypassReason,
+            mutationCount: mutations.length,
+            gateBudgetMs: SELECTOR_GATE_BUDGET_MS,
+            gateElapsedMs,
+          },
+          bypassReason
+        );
       }
-      if (gatedCounterAggregates) {
+      if (gatedCounterAggregates && gatedCounterAggregates.size > 0) {
         recordCounterAggregates("gated", gatedCounterAggregates, {
           reason: "selector",
         });
@@ -854,14 +936,26 @@ const handleMutationRecords = (group: ObserverGroup, mutations: MutationRecord[]
         scheduleFlush(group, "idle");
       }
     },
-    () => ({
-      ...getGroupMeta(group, mutations),
-      matchedTaskCount,
-      gatedTaskCount,
-      bypassedTaskCount,
-      selectorGateMode: bypassSelectorGate ? "bypassed-large-batch" : "selector",
-      selectorGateThreshold: MAX_SELECTOR_GATE_MUTATION_RECORDS,
-    })
+    () => {
+      const effectiveBypassReason = bypassedTaskCount > 0 ? bypassReason : undefined;
+      return {
+        ...getGroupMeta(group, mutations),
+        checkedTaskCount,
+        matchedTaskCount,
+        gatedTaskCount,
+        bypassedTaskCount,
+        selectorGateMode:
+          effectiveBypassReason === "recordCount"
+            ? "bypassed-record-count"
+            : effectiveBypassReason === "timeBudget"
+              ? "bypassed-time-budget"
+              : "selector",
+        selectorGateBypassReason: effectiveBypassReason,
+        selectorGateThreshold: MAX_SELECTOR_GATE_MUTATION_RECORDS,
+        selectorGateBudgetMs: SELECTOR_GATE_BUDGET_MS,
+        selectorGateElapsedMs: gateElapsedMs,
+      };
+    }
   );
 };
 
