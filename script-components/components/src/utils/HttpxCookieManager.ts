@@ -114,7 +114,7 @@ class HttpxCookieManager {
         // 域名匹配成功
         let cookie = Panel.getValue(rule.key) as string;
         if (utils.isNull(cookie)) {
-          break;
+          continue;
         }
         ownCookie = this.concatCookie(ownCookie, cookie);
       }

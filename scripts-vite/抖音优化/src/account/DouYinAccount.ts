@@ -10,6 +10,9 @@ export const DouYinAccount = {
    * 伪装登录
    */
   disguiseLogin() {
+    if (DouYinRouter.isLiveUCenter()) {
+      return;
+    }
     log.info("伪装登录");
     let result: any[] = [
       addBlockCSS(

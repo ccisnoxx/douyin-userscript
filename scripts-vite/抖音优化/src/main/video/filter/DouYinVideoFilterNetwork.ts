@@ -135,8 +135,12 @@ export function registerVideoFilterNetworkHook(state: typeof DouYinVideoFilterSt
    * 类型1接口结果的hook
    */
   const xhr_hook_callback_1 = (scopeName: DouYinVideoFilterRuleOptionScope, request: UtilsAjaxHookRequestOptions) => {
-    request.response = (response) =>
-      DouYinPerformance.measure(
+    const originResponse = request.response;
+    request.response = async (response) => {
+      if (typeof originResponse === "function") {
+        await originResponse(response);
+      }
+      return DouYinPerformance.measure(
         `filter.response.${scopeName}.total`,
         async () => {
           const filterRules = state.getFilterRules(scopeName);
@@ -200,6 +204,7 @@ export function registerVideoFilterNetworkHook(state: typeof DouYinVideoFilterSt
         },
         () => getSafeResponseMeta(scopeName, response.finalUrl)
       );
+    };
   };
 
   /**

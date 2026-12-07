@@ -49,6 +49,14 @@ class GestureBack {
     this.quitGestureBackMode(true);
   }
   /**
+   * 移除popstate事件监听
+   */
+  removePopStateEvent() {
+    DOMUtils.off(this.config.win, "popstate", this.popStateEvent, {
+      capture: true,
+    });
+  }
+  /**
    * 进入手势模式
    */
   enterGestureBackMode() {
@@ -69,6 +77,7 @@ class GestureBack {
         this.config.win.location.origin + this.config.win.location.pathname + this.config.win.location.search + pushUrl;
     }
     this.config.win.history.pushState({}, "", pushUrl);
+    this.removePopStateEvent();
     log.success("监听popstate事件");
     DOMUtils.on(this.config.win, "popstate", this.popStateEvent, {
       capture: true,
@@ -99,9 +108,7 @@ class GestureBack {
       }
     }
     log.success("移除popstate事件");
-    DOMUtils.off(this.config.win, "popstate", this.popStateEvent, {
-      capture: true,
-    });
+    this.removePopStateEvent();
     this.isBacking = false;
     if (typeof this.config.afterHistoryBackCallBack === "function") {
       this.config.afterHistoryBackCallBack(isUrlChange);

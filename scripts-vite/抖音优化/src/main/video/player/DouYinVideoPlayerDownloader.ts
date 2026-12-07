@@ -13,6 +13,8 @@ import { GM_download } from "ViteGM";
 import type { DouYinVideoAwemeInfoWithDOM, DouYinVideoConversionInfo } from "../../../../types/DouYinVideoType";
 import { DouYinVideoFilter } from "../filter/DouYinVideoFilter";
 import { DouYinVideoFilterBase } from "../filter/DouYinVideoFilterBase";
+import { DouYinVideoPlayerSettingRegistry } from "./DouYinVideoPlayerSettingsRegistry";
+import { DouYinVideoPlayerShortCut } from "./DouYinVideoPlayerShortCut";
 
 type ParseVideoDownloadInfo = {
   /**
@@ -131,12 +133,38 @@ export function supportVideoDownloader($parseNode?: Element) {
     // 显示视频信息
     if (data.videoDownloadInfo) {
       data.videoDownloadInfo.urlInfoList.forEach((downloadInfo) => {
-        const videoQualityInfo = `${downloadInfo.width}x${downloadInfo.height} @${downloadInfo.fps}`;
+        const { width: videoWidth, height: videoHeight } = downloadInfo;
+        // 画质+帧率
+        const videoQualityInfo = `${videoWidth}x${videoHeight} @${downloadInfo.fps}`;
+        // 画质(转换后的名称)
+        let videoQualityTransform: string = videoWidth.toString();
+        const qualityMax = Math.max(videoWidth, videoHeight);
+        const qualityMin = Math.min(videoWidth, videoHeight);
+        if (qualityMax > 1920 && qualityMin > 1080) {
+          // 1080p以上
+          // 2k 4K 8k
+          // 1960x1200 这算2k
+          if (qualityMax > 7000 && qualityMax < 9000) {
+            videoQualityTransform = "8K";
+          } else if (qualityMax > 3500) {
+            videoQualityTransform = "4K";
+          } else if (qualityMax > 2000) {
+            videoQualityTransform = "2K";
+          } else {
+            // 假2k
+            videoQualityTransform = `${qualityMin}P`;
+          }
+        } else {
+          // 1080P 720P 540P 360P
+          // 576P
+          videoQualityTransform = `${qualityMin}P`;
+        }
         let downloadFileName = data.videoDownloadInfo!.fileName;
         // 占位符替换
         downloadFileName = transformDownloadFileName(
           {
             quality: videoQualityInfo,
+            "quality-t": videoQualityTransform,
           },
           downloadFileName
         );
@@ -146,7 +174,7 @@ export function supportVideoDownloader($parseNode?: Element) {
           <div class="dy-link-item">
             <div class="dy-link-item-name">
               <span>清晰度信息：</span>
-              <span>${videoQualityInfo}</span>
+              <span>${videoQualityInfo} - ${videoQualityTransform}</span>
             </div>
             <div class="dy-link-item-size">
               <span>视频大小：</span>
@@ -154,7 +182,7 @@ export function supportVideoDownloader($parseNode?: Element) {
             </div>
             <div class="dy-link-item-download-uri">
               <span>下载地址：</span>
-              <a href="${downloadInfo.url}" data-format="mp4" data-file-name="${downloadFileName}">${downloadInfo.url}</a>
+              <a href="${downloadInfo.url}" data-format="mp4" data-file-name="${downloadFileName}" download="${downloadFileName}">${downloadInfo.url}</a>
             </div>
             ${
               downloadInfo.backUrl.length
@@ -164,7 +192,7 @@ export function supportVideoDownloader($parseNode?: Element) {
                 ${downloadInfo.backUrl
                   .map((url, index) => {
                     return /*html*/ `
-                    <a href="${url}" data-format="mp4" data-file-name="${downloadFileName}">地址${index + 1}</a>
+                    <a href="${url}" data-format="mp4" data-file-name="${downloadFileName}" download="${downloadFileName}">地址${index + 1}</a>
                   `;
                   })
                   .join("，")}
@@ -211,7 +239,7 @@ export function supportVideoDownloader($parseNode?: Element) {
             </div>
             <div class="dy-link-item-download-uri">
               <span>下载地址：</span>
-              <a href="${downloadInfo.url}" data-format="mp3" data-file-name="${downloadFileName}">${downloadInfo.url}</a>
+              <a href="${downloadInfo.url}" data-format="mp3" data-file-name="${downloadFileName}" download="${downloadFileName}">${downloadInfo.url}</a>
             </div>
             ${
               downloadInfo.backUrl.length
@@ -221,7 +249,7 @@ export function supportVideoDownloader($parseNode?: Element) {
                 ${downloadInfo.backUrl
                   .map((url, index) => {
                     return /*html*/ `
-                    <a href="${url}" data-format="mp3" data-file-name="${downloadFileName}">地址${index + 1}</a>
+                    <a href="${url}" data-format="mp3" data-file-name="${downloadFileName}" download="${downloadFileName}">地址${index + 1}</a>
                   `;
                   })
                   .join("，")}
@@ -245,6 +273,7 @@ export function supportVideoDownloader($parseNode?: Element) {
         downloadFileName = transformDownloadFileName(
           {
             quality: pictureSizeInfo,
+            "quality-t": pictureSizeInfo,
           },
           downloadFileName
         );
@@ -254,7 +283,7 @@ export function supportVideoDownloader($parseNode?: Element) {
           <div class="dy-link-item">
             <div class="dy-card-wrapper">
               <div class="dy-img-wrapper">
-                <a href="${downloadInfo.url}" data-format="png" data-file-name="${downloadFileName}" class="dy-cover-link">
+                <a class="dy-cover-link" href="${downloadInfo.url}" data-format="png" data-file-name="${downloadFileName}" download="${downloadFileName}">
                   <img src="${downloadInfo.url}" loading="lazy" />
                 </a>
               </div>
@@ -302,6 +331,7 @@ export function supportVideoDownloader($parseNode?: Element) {
       height: window.innerHeight > 550 ? "550px" : "80vh",
       drag: true,
       dragLimit: true,
+      only: true,
       style: /*css*/ `
           .dy-link-info-wrapper,
           .dy-link-download-wrapper{
@@ -523,6 +553,7 @@ export function supportVideoDownloader($parseNode?: Element) {
           originDesc?: string;
           downloadTime?: string;
           quality?: string;
+          "quality-t"?: string | number;
         }
       // 背景音乐
       | {
@@ -535,12 +566,13 @@ export function supportVideoDownloader($parseNode?: Element) {
     fileNameTemplate: string = Panel.getValue<string>("dy-video-parseVideo-downloadFileName")
   ): string => {
     for (const key in data) {
-      if (!Object.hasOwn(data, key)) continue;
+      if (!Reflect.has(data, key)) continue;
       const value = data[key as keyof typeof data] as unknown;
       if (value == null) continue;
       const valueStr = value?.toString();
       fileNameTemplate = fileNameTemplate.replace(`{${key}}`, valueStr);
     }
+    // 转换不符合windows文件名的字符
     fileNameTemplate = fileNameTemplate.replaceAll(
       /[:?"*<>|~/\\\u{1}-\u{1f}\u{7f}\u{80}-\u{9f}\p{Cf}\p{Cn}]|^[.\u{0}\p{Zl}\p{Zp}\p{Zs}]|[.\u{0}\p{Zl}\p{Zp}\p{Zs}]$|^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?=\.|$)/giu,
       "_"
@@ -552,21 +584,66 @@ export function supportVideoDownloader($parseNode?: Element) {
    */
   const addDownloadButton = () => {
     const downloadButtonClassName = "gm-video-download-btn";
-    const createButton = () => {
-      const $btn = DOMUtils.createElement("xg-icon", {
+    const createButton = (isDyPlayer: boolean) => {
+      const $btn = DOMUtils.createElement(isDyPlayer ? "dy-icon" : "xg-icon", {
         className: downloadButtonClassName,
         innerHTML: /*html*/ `
-        <div class="xgplayer-icon">
-          <span role="img" class="semi-icon semi-icon-default">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="1em" height="1em" style="font-size: 1.2em;">
-              <path fill="currentColor" d="M28,22v6H4v-6H2v8h28V22H28z M17,19.33L17,5h-2v14.33L11.59,15.91l-1.41,1.41l6,6 l6-6l-1.41-1.41L17,19.33z"/>
-            </svg>
-          </span>
-        </div>
-        <div class="xg-tips">下载</div>
+          <div class="xgplayer-icon ${isDyPlayer ? "douyin-player-icon" : ""}" style="display: flex;">
+            <span role="img" class="semi-icon semi-icon-default">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="1em" height="1em" style="font-size: 1.2em;">
+                <path fill="currentColor" d="M28,22v6H4v-6H2v8h28V22H28z M17,19.33L17,5h-2v14.33L11.59,15.91l-1.41,1.41l6,6 l6-6l-1.41-1.41L17,19.33z"/>
+              </svg>
+            </span>
+          </div>
+          <div class="xg-tips">下载${
+            DouYinVideoPlayerShortCut.shortCut.hasOption("dy-video-shortcut-parseVideo")
+              ? /*html*/ `<span class="shortcutKey" style="
+              vertical-align: baseline;
+              color: var(--color-bg-toast);
+              background: #fff;
+              border: 1px solid #fff;
+              border-radius: 3px;
+              justify-content: center;
+              align-items: center;
+              padding: 0 3px;
+              margin: 0 5px;
+              font-family: PingFang SC, DFPKingGothicGB-Medium, sans-serif;
+              font-size: 13px;
+              font-weight: 500;
+              line-height: 21px;
+              display: inline-flex;">${DouYinVideoPlayerShortCut.shortCut.getShowText("dy-video-shortcut-parseVideo", "")}</span>`
+              : ""
+          }</div>
 				`,
       });
+      if (isDyPlayer) {
+        const $tips = $btn.querySelector<HTMLElement>(".xg-tips");
+        $tips?.remove();
+        const $icon = $btn.querySelector<HTMLElement>(".xgplayer-icon");
+        $btn.style.display = "flex";
+        $btn.style.alignItems = "center";
+        if ($icon) {
+          $icon.style.height = "auto";
+          $icon.style.lineHeight = "unset";
+        }
+      }
       return $btn;
+    };
+
+    const ensureDownloadButton = ($rightGrid: HTMLElement, isDyPlayer: boolean) => {
+      let $btn = $rightGrid.querySelector<HTMLElement>("." + downloadButtonClassName);
+      if (!$btn) {
+        $btn = createButton(isDyPlayer);
+        DOMUtils.on($btn, "click", async (event) => {
+          DOMUtils.preventEvent(event);
+          await onClick($btn!);
+        });
+      }
+      if ($rightGrid.firstElementChild !== $btn) {
+        DOMUtils.prepend($rightGrid, $btn);
+        return true;
+      }
+      return false;
     };
 
     const lockFn = new utils.LockFunction(() => {
@@ -579,18 +656,19 @@ export function supportVideoDownloader($parseNode?: Element) {
             return;
           }
           // 普通视频
-          const rightGrids = $$<HTMLElement>(
-            `.basePlayerContainer xg-right-grid:not(:has(.${downloadButtonClassName}))`
-          );
-          candidateCount = rightGrids.length;
-          rightGrids.forEach(($xgRightGrid) => {
-            const $btn = createButton();
-            DOMUtils.on($btn, "click", async (event) => {
-              DOMUtils.preventEvent(event);
-              await onClick($btn);
-            });
-            DOMUtils.prepend($xgRightGrid, $btn);
-            insertedCount++;
+          const xgRightGrids = $$<HTMLElement>(".basePlayerContainer xg-right-grid");
+          const dyRightGrids = $$<HTMLElement>(".basePlayerContainer .douyin-player-controls-right");
+          candidateCount = xgRightGrids.length + dyRightGrids.length;
+          xgRightGrids.forEach(($xgRightGrid) => {
+            if (ensureDownloadButton($xgRightGrid, false)) {
+              insertedCount++;
+            }
+          });
+          // 新版
+          dyRightGrids.forEach(($playerControlsRight) => {
+            if (ensureDownloadButton($playerControlsRight, true)) {
+              insertedCount++;
+            }
           });
         },
         () => ({
@@ -608,7 +686,7 @@ export function supportVideoDownloader($parseNode?: Element) {
         subtree: true,
         childList: true,
       },
-      mutationSelectors: [".basePlayerContainer xg-right-grid"],
+      mutationSelectors: [".basePlayerContainer xg-right-grid", ".basePlayerContainer .douyin-player-controls-right"],
       immediate: true,
       minIntervalMs: 100,
       run: () => {
@@ -806,14 +884,17 @@ export function supportVideoDownloader($parseNode?: Element) {
         capture: true,
       }
     );
-    Panel.execMenuOnce("dy-video-downloader-addDownloadButton", () => {
-      const { off } = addDownloadButton();
-      return [
-        () => {
-          off();
-        },
-      ];
-    });
+    Panel.execMenuOnce(
+      [DouYinVideoPlayerSettingRegistry.parseVideo.key, "dy-video-downloader-addDownloadButton"],
+      () => {
+        const { off } = addDownloadButton();
+        return [
+          () => {
+            off();
+          },
+        ];
+      }
+    );
     return [listener.off];
   }
 }

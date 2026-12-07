@@ -10,14 +10,14 @@ export const DouYinLiveMessage = {
   filterMessage() {
     log.info("消息过滤");
     const lockFn = new utils.LockFunction(() => {
-      if (!DouYinRouter.isLive()) return;
+      if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
       DouYinLiveMessageFilter.change();
     });
     DouYinLiveMessageFilter.init();
     const stopObserver = DouYinMutationScheduler.register({
       id: "live.messageFilter",
       scope: "live",
-      target: document.body,
+      target: document.body || document.documentElement,
       config: {
         childList: true,
         subtree: true,
@@ -40,7 +40,10 @@ export const DouYinLiveMessage = {
 					height: 100% !important;
 				}
 			`),
-      () => stopObserver(),
+      () => {
+        stopObserver();
+        DouYinLiveMessageFilter.cleanup();
+      },
     ];
   },
   /**

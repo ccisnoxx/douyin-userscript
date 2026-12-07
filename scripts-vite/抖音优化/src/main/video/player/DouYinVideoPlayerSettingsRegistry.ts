@@ -5,7 +5,11 @@
  * storage migration.
  */
 import type { DouYinSettingDefinition } from "@/setting/DouYinSettingRegistry";
-import type { VideoPlayerDoubleClickAction, VideoPlayerFullScreenMode } from "./DouYinVideoPlayerTypes";
+import type {
+  VideoPlayerAutoHideBottomControlsMode,
+  VideoPlayerDoubleClickAction,
+  VideoPlayerFullScreenMode,
+} from "./DouYinVideoPlayerTypes";
 
 type VideoPlayerSettingOwner = "video-player";
 type VideoPlayerDoubleClickSettingValue = "" | VideoPlayerDoubleClickAction;
@@ -20,6 +24,12 @@ export const DouYinVideoPlayerSettingRegistry = {
     defaultValue: -2,
     owner,
   },
+  hookHigherQuality: {
+    key: "dy-hook-higher-quality",
+    label: "解锁更高画质",
+    defaultValue: true,
+    owner,
+  },
   fullScreen: {
     key: "fullScreen",
     label: "沉浸模式",
@@ -28,13 +38,13 @@ export const DouYinVideoPlayerSettingRegistry = {
   },
   mobileMode: {
     key: "mobileMode",
-    label: "手机模式",
+    label: "启用",
     defaultValue: false,
     owner,
   },
   changeCommentToBottom: {
     key: "changeCommentToBottom",
-    label: "评论区移到中间",
+    label: "自适应评论区",
     defaultValue: true,
     owner,
   },
@@ -110,6 +120,12 @@ export const DouYinVideoPlayerSettingRegistry = {
     defaultValue: false,
     owner,
   },
+  showLikeCommentCollectShareCount: {
+    key: "dy-video-showLikeCommentCollectShareCount",
+    label: "显示点赞、评论、收藏、分享的具体数量",
+    defaultValue: false,
+    owner,
+  },
   parseVideo: {
     key: "parseVideo",
     label: "视频解析",
@@ -136,30 +152,18 @@ export const DouYinVideoPlayerSettingRegistry = {
   },
   playbackRateValue: {
     key: "dy-video-playbackrate-select-value",
-    label: "倍速",
-    defaultValue: 1,
+    label: "固定倍速",
+    defaultValue: "" as number | string,
     owner,
   },
-  titleInfoAutoHide: {
-    key: "dy-video-titleInfoAutoHide",
-    label: "自动隐藏视频信息",
-    defaultValue: false,
+  autoHideBottomControls: {
+    key: "dy-video-autoHideBottomControls",
+    label: "自动隐藏的控件",
+    defaultValue: "" as VideoPlayerAutoHideBottomControlsMode,
     owner,
   },
-  titleInfoAutoHideDelayTime: {
-    key: "dy-video-titleInfoAutoHide-delayTime",
-    label: "延迟自动隐藏的时间",
-    defaultValue: 3000,
-    owner,
-  },
-  videoControlsAutoHide: {
-    key: "dy-video-videoControlsAutoHide",
-    label: "自动隐藏视频控件",
-    defaultValue: false,
-    owner,
-  },
-  videoControlsAutoHideDelayTime: {
-    key: "dy-video-videoControlsAutoHide-delayTime",
+  autoHideBottomControlsDelayTime: {
+    key: "dy-video-autoHideBottomControls-delayTime",
     label: "延迟自动隐藏的时间",
     defaultValue: 3000,
     owner,

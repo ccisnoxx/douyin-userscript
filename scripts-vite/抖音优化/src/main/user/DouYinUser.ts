@@ -1,4 +1,5 @@
 import { addStyle, DOMUtils, utils } from "@/env";
+import { DouYinLifecycle } from "@/lifecycle/DouYinLifecycle";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { Panel } from "@components/setting/panel";
 import { ReactUtils } from "@components/utils/ReactUtils";
@@ -8,9 +9,12 @@ import { DouYinUserBlock } from "./block/DouYinUserBlock";
 
 export const DouYinUser = {
   init() {
-    addStyle(blockCSS);
+    DouYinLifecycle.register("dy-user-block-css", "route", () => addStyle(blockCSS));
     DouYinUserBlock.init();
     DOMUtils.onReady(() => {
+      if (!DouYinRouter.isUser()) {
+        return;
+      }
       Panel.execMenu("dy-user-addShowUserUID", () => {
         return this.addShowUserUID();
       });
@@ -27,6 +31,9 @@ export const DouYinUser = {
         return typeof reactInstance?.return?.memoizedProps?.userInfo?.uid === "string";
       },
       set(reactInstance, $target) {
+        if (!DouYinRouter.isUser()) {
+          return;
+        }
         const uid: string = reactInstance?.return?.memoizedProps?.userInfo?.uid;
         DOMUtils.remove($target.querySelectorAll<HTMLElement>(`.${nodeClassName}`));
         const $userUID = DOMUtils.createElement(

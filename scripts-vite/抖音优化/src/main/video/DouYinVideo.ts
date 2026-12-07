@@ -1,4 +1,5 @@
 import { addStyle } from "@/env";
+import { DouYinLifecycle } from "@/lifecycle/DouYinLifecycle";
 import blockCSS from "./css/block.css?raw";
 
 /**
@@ -6,6 +7,6 @@ import blockCSS from "./css/block.css?raw";
  */
 export const DouYinVideo = {
   init() {
-    addStyle(blockCSS);
+    DouYinLifecycle.register("dy-video-block-css", "route", () => addStyle(blockCSS));
   },
 };

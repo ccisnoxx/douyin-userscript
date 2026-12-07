@@ -25,7 +25,7 @@ export const DouYinVideoFilterSettingRegistry = {
   },
   addParseVideoInfoButton: {
     key: "shieldVideo-add-parseVideoInfoButton",
-    label: "新增 {...} 按钮",
+    label: "添加 {...} 按钮",
     defaultValue: true,
     owner,
   },

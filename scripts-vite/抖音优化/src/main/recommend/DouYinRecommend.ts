@@ -2,6 +2,7 @@ import { $, $$, DOMUtils, log, utils } from "@/env";
 import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
+import { DouYinUtils } from "@/utils/DouYinUtils";
 import { Panel } from "@components/setting/panel";
 import { CommonUtil } from "@components/utils/CommonUtil";
 import Qmsg from "qmsg";
@@ -9,9 +10,17 @@ import { unsafeWindow } from "ViteGM";
 
 export const DouYinRecommend = {
   init() {
-    Panel.execMenuOnce("dy-recommend-pauseVideo", () => {
-      return this.pauseVideo();
-    });
+    Panel.execMenuOnce(
+      "dy-recommend-pauseVideo",
+      () => {
+        if (!DouYinRouter.isRecommend()) {
+          return;
+        }
+        return this.pauseVideo();
+      },
+      void 0,
+      true
+    );
     Panel.execMenuOnce("dy-recommend-disableVideoSatisfaction", () => {
       this.disableVideoSatisfaction();
     });
@@ -25,83 +34,67 @@ export const DouYinRecommend = {
   /**
    * 禁止自动播放
    */
-  async pauseVideo() {
+  pauseVideo() {
     log.info(`禁止自动播放`);
+    let cleaned = false;
+    let cleanupListeners: (() => void) | undefined;
     const selector = ['.page-recommend-container [data-e2e="feed-active-video"] video'];
-    const $video = await DOMUtils.waitAnyNode<HTMLVideoElement>(selector, 10000);
-    if (!$video) {
-      return;
-    }
-    $video.autoplay = false;
-    $video.pause();
-    const timeout = 3000;
-    DOMUtils.off(
-      $video,
-      "play",
-      void 0,
-      {
-        capture: true,
-      },
-      (value) => {
-        return value.callback.toString().includes("disable autoplay listener remove tag");
+    DOMUtils.waitAnyNode<HTMLVideoElement>(selector, 10000).then(($video) => {
+      if (cleaned || !$video || !DouYinRouter.isRecommend()) {
+        return;
       }
-    );
-    DOMUtils.off($video.parentElement, "click", void 0, {}, (value) => {
-      return value.callback.toString().includes("disable autoplay listener remove tag");
-    });
-    DOMUtils.off(
-      window,
-      "keydown",
-      void 0,
-      {
-        capture: true,
-      },
-      (value) => {
-        return value.callback.toString().includes("disable autoplay listener remove tag");
-      }
-    );
-    const offAllListener = () => {
-      clearTimeout(timeId);
-      playListener.off();
-      clickListener.off();
-      keyboardListener?.off();
-      log.info(`已移除监听自动播放`);
-    };
-    // 在firefox中video会重载，如果只触发一次，它依旧会自动播放
-    const playCallback = (evt: Event) => {
-      // disable autoplay listener remove tag
-      DOMUtils.preventEvent(evt);
       $video.autoplay = false;
       $video.pause();
-      log.success("成功禁止自动播放视频");
-    };
-    const playListener = DOMUtils.on($video, "play", playCallback, {
-      capture: true,
-    });
-    const clickListener = DOMUtils.on(
-      $video.parentElement,
-      "click",
-      (evt) => {
+      const timeout = 3000;
+      DOMUtils.off(
+        $video,
+        "play",
+        void 0,
+        {
+          capture: true,
+        },
+        (value) => {
+          return value.callback.toString().includes("disable autoplay listener remove tag");
+        }
+      );
+      DOMUtils.off($video.parentElement, "click", void 0, {}, (value) => {
+        return value.callback.toString().includes("disable autoplay listener remove tag");
+      });
+      DOMUtils.off(
+        window,
+        "keydown",
+        void 0,
+        {
+          capture: true,
+        },
+        (value) => {
+          return value.callback.toString().includes("disable autoplay listener remove tag");
+        }
+      );
+      const offAllListener = () => {
+        clearTimeout(timeId);
+        playListener.off();
+        clickListener.off();
+        keyboardListener?.off();
+        cleanupListeners = undefined;
+        log.info(`已移除监听自动播放`);
+      };
+      // 在firefox中video会重载，如果只触发一次，它依旧会自动播放
+      const playCallback = (evt: Event) => {
         // disable autoplay listener remove tag
         DOMUtils.preventEvent(evt);
-        offAllListener();
-        if ($video.paused) {
-          $video.play();
-        } else {
-          $video.pause();
-        }
-      },
-      {
+        $video.autoplay = false;
+        $video.pause();
+        log.success("成功禁止自动播放视频");
+      };
+      const playListener = DOMUtils.on($video, "play", playCallback, {
         capture: true,
-        once: true,
-      }
-    );
-    const keyboardListener = DOMUtils.on(
-      window,
-      "keydown",
-      (evt) => {
-        // disable autoplay listener remove tag
-        if (evt.code === "Space" && !evt.ctrlKey && !evt.altKey && !evt.shiftKey && !evt.metaKey) {
+      });
+      const clickListener = DOMUtils.on(
+        $video.parentElement,
+        "click",
+        (evt) => {
+          // disable autoplay listener remove tag
           DOMUtils.preventEvent(evt);
           offAllListener();
           if ($video.paused) {
@@ -109,17 +102,42 @@ export const DouYinRecommend = {
           } else {
             $video.pause();
           }
+        },
+        {
+          capture: true,
+          once: true,
         }
-      },
-      {
-        capture: true,
-        once: true,
-      }
-    );
-    const timeId = setTimeout(offAllListener, timeout);
+      );
+      const keyboardListener = DOMUtils.on(
+        window,
+        "keydown",
+        (evt) => {
+          // disable autoplay listener remove tag
+          if (DouYinUtils.isIgnoreKeyboardTarget()) {
+            return;
+          }
+          if (evt.code === "Space" && !evt.ctrlKey && !evt.altKey && !evt.shiftKey && !evt.metaKey) {
+            DOMUtils.preventEvent(evt);
+            offAllListener();
+            if ($video.paused) {
+              $video.play();
+            } else {
+              $video.pause();
+            }
+          }
+        },
+        {
+          capture: true,
+          once: true,
+        }
+      );
+      const timeId = setTimeout(offAllListener, timeout);
+      cleanupListeners = offAllListener;
+    });
     return [
       () => {
-        offAllListener();
+        cleaned = true;
+        cleanupListeners?.();
       },
     ];
   },
@@ -333,6 +351,10 @@ export const DouYinRecommend = {
 
         const $videos = queryActiveVideo(void 0, true);
         DOMUtils.off($videos, "ended");
+        $$<HTMLVideoElement>(`video[${attrFlagName}]`).forEach(($video) => {
+          DOMUtils.off($video, "ended");
+          $video.removeAttribute(attrFlagName);
+        });
       },
       keyboardHookPageUpAndDown.destory,
     ];

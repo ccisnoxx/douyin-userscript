@@ -27,129 +27,138 @@ export const DouYinVideoBlock_RightMenu = {
     hideMenuStyle: null as null | HTMLStyleElement,
   },
   init() {
-    const ExecMenu: {
-      enable: boolean;
-      key: string;
-      callback: () => any;
-    }[] = [
-      {
-        enable: false,
-        key: "dy-video-player-block-right-menu-clearScreen",
-        callback: () => {
-          return this.clearScreen();
+    Panel.onceExec("dy-video-block-right-menu", () => {
+      const ExecMenu: {
+        enable: boolean;
+        key: string;
+        callback: () => any;
+      }[] = [
+        {
+          enable: false,
+          key: "dy-video-player-block-right-menu-clearScreen",
+          callback: () => {
+            return this.clearScreen();
+          },
         },
-      },
-      {
-        enable: false,
-        key: "dy-video-player-block-right-menu-comment",
-        callback: () => {
-          return this.comment();
+        {
+          enable: false,
+          key: "dy-video-player-block-right-menu-comment",
+          callback: () => {
+            return this.comment();
+          },
         },
-      },
-      {
-        enable: false,
-        key: "dy-video-player-block-right-menu-like",
-        callback: () => {
-          return this.like();
+        {
+          enable: false,
+          key: "dy-video-player-block-right-menu-like",
+          callback: () => {
+            return this.like();
+          },
         },
-      },
-      {
-        enable: false,
-        key: "dy-video-player-block-right-menu-enterAuthorHomePage",
-        callback: () => {
-          return this.enterAuthorHomePage();
+        {
+          enable: false,
+          key: "dy-video-player-block-right-menu-enterAuthorHomePage",
+          callback: () => {
+            return this.enterAuthorHomePage();
+          },
         },
-      },
-      {
-        enable: false,
-        key: "dy-video-player-block-right-menu-recommendToFriends",
-        callback: () => {
-          return this.recommendToFriends();
+        {
+          enable: false,
+          key: "dy-video-player-block-right-menu-recommendToFriends",
+          callback: () => {
+            return this.recommendToFriends();
+          },
         },
-      },
-      {
-        enable: false,
-        key: "dy-video-player-block-right-menu-share",
-        callback: () => {
-          return this.share();
+        {
+          enable: false,
+          key: "dy-video-player-block-right-menu-share",
+          callback: () => {
+            return this.share();
+          },
         },
-      },
-      {
-        enable: false,
-        key: "dy-video-player-block-right-menu-notInterested",
-        callback: () => {
-          return this.notInterested();
+        {
+          enable: false,
+          key: "dy-video-player-block-right-menu-notInterested",
+          callback: () => {
+            return this.notInterested();
+          },
         },
-      },
-      {
-        enable: false,
-        key: "dy-video-player-block-right-menu-feedback",
-        callback: () => {
-          return this.feedback();
+        {
+          enable: false,
+          key: "dy-video-player-block-right-menu-feedback",
+          callback: () => {
+            return this.feedback();
+          },
         },
-      },
-      {
-        enable: false,
-        key: "dy-video-player-block-right-menu-report",
-        callback: () => {
-          return this.report();
+        {
+          enable: false,
+          key: "dy-video-player-block-right-menu-report",
+          callback: () => {
+            return this.report();
+          },
         },
-      },
-      {
-        enable: false,
-        key: "dy-video-player-block-right-menu-enterDetailsPage",
-        callback: () => {
-          return this.enterDetailsPage();
+        {
+          enable: false,
+          key: "dy-video-player-block-right-menu-enterDetailsPage",
+          callback: () => {
+            return this.enterDetailsPage();
+          },
         },
-      },
-    ];
-    const handleMenuBlock = () => {
-      const allEnable = ExecMenu.every((it) => it.enable);
-      // 先移除
-      if (allEnable) {
-        // 全部执行了
-        // 屏蔽总菜单
-        if (this.$el.hideMenuStyle == null) {
-          const selectorList: string[] = [
-            this.$data.menuSelector,
-            this.$data.menuSelector_sliderVideo,
-            this.$data.menuSelector_slideMode,
-            this.$data.menuSelector_onlyVideo,
-          ];
-          this.$el.hideMenuStyle = addBlockCSS(...selectorList)!;
+      ];
+      ExecMenu.forEach((item) => {
+        item.enable = Boolean(Panel.getValue(item.key));
+      });
+      const handleMenuBlock = () => {
+        const allEnable = !DouYinRouter.isLive() && ExecMenu.every((it) => it.enable);
+        // 先移除
+        if (allEnable) {
+          // 全部执行了
+          // 屏蔽总菜单
+          if (this.$el.hideMenuStyle == null) {
+            const selectorList: string[] = [
+              this.$data.menuSelector,
+              this.$data.menuSelector_sliderVideo,
+              this.$data.menuSelector_slideMode,
+              this.$data.menuSelector_onlyVideo,
+            ];
+            this.$el.hideMenuStyle = addBlockCSS(...selectorList)!;
+          } else {
+            if (!document.contains(this.$el.hideMenuStyle)) {
+              // 不在页面，重新添加
+              document.head.appendChild(this.$el.hideMenuStyle);
+            }
+          }
         } else {
-          if (!document.contains(this.$el.hideMenuStyle)) {
-            // 不在页面，重新添加
-            document.head.appendChild(this.$el.hideMenuStyle);
+          // 不完全执行
+          if (this.$el.hideMenuStyle != null) {
+            this.$el.hideMenuStyle.remove();
+            this.$el.hideMenuStyle = null;
           }
         }
-      } else {
-        // 不完全执行
-        if (this.$el.hideMenuStyle != null) {
-          this.$el.hideMenuStyle.remove();
-          this.$el.hideMenuStyle = null;
-        }
-      }
-    };
-    ExecMenu.forEach((item) => {
-      Panel.execMenuOnce(
-        item.key,
-        () => {
-          item.enable = true;
-          return item.callback();
-        },
-        false,
-        true
-      );
-      Panel.addValueChangeListener(item.key, (key, newValue, oldValue) => {
-        const findValue = ExecMenu.find((it) => it.key === key);
-        if (findValue) {
-          findValue.enable = newValue;
-        }
-        handleMenuBlock();
+      };
+      ExecMenu.forEach((item) => {
+        Panel.execMenuOnce(
+          item.key,
+          () => {
+            item.enable = true;
+            handleMenuBlock();
+            if (DouYinRouter.isLive()) {
+              return;
+            }
+            return item.callback();
+          },
+          false,
+          true
+        );
+        Panel.addValueChangeListener(item.key, (key, newValue) => {
+          const findValue = ExecMenu.find((it) => it.key === key);
+          if (findValue) {
+            findValue.enable = Boolean(newValue);
+          }
+          handleMenuBlock();
+        });
       });
+      handleMenuBlock();
     });
-    handleMenuBlock();
   },
   /**
    * 【屏蔽】清屏
@@ -250,69 +259,75 @@ export const DouYinVideoBlock_RightMenu_Live = {
     hideMenuStyle: null as null | HTMLStyleElement,
   },
   init() {
-    const ExecMenu: {
-      enable: boolean;
-      key: string;
-      callback: () => any;
-    }[] = [
-      {
-        enable: false,
-        key: "dy-video-player-block-right-menu-live-not-interested",
-        callback: () => {
-          return this.notInterested();
+    Panel.onceExec("dy-video-block-right-menu-live", () => {
+      const ExecMenu: {
+        enable: boolean;
+        key: string;
+        callback: () => any;
+      }[] = [
+        {
+          enable: false,
+          key: "dy-video-player-block-right-menu-live-not-interested",
+          callback: () => {
+            return this.notInterested();
+          },
         },
-      },
-      {
-        enable: false,
-        key: "dy-video-player-block-right-menu-live-report",
-        callback: () => {
-          return this.report();
+        {
+          enable: false,
+          key: "dy-video-player-block-right-menu-live-report",
+          callback: () => {
+            return this.report();
+          },
         },
-      },
-      {
-        enable: false,
-        key: "dy-video-player-block-right-menu-live-open-blank-room",
-        callback: () => {
-          return this.openBlankRoom();
+        {
+          enable: false,
+          key: "dy-video-player-block-right-menu-live-open-blank-room",
+          callback: () => {
+            return this.openBlankRoom();
+          },
         },
-      },
-    ];
-    const handleMenuBlock = () => {
-      const allEnable = ExecMenu.every((it) => it.enable);
-      if (allEnable) {
-        // 全部执行了
-        // 屏蔽总菜单
-        if (this.$el.hideMenuStyle == null) {
-          this.$el.hideMenuStyle = addBlockCSS(`${this.$data.menuSelector}`)!;
+      ];
+      ExecMenu.forEach((item) => {
+        item.enable = Boolean(Panel.getValue(item.key));
+      });
+      const handleMenuBlock = () => {
+        const allEnable = ExecMenu.every((it) => it.enable);
+        if (allEnable) {
+          // 全部执行了
+          // 屏蔽总菜单
+          if (this.$el.hideMenuStyle == null) {
+            this.$el.hideMenuStyle = addBlockCSS(`${this.$data.menuSelector}`)!;
+          } else {
+            if (!document.contains(this.$el.hideMenuStyle)) {
+              // 不在页面，重新添加
+              document.head.appendChild(this.$el.hideMenuStyle);
+            }
+          }
         } else {
-          if (!document.contains(this.$el.hideMenuStyle)) {
-            // 不在页面，重新添加
-            document.head.appendChild(this.$el.hideMenuStyle);
+          // 不完全执行
+          // 移除总屏蔽css
+          if (this.$el.hideMenuStyle != null) {
+            this.$el.hideMenuStyle.remove();
+            this.$el.hideMenuStyle = null;
           }
         }
-      } else {
-        // 不完全执行
-        // 移除总屏蔽css
-        if (this.$el.hideMenuStyle != null) {
-          this.$el.hideMenuStyle.remove();
-          this.$el.hideMenuStyle = null;
-        }
-      }
-    };
-    ExecMenu.forEach((item) => {
-      Panel.execMenuOnce(item.key, () => {
-        item.enable = true;
-        return item.callback();
+      };
+      ExecMenu.forEach((item) => {
+        Panel.execMenuOnce(item.key, () => {
+          item.enable = true;
+          handleMenuBlock();
+          return item.callback();
+        });
+        Panel.addValueChangeListener(item.key, (key, newValue) => {
+          const findValue = ExecMenu.find((it) => it.key === key);
+          if (findValue) {
+            findValue.enable = Boolean(newValue);
+          }
+          handleMenuBlock();
+        });
       });
-      Panel.addValueChangeListener(item.key, (key, newValue, oldValue) => {
-        const findValue = ExecMenu.find((it) => it.key === key);
-        if (findValue) {
-          findValue.enable = newValue;
-        }
-        handleMenuBlock();
-      });
+      handleMenuBlock();
     });
-    handleMenuBlock();
   },
   /**
    * 【屏蔽】不感兴趣

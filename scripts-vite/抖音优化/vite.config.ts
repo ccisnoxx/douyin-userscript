@@ -1,14 +1,19 @@
 import { defineConfig } from "vite";
 import { GenerateUserConfig } from "./../../script-components/components/vite.config.base";
+import { currentGitHubRepoInfo } from "./../../vite.utils";
+
+const rawDistBaseUrl = `https://raw.githubusercontent.com/${currentGitHubRepoInfo.repoPath}/${currentGitHubRepoInfo.defaultBranch}/scripts-vite/${encodeURIComponent("抖音优化")}/dist`;
 
 const userConfig = await GenerateUserConfig({
   __dirname: __dirname,
   gitProjectPath: "scripts-vite/抖音优化",
   monkeyOption: {
-    // 个人私用仓库不对外提供 @require CDN，直接把依赖打进产物里。
+    // 直接将依赖内联到构建产物中，避免依赖第三方 @require CDN。
     disableExternalGlobals: true,
     userscript: {
       name: "抖音优化",
+      downloadURL: `${rawDistBaseUrl}/${encodeURIComponent("抖音优化.user.js")}`,
+      updateURL: `${rawDistBaseUrl}/${encodeURIComponent("抖音优化.meta.js")}`,
       // GM_xmlhttpRequest允许访问的域
       connect: ["*", "www.toutiao.com"],
       // 脚本描述

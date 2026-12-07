@@ -44,7 +44,16 @@ export function commentTimeJump() {
     const walker = document.createTreeWalker($comment, NodeFilter.SHOW_TEXT, {
       acceptNode: (node) => {
         const text = node.textContent || "";
-        return timePatterns.some((pattern) => pattern.test(text)) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+        const result = timePatterns.some((pattern) => pattern.test(text))
+          ? NodeFilter.FILTER_ACCEPT
+          : NodeFilter.FILTER_REJECT;
+        if (result === NodeFilter.FILTER_ACCEPT) {
+          if (node.parentElement?.closest("[data-click-from='title']")) {
+            // 忽略用户名里包含的时间
+            return NodeFilter.FILTER_REJECT;
+          }
+        }
+        return result;
       },
     });
 
@@ -66,7 +75,7 @@ export function commentTimeJump() {
           const timestamp = transformTime(match);
           if (typeof timestamp === "number" && !isNaN(timestamp)) {
             hasTimeMatch = true;
-            return `<span class="dy-comment-time" data-time="${timestamp}">${match}</span>`;
+            return /*html*/ `<span class="dy-comment-time" data-time="${timestamp}" data-type="gm-script">${match}</span>`;
           }
           return match;
         });
@@ -103,7 +112,7 @@ export function commentTimeJump() {
         }
         $video = $videoContainer.querySelector<HTMLVideoElement>('[data-e2e="player-container"] video');
       } else {
-        const $videoContainer = $click.closest(".sliderVideo");
+        const $videoContainer = $click.closest(".sliderVideo") || $click.closest('[data-e2e="feed-active-video"]');
         if (!$videoContainer) {
           Qmsg.error("未找到视频容器");
           return;
@@ -171,8 +180,9 @@ export function commentTimeJump() {
     addStyle(/*css*/ `
         .dy-comment-time{
           cursor: pointer;
-          color: #48a4ff;
+          color: #48a4ff !important;
           text-decoration: none;
+          margin-right: .2em;
         }
       `),
     () => {

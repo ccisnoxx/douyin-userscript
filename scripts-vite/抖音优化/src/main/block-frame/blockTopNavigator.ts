@@ -3,32 +3,31 @@ import { DouYinRouter } from "@/router/DouYinRouter";
 import { addBlockCSS } from "@components/env.base";
 import { Panel } from "@components/setting/panel";
 
-/** 顶部导航栏屏蔽 */
 export const BlockTopNavigator = {
   init() {
-    Panel.exec(
-      ["shieldTopNavigator", "search-shieldTopNavigator"],
-      () => {
-        return this.shieldTopNavigator();
-      },
-      (keyList) => {
-        const [mainKey, childKey] = keyList;
-        const mainValue = Panel.getValue<boolean>(mainKey);
-        const childValue = Panel.getValue<number>(childKey);
-        if (DouYinRouter.isSearch()) {
-          if (childValue == 1) {
-            // 开
-            return true;
-          } else if (childValue == 0) {
-            // 关
-            return false;
-          } else {
-            // 跟随主设置
-          }
-        }
-        return mainValue;
-      }
-    );
+    // Panel.exec(
+    //   ["shieldTopNavigator", "search-shieldTopNavigator"],
+    //   () => {
+    //     return this.shieldTopNavigator();
+    //   },
+    //   (keyList) => {
+    //     const [mainKey, childKey] = keyList;
+    //     const mainValue = Panel.getValue<boolean>(mainKey);
+    //     const childValue = Panel.getValue<number>(childKey);
+    //     if (DouYinRouter.isSearch()) {
+    //       if (childValue == 1) {
+    //         // 开
+    //         return true;
+    //       } else if (childValue == 0) {
+    //         // 关
+    //         return false;
+    //       } else {
+    //         // 跟随主设置
+    //       }
+    //     }
+    //     return mainValue;
+    //   }
+    // );
     Panel.execMenuOnce(
       "shieldClientTip",
       () => {
@@ -253,8 +252,14 @@ export const BlockTopNavigator = {
     );
     if (DouYinRouter.isSearch()) {
       // 搜索页面
-      result.push(addBlockCSS("div:has(>div>div>.quick-access-nav-icon)"));
+      let cleaned = false;
+      result.push(addBlockCSS("div:has(>div>div>.quick-access-nav-icon)"), () => {
+        cleaned = true;
+      });
       DOMUtils.waitNode('li.semi-dropdown-item[role="menuitem"]:contains("快捷访问")', 10000).then(($semi) => {
+        if (cleaned || !$semi || !DouYinRouter.isSearch()) {
+          return;
+        }
         DOMUtils.remove($semi);
       });
     } else if (DouYinRouter.isLive()) {
@@ -294,14 +299,16 @@ export const BlockTopNavigator = {
     return result;
   },
   /**
-   * 【屏蔽】私信
+   * 【屏蔽】消息
    */
   shieldPrivateMessage() {
-    log.info("【屏蔽】私信");
+    log.info("【屏蔽】消息");
     const result = [];
     result.push(
       addBlockCSS(
         '#douyin-right-container pace-island[id^="island"] > div[class]:has(div[data-e2e="something-button"]) > ul:has(div[data-e2e="im-entry"])',
+        // 全屏后在部分视频下出现的
+        '.xgplayer >div:has(svg path[d="M11.348 18.245l6.883-11.841A1.6 1.6 0 0 0 16.847 4L3.13 4.007c-1.402 0-2.125 1.675-1.165 2.696L6.59 11.62a.1.1 0 0 1 .023.04l1.816 6.23c.394 1.35 2.213 1.572 2.92.355zM3.13 5.508L16.848 5.5c.03 0 .043.007.05.01a.11.11 0 0 1 .036.04.11.11 0 0 1 .016.051c0 .008 0 .022-.016.05l-6.882 11.84a.14.14 0 0 1-.026.035.048.048 0 0 1-.012.008.117.117 0 0 1-.06.007.117.117 0 0 1-.059-.021.046.046 0 0 1-.01-.011.142.142 0 0 1-.016-.04l-1.644-5.64 4.84-3.803c.184-.145.014-.433-.201-.342l-5.669 2.39-4.137-4.399a.141.141 0 0 1-.026-.034.045.045 0 0 1-.004-.014.116.116 0 0 1 .01-.06.116.116 0 0 1 .037-.05.045.045 0 0 1 .013-.005.141.141 0 0 1 .042-.005z"])',
         // 直播
         '#douyin-header pace-island[id^="island"] > div[class]:has(div[data-e2e="something-button"]) > ul:has(div[data-e2e="im-entry"])'
       )
@@ -366,7 +373,9 @@ export const BlockTopNavigator = {
         /* 右上角 私信 下载客户端，实时接收好友消息 */
         '#douyin-header pace-island[id^="island_"] ul[class] li div[data-e2e="im-entry"]  div>div div div:has(a[download][href])',
         /* 右上角 壁纸 下载客户端，使用壁纸 */
-        '#douyin-header header div[id^="douyin-header-menu"] pace-island[id^="island_"] .dy-tip-container div:has(+ #wallpaper-modal)'
+        '#douyin-header header div[id^="douyin-header-menu"] pace-island[id^="island_"] .dy-tip-container div:has(+ #wallpaper-modal)',
+        // 新版私信上面的 下载客户端，实时接收好友消息
+        ".imChatClientGuideDownloadBar"
       )
     );
     if (DouYinRouter.isSearch()) {

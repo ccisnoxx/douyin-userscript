@@ -5,6 +5,7 @@ import { $$, addStyle, DOMUtils, log, pops, utils } from "@/env";
 import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
+import { Panel } from "@components/setting/panel";
 import { PanelUISize } from "@components/setting/panel-ui-size";
 import type { RuleView } from "@components/utils/RuleView";
 import Qmsg from "qmsg";
@@ -141,11 +142,11 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
   /**
    * 创建解析按钮
    */
-  const createButton = () => {
-    return DOMUtils.createElement("xg-icon", {
+  const createButton = (isDyPlayer: boolean) => {
+    const $btn = DOMUtils.createElement(isDyPlayer ? "dy-icon" : "xg-icon", {
       className: "gm-video-filter-parse-btn",
       innerHTML: /*html*/ `
-        <div class="xgplayer-icon">
+        <div class="xgplayer-icon ${isDyPlayer ? "douyin-player-icon" : ""}">
           <span role="img" class="semi-icon semi-icon-default">
             <svg
               viewBox="0 0 32 32"
@@ -169,6 +170,47 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
         <div class="xg-tips">解析信息</div>
 				`,
     });
+
+    if (isDyPlayer) {
+      const $tips = $btn.querySelector<HTMLElement>(".xg-tips");
+      $tips?.remove();
+      const $icon = $btn.querySelector<HTMLElement>(".xgplayer-icon");
+      $btn.style.display = "flex";
+      $btn.style.alignItems = "center";
+      if ($icon) {
+        $icon.style.height = "auto";
+        $icon.style.lineHeight = "unset";
+      }
+    }
+
+    return $btn;
+  };
+  const ensureVideoParseButton = ($rightGrid: HTMLElement, isDyPlayer: boolean, enableVideoDownloadBtn: boolean) => {
+    let $btn = $rightGrid.querySelector<HTMLElement>(".gm-video-filter-parse-btn");
+    if (!$btn) {
+      $btn = createButton(isDyPlayer);
+      DOMUtils.on($btn, "click", async (event) => {
+        DOMUtils.preventEvent(event);
+        const $basePlayerContainer = $rightGrid.closest<HTMLElement>(".basePlayerContainer");
+        if (!$basePlayerContainer) {
+          Qmsg.error("获取.basePlayerContainer失败");
+          return;
+        }
+        await onClick($basePlayerContainer);
+      });
+    }
+    if (enableVideoDownloadBtn) {
+      const $downloadBtn = $rightGrid.querySelector<HTMLElement>(".gm-video-download-btn");
+      if ($downloadBtn) {
+        if ($downloadBtn.nextElementSibling !== $btn) {
+          DOMUtils.after($downloadBtn, $btn);
+        }
+      } else if (!$btn.parentElement) {
+        DOMUtils.prepend($rightGrid, $btn);
+      }
+    } else if ($rightGrid.firstElementChild !== $btn) {
+      DOMUtils.prepend($rightGrid, $btn);
+    }
   };
   const lockFn = new utils.LockFunction(() => {
     DouYinPerformance.measure(
@@ -177,22 +219,14 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
         if (DouYinRouter.isLive()) {
           return;
         }
+        const enableVideoDownloadBtn = Boolean(Panel.getValue("dy-video-downloader-addDownloadButton"));
         // 普通视频
         $$<HTMLElement>(".basePlayerContainer xg-right-grid").forEach(($xgRightGrid) => {
-          if ($xgRightGrid.querySelector(".gm-video-filter-parse-btn")) {
-            return;
-          }
-          const $gmFilterParseBtn = createButton();
-          DOMUtils.on($gmFilterParseBtn, "click", async (event) => {
-            DOMUtils.preventEvent(event);
-            const $basePlayerContainer = $xgRightGrid.closest<HTMLElement>(".basePlayerContainer");
-            if (!$basePlayerContainer) {
-              Qmsg.error("获取.basePlayerContainer失败");
-              return;
-            }
-            await onClick($basePlayerContainer);
-          });
-          DOMUtils.prepend($xgRightGrid, $gmFilterParseBtn);
+          ensureVideoParseButton($xgRightGrid, false, enableVideoDownloadBtn);
+        });
+        // 新版
+        $$<HTMLElement>(".basePlayerContainer .douyin-player-controls-right").forEach(($playerControlsRight) => {
+          ensureVideoParseButton($playerControlsRight, true, enableVideoDownloadBtn);
         });
         // 直播间
         [
@@ -205,7 +239,7 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
           if (!utils.isVisible($xgRightGrid, false)) {
             return;
           }
-          const $gmFilterParseBtn = createButton();
+          const $gmFilterParseBtn = createButton(false);
           DOMUtils.on($gmFilterParseBtn, "click", async (event) => {
             DOMUtils.preventEvent(event);
             const $liveContainer = $xgRightGrid.closest<HTMLElement>('[data-e2e="feed-live"]');
@@ -247,7 +281,8 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
   });
   return [
     addStyle(/*css*/ `
-      xg-icon .xg-tips{
+      xg-icon .xg-tips,
+      [data-e2e="living-container"] .gm-video-filter-parse-btn{
         display: none;
       }
 			.basePlayerContainer .gm-video-filter-parse-btn{

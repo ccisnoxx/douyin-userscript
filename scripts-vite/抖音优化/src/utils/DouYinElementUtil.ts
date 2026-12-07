@@ -1,5 +1,6 @@
 import { $, $$, DOMUtils, log, utils } from "@/env";
 import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
+import { DouYinUtils } from "./DouYinUtils";
 
 export const DouYinElementUtil = {
   /**
@@ -157,8 +158,7 @@ export const DouYinElementUtil = {
     const $videos = Array.from($$<HTMLVideoElement>("video"))
       .map(($video) => {
         // 忽略没有媒体资源的video标签
-        // src、currentSrc、srcObject都为空才排除掉
-        if (utils.isNull($video.src) && utils.isNull($video.currentSrc) && $video.srcObject == null) return;
+        if (DouYinUtils.isVideoEmptySrc($video)) return;
         return $video;
       })
       .filter((it) => it != null);
@@ -208,5 +208,21 @@ export const DouYinElementUtil = {
       .filter((it) => it != null);
     utils.sortListByProperty(nodeInViewData, (it) => it.toCenter, false);
     return nodeInViewData;
+  },
+  /**
+   * 查找元素
+   *
+   * 目标元素内没有，循环往上层父元素内找
+   * @param $el
+   * @param selector
+   */
+  findUpward<E extends HTMLElement = HTMLElement>($el: Element, selector: string): E | undefined {
+    const $elChild = DOMUtils.selector<E>(selector, $el);
+    if ($elChild) return $elChild;
+    while ($el.parentElement) {
+      $el = $el.parentElement;
+      const $elChild = DOMUtils.selector<E>(selector, $el);
+      if ($elChild) return $elChild;
+    }
   },
 };

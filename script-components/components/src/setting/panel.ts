@@ -108,6 +108,12 @@ type OnceExecMenuStoreData = {
   checkMenuExec(): boolean;
 };
 
+type OnceExecMoreMenuStoreData = {
+  clear(): void;
+  execDestoryFnAndClear(): void;
+  removeValueChangeListener(): void;
+};
+
 type UrlChangeWithExecMenuOnceEventConfig = {
   /** 当前url */
   url: string;
@@ -125,6 +131,8 @@ const Panel = {
     __contentConfigInitDefaultValue: null as UtilsDictionary<string, any> | null,
     /** @private */
     __onceExecMenuData: null as UtilsDictionary<string, OnceExecMenuStoreData> | null,
+    /** @private */
+    __onceExecMoreMenuData: null as UtilsDictionary<string, Promise<OnceExecMoreMenuStoreData>> | null,
     /** @private */
     __urlChangeReloadMenuExecOnce: null as UtilsDictionary<
       string,
@@ -167,6 +175,18 @@ const Panel = {
         this.__onceExecMenuData = new utils.Dictionary();
       }
       return this.__onceExecMenuData;
+    },
+    /**
+     * 成功只执行了一次的组合菜单项
+     *
+     * + .execMoreMenu
+     * + .execMoreMenuOnce
+     */
+    get onceExecMoreMenuData() {
+      if (this.__onceExecMoreMenuData == null) {
+        this.__onceExecMoreMenuData = new utils.Dictionary();
+      }
+      return this.__onceExecMoreMenuData;
     },
     /**
      * 菜单项在url改变时需要重新加载的菜单回调
@@ -509,6 +529,8 @@ const Panel = {
         return flag;
       },
     });
+    /** 当前执行代次，用于拦截重载/清理前已发出的过期异步回调结果 */
+    let execGeneration = 0;
     /**
      * 值改变触发的回调
      */
@@ -522,6 +544,7 @@ const Panel = {
         oldValue: any;
       }
     ) => {
+      const currentGeneration = ++execGeneration;
       const execFlag = panelMenuResultsHandler.checkMenuExec();
       let callbackResult: PanelMenuExecMenuResult = [];
       if (execFlag) {
@@ -533,9 +556,29 @@ const Panel = {
           triggerKey: valueOption?.key,
           value: (isArrayKey ? valueList : valueList[0]) as T,
           addStoreValue: (...args: any[]) => {
+            if (currentGeneration !== execGeneration) {
+              const staleAddHandler = new PanelMenuResultsHandler({
+                keyList: keyList,
+                getValue: (key: string) => Boolean(this.getValue<boolean>(key)),
+              });
+              staleAddHandler.handlerResult(true, args);
+              staleAddHandler.clearStoreNodeList();
+              staleAddHandler.execDestoryFnAndClear();
+              return;
+            }
             return panelMenuResultsHandler.handlerResult(execFlag, args);
           },
         });
+      }
+      if (currentGeneration !== execGeneration) {
+        const staleHandler = new PanelMenuResultsHandler({
+          keyList: keyList,
+          getValue: (key: string) => Boolean(this.getValue<boolean>(key)),
+        });
+        staleHandler.handlerResult(true, callbackResult);
+        staleHandler.clearStoreNodeList();
+        staleHandler.execDestoryFnAndClear();
+        return;
       }
       panelMenuResultsHandler.handlerResult(execFlag, callbackResult);
     };
@@ -553,7 +596,6 @@ const Panel = {
         listenerIdList.push(listenerId);
       });
     }
-    await valueChangeCallback();
 
     const result: OnceExecMenuStoreData = {
       checkMenuExec: panelMenuResultsHandler.checkMenuExec.bind(panelMenuResultsHandler),
@@ -564,6 +606,7 @@ const Panel = {
         valueChangeCallback();
       },
       clear() {
+        execGeneration++;
         panelMenuResultsHandler.clearStoreNodeList();
         this.execDestoryFnAndClear();
         this.removeValueChangeListener();
@@ -583,23 +626,28 @@ const Panel = {
       },
     };
 
-    this.$data.onceExecMenuData.set(storageKey, result);
+    if (once) {
+      this.$data.onceExecMenuData.set(storageKey, result);
+    }
+    await valueChangeCallback();
     return result;
   },
   /**
    * 自动判断菜单是否启用，如果启用，执行回调，如果不启用，执行卸载函数
    *
    * 但是只有`once=true`时才会监听值改变并触发`callback`，如果已执行`callback`后再通过开关改为false时，这时候是不会执行卸载函数的
-   * @param key 判断的键，如果是字符串列表，那么它们的判断处理方式是与关系
+   * @param key 判断的键，如果是字符串列表，那么它们的判断处理方式是`与`关系，如果想使用`或`关系，请使用`isCheckKeyExecWithOr=true`
    * @param callback 回调
    * @param isReverse 逆反判断菜单启用，默认false
    * @param once 是否是只执行一次，默认false
+   * @param isCheckKeyExecWithOr 是否使用`或`关系判断菜单是否启用，默认false
    */
   async execMenu<T = any>(
     key: string | string[],
     callback: (option: ExecMenuCallBackOption<T>) => PanelMenuExecMenuResult,
     isReverse: boolean = false,
-    once: boolean = false
+    once: boolean = false,
+    isCheckKeyExecWithOr: boolean = false
   ) {
     return await this.exec<T>(
       key,
@@ -607,7 +655,9 @@ const Panel = {
         return await callback(...args);
       },
       (keyList) => {
-        const execFlag = keyList.every((__key__) => {
+        let execFlag = false;
+
+        const checkKeyExec = (__key__: string) => {
           let flag = !!this.getValue(__key__);
           const disabled = Panel.$data.contentConfigInitDisabledKeys.includes(__key__);
           if (disabled) {
@@ -619,7 +669,12 @@ const Panel = {
             flag = !flag;
           }
           return flag;
-        });
+        };
+        if (isCheckKeyExecWithOr) {
+          execFlag = keyList.some(checkKeyExec);
+        } else {
+          execFlag = keyList.every(checkKeyExec);
+        }
         return execFlag;
       },
       once
@@ -629,18 +684,20 @@ const Panel = {
    * 自动判断菜单是否启用，然后执行回调，只会执行一次
    *
    * 它会自动监听值改变（设置中的修改），改变后如果未执行，则执行一次
-   * @param key 判断的键，如果是字符串列表，那么它们的判断处理方式是与关系
+   * @param key 判断的键，如果是字符串列表，那么它们的判断处理方式是`与`关系，如果想使用`或`关系，请使用`isCheckKeyExecWithOr=true`
    * @param callback 回调
    * @param isReverse 逆反判断菜单启用，默认false
    * @param listenUrlChange 监听url改变，重载菜单执行，默认为false，注意，如果该回调为监听Router改变，请设置该值false，否则会反复触发此回调进行多次监听Router
+   * @param isCheckKeyExecWithOr 是否使用`或`关系判断菜单是否启用，默认false
    */
   async execMenuOnce<T = any>(
     key: string | string[],
     callback: (option: ExecMenuCallBackOption<T>) => PanelMenuExecMenuResult,
     isReverse: boolean = false,
-    listenUrlChange: boolean = false
+    listenUrlChange: boolean = false,
+    isCheckKeyExecWithOr: boolean = false
   ) {
-    const result = await this.execMenu<T>(key, callback, isReverse, true);
+    const result = await this.execMenu<T>(key, callback, isReverse, true, isCheckKeyExecWithOr);
     if (listenUrlChange) {
       if (result) {
         // result可能是新的返回值或者是旧的存储的返回值
@@ -657,118 +714,135 @@ const Panel = {
   },
   /**
    * 执行多个菜单，当所有菜单都执行时，执行相应的回调，只要有任意一个菜单未执行，那么执行该回调的卸载函数
-   * @param menus 需要执行的菜单项
-   * @param allExecCallback 当menus都执行时调用的回调函数
+   * @param keyList 判断的键，如果是字符串列表，那么它们的判断处理方式是`与`关系，如果想使用`或`关系，请使用`isCheckKeyExecWithOr=true`
+   * @param allExecCallback 当keyList都执行时调用的回调函数
    * @param isReverse 逆反判断菜单启用，默认false
    * @param once 是否是只执行一次，默认false
    * @param listenUrlChange 监听url改变，重载菜单执行，默认为false，注意，如果该回调为监听Router改变，请设置该值false，否则会反复触发此回调进行多次监听Router
+   * @param isCheckKeyExecWithOr 是否使用或关系判断菜单是否启用，默认false
    */
-  async execMoreMenu<T = any>(
-    menus: [string, (option: ExecMenuCallBackOption<T>) => PanelMenuExecMenuResult][],
+  execMoreMenu<T = any>(
+    keyList: [string, (option: ExecMenuCallBackOption<T>) => PanelMenuExecMenuResult][],
     allExecCallback: () => PanelMenuExecMenuResult,
     isReverse: boolean = false,
     once: boolean = false,
-    listenUrlChange: boolean = false
-  ) {
-    const results = await Promise.all(
-      menus.map(async ([key, callback]) => {
-        const menuResult = await this.execMenu<T>(
-          key,
-          (...args) => {
-            const result = callback(...args);
-            return result;
-          },
-          isReverse,
-          once
-        );
-        return menuResult;
-      })
-    );
-    const panelMenuResultsHandler = new PanelMenuResultsHandler({
-      keyList: menus.map(([key]) => key),
-      getValue: (key) => {
-        const value = this.getValue<boolean>(key);
-        return Boolean(value);
-      },
-    });
+    listenUrlChange: boolean = false,
+    isCheckKeyExecWithOr: boolean = false
+  ): Promise<OnceExecMoreMenuStoreData> {
+    const compositeKey = JSON.stringify(keyList.map(([key]) => key));
+    if (once && this.$data.onceExecMoreMenuData.has(compositeKey)) {
+      return this.$data.onceExecMoreMenuData.get(compositeKey)!;
+    }
+    const taskPromise: Promise<OnceExecMoreMenuStoreData> = (async () => {
+      const results = await Promise.all(
+        keyList.map(async ([key, callback]) => {
+          const menuResult = await this.execMenu<T>(
+            key,
+            (...args) => {
+              const result = callback(...args);
+              return result;
+            },
+            isReverse,
+            once,
+            isCheckKeyExecWithOr
+          );
+          return menuResult;
+        })
+      );
+      const panelMenuResultsHandler = new PanelMenuResultsHandler({
+        keyList: keyList.map(([key]) => key),
+        getValue: (key) => {
+          const value = this.getValue<boolean>(key);
+          return Boolean(value);
+        },
+      });
 
-    const listenerIdList: number[] = [];
+      const listenerIdList: number[] = [];
 
-    const __destory__ = (removeListener: boolean = false) => {
-      // exec destory and remove
-      // remove node
-      panelMenuResultsHandler.clearStoreNodeList();
-      panelMenuResultsHandler.execDestoryFnAndClear();
-      if (removeListener) {
-        // remove listener
-        for (const listenerId of listenerIdList) {
-          this.removeValueChangeListener(listenerId);
+      const __destory__ = (removeListener: boolean = false) => {
+        // exec destory and remove
+        // remove node
+        panelMenuResultsHandler.clearStoreNodeList();
+        panelMenuResultsHandler.execDestoryFnAndClear();
+        if (removeListener) {
+          // remove listener
+          for (const listenerId of listenerIdList) {
+            this.removeValueChangeListener(listenerId);
+          }
+          for (const result of results) {
+            if (result) {
+              this.removeUrlChangeWithExecMenuOnceListener(result.keyList);
+            }
+          }
         }
-        for (const result of results) {
+      };
+      const __allExecCallback__ = () => {
+        const allExecFlag = results.every((result) => {
           if (result) {
+            return result.checkMenuExec();
+          } else {
+            return true;
+          }
+        });
+        __destory__(false);
+        if (allExecFlag) {
+          const execResult = allExecCallback();
+          // store destory function or store node
+          panelMenuResultsHandler.handlerResult(allExecFlag, execResult);
+        }
+      };
+      __allExecCallback__();
+      for (const result of results) {
+        if (result) {
+          // result可能是新的返回值或者是旧的存储的返回值
+          const listenerId = this.addValueChangeListener(result.keyList[0], () => {
+            __allExecCallback__();
+          });
+          listenerIdList.push(listenerId);
+          if (listenUrlChange) {
+            const urlChangeCallback = () => {
+              result.reload();
+            };
+            // 移除旧的监听
             this.removeUrlChangeWithExecMenuOnceListener(result.keyList);
+            // 添加新的监听
+            this.addUrlChangeWithExecMenuOnceListener(result.keyList, urlChangeCallback);
           }
         }
       }
-    };
-    const __allExecCallback__ = () => {
-      const allExecFlag = results.every((result) => {
-        if (result) {
-          return result.checkMenuExec();
-        } else {
-          return true;
-        }
-      });
-      __destory__(false);
-      if (allExecFlag) {
-        const execResult = allExecCallback();
-        // store destory function or store node
-        panelMenuResultsHandler.handlerResult(allExecFlag, execResult);
-      }
-    };
-    __allExecCallback__();
-    for (const result of results) {
-      if (result) {
-        // result可能是新的返回值或者是旧的存储的返回值
-        const listenerId = this.addValueChangeListener(result.keyList[0], () => {
-          __allExecCallback__();
-        });
-        listenerIdList.push(listenerId);
-        if (listenUrlChange) {
-          const urlChangeCallback = () => {
-            result.reload();
-          };
-          // 移除旧的监听
-          this.removeUrlChangeWithExecMenuOnceListener(result.keyList);
-          // 添加新的监听
-          this.addUrlChangeWithExecMenuOnceListener(result.keyList, urlChangeCallback);
-        }
-      }
+      const moreMenuResult: OnceExecMoreMenuStoreData = {
+        clear() {
+          if (once) {
+            Panel.$data.onceExecMoreMenuData.delete(compositeKey);
+          }
+          for (const result of results) {
+            result?.clear();
+          }
+          moreMenuResult.execDestoryFnAndClear();
+          moreMenuResult.removeValueChangeListener();
+        },
+        /**
+         * 执行销毁函数
+         */
+        execDestoryFnAndClear() {
+          for (const result of results) {
+            result?.execDestoryFnAndClear();
+          }
+          __destory__(false);
+        },
+        removeValueChangeListener() {
+          for (const result of results) {
+            result?.removeValueChangeListener();
+          }
+          __destory__(true);
+        },
+      };
+      return moreMenuResult;
+    })();
+    if (once) {
+      this.$data.onceExecMoreMenuData.set(compositeKey, taskPromise);
     }
-    return {
-      clear() {
-        for (const result of results) {
-          result?.clear();
-        }
-        this.execDestoryFnAndClear();
-        this.removeValueChangeListener();
-      },
-      /**
-       * 执行销毁函数
-       */
-      execDestoryFnAndClear() {
-        for (const result of results) {
-          result?.execDestoryFnAndClear();
-        }
-        __destory__(false);
-      },
-      removeValueChangeListener() {
-        for (const result of results) {
-          result?.removeValueChangeListener();
-        }
-        __destory__(true);
-      },
-    };
+    return taskPromise;
   },
 
   /**
@@ -797,11 +871,15 @@ const Panel = {
    * @param key 键
    */
   deleteExecMenuOnce(key: string | string[]) {
-    key = this.transformKey(key);
-    this.$data.onceExecMenuData.delete(key);
-    this.$data.urlChangeReloadMenuExecOnce.delete(key);
-    const flag = PopsPanelStorageApi.removeValueChangeListener(key);
-    return flag;
+    const storageKey = this.transformKey(key);
+    const onceData = this.$data.onceExecMenuData.get(storageKey);
+    this.$data.urlChangeReloadMenuExecOnce.delete(storageKey);
+    if (onceData) {
+      onceData.clear();
+      return true;
+    }
+    this.$data.onceExecMenuData.delete(storageKey);
+    return false;
   },
   /**
    * 根据key执行一次，该key不会和execMenu|exec|execMenuOnce已执行的key冲突
@@ -1193,9 +1271,10 @@ const Panel = {
               // 还在里面
               // 那这里的是deepMenu
               const $findDeepMenu = await DOMUtils.waitNode(() => {
-                return Array.from(
+                const $itemList = Array.from(
                   $panel.$shadowRoot.querySelectorAll<HTMLElement>(".pops-panel-deepMenu-nav-item")
-                ).find(($deepMenu) => {
+                );
+                return $itemList.find(($deepMenu) => {
                   const viewConfig: PopsPanelDeepViewConfig = Reflect.get(
                     $deepMenu,
                     panelHandlerComponents.$data.nodeStoreConfigKey
@@ -1203,9 +1282,11 @@ const Panel = {
                   // 找到对应的二级菜单
                   return typeof viewConfig === "object" && viewConfig != null && viewConfig.text === target.name;
                 });
-              }, 2500);
+              }, 5000);
               if ($findDeepMenu) {
+                // 进入二级菜单
                 $findDeepMenu.click();
+                await utils.sleep(500);
               } else {
                 Qmsg.error(translateCallback("未找到对应的二级菜单"));
                 return {
@@ -1219,16 +1300,17 @@ const Panel = {
               };
             } else {
               const $findTargetMenu = await DOMUtils.waitNode(() => {
-                return Array.from(
+                const $itemList = Array.from(
                   $panel.$shadowRoot.querySelectorAll<HTMLLIElement>(`li:not(.pops-panel-deepMenu-nav-item)`)
-                ).find(($menuItem) => {
+                );
+                return $itemList.find(($menuItem) => {
                   const viewConfig: PopsPanelDeepViewConfig = Reflect.get(
                     $menuItem,
                     panelHandlerComponents.$data.nodeStoreConfigKey
                   );
                   return viewConfig === target.matchedData?.formConfig;
                 });
-              }, 2500);
+              }, 5000);
               if ($findTargetMenu) {
                 scrollToElementAndListen($findTargetMenu);
                 const $fold = $findTargetMenu.closest<HTMLElement>(`.pops-panel-forms-fold[data-fold-enable]`);
@@ -1534,7 +1616,7 @@ const Panel = {
 };
 
 if (import.meta.env.DEV) {
-  Reflect.set(unsafeWindow, "Panel", Panel);
+  Reflect.set(unsafeWindow ?? window, "Panel", Panel);
 }
 
 export { Panel, type ExecMenuCallBackOption, type OnceExecMenuStoreData, type UrlChangeWithExecMenuOnceEventConfig };

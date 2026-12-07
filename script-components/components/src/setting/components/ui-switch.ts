@@ -176,18 +176,26 @@ export const UISwitch = function (
                     shortCut.cancelEnterShortcutKeys();
                   },
                 });
-                shortCut.enterShortcutKeys(shortCutKey).then(({ status, option, key: isUsedKey }) => {
-                  $loading.close();
-                  if (status) {
-                    // 清除旧的图标
-                    log.success("录入快捷键", option);
-                    Qmsg.success("录入成功");
-                    // 添加快捷键图标
-                    renderKeyboard();
-                  } else {
-                    Qmsg.error(`快捷键 ${shortCut.translateKeyboardValueToButtonText(option)} 已被 ${isUsedKey} 占用`);
-                  }
-                });
+                shortCut
+                  .enterShortcutKeys(shortCutKey)
+                  .then(({ status, canceled, option, key: isUsedKey, localConflictOptions }) => {
+                    $loading.close();
+                    if (canceled) {
+                      return;
+                    }
+                    if (status) {
+                      // 清除旧的图标
+                      log.success("录入快捷键", option);
+                      Qmsg.success("录入成功");
+                      // 添加快捷键图标
+                      renderKeyboard();
+                    } else {
+                      const conflictKeyText = localConflictOptions.map((item) => item.key).join("、") || isUsedKey;
+                      Qmsg.error(
+                        `快捷键 ${shortCut.translateKeyboardValueToButtonText(option)} 已被 ${conflictKeyText} 占用`
+                      );
+                    }
+                  });
               },
             },
           ],

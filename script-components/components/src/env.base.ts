@@ -149,14 +149,28 @@ httpx.interceptors.response.use(
   },
   (data) => {
     log.error("[Httpx-HttpxRequest.response] 响应错误", { data });
+    const toastConfig = { consoleLogContent: true };
     if (data.type === "onabort") {
-      Qmsg.warning("请求取消", { consoleLogContent: true });
+      Qmsg.warning("请求取消", toastConfig);
     } else if (data.type === "onerror") {
-      Qmsg.error("请求异常", { consoleLogContent: true });
+      const errorString = data.response?.error;
+      if (typeof errorString === "string" && utils.isNotNull(errorString)) {
+        if (errorString.includes("@connect list")) {
+          // Refused to connect to "xxx": This domain is not a part of the @connect list
+          Qmsg.error("请将该域名添加至@connect: " + (data.details?.url ?? ""), {
+            ...toastConfig,
+            timeout: 5000,
+          });
+        } else {
+          Qmsg.error(errorString, toastConfig);
+        }
+      } else {
+        Qmsg.error("请求异常", toastConfig);
+      }
     } else if (data.type === "ontimeout") {
-      Qmsg.error("请求超时", { consoleLogContent: true });
+      Qmsg.error("请求超时", toastConfig);
     } else {
-      Qmsg.error("其它错误", { consoleLogContent: true });
+      Qmsg.error("其它错误", toastConfig);
     }
     return data;
   }
@@ -185,11 +199,24 @@ const OriginPrototype = {
  * 添加样式
  */
 const addStyle = domUtils.addStyle.bind(domUtils);
+/**
+ * 添加样式（到文档末尾）
+ */
+const addStyleWithEnd = (cssText: string) => {
+  const $css = addStyle(cssText);
+  document.documentElement.appendChild($css);
+  return $css;
+};
 
 /**
  * 添加屏蔽CSS
  */
 const addBlockCSS = CommonUtil.addBlockCSS.bind(CommonUtil);
+
+/**
+ * 添加屏蔽CSS（到文档末尾）
+ */
+const addBlockCSSWithEnd = CommonUtil.addBlockCSSWithEnd.bind(CommonUtil);
 
 /**
  * 元素选择器
@@ -199,6 +226,10 @@ const $ = DOMUtils.selector.bind(DOMUtils);
  * 多组元素选择器
  */
 const $$ = DOMUtils.selectorAll.bind(DOMUtils);
+/**
+ * 移除元素
+ */
+const $r = DOMUtils.remove.bind(DOMUtils);
 
 /**
  * Vue的根元素的id
@@ -278,7 +309,9 @@ if (import.meta.env.DEV) {
 export {
   $,
   $$,
+  $r,
   addStyle,
+  addStyleWithEnd,
   AnyTouch,
   cookieManager,
   documentCookieManager,
@@ -295,4 +328,5 @@ export {
   VUE_ROOT_ID,
   getPageMaxZIndex,
   addBlockCSS,
+  addBlockCSSWithEnd,
 };

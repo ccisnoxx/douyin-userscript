@@ -1,8 +1,10 @@
-import { $$, DOMUtils, addStyle, cookieManager, log, utils } from "@/env";
+import { $$, DOMUtils, MenuRegister, addStyle, cookieManager, log, utils } from "@/env";
 import { DouYinHook } from "@/hook/DouYinHook";
+import { DouYinLifecycle } from "@/lifecycle/DouYinLifecycle";
 import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
+import { DouYinUtils } from "@/utils/DouYinUtils";
 import { Panel } from "@components/setting/panel";
 import { ReactUtils } from "@components/utils/ReactUtils";
 import Qmsg from "qmsg";
@@ -64,19 +66,26 @@ export const VideoQualityMap: {
 export const DouYinLive = {
   init() {
     DouYinLiveBlock.init();
-    DouYinLiveShortCut.init();
+    Panel.onceExec("dy-live-short-cut", () => {
+      DouYinLiveShortCut.init();
+    });
     DouYinLiveDanmaku.init();
     DouYinLivePlayer.init();
     // Panel.execMenu("live-unlockImageQuality", () => {
     // 	this.unlockImageQuality();
     // });
-    Panel.onceExec("live-parsePlayerInstance", () => {
-      return DouYinLivePlayer.registerMenu();
+    DouYinLifecycle.register("dy-live-parse-player-menu", "route", () => {
+      DouYinLivePlayer.registerMenu();
+      return () => {
+        MenuRegister.delete("live-parsePlayerInstance");
+        DouYinLivePlayer.$el.$player = null;
+        DouYinLivePlayer.$data.playerInstance = null;
+      };
     });
     Panel.execMenuOnce(
       "live-pauseVideo",
       () => {
-        if (!DouYinRouter.isLive()) {
+        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
           return;
         }
         return this.disableVideoAutoPlay();
@@ -84,9 +93,17 @@ export const DouYinLive = {
       void 0,
       true
     );
-    Panel.exec(["live-bgColor-enable", "live-changeBackgroundColor"], () => {
-      return this.changeBackgroundColor();
-    });
+    Panel.execMenuOnce(
+      ["live-bgColor-enable", "live-changeBackgroundColor"],
+      () => {
+        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+          return;
+        }
+        return this.changeBackgroundColor();
+      },
+      void 0,
+      true
+    );
     Panel.execMenuOnce("live-prevent-wheel-switchLiveRoom", (option) => {
       log.info(`禁用鼠标滚轮切换直播间`);
       const switchLiveRoom = Panel.getDynamicValue(option.key[0]);
@@ -97,7 +114,7 @@ export const DouYinLive = {
           if (!switchLiveRoom.value) {
             return;
           }
-          if (!DouYinRouter.isLive()) {
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
             return;
           }
           DOMUtils.preventEvent(evt, true);
@@ -112,22 +129,60 @@ export const DouYinLive = {
     Panel.execMenu("dy-live-quickGift", () => {
       return this.disableQuickGift();
     });
-    Panel.execMenuOnce(["dy-live-doubleClickAction", "dy-live-oneClickAction"], (option) => {
-      const doubleClickActionValue = option.value[0];
-      const oneClickActionValue = option.value[1];
-      // 都是空
-      if (doubleClickActionValue == "" && oneClickActionValue == "") {
+    Panel.execMenuOnce(
+      ["dy-live-doubleClickAction", "dy-live-oneClickAction"],
+      (option) => {
+        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+          return;
+        }
+        const doubleClickActionValue = option.value[0];
+        const oneClickActionValue = option.value[1];
+        // 都是空
+        if (doubleClickActionValue == "" && oneClickActionValue == "") {
+          return;
+        }
+        return this.oneClickOrDoubleClickAction(doubleClickActionValue, oneClickActionValue);
+      },
+      void 0,
+      true
+    );
+    DOMUtils.onReady(() => {
+      Panel.execMenuOnce(
+        "live-danmu-shield-rule-enable",
+        () => {
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+            return;
+          }
+          return DouYinHook.hookLiveMessageDecoder();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "live-waitToRemovePauseDialog",
+        () => {
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+            return;
+          }
+          return this.waitToRemovePauseDialog();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "dy-live-showLiveRoomAudienceCount",
+        () => {
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+            return;
+          }
+          return this.showRoomUserCount();
+        },
+        void 0,
+        true
+      );
+      if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
         return;
       }
-      return this.oneClickOrDoubleClickAction(doubleClickActionValue, oneClickActionValue);
-    });
-    DOMUtils.onReady(() => {
-      Panel.execMenuOnce("live-danmu-shield-rule-enable", async () => {
-        return DouYinHook.hookLiveMessageDecoder();
-      });
-      Panel.execMenuOnce("live-waitToRemovePauseDialog", () => {
-        return this.waitToRemovePauseDialog();
-      });
       Panel.execMenu("live-chooseQuality", (option) => {
         if (option.value === "auto") {
           return;
@@ -154,6 +209,9 @@ export const DouYinLive = {
         return typeof reactInstance?.memoizedProps?.onClick === "function";
       },
       set(reactInstance, $target) {
+        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+          return;
+        }
         const $xgIcon = $target.closest<HTMLElement>("xg-icon");
         if ($xgIcon && DOMUtils.text($xgIcon).includes("退出网页全屏")) {
           log.warn("抖音已自动进入网页全屏，不执行脚本的操作");
@@ -192,6 +250,9 @@ export const DouYinLive = {
           );
         },
         set(reactInstance) {
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+            return;
+          }
           const qualityHandler = reactInstance.children.props.children.props.qualityHandler;
           // 当前直播可选的画质
           const currentQualityList: string[] = qualityHandler.getCurrentQualityList();
@@ -226,6 +287,9 @@ export const DouYinLive = {
           );
         },
         set(reactPropInst) {
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+            return;
+          }
           const qualityHandler = reactPropInst.return.memoizedProps.qualityHandler;
           // 当前直播可选的画质
           const currentQualityList: string[] = reactPropInst?.return?.memoizedProps?.qualityList;
@@ -257,6 +321,9 @@ export const DouYinLive = {
         return typeof reactPropInst?.onClick === "function";
       },
       set(reactPropInst, $el) {
+        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+          return;
+        }
         log.success(`调用onClick切换至画质【${DOMUtils.text($el)}】`);
         reactPropInst.onClick();
       },
@@ -417,7 +484,7 @@ export const DouYinLive = {
       DouYinPerformance.measure(
         "live.pauseDialog.scan",
         () => {
-          if (!waitToRemovePauseDialog.value) {
+          if (!waitToRemovePauseDialog.value || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
             return;
           }
           const elementTimingList = $$<HTMLDivElement>("body > div[elementtiming='element-timing']");
@@ -489,7 +556,7 @@ export const DouYinLive = {
     let cleanupRegisteredListeners: (() => void) | undefined;
 
     DOMUtils.waitAnyNode<HTMLVideoElement>(selector, 10000).then(($video) => {
-      if (cleaned || !$video) {
+      if (cleaned || !$video || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
         return;
       }
 
@@ -640,6 +707,9 @@ export const DouYinLive = {
         "keydown",
         (evt) => {
           // disable autoplay listener remove tag
+          if (DouYinUtils.isIgnoreKeyboardTarget()) {
+            return;
+          }
           if (evt.code === "Space" && !evt.ctrlKey && !evt.altKey && !evt.shiftKey && !evt.metaKey) {
             DOMUtils.preventEvent(evt);
             stopInitialListeners(true);
@@ -699,6 +769,9 @@ export const DouYinLive = {
         return typeof reactPropInst?.memoizedProps?.onClick === "function";
       },
       set(reactPropInst, $el) {
+        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+          return;
+        }
         log.info(`自动关闭聊天室-点击关闭聊天室按钮`);
         $el.click();
       },
@@ -717,7 +790,7 @@ export const DouYinLive = {
    * @param doubleClickAction 双击动作
    * @param oneClickAction 单击动作
    */
-  async oneClickOrDoubleClickAction(
+  oneClickOrDoubleClickAction(
     doubleClickAction: "website-fullscreen" | "fullscreen",
     oneClickAction: "switch-video-play-state"
   ) {
@@ -727,6 +800,9 @@ export const DouYinLive = {
       document,
       '[id^="living_player_container"] .douyin-player',
       (evt, $selector, options) => {
+        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+          return;
+        }
         const $click = evt.target;
         if ($click instanceof Element) {
           if ($click.closest(".douyin-player-controls")) {
@@ -775,6 +851,95 @@ export const DouYinLive = {
     return [
       () => {
         listener.off();
+      },
+    ];
+  },
+  /**
+   * 显示直播间具体人数
+   */
+  showRoomUserCount() {
+    log.info(`显示直播间具体人数`);
+    let cleaned = false;
+    let stopObserver: (() => void) | undefined;
+    DOMUtils.waitNode('[data-e2e="live-room-audience"]', 1e4).then(($audience) => {
+      if (cleaned || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+        return;
+      }
+      if (!$audience) {
+        log.error("未找到观众人数元素");
+        return;
+      }
+      const $liveingContainer = $audience.closest('[data-e2e="living-container"]');
+      if (!$liveingContainer) {
+        log.error("未找到直播间容器");
+        return;
+      }
+      const react = utils.getReactInstance($audience)?.reactFiber;
+      if (!react) {
+        log.error("未找到react实例");
+        return;
+      }
+      const lockFn = new utils.LockFunction(async () => {
+        if (cleaned || !$audience.isConnected || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+          return;
+        }
+        const display_value = utils.queryProperty(react, (target) => {
+          // {
+          //     "display_long": "10万+在线观众",
+          //     "display_middle": "10万+",
+          //     "display_short": "10万+",
+          //     "display_value": 138770,
+          //     "display_version": 1663849727,
+          //     "incremental": false,
+          //     "is_hidden": false
+          // }
+          const __display_value__ =
+            target?.memoizedProps?.value?.store?.roomStore?.roomInfo?.room?.room_view_stats?.display_value;
+          if (typeof __display_value__ === "number") {
+            return {
+              isFind: true,
+              data: __display_value__,
+            };
+          } else {
+            return {
+              isFind: false,
+              data: target?.return,
+            };
+          }
+        });
+        if (typeof display_value === "number") {
+          const displayText = String(display_value);
+          if ($audience.textContent !== displayText) {
+            DOMUtils.text($audience, displayText);
+            log.info(`更新人数：${displayText}`);
+            await utils.sleep(500);
+          }
+        }
+      });
+      stopObserver = DouYinMutationScheduler.register({
+        id: "live.showRoomUserCount",
+        scope: "live",
+        target: document.body || document.documentElement,
+        config: {
+          subtree: true,
+          childList: true,
+        },
+        mutationSelectors: ['[data-e2e="live-room-audience"]', '[data-e2e="living-container"]'],
+        immediate: true,
+        minIntervalMs: 200,
+        run: () => {
+          lockFn.run();
+        },
+        meta: () => ({
+          pathname: window.location.pathname,
+        }),
+      });
+    });
+    return [
+      () => {
+        cleaned = true;
+        stopObserver?.();
+        stopObserver = undefined;
       },
     ];
   },

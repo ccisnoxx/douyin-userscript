@@ -2,151 +2,8 @@
  * Style and layout commands for the video player feature.
  */
 import { DOMUtils, addStyle, log } from "@/env";
-import { DouYinUtils } from "@/utils/DouYinUtils";
-import { addBlockCSS } from "@components/env.base";
-import { Panel } from "@components/setting/panel";
-import { DouYin } from "../../DouYin";
-import MobileCSS from "../css/mobile.css?raw";
-import { DouYinVideoElementAutoHide } from "../DouYinVideoElementAutoHide";
+import { DouYinVideoElementAutoHide, DouYinVideoElementAutoHideInjectAttr } from "../DouYinVideoElementAutoHide";
 import { DouYinVideoPlayerSettingRegistry } from "./DouYinVideoPlayerSettingsRegistry";
-
-/**
- * 评论区移到中间
- */
-export function changeCommentToBottom() {
-  log.info("评论区移到中间");
-  return [
-    /* 2024.5.27 dy更名videoSideBar=>videoSideCard */
-    addStyle(/*css*/ `
-      /* 竖屏样式 */
-      @media screen and (orientation: portrait) {
-        #sliderVideo[data-e2e="feed-video"] #videoSideBar #relatedVideoCard,
-        #sliderVideo[data-e2e="feed-video"] #videoSideCard #relatedVideoCard{
-          display: none !important;
-        }
-        /* 左侧的视频宽度撑满 */
-        #sliderVideo[data-e2e] .playerContainer,
-        #slideMode[data-e2e] .playerContainer{
-          width: 100% !important;
-        }
-        /* 右侧的评论区宽度撑满，position使用absolute */
-        #sliderVideo[data-e2e="feed-active-video"] #videoSideBar:has(#relatedVideoCard),
-        #slideMode[data-e2e="feed-active-video"] #videoSideBar:has(#relatedVideoCard),
-        #sliderVideo[data-e2e="feed-active-video"] #videoSideCard:has(#relatedVideoCard),
-        #slideMode[data-e2e="feed-active-video"] #videoSideCard:has(#relatedVideoCard){
-          width: 100%;
-          height: 75%;
-          left: 0;
-          right: 0;
-          bottom: 0;
-          background-color: rgba(0, 0, 0, 0.9);
-          transition: height .15s linear !important;
-          position: absolute;
-        }
-      }
-		`),
-  ];
-}
-
-/**
- * 手机模式
- */
-export function mobileMode() {
-  log.info("启用手机模式");
-  const result: HTMLStyleElement[] = [];
-  DouYin.initialScale();
-  /* 屏蔽底部视频工具栏右侧的?帮助反馈按钮 */
-  result.push(addBlockCSS("img#douyin-temp-sidebar")!, addStyle(MobileCSS));
-  Panel.onceExec(DouYinVideoPlayerSettingRegistry.repairProgressBar.key, () => {
-    result.push(...repairVideoProgressBar());
-  });
-  return result;
-}
-
-/**
- * 修复进度条按钮
- */
-export function repairVideoProgressBar() {
-  log.info("修复进度条按钮");
-  const result: any[] = [
-    addStyle(/*css*/ `
-			/* 禁止触发touch事件，因为会影响到按钮点击不到 */
-      @media screen and (max-width: 600px) and (orientation: portrait),
-        screen and (max-height: 600px) and (orientation: landscape) {
-        xg-outer,
-        xg-inners {
-          pointer-events: none;
-        }
-      }
-			`),
-  ];
-  const mobileMode = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.mobileMode.key);
-  const repairProgressBar = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.repairProgressBar.key);
-  result.push(mobileMode.destory, repairProgressBar.destory);
-  let touchStartOff: (() => void) | undefined;
-  let touchEndOff: (() => void) | undefined;
-  result.push(() => {
-    touchStartOff?.();
-    touchEndOff?.();
-  });
-  /**
-   * 检测是否启用
-   */
-  const checkEnable = () => {
-    return mobileMode.value || repairProgressBar.value;
-  };
-  const isMobile = () => {
-    if (DouYinUtils.isVerticalScreen()) {
-      // 竖屏
-      return window.innerWidth <= 600;
-    } else {
-      // 横屏
-      return window.innerHeight <= 600;
-    }
-  };
-  DOMUtils.onReady(() => {
-    // 让拖拽进度条的按钮拖拽时修改进度条高度
-    const touchStartListener = DOMUtils.on(
-      document.body,
-      "touchstart",
-      "xg-progress",
-      (event, $click) => {
-        if (!checkEnable()) return;
-        if (!isMobile()) return;
-        const $xg_outer = $click.querySelector<HTMLElement>("xg-outer");
-        if ($xg_outer) {
-          $xg_outer.style.height = "6px";
-        }
-      },
-      {
-        capture: true,
-        overrideTarget: false,
-      }
-    );
-    // 让拖拽进度条的按钮拖拽时修改进度条高度
-    const touchEndListener = DOMUtils.on(
-      document.body,
-      "touchend",
-      "xg-progress",
-      (event, $click) => {
-        if (!checkEnable()) return;
-        if (!isMobile()) return;
-        const $xg_outer = $click.querySelector<HTMLElement>("xg-outer");
-        if ($xg_outer) {
-          $xg_outer.style.height = "";
-        }
-      },
-      {
-        capture: true,
-        overrideTarget: false,
-      }
-    );
-    touchStartOff = touchStartListener.off;
-    touchEndOff = touchEndListener.off;
-  });
-
-  return result;
-}
 
 /**
  * 修改视频背景颜色
@@ -161,36 +18,62 @@ export function changeBackgroundColor(color: string) {
 		/* 用户主页的视频 */
 		.basePlayerContainer .imgBackground,
 		/* 搜索的图文视频 */
-		.basePlayerContainer .dySwiperSlide img+div{
+		.basePlayerContainer .dySwiperSlide img+div,
+    /* 直播间背景色 */
+    [data-e2e="feed-live"] .douyin-player-dynamic-background > div[style*="background"]{
 			background: ${color}  !important;
 		}
 		`);
 }
 
 /**
- * 自动隐藏视频信息
+ * 自动隐藏视频底部的控件
  */
-export function titleInfoAutoHide() {
-  log.info(`自动隐藏视频信息`);
-  return DouYinVideoElementAutoHide(DouYinVideoPlayerSettingRegistry.titleInfoAutoHideDelayTime.key, [
-    "#video-info-wrap",
-    // 播放器底部的信息，如：点击推荐
-    ".basePlayerContainer .player-position-box-bottom",
-    // 直播
-    '[data-e2e="feed-live"] .douyin-player > div:has([aria-label*="直播"])',
-  ]);
-}
-
-/**
- * 自动隐藏视频控件
- */
-export function videoControlsAutoHide() {
-  log.info(`自动隐藏视频控件`);
-  return DouYinVideoElementAutoHide(DouYinVideoPlayerSettingRegistry.videoControlsAutoHideDelayTime.key, [
-    `xg-controls.xgplayer-controls`,
-    // 直播
-    `[data-e2e="feed-live"] .douyin-player-controls`,
-  ]);
+export function autoHideBottomControls(value: "info" | "controls" | "info-controls") {
+  log.info(`自动隐藏视频底部的控件`);
+  const delayTimeKey = DouYinVideoPlayerSettingRegistry.autoHideBottomControlsDelayTime.key;
+  const hideConfig = {
+    info: () =>
+      DouYinVideoElementAutoHide(
+        delayTimeKey,
+        [
+          "div:has(>#video-info-wrap)",
+          ".player-position-box-bottom",
+          // 直播
+          '.douyin-player > div:has([aria-label*="直播"])',
+        ],
+        false
+      ),
+    controls: () =>
+      DouYinVideoElementAutoHide(delayTimeKey, [
+        "xg-controls.xgplayer-controls",
+        // 搜索页面的视频控件
+        ".douyin-player-controls",
+      ]),
+  };
+  if (value === "info") {
+    return hideConfig.info();
+  } else if (value === "controls") {
+    return hideConfig.controls();
+  } else if (value === "info-controls") {
+    return [
+      ...hideConfig.info(),
+      ...hideConfig.controls(),
+      addStyle(/*css*/ `
+        div:has(div[${DouYinVideoElementAutoHideInjectAttr}]:hover #video-info-wrap) xg-controls.xgplayer-controls,
+        div:has(xg-controls.xgplayer-controls:hover) div:has(>#video-info-wrap)[data-opacity-hide],
+        div:has(.player-position-box-bottom:hover) xg-controls.xgplayer-controls,
+        div:has(xg-controls.xgplayer-controls:hover) .player-position-box-bottom{
+            opacity: 1 !important;
+        }
+        /* 直播 */
+        .douyin-player:has([${DouYinVideoElementAutoHideInjectAttr}]:hover [aria-label*="直播"]) .douyin-player-controls,
+        div:has(.douyin-player-controls:hover) .douyin-player > div:has([aria-label*="直播"]){
+          opacity: 1 !important;
+        }
+      `),
+    ];
+  }
 }
 
 /**
@@ -198,7 +81,7 @@ export function videoControlsAutoHide() {
  */
 export function rightToolBarAutoHide() {
   log.info(`自动隐藏右侧工具栏`);
-  const result = DouYinVideoElementAutoHide(DouYinVideoPlayerSettingRegistry.titleInfoAutoHideDelayTime.key, [
+  const result = DouYinVideoElementAutoHide(DouYinVideoPlayerSettingRegistry.rightToolBarAutoHideDelayTime.key, [
     ".positionBox",
     // 直播
     '[data-e2e="feed-live"] .douyin-player > div:has(svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"])',
@@ -220,7 +103,8 @@ export function removeStyleBottom() {
   log.info(`移除video的bottom偏移`);
   return addStyle(/*css*/ `
 			div:has( > div > pace-island > #video-info-wrap ),
-			xg-video-container.xg-video-container{
+			xg-video-container.xg-video-container,
+      .douyin-player-video-container{
 				bottom: 0 !important;
 			}
 		`);

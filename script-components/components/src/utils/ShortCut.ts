@@ -57,6 +57,10 @@ type ShortCutOption = {
  */
 class ShortCut {
   /**
+   * 任意实例正在录入快捷键时的全局计数，避免录入期间触发其它实例的快捷键
+   */
+  static #waitPressCount = 0;
+  /**
    * 本地配置存储的键
    */
   private KEY: string = "short-cut";
@@ -68,6 +72,10 @@ class ShortCut {
      */
     otherShortCutOptions: [] as ShortCutLocalStorageOption[],
     /**
+     * 关联的其它快捷键实例（用于动态检测跨实例快捷键冲突）
+     */
+    otherShortCutInstances: [] as ShortCut[],
+    /**
      * 当前本地的配置
      */
     localOptions: [] as ShortCutLocalStorageOption[],
@@ -75,6 +83,14 @@ class ShortCut {
      * 当前等待按下的按键实例
      */
     currentWaitEnterPressInstanceHandler: null as Function | null,
+    /**
+     * 已注册的全局/元素键盘监听卸载函数
+     */
+    listenerOffList: [] as (() => void)[],
+    /**
+     * 监听注册代次，用于拦截已失效的异步元素监听注册
+     */
+    listenGeneration: 0,
   };
   #flag = {
     /**
@@ -114,7 +130,17 @@ class ShortCut {
    * 判断当前是否正在等待键盘按下按键
    */
   isWaitKeyboardPress(): boolean {
-    return this.#flag.isWaitPress;
+    return this.#flag.isWaitPress || ShortCut.#waitPressCount > 0;
+  }
+  /**
+   * 关联其它快捷键实例以在录入时实时检测跨实例快捷键冲突
+   */
+  addOtherShortCutInstance(...instances: ShortCut[]) {
+    instances.forEach((instance) => {
+      if (instance && instance !== this && !this.#data.otherShortCutInstances.includes(instance)) {
+        this.#data.otherShortCutInstances.push(instance);
+      }
+    });
   }
   /**
    * 获取存储的键
@@ -255,6 +281,16 @@ class ShortCut {
     }
   }
   /**
+   * 清理当前实例已注册的所有全局/元素键盘监听
+   */
+  clearGlobalKeyboardListener() {
+    this.#data.listenGeneration++;
+    while (this.#data.listenerOffList.length) {
+      const off = this.#data.listenerOffList.pop();
+      off?.();
+    }
+  }
+  /**
    * 初始化全局键盘监听
    * @param shortCutOption 快捷键配置 一般是{ "键名": { callback: ()=>{}}}，键名是本地存储的自定义快捷键的键名
    * @param config 配置
@@ -262,20 +298,52 @@ class ShortCut {
   initGlobalKeyboardListener(
     shortCutOption: ShortCutOption | ShortCutOption[],
     config?: {
-      /** 是否阻止默认行为 */
+      /**
+       * 这里的是监听时全局阻止
+       *
+       * 是否阻止默认行为
+       * @default false
+       */
       isPrevent?: boolean;
-      /** 是否仅阻止事件的传播 */
+      /**
+       * 这里的是监听时全局阻止
+       *
+       * 是否仅阻止事件的传播
+       * @default false
+       */
       onlyStopPropagation?: boolean;
-      /** 是否使用捕获 */
+      /**
+       * 是否使用捕获
+       * @default false
+       */
       capture?: boolean;
-      /** 在调用配置的快捷键之前触发的回调，如果返回false则不触配置的快捷键的回调 */
-      beforeCallBack?: () => void | boolean | Promise<void | boolean>;
+      /**
+       * （命中）在调用配置的快捷键之前触发的回调，如果返回`false`则不触配置的快捷键的回调
+       */
+      beforeCallBack?: () => IPromise<
+        | void
+        | boolean
+        | {
+            /**
+             * 是否阻止默认行为
+             * @default false
+             */
+            isPrevent?: boolean;
+            /**
+             * 是否仅阻止事件的传播
+             */
+            onlyStopPropagation?: boolean;
+          }
+      >;
+      /** 在调用配置的快捷键触发后的回调 */
+      afterCallBack?: () => void;
     }
   ) {
+    this.clearGlobalKeyboardListener();
     if (!this.#data.localOptions.length) {
-      log.warn("快捷键配置为空");
-      return;
+      log.info("快捷键配置为空，保持监听以便录入后立即生效");
     }
+    const generation = this.#data.listenGeneration;
     /**
      * 设置监听事件
      * @param $target 监听目标
@@ -288,11 +356,16 @@ class ShortCut {
         option: ShortCutOptionWindow | ShortCutOptionElement;
       }[]
     ) => {
-      DOMUtils.onKeyboard(
+      const keyboardListener = DOMUtils.onKeyboard(
         $target,
         "keydown",
         async (keyName, keyValue, ohterCodeList, event) => {
-          if (this.#flag.isWaitPress) {
+          if (
+            this.#flag.isWaitPress ||
+            ShortCut.#waitPressCount > 0 ||
+            !this.#data.localOptions.length ||
+            Reflect.get(event, "disableHook")
+          ) {
             return;
           }
           if (config?.isPrevent) {
@@ -318,22 +391,35 @@ class ShortCut {
           });
           if (findShortcuts.length) {
             for (const findShortcut of findShortcuts) {
-              log.info("调用快捷键", findShortcut);
-              if (typeof config?.beforeCallBack === "function") {
-                const flag = await config.beforeCallBack();
-                if (typeof flag === "boolean" && !flag) {
-                  return;
-                }
-              }
               // 找快捷键对应的配置
               const targetOptions = option.filter((item) => {
                 return item.menuKey === findShortcut.key;
               });
-              if (targetOptions.length) {
-                for (const option of targetOptions) {
-                  await option.option.callback(findShortcut.key);
+              if (!targetOptions.length) {
+                continue;
+              }
+              log.info("调用快捷键", findShortcut);
+              if (typeof config?.beforeCallBack === "function") {
+                const rawBeforeResult = config.beforeCallBack();
+                const isPromiseLike = (value: unknown): value is PromiseLike<Awaited<typeof rawBeforeResult>> => {
+                  return value != null && typeof (value as PromiseLike<unknown>).then === "function";
+                };
+                const beforeResult = isPromiseLike(rawBeforeResult) ? await rawBeforeResult : rawBeforeResult;
+                if (typeof beforeResult === "boolean" && !beforeResult) {
+                  return;
+                } else if (typeof beforeResult === "object" && beforeResult) {
+                  if (beforeResult.isPrevent) {
+                    DOMUtils.preventEvent(event);
+                  }
+                  if (beforeResult.onlyStopPropagation) {
+                    DOMUtils.preventEvent(event, true);
+                  }
                 }
               }
+              for (const targetOption of targetOptions) {
+                await targetOption.option.callback(findShortcut.key);
+              }
+              config?.afterCallBack?.();
             }
           }
         },
@@ -341,6 +427,7 @@ class ShortCut {
           capture: Boolean(config?.capture),
         }
       );
+      this.#data.listenerOffList.push(keyboardListener.off);
     };
     /**
      * 全局的配置
@@ -383,24 +470,37 @@ class ShortCut {
     });
 
     // 先设置监听window的快捷键
-    setListenKeyboard(window, WindowShortCutOptions);
+    if (WindowShortCutOptions.length) {
+      setListenKeyboard(window, WindowShortCutOptions);
+    }
     // 再设置监听元素的快捷键
-    DOMUtils.onReady(() => {
-      ElementShortCutOptions.forEach(async (ElementShortCutOption) => {
-        const option = ElementShortCutOption.option;
-        let target: Element | null | undefined | void = null;
-        if (typeof option.target === "string") {
-          target = await DOMUtils.waitNode(option.target, 10000);
-        } else if (typeof option.target === "function") {
-          target = await option.target();
-        } else {
-          target = option.target;
+    if (ElementShortCutOptions.length) {
+      DOMUtils.onReady(() => {
+        if (generation !== this.#data.listenGeneration) {
+          return;
         }
-        if (target) {
-          setListenKeyboard(target, [ElementShortCutOption]);
-        }
+        ElementShortCutOptions.forEach(async (ElementShortCutOption) => {
+          const option = ElementShortCutOption.option;
+          let target: Element | null | undefined | void = null;
+          if (typeof option.target === "string") {
+            target = await DOMUtils.waitNode(option.target, 10000);
+          } else if (typeof option.target === "function") {
+            target = await option.target();
+          } else {
+            target = option.target;
+          }
+          if (generation !== this.#data.listenGeneration) {
+            return;
+          }
+          if (target) {
+            setListenKeyboard(target, [ElementShortCutOption]);
+          }
+        });
       });
-    });
+    }
+    return () => {
+      this.clearGlobalKeyboardListener();
+    };
   }
   /**
    * 录入快捷键
@@ -409,6 +509,8 @@ class ShortCut {
   async enterShortcutKeys(key: string): Promise<{
     /** 是否成功录入 */
     status: boolean;
+    /** 是否被主动取消录入 */
+    canceled?: boolean;
     /** 当前配置的键名 */
     key: string;
     /** 录入的快捷键配置 */
@@ -416,8 +518,19 @@ class ShortCut {
     /** 冲突的本地快捷键配置列表 */
     localConflictOptions: ShortCutLocalStorageOption[];
   }> {
+    this.cancelEnterShortcutKeys();
     this.#flag.isWaitPress = true;
+    ShortCut.#waitPressCount++;
     return new Promise((resolve) => {
+      let settled = false;
+      const finishWaitPress = () => {
+        if (this.#flag.isWaitPress) {
+          this.#flag.isWaitPress = false;
+          ShortCut.#waitPressCount = Math.max(0, ShortCut.#waitPressCount - 1);
+        }
+        keyboardListener.off();
+        this.#data.currentWaitEnterPressInstanceHandler = null;
+      };
       const keyboardListener = DOMUtils.onKeyboard(window, "keyup", (keyName, keyValue, ohterCodeList) => {
         const currentOption: ShortCutKeyboardOption = {
           keyName: keyName,
@@ -433,6 +546,11 @@ class ShortCut {
           let allOptions = this.getLocalAllOptions();
           if (Array.isArray(this.#data.otherShortCutOptions)) {
             allOptions = allOptions.concat(this.#data.otherShortCutOptions);
+          }
+          if (this.#data.otherShortCutInstances.length) {
+            this.#data.otherShortCutInstances.forEach((otherInstance) => {
+              allOptions = allOptions.concat(otherInstance.getLocalAllOptions());
+            });
           }
           // 检测重复配置
           const localConflictOptions = allOptions.filter((localValue) => {
@@ -477,18 +595,29 @@ class ShortCut {
             localConflictOptions: [],
           };
         } finally {
-          if (typeof this.#data.currentWaitEnterPressInstanceHandler === "function") {
-            this.#data.currentWaitEnterPressInstanceHandler();
+          finishWaitPress();
+          if (!settled) {
+            settled = true;
+            resolve(result);
           }
-          this.#data.currentWaitEnterPressInstanceHandler = null;
-          resolve(result);
         }
       });
-      this.#data.currentWaitEnterPressInstanceHandler = null;
       this.#data.currentWaitEnterPressInstanceHandler = () => {
-        this.#flag.isWaitPress = false;
-        keyboardListener.off();
-        this.#data.currentWaitEnterPressInstanceHandler = null;
+        finishWaitPress();
+        if (!settled) {
+          settled = true;
+          resolve({
+            status: false,
+            canceled: true,
+            key: key,
+            option: {
+              keyName: "",
+              keyValue: "",
+              ohterCodeList: [],
+            },
+            localConflictOptions: [],
+          });
+        }
       };
     });
   }
@@ -502,14 +631,12 @@ class ShortCut {
   }
 }
 
-export {
-  ShortCut
-};
+export { ShortCut };
 
-export type { 
+export type {
   ShortCutOption,
   ShortCutKeyboardOption,
-  ShortCutLocalStorageOption, ShortCutOptionElement,
-  ShortCutOptionWindow 
+  ShortCutLocalStorageOption,
+  ShortCutOptionElement,
+  ShortCutOptionWindow,
 };
-

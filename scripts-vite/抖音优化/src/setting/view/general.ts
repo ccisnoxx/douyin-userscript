@@ -1,11 +1,13 @@
-import { DOMUtils, log } from "@/env";
+import { DOMUtils, log, utils } from "@/env";
+import { DouYinShortCut } from "@/main/DouYinShortCut";
+import { UIDialogCode } from "@components/setting/components/ui-dialog-code";
+import { UIOwn } from "@components/setting/components/ui-own";
 import { UISelect } from "@components/setting/components/ui-select";
 import { UISwitch } from "@components/setting/components/ui-switch";
+import { UIButton, UIButtonShortCut } from "@components/setting/panel-components";
 import type { PopsPanelContentConfig } from "@whitesev/pops/dist/types/src/components/panel/types/index.js";
+import Qmsg from "qmsg";
 import { AutoOpenOrClose } from "../all-open-or-close";
-import { UIOwn } from "@components/setting/components/ui-own";
-import { UIButtonShortCut } from "@components/setting/panel-components";
-import { DouYinShortCut } from "@/main/DouYinShortCut";
 
 /**
  * 获取渲染的显卡信息，可能是核显，也可能是独显
@@ -16,7 +18,7 @@ function queryGPUInfo() {
   const gl = ($canvas.getContext("webgl") || $canvas.getContext("experimental-webgl")) as WebGLRenderingContext;
   const debugRenderInfo = isFirefox ? null : gl.getExtension("WEBGL_debug_renderer_info");
   const info: string = gl.getParameter(debugRenderInfo?.UNMASKED_RENDERER_WEBGL ?? gl?.RENDERER);
-  return info;
+  return info + "&nbsp;&nbsp;hardwareConcurrency=" + navigator.hardwareConcurrency;
 }
 export const PanelGeneralConfig: PopsPanelContentConfig = {
   id: "panel-general-config",
@@ -138,7 +140,7 @@ export const PanelGeneralConfig: PopsPanelContentConfig = {
               log.error(error);
               gpuInfo = error.toString();
             }
-            DOMUtils.text($leftDesc, gpuInfo);
+            DOMUtils.html($leftDesc, gpuInfo);
             DOMUtils.append($li, $left);
             return $li;
           },
@@ -147,6 +149,29 @@ export const PanelGeneralConfig: PopsPanelContentConfig = {
             text: "WebGL",
           }
         ),
+        UIButton("abTestConfig", "测试配置", "查看", void 0, false, false, "primary", () => {
+          // localStorage遍历
+          const $loading = Qmsg.loading("获取中...");
+          const keys = Object.keys(window.localStorage);
+          let abTestConfigText: string | undefined;
+          const abTestConfigKey = keys.find((it) => {
+            return it.startsWith("__tea_sdk_ab_version_");
+          });
+          if (typeof abTestConfigKey === "string") {
+            abTestConfigText = JSON.stringify(utils.toJSON(window.localStorage.getItem(abTestConfigKey)), null, 2);
+          }
+          $loading.close();
+          if (typeof abTestConfigText === "string") {
+            UIDialogCode({
+              getConfigData() {
+                return abTestConfigText!;
+              },
+              titleText: "abTestConfig",
+            });
+          } else {
+            Qmsg.error("未获取到abTestConfig数据");
+          }
+        }),
         {
           text: "功能",
           type: "deepMenu",
@@ -171,6 +196,7 @@ export const PanelGeneralConfig: PopsPanelContentConfig = {
                   void 0,
                   "当地址栏改变时，功能重载，建议开启"
                 ),
+                UISwitch("[beta] 禁止上报观看记录", "dy-video-disableReportPlayRecord"),
                 UISwitch("移除某些Cookie", "dy-cookie-remove__ac__", false, void 0, "阻止触发验证弹窗（maybe）"),
                 UISwitch(
                   "新标签页打开搜索结果",
@@ -205,15 +231,15 @@ export const PanelGeneralConfig: PopsPanelContentConfig = {
                   void 0,
                   DouYinShortCut.shortCut
                 ),
-                UIButtonShortCut(
-                  "【屏蔽】顶部导航栏",
-                  void 0,
-                  "shortcut-shieldTopNavigator",
-                  void 0,
-                  "点击录入快捷键",
-                  void 0,
-                  DouYinShortCut.shortCut
-                ),
+                // UIButtonShortCut(
+                //   "【屏蔽】顶部导航栏",
+                //   void 0,
+                //   "shortcut-shieldTopNavigator",
+                //   void 0,
+                //   "点击录入快捷键",
+                //   void 0,
+                //   DouYinShortCut.shortCut
+                // ),
               ],
             },
           ],
@@ -230,7 +256,7 @@ export const PanelGeneralConfig: PopsPanelContentConfig = {
             },
             {
               type: "container",
-              text: AutoOpenOrClose.text,
+              text: AutoOpenOrClose.text(),
               views: [
                 UISwitch("赞|取消赞", "dy-keyboard-hook-likeOrDislike", false, void 0, "Z/双击空格"),
                 UISwitch("评论", "dy-keyboard-hook-comment", false, void 0, "X"),
@@ -281,7 +307,7 @@ export const PanelGeneralConfig: PopsPanelContentConfig = {
           views: [
             {
               type: "container",
-              text: AutoOpenOrClose.text,
+              text: AutoOpenOrClose.text(),
               views: [
                 UISwitch(
                   "【屏蔽】登录弹窗",
@@ -303,7 +329,7 @@ export const PanelGeneralConfig: PopsPanelContentConfig = {
           views: [
             {
               type: "container",
-              text: AutoOpenOrClose.text,
+              text: AutoOpenOrClose.text(),
               views: [UISwitch("【屏蔽】左侧导航栏", "shieldLeftNavigator")],
             },
             {
@@ -359,16 +385,16 @@ export const PanelGeneralConfig: PopsPanelContentConfig = {
           afterEnterDeepMenuCallBack: AutoOpenOrClose.afterEnterDeepMenuCallBack,
           views: [
             {
-              text: AutoOpenOrClose.text,
+              text: AutoOpenOrClose.text(),
               type: "container",
               views: [
-                UISwitch(
-                  "【屏蔽】顶部导航栏",
-                  "shieldTopNavigator",
-                  false,
-                  undefined,
-                  "不建议开启，会导致推荐列表的视频逐渐错位"
-                ),
+                // UISwitch(
+                //   "【屏蔽】顶部导航栏",
+                //   "shieldTopNavigator",
+                //   false,
+                //   undefined,
+                //   "不建议开启，会导致推荐列表的视频逐渐错位"
+                // ),
                 UISwitch("【屏蔽】顶部右侧的菜单栏", "shield-topNav-rightMenu"),
               ],
             },
@@ -382,7 +408,7 @@ export const PanelGeneralConfig: PopsPanelContentConfig = {
                 UISwitch("【屏蔽】客户端", "shieldClient", true),
                 UISwitch("【屏蔽】快捷访问", "shieldQuickAccess"),
                 UISwitch("【屏蔽】通知", "shieldNotifitation"),
-                UISwitch("【屏蔽】私信", "shieldPrivateMessage"),
+                UISwitch("【屏蔽】消息", "shieldPrivateMessage"),
                 UISwitch("【屏蔽】投稿", "shieldSubmission"),
                 UISwitch("【屏蔽】壁纸", "shieldWallpaper"),
                 UISwitch("【屏蔽】更多", "shield-topNav-rightMenu-more"),
@@ -397,7 +423,7 @@ export const PanelGeneralConfig: PopsPanelContentConfig = {
           afterEnterDeepMenuCallBack: AutoOpenOrClose.afterEnterDeepMenuCallBack,
           views: [
             {
-              text: AutoOpenOrClose.text,
+              text: AutoOpenOrClose.text(),
               type: "container",
               views: [
                 UISwitch("【屏蔽】搜索框", "shieldSearch"),
@@ -417,7 +443,7 @@ export const PanelGeneralConfig: PopsPanelContentConfig = {
           views: [
             {
               type: "container",
-              text: AutoOpenOrClose.text + "<br>视频区域-右侧工具栏",
+              text: AutoOpenOrClose.text() + "<br>视频区域-右侧工具栏",
               views: [
                 UISwitch("进入作者主页", "dy-video-mouseHoverTip-rightToolBar-enterUserHome", false),
                 UISwitch("关注", "dy-video-mouseHoverTip-rightToolBar-follow"),

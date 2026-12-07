@@ -36,6 +36,9 @@ export const DouYinVideoFilter = {
     this.ensureDynamicValues();
     this.execFilter();
     DOMUtils.onReady(() => {
+      if (DouYinRouter.isLive()) {
+        return;
+      }
       Panel.execMenuOnce(DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key, () => {
         return this.registerFeatureLifecycle("dy-video-filter-parse-button", () => this.addParseButton());
       });
@@ -68,7 +71,7 @@ export const DouYinVideoFilter = {
    * 执行过滤
    */
   execFilter() {
-    Panel.execMenuOnce(this.$key.ENABLE_KEY, async () => {
+    Panel.execMenuOnce(this.$key.ENABLE_KEY, () => {
       log.info(`执行视频过滤器`);
       return this.registerFeatureLifecycle("dy-video-filter-network-hook", () => {
         return registerVideoFilterNetworkHook(this.$data);

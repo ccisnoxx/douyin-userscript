@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name         抖音优化
-// @namespace    https://github.com/ccisnoxx/douyin-opt
-// @version      2026.7.4.16
+// @namespace    https://github.com/ccisnoxx/douyin-userscript
+// @version      2026.12.7
 // @author       WhiteSevs
 // @description  视频过滤，包括广告、直播或自定义规则，屏蔽登录弹窗、自定义视频清晰度、禁止自动播放、自动进入全屏、双击进入全屏、屏蔽弹幕和礼物特效、手机模式、自定义视频和评论区背景色等
 // @license      GPL-3.0-only
 // @icon         data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAAAAXNSR0IArs4c6QAAF19JREFUeF7tnQl8U1X2x38vabqlLWOFrpStUMrWsrdUEARkEREQCoiAghswHQdQEFREGXfhD24MjOiMIqKD4IyICCObFCgt1JaC0ELpmq0L3ZLuyft/bkpL8pI07yUvaVre/Xz6KTT3nnvOud93381dzqXAU+riGzJarMMoGogGqD4A3RXAPQC8eKribhSjBVBJA0UUkAfgGgXq90YRzpZUybL4cAhlj5BAn9DxoOkFAGYB8LdHllCWsweuAfgvDWpvkUaWzrn07QI2ARDkExpPg14FGqNsrVgox58HaFCHAd2HRRrFEa5SOQEQ7B08VEdR7wCYxLUiIb8TPEDjB0qke1WpVv7BtjbWAARJQ9bQwPtsBQv52tID9CqVRrGNjQZsAKACpSG7ATzORqCQxzU8QIHerdQoFlvTplUAuvp19W/Q0gcAeqw1QcLnrugB+qRELJ5dWFl4y5J2FgFoanztYYAa6YqmCTqx9QCdLBGLp1qCwCIAgdLgEwA1jm01Qj5X9gB1SqWRPQCAZmppFoAgafBXNKhFrmySoBtnD+xRaeQLrQIQKA1eCVBbOYsXCri8ByhgrVIj/8BQUaMeIMgnqD9Ni664vCWCgjZ7QETTwxTVitRmAUYABHqHHACln9YVUsf1wFGVRj7ZBIAAafBkCtQvHddu85aJ40bYbbL2bIrdMpwpgKKouUq1bB+ps6UHCJCG/kyBnupMRVyhLj/VZbvUqN/5FWpfa2cTpBTOqdTyuBYAAqSh0RToNLs80U4L2wtAw76DqElY3/6sp6gJKrXsuL4HCJSGvAvgpfZnhf0a2wtA45GTqF6cYL8izpfwuUojf7oZgKsAIp2vQ9vXyARg2NVsTkr1u5aPtJWvmpQ5W1vBSU4bZL6l0sjvpTr7hkaIdXRmGyjgElUyARh+LRvfDBvOWrfClEvotGQTfChRS5knVVdxpNri9Dtr2Y7OqBNhDBUkDX2SBv1PR1fmqvKZAIy4lo09HAAgdmWMegwD1WT3VlNKKM7CfnWxq5rcoheZGCJLvR8CeN7ltXWQgkwARl7LxtccAUhauh4xKXdeHa+U3sQXlQoHacyr2D0EALKN6K7d4cMEIObaTeweNoyTl7P2/4I+r3/RUmZzWT62lBdwktE2malkKkAaco0C+raNAm1fKxOA2Myb+GooNwCIFckPLMaIklq9QadqyjFf2S5m1OWkByCjFbJ9+65MTABGZd7ElzYAcGnHNxj06X/0PizWNiAqP7k9+LOGANAIQNwetHWEjnwBQHS7GLcAQ6uIO4EJsjT8Ua9xhMq8yiQAmGwS4LUGFxfGBCAuMwf/GjrUJq1vHDyGLuu3w48S441budhRIbNJjjMLCQAw1gLuy8rBP4fYBgBpuLPLNmDUmUxcqKvCdPklZ7alTXUJADAAGJ2Vgy/sAMDwVRCvvIzEGteeERQAYAAwJisHn9sJQPOr4LCmFCuLr9v0ZDqrkAAAA4D7s3Kxa8gQu/2f/vFX6LLjAN4szcUBF54VFABgADD2ei4+G2w/AISggp9PomrtVswtSEeJtsFuqBwhQADAgQCQBqu/no+f5iZgxfWLjmg/u2UKADAAGHc9D/8YPNhuxxoJKK/CW7OfxsfnE/mVy4M0AQAGAA9cz8NOvgEgDUXTmLNtO85s/gR0RSUPTcePCAEABgDjb+RhRzTPPYBBWy0+cRKnjv+G+m8OgFa1/ZKxAAADgAk38vB3BwJAWFiReAb/69UV2sRkNJ5OQsOPR0GXts0GEgEABgATb+Rje3Q0P/1rK1I+/y0R2yN6oMpXqs/VeDYFdKECOpkCdHEp6JJS6IpvwdFbzgUAGAA8mJ2PT6McDwBp9CtZ2fiopAgnos1vx9TMWiIA4OhHkbkY5EwAmm376XwK9rhRuBgZbmSuAICjWx8AE4BJ2fn4xEk9ANO8vYnncBxapPcIQ/k9fhAAaAMAJmcX4OOoKCfUbLkKlaoY57NvomrLl0g5ew5FjQ0o0tajSNv0m88kjAEYY4ApNwvw0aC2BaC5gS8Pj8eAOuMQDsE5Z/hsfwgAMACYerMAHwoA8AqZSwtjjgEeulmAbQIALt1mvCpnCkAhtg0axGsdtgoTXgG2eo5DOSYA03IKsXUgewAq8mTo1D2UQ43sswoAsPeVzTmZADycU4j/4wDA5S/2oTpXhpGbVtqsg6WCAgC8u9RUIBOA6TkybBk4kHXNBIABW/chuYsX7n1+IXrPfJB1WWsZBQCseYiHz5kAPJIjw2YbACCqqGktMgb3xJCPNsDLv5Pd2gkAMFxIBQdCPKgfRIFdQJGfoC76f8PDHaiuAa2pBq2uBtQaNBw7zWoenQnAjFwZPhjAvQcwVPWGWIvioX3Q7Zm56DrK9i3mAgDkyFLcCLiNHw23cXH6xmeb2E6jOgKAVSXXscm/FzwoEdI7e0E8JQ7D1i1jq3pLvrsWAFG3UEgemwXJzKkQ9erO2XGkgK0AzMyV4/0BA1jX2TwGMCwwW3EZJEJIQqeueMW/Sf8ckRaKAd3h98AIRC6cBYmXp9U67joARJG94U4a/rFZoDr5WXVQaxlsBWBWrhzv8QQA0a+HxFMPwuO+gS3qVtJa3PDzQF1UOAKmjUPv6RPMmnLXAEBJveHx+ov6xodEwrnhO5eUIbi0DKHqanTT0ejr44OeL3yEvIIClOkaUU1rUa3T4d0ycu+ScWK+Ah7Nk+Pd/vz0AIY1TfS+B3N9AjBd2tlEBx1o1NA0akGjjiI/FBrETT8dfi1A1LMbPLe8Drf72Eeld6+tw8jLWZgAEaYOGgB/f9PT7edHxmNkjfWFFCYAs/PkeMcBADS3+jAPX8z1DUC8TwC8DOIKsaW+Qy0GiWOGwvubv4PyadoW1VoKkasQU6BErMQdU4YPgZdX67fRHY+NxwMa7gDMyVPg7f79ralzZ6B2ex7A3BigNSG9JF76HmGStz/6uXuzrq/DACB5ZDK8Ptti1XC/SjWeysrF8rFjrOY1zHBoVDweUnMHID5fgbf6OR4AQ10Dxe6I8vBBlLsU0eS3hw/I38ylDgGA53sb4P7kPKsNOj31Cp4L7YqIXj2s5mVm2B8Xj0er2gcA5ozzpkS4Vyxp+eksavr3dp5jDjh9P4DXzs2QzJzSaoP2y87HMzX1eDjG9kDO394Xj3mV3AGYm6/Am07uATjTzWMBpwLgvmQ+PN81jappaM/ylAwsj42Bp6eHXWbaCsC8fCX+1o/9hFNr8wB2GeCkwk4DgHzH9znVFETJUlqeeBGrJk/kxXRbAZhfoMSmSAEAXhrBUIjPyQMQ9YuwKPe53T/ghWVLeavXVgAeK1DiDQEA3tpBL8jzg41wXxxvUeizu77Di3/lPlfempa2ArCgQInXBQD4A0Aydwa8Pn7LosBlPx3H6nmz+avwtiTbAVDh9Uj2gdOFMUArTUf5+kB6aA9EfY1PvDQXWZ5yGavGcft+z5YUWwF4vFCFjX0FANj6udV8Hi+ugMeaFWbzRJ1Pw7f33w83NztjVNbWAeVVQFkV0NAIRPYA3CWwFYCFhSq8JgBgf/uTp548/aQXYCZdbgH+cUuN8WP019ZwT9dy8cdn38LvdDpCa+6EaW8WVCemIBPR6MUIy2NuFo25FrCosAgb+rIPnSy8Aiw0n+db6+H+tPkLxxd8/zNef4L7ZeSl+/8HzdbdCKtoCsrMNbEBYHFhEV4VAODqWtP8Pkk/g6z0MVOPU0n4NjbW7AqexVq1OmQl/A19Eu2LwM0GgCdkRXglQugB7CLAbcIY/SqfufT++QzMHH8/e/nZhchZ8gp6lNWwL2MhpwCAqWMcMhNoqfufkXIJH4wby74hswshm78GIbWm73mmkNS6Kn1AxtQ6Ncp1DSjTNqJc14ieEk/0dPPS//7czC0ezDHAk7JivBxhecKKWa8wBjDTnD6//dfsV79d1wtw/2CWJ2+ra5E/bgnCzAzyDKskjb67SomkWtsibzEBWCIrxnoBAPYPKTMnGf0TAJgpXF6Ew33Yv1szlr6CgSmtx9ndVl6A98rybVfWTICIpfJirOsj9AA2O1WycDa8trxhUn5ZRhZWx8awkluRdhV+iza2mndYwQXIG+tYyWstE7MHeEpejJcEAGz3q9cX2yCZZrqit09WiuiI3qwEX0zYhKGnLN/pO7QgBYpGfiJlMAF4Wl6CtX36sNKTZBLGAAxXSY9+B3G08a5art3/leFz0d/Cw9285551C1nJKADA85Ux5r7/L0+9glVjRrNqs8zTyYhYsdls3rdu5eGTikJWcthmYgLwjKIEa3oLPQBb/5nk8716GhRjm/aeHAVGDGS30fL7v7yG2SevmchNq1NjuuISGml+rzhiAvCsogQvCgDY3P7wk6UDjAWeQ0WV6NOT3RGvg8texsNnbpgo8FxRJn7UlNiumIWSTACeU5Tihd7sxirCGMCMU81dx36mRocune9l1XhHn3oJDybnGOW92VCD+wpTWZXnmomp7zJlKVaHCwBw9WNLfnMA/OHhCzc3N1YyTy56EWPTjL/bkyef9AB8J3Lc3DftmJHY5cpSrBIAsN3VTACkmmr8HsA+hs7/lqzFxAu5Rgq8VpqDzyrltitloSQ5ei79wfji9BXKW1gZbn4Dizkx5zduw8gDZ40+4vubCu+GGwjkfS2ACUCwshinwtnPrKUc+hXD1/3DyOZ5yiv4raacdz+Ym7TiCsCJmcsxLrtUAKDZA74ZJ0EF3DkBG5mdjx85xt49FjkF4yV3joc7agDo+c4rcF/6mFHjPS8vQQKHiaCk4XMQUycykjFNfglkcao9JN57AO+9O/QRPZrTkMyb+I7jZcy7Jy3GQsWdTR/rSrPxZaWSV3+S+AM+p/+rDzVjmF7OLsSTUezDxGX3fwS9xMbBHkYXpiK7wf7la14NtiCMdwA8N6yGe8Kd/f3heXIc5nDcmuh5YOeXGLJ1vz64AknkXP+H5fxOAEkWPAqvrZtM3PJOZi5mD2V3bVz66fOIWmF6wHVgfjJKXfSaOKbBvAPAdGyXkjKc6d6LM8xfT3kCj8uaniJHfAvw3rMdbhNNN6Z8kpmHSUPZ3Rl0eNM2TNlnPAAk+oblnuV9woqzA1kW4B0A8ZBBkP6yt6V6j7p6ZPjfCY/CUi+kpaajZv46xHr4oqCxDiMLLrAtajWfJ4lGsvxJs/m+zCrAqCHs9izsm5uAOVeLjOSotPUYnJ9iVQdXycA7AMQw7+93wW1MbIuNp9QNCA4M4GzzD39+FQ+dugZ3SoSxhb8jq6GaswxmAfHwaP1uZXMpLCkVxyaYj9djLv+h4bPwUJ1xSJvk2krMUGTYraezBDgEADKyJiPs5vThlWxMHTncJpu+W7kRsUd+xy+aW9h4y3iGkKtAMuDzvXTCYrFlv57F6hnTWIk9tWsvYrbt14eCM0z71EV43sUvjDbU1yEAUMEB8Ek82BL65dmUDLw4jsNGUEYT/Oulv6HfgTN6AMiikC3JbdI4eO/+xGJRt0I5jnh3QlhYV1biD49fhCnFpmvWm8vysaW8gJUMV8jkEACIYWSETQaEJI1Pv4odcTYeArntpezMG8h4Yj2WXTYddLXmSFFYCCTzZlo8odRc9pnTF7BmCrs4v1eOn0FAwmZ0FptGNBtTmIob7eQrILHdYQC4jR4J7/1f6P3bqaIKR7074Z4/2R8/9+W3P8Hu3Ew07DsINFi+kVs8MBKSeTP0jU918m31YXsoKxfbOFwZ/+ucBEzINB78kQou1akxWZ7uCg82ax0cBgDRwHBS6L30LMyKY7cn0Jr2Pfd+CxJkqvG3c6DLKpp+yisgCugMqkcYyFMvCmO//pAlNQ0zZ0mH0nwZqqb+Gd1FpkGc3i7Lw8c8z1dY84W9nzsUAMmch+H16bt6Haf9fgVbR7PbFWTNqAvJFzEnKQnuTy2wlrXVzwedPo/9U1qPV8QUkLj8NdyXaLphheSbJEtHRr1tYxS7DLGjsEMB0PcC+z+H2+gY/WvgkMQbAV1MI2Xaon9VZRWe27ELydMfBIktzCk1NmJRSgY2TBzPqVjZzXyUzlqFcJ3piWYy90/WANpbcjgA5Hu39/efg/LyxKoLlznH+7Pm0P8cPIyk2loc6x6MigGtnzugi0oQn5WL+d26Iaof+zMKzTokTVqKGIX5J3xNSTa+ruJ3vcKa7Xx87nAAiJLuyxbD84216FGgwMGe4fDwsC8CmCXDz6VdwpnyclRSFKpEFKokboCORoSmBj0oCpEBXRAVxf4uAMN6kl54GzFH08xW3R4Hf82GOAUAUhmJCkoGbq+lXsVCW+MC8IG8DTKyfzqOe9Z9inso88Es2uvTT1zhNABIZT6//4rQ+kZ87eePMA6jdBvajNciabHzEa3Rdbin3+kAkAp9s87ikQuXseURdlOuvLakDcLOLFiNuAzLS9Ht+elvEwBIpdKj/8Y7VbWYO5n9wosNbWd3kbOPJmDUddMJn2bB/9GUYLkDNqvarTgHAU59BRjqFfTdZ9gV1g3DbRyUcbDRpqznpj2L2HzL+xBzGmoRV3jRJtmuVKjNACBOGPb+RvxzzqMIMNhD6ArOSXpwKWKUrU/oTJCl4Y96jSuoa48OWgIAWWRv/fYFe6qwUvbhZUuwK2EF0CPEgbWwF508bjFGlLYehOovxVn4Xl3MXqjr5iwjAMgAtKn3n+kXjUXjJyDivRfazFUX3vwU0gMnENlgvL7PVGhDaQ52OeCMQlsYTgOZVKA09DxAs7+wx0GaksuU1vbsD9Gf5yN80QwH1WIq9ureg9Bs/w7Dyq3HG5guv4QL7WS7N0sHHiU9wNcAuAftY1kDl2wEgvc7hyOrTzBCVj+BsPsdx+WVf30P9e5DGFlk/T1OtnmtLLkOMvDrYOkjKkgasoYG3ncVw8gFSiv/FIZHpJ2R4Qmoo8IROGsiwh+2/yujWlWC63t+hPbAMQyrsLyXwNAXhzSlWF1yA5W6RldxEW96UKCWUF18Q0aLdDjNm1SeBJGLFgkIXd2a1g1kaERBty4QR/eBf+xg9Jw8FmIPy3cM1mlqoEzNQFHaVVQnpsLvphwRNTTIXTxsUka9BjsrZNjfMQZ7Zk3Wiqi++kt1AqUh5HCbPxvHODNPkNgdS/2CscQvGD4i03n4PKoRanfjv4u1NPwbdAig2J1GZtpDDnTsrJRjZ4Uc9bT56V9n+sCBdV1TaeT9mgHYBeApB1Zml+jeEq8WEOwS1ErhKp0W+9VF+sbP7XjvenOWv6fSyNc1AeATOh40bXxQ3lGetkNuhMQb06X36q9f7cvhssXWqjxWXYYj1bfwc3VpuznOZYcLW4rSoAYXaWTpLfeqBfqEnAWNUXwId4aMkZ5+eNDbHz3cPPVnCMlvc68JQ11qaZ0+vJxCW4eDmlIc1JTcVY3e7Asa1OEijewh8v8WAIJ8QuNpmv63MxrPUXWQbdrNQHR384RSW3+7wcnvOn3sYCEBNOgpRRrFESMAbg8GyR8nCU7qwB6g8YOqWt50YMOwByD/CfYOHqqjqPa/xNWB289e0yhKN0CpVv5hFgDyR1ebGLLXYKG8oQfoVSqNYpvhX4wv1739iStNDwsNyI8HKNC7lRrFYqY0swA07RUMPQHQHG534EdRQYojPECfVGkUD5iTbAkAdPXr6t+g1R4GKMetyDjCVkEmwwN0skQsnlpYWXiLEwAk820I9gPUOMGv7dED1CmJmHrUUuObfAuwZGKQNPgrGtSi9uiCu1jnPSqNnLRZq9G1Lb4CmI4LlAavBKitd7FD243pFLBWqZF/wEZh1gDovyL6BPWndaI3QWEWG+FCHqd74KiIptcrqhWsI2tzAqDZnABp8GRA9FcK9FSnmyhUaOoBCucoUFuVatk+ru6xCYA7IIRGU6BJrFWyiY/9ldtctRTym/MAGdX/AIr6RqWWHbfVRXYBYFhpZ9/QCDcd4mjQJMxmJA10pwASG44E/bXzinBbzesQ5Ui0zDKAKgTo6xSQrhXhXHGVPJEP6/4fAayH1yFvEgIAAAAASUVORK5CYII=
-// @supportURL   https://github.com/ccisnoxx/douyin-opt/issues
+// @supportURL   https://github.com/ccisnoxx/douyin-userscript/issues
+// @downloadURL  https://raw.githubusercontent.com/ccisnoxx/douyin-userscript/main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js
+// @updateURL    https://raw.githubusercontent.com/ccisnoxx/douyin-userscript/main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.meta.js
 // @match        *://*.douyin.com/*
 // @match        *://*.iesdouyin.com/*
 // @exclude      *://creator.douyin.com/*
@@ -19857,6 +19859,11 @@
       selectorList = selectorList.map((it) => it.trim()).filter((it) => it !== "");
       if (selectorList.length) return addStyle(`${selectorList.join(",\n")}{display: none !important;}`);
     },
+    addBlockCSSWithEnd(...args) {
+      const $css = CommonUtil.addBlockCSS(...args);
+      if ($css) document.documentElement.appendChild($css);
+      return $css;
+    },
     setGMResourceCSS(resourceMapData) {
       const cssText = typeof _GM_getResourceText === "function" ? _GM_getResourceText(resourceMapData.keyName) : null;
       if (typeof cssText === "string" && cssText) return addStyle(cssText);
@@ -20028,6 +20035,7 @@
       }
     },
     toStr(data, space = 2) {
+      if (typeof data === "string" || data == null) return data;
       const undefinedReplacedStr = `__undefined__placeholder__replaced__str__` + performance.now();
       return JSON.stringify(
         data,
@@ -20224,6 +20232,9 @@
             width: PanelUISize.info.width,
             height: PanelUISize.info.height,
             style: `
+          .pops{
+            max-height: 90dvh;
+          }
           .btn-control{
             display: inline-block;
             margin: 10px;
@@ -20332,6 +20343,11 @@
               mask: { enable: true },
               width: PanelUISize.info.width,
               height: "auto",
+              style: `
+            .pops{
+              max-height: 90dvh;
+            }
+            `,
             });
             const $promptInput = $prompt.$shadowRoot.querySelector("input");
             const $promptOk = $prompt.$shadowRoot.querySelector(".pops-prompt-btn-ok");
@@ -20387,6 +20403,9 @@
             width: PanelUISize.info.width,
             height: PanelUISize.info.height,
             style: `
+          .pops{
+            max-height: 90dvh;
+          }
           .btn-control{
             display: inline-block;
             margin: 10px;
@@ -20449,6 +20468,9 @@
             width: PanelSizeUtil.width < 450 ? "90vw" : "450px",
             height: "auto",
             style: `
+          .pops{
+            max-height: 90dvh;
+          }
           .pops-content textarea {
             --textarea-bd-color: #dcdfe6;
             display: inline-block;
@@ -20819,6 +20841,7 @@
     $data: {
       __contentConfigInitDefaultValue: null,
       __onceExecMenuData: null,
+      __onceExecMoreMenuData: null,
       __urlChangeReloadMenuExecOnce: null,
       __onceExecData: null,
       __panelConfig: {},
@@ -20832,6 +20855,10 @@
       get onceExecMenuData() {
         if (this.__onceExecMenuData == null) this.__onceExecMenuData = new utils.Dictionary();
         return this.__onceExecMenuData;
+      },
+      get onceExecMoreMenuData() {
+        if (this.__onceExecMoreMenuData == null) this.__onceExecMoreMenuData = new utils.Dictionary();
+        return this.__onceExecMoreMenuData;
       },
       get urlChangeReloadMenuExecOnce() {
         if (this.__urlChangeReloadMenuExecOnce == null) this.__urlChangeReloadMenuExecOnce = new utils.Dictionary();
@@ -20987,7 +21014,9 @@
           return flag;
         },
       });
+      let execGeneration = 0;
       const valueChangeCallback = async (valueOption) => {
+        const currentGeneration = ++execGeneration;
         const execFlag = panelMenuResultsHandler.checkMenuExec();
         let callbackResult = [];
         if (execFlag) {
@@ -20997,9 +21026,29 @@
             triggerKey: valueOption?.key,
             value: isArrayKey ? valueList : valueList[0],
             addStoreValue: (...args) => {
+              if (currentGeneration !== execGeneration) {
+                const staleAddHandler = new PanelMenuResultsHandler({
+                  keyList,
+                  getValue: (key) => Boolean(this.getValue(key)),
+                });
+                staleAddHandler.handlerResult(true, args);
+                staleAddHandler.clearStoreNodeList();
+                staleAddHandler.execDestoryFnAndClear();
+                return;
+              }
               return panelMenuResultsHandler.handlerResult(execFlag, args);
             },
           });
+        }
+        if (currentGeneration !== execGeneration) {
+          const staleHandler = new PanelMenuResultsHandler({
+            keyList,
+            getValue: (key) => Boolean(this.getValue(key)),
+          });
+          staleHandler.handlerResult(true, callbackResult);
+          staleHandler.clearStoreNodeList();
+          staleHandler.execDestoryFnAndClear();
+          return;
         }
         panelMenuResultsHandler.handlerResult(execFlag, callbackResult);
       };
@@ -21014,7 +21063,6 @@
           });
           listenerIdList.push(listenerId);
         });
-      await valueChangeCallback();
       const result = {
         checkMenuExec: panelMenuResultsHandler.checkMenuExec.bind(panelMenuResultsHandler),
         keyList,
@@ -21024,6 +21072,7 @@
           valueChangeCallback();
         },
         clear() {
+          execGeneration++;
           panelMenuResultsHandler.clearStoreNodeList();
           this.execDestoryFnAndClear();
           this.removeValueChangeListener();
@@ -21040,17 +21089,19 @@
           if (once) Panel.$data.onceExecMenuData.delete(storageKey);
         },
       };
-      this.$data.onceExecMenuData.set(storageKey, result);
+      if (once) this.$data.onceExecMenuData.set(storageKey, result);
+      await valueChangeCallback();
       return result;
     },
-    async execMenu(key, callback, isReverse = false, once = false) {
+    async execMenu(key, callback, isReverse = false, once = false, isCheckKeyExecWithOr = false) {
       return await this.exec(
         key,
         async (...args) => {
           return await callback(...args);
         },
         (keyList) => {
-          return keyList.every((__key__) => {
+          let execFlag = false;
+          const checkKeyExec = (__key__) => {
             let flag = !!this.getValue(__key__);
             if (Panel.$data.contentConfigInitDisabledKeys.includes(__key__)) {
               flag = false;
@@ -21058,13 +21109,16 @@
             }
             if (isReverse) flag = !flag;
             return flag;
-          });
+          };
+          if (isCheckKeyExecWithOr) execFlag = keyList.some(checkKeyExec);
+          else execFlag = keyList.every(checkKeyExec);
+          return execFlag;
         },
         once
       );
     },
-    async execMenuOnce(key, callback, isReverse = false, listenUrlChange = false) {
-      const result = await this.execMenu(key, callback, isReverse, true);
+    async execMenuOnce(key, callback, isReverse = false, listenUrlChange = false, isCheckKeyExecWithOr = false) {
+      const result = await this.execMenu(key, callback, isReverse, true, isCheckKeyExecWithOr);
       if (listenUrlChange) {
         if (result) {
           const urlChangeCallback = () => {
@@ -21076,85 +21130,107 @@
       }
       return result;
     },
-    async execMoreMenu(menus, allExecCallback, isReverse = false, once = false, listenUrlChange = false) {
-      const results = await Promise.all(
-        menus.map(async ([key, callback]) => {
-          return await this.execMenu(
-            key,
-            (...args) => {
-              return callback(...args);
-            },
-            isReverse,
-            once
-          );
-        })
-      );
-      const panelMenuResultsHandler = new PanelMenuResultsHandler({
-        keyList: menus.map(([key]) => key),
-        getValue: (key) => {
-          const value = this.getValue(key);
-          return Boolean(value);
-        },
-      });
-      const listenerIdList = [];
-      const __destory__ = (removeListener = false) => {
-        panelMenuResultsHandler.clearStoreNodeList();
-        panelMenuResultsHandler.execDestoryFnAndClear();
-        if (removeListener) {
-          for (const listenerId of listenerIdList) this.removeValueChangeListener(listenerId);
-          for (const result of results) if (result) this.removeUrlChangeWithExecMenuOnceListener(result.keyList);
-        }
-      };
-      const __allExecCallback__ = () => {
-        const allExecFlag = results.every((result) => {
-          if (result) return result.checkMenuExec();
-          else return true;
+    execMoreMenu(
+      keyList,
+      allExecCallback,
+      isReverse = false,
+      once = false,
+      listenUrlChange = false,
+      isCheckKeyExecWithOr = false
+    ) {
+      const compositeKey = JSON.stringify(keyList.map(([key]) => key));
+      if (once && this.$data.onceExecMoreMenuData.has(compositeKey))
+        return this.$data.onceExecMoreMenuData.get(compositeKey);
+      const taskPromise = (async () => {
+        const results = await Promise.all(
+          keyList.map(async ([key, callback]) => {
+            return await this.execMenu(
+              key,
+              (...args) => {
+                return callback(...args);
+              },
+              isReverse,
+              once,
+              isCheckKeyExecWithOr
+            );
+          })
+        );
+        const panelMenuResultsHandler = new PanelMenuResultsHandler({
+          keyList: keyList.map(([key]) => key),
+          getValue: (key) => {
+            const value = this.getValue(key);
+            return Boolean(value);
+          },
         });
-        __destory__(false);
-        if (allExecFlag) {
-          const execResult = allExecCallback();
-          panelMenuResultsHandler.handlerResult(allExecFlag, execResult);
-        }
-      };
-      __allExecCallback__();
-      for (const result of results)
-        if (result) {
-          const listenerId = this.addValueChangeListener(result.keyList[0], () => {
-            __allExecCallback__();
-          });
-          listenerIdList.push(listenerId);
-          if (listenUrlChange) {
-            const urlChangeCallback = () => {
-              result.reload();
-            };
-            this.removeUrlChangeWithExecMenuOnceListener(result.keyList);
-            this.addUrlChangeWithExecMenuOnceListener(result.keyList, urlChangeCallback);
+        const listenerIdList = [];
+        const __destory__ = (removeListener = false) => {
+          panelMenuResultsHandler.clearStoreNodeList();
+          panelMenuResultsHandler.execDestoryFnAndClear();
+          if (removeListener) {
+            for (const listenerId of listenerIdList) this.removeValueChangeListener(listenerId);
+            for (const result of results) if (result) this.removeUrlChangeWithExecMenuOnceListener(result.keyList);
           }
-        }
-      return {
-        clear() {
-          for (const result of results) result?.clear();
-          this.execDestoryFnAndClear();
-          this.removeValueChangeListener();
-        },
-        execDestoryFnAndClear() {
-          for (const result of results) result?.execDestoryFnAndClear();
+        };
+        const __allExecCallback__ = () => {
+          const allExecFlag = results.every((result) => {
+            if (result) return result.checkMenuExec();
+            else return true;
+          });
           __destory__(false);
-        },
-        removeValueChangeListener() {
-          for (const result of results) result?.removeValueChangeListener();
-          __destory__(true);
-        },
-      };
+          if (allExecFlag) {
+            const execResult = allExecCallback();
+            panelMenuResultsHandler.handlerResult(allExecFlag, execResult);
+          }
+        };
+        __allExecCallback__();
+        for (const result of results)
+          if (result) {
+            const listenerId = this.addValueChangeListener(result.keyList[0], () => {
+              __allExecCallback__();
+            });
+            listenerIdList.push(listenerId);
+            if (listenUrlChange) {
+              const urlChangeCallback = () => {
+                result.reload();
+              };
+              this.removeUrlChangeWithExecMenuOnceListener(result.keyList);
+              this.addUrlChangeWithExecMenuOnceListener(result.keyList, urlChangeCallback);
+            }
+          }
+        const moreMenuResult = {
+          clear() {
+            if (once) Panel.$data.onceExecMoreMenuData.delete(compositeKey);
+            for (const result of results) result?.clear();
+            moreMenuResult.execDestoryFnAndClear();
+            moreMenuResult.removeValueChangeListener();
+          },
+          execDestoryFnAndClear() {
+            for (const result of results) result?.execDestoryFnAndClear();
+            __destory__(false);
+          },
+          removeValueChangeListener() {
+            for (const result of results) result?.removeValueChangeListener();
+            __destory__(true);
+          },
+        };
+        return moreMenuResult;
+      })();
+      if (once) this.$data.onceExecMoreMenuData.set(compositeKey, taskPromise);
+      return taskPromise;
     },
     async execMoreMenuOnce(menus, allExecCallback, isReverse = false, listenUrlChange = false) {
       return await this.execMoreMenu(menus, allExecCallback, isReverse, true, listenUrlChange);
     },
     deleteExecMenuOnce(key) {
-      key = this.transformKey(key);
-      this.$data.onceExecMenuData.delete(key);
-      this.$data.urlChangeReloadMenuExecOnce.delete(key);
-      return PopsPanelStorageApi.removeValueChangeListener(key);
+      const storageKey = this.transformKey(key);
+      const onceData = this.$data.onceExecMenuData.get(storageKey);
+      this.$data.urlChangeReloadMenuExecOnce.delete(storageKey);
+      if (onceData) {
+        onceData.clear();
+        return true;
+      }
+      this.$data.onceExecMenuData.delete(storageKey);
+      return false;
     },
     onceExec(key, callback, runWithMenuEnable = false) {
       key = this.transformKey(key);
@@ -21423,9 +21499,11 @@
                       return typeof viewConfig === "object" && viewConfig != null && viewConfig.text === target.name;
                     }
                   );
-                }, 2500);
-                if ($findDeepMenu) $findDeepMenu.click();
-                else {
+                }, 5e3);
+                if ($findDeepMenu) {
+                  $findDeepMenu.click();
+                  await utils.sleep(500);
+                } else {
                   qmsg.error(translateCallback("未找到对应的二级菜单"));
                   return {
                     isFind: true,
@@ -21446,7 +21524,7 @@
                       );
                     }
                   );
-                }, 2500);
+                }, 5e3);
                 if ($findTargetMenu) {
                   scrollToElementAndListen($findTargetMenu);
                   const $fold = $findTargetMenu.closest(`.pops-panel-forms-fold[data-fold-enable]`);
@@ -21786,10 +21864,20 @@
     },
     (data) => {
       log.error("[Httpx-HttpxRequest.response] 响应错误", { data });
-      if (data.type === "onabort") qmsg.warning("请求取消", { consoleLogContent: true });
-      else if (data.type === "onerror") qmsg.error("请求异常", { consoleLogContent: true });
-      else if (data.type === "ontimeout") qmsg.error("请求超时", { consoleLogContent: true });
-      else qmsg.error("其它错误", { consoleLogContent: true });
+      const toastConfig = { consoleLogContent: true };
+      if (data.type === "onabort") qmsg.warning("请求取消", toastConfig);
+      else if (data.type === "onerror") {
+        const errorString = data.response?.error;
+        if (typeof errorString === "string" && utils.isNotNull(errorString))
+          if (errorString.includes("@connect list"))
+            qmsg.error("请将该域名添加至@connect: " + (data.details?.url ?? ""), {
+              ...toastConfig,
+              timeout: 5e3,
+            });
+          else qmsg.error(errorString, toastConfig);
+        else qmsg.error("请求异常", toastConfig);
+      } else if (data.type === "ontimeout") qmsg.error("请求超时", toastConfig);
+      else qmsg.error("其它错误", toastConfig);
       return data;
     }
   );
@@ -21811,21 +21899,274 @@
   };
   var addStyle = domUtils.addStyle.bind(domUtils);
   var addBlockCSS = CommonUtil.addBlockCSS.bind(CommonUtil);
+  CommonUtil.addBlockCSSWithEnd.bind(CommonUtil);
   var $ = domUtils$2.selector.bind(domUtils$2);
   var $$ = domUtils$2.selectorAll.bind(domUtils$2);
+  domUtils$2.remove.bind(domUtils$2);
   var cookieManager = new utils.CookieManagerService({ baseCookieHandler: "GM_cookie" });
   if (!cookieManager.isSupportGM_cookie)
     if (cookieManager.isSupportCookieStore) cookieManager.setOptions({ baseCookieHandler: "cookieStore" });
     else cookieManager.setOptions({ baseCookieHandler: "document.cookie" });
   new utils.DocumentCookieHandler();
   var _SCRIPT_NAME_ = SCRIPT_NAME || "抖音优化";
+  var ApiConfig = {
+    BASE_URL: "https://www.douyin.com/",
+    getCommonData() {
+      return {
+        aid: 6383,
+        channel: "channel_pc_web",
+        device_platform: "webapp",
+        pc_client_type: 1,
+        pc_libra_divert: "Windows",
+        version_code: 170400,
+        version_name: "17.4.0",
+        cookie_enabled: true,
+        screen_width: window.outerWidth,
+        screen_height: window.outerHeight,
+        browser_language: "zh-CN",
+        browser_platform: "Win32",
+        browser_name: "Edge",
+        browser_version: "132.0.0.0",
+        browser_online: true,
+        engine_name: "Blink",
+        engine_version: "132.0.0.0",
+        os_name: "Windows",
+        os_version: 10,
+        cpu_core_num: 16,
+        device_memory: 8,
+        platform: "PC",
+        effective_type: "4g",
+        round_trip_time: 250,
+      };
+    },
+    getWebId() {
+      return utils.toJSON(_unsafeWindow.localStorage.getItem("SysInfo"))["webid"];
+    },
+    getSecUserId() {
+      return utils.toJSON(_unsafeWindow.localStorage.getItem("user_info"))["uid"];
+    },
+    async getTtwid() {
+      const response = await httpx.post("https://ttwid.bytedance.com/ttwid/union/register/", {
+        anonymous: true,
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": utils.getRandomPCUA(),
+        },
+        data: {
+          region: "cn",
+          aid: 1768,
+          needFid: false,
+          service: "www.ixigua.com",
+          migrate_info: {
+            ticket: "",
+            source: "node",
+          },
+          cbUrlProtocol: "https",
+          union: true,
+        },
+      });
+      const ttwidMatcher = /ttwid=([^;\r\n]+)/i.exec(response.data.responseHeaders || "");
+      if (!ttwidMatcher) {
+        log.error("ttwid 注册失败");
+        return;
+      }
+      return ttwidMatcher[1];
+    },
+  };
+  var owner$1 = "video-player";
+  var DouYinVideoPlayerSettingRegistry = {
+    chooseVideoDefinition: {
+      key: "chooseVideoDefinition",
+      label: "清晰度",
+      defaultValue: -2,
+      owner: owner$1,
+    },
+    hookHigherQuality: {
+      key: "dy-hook-higher-quality",
+      label: "解锁更高画质",
+      defaultValue: true,
+      owner: owner$1,
+    },
+    fullScreen: {
+      key: "fullScreen",
+      label: "沉浸模式",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    mobileMode: {
+      key: "mobileMode",
+      label: "启用",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    changeCommentToBottom: {
+      key: "changeCommentToBottom",
+      label: "自适应评论区",
+      defaultValue: true,
+      owner: owner$1,
+    },
+    repairProgressBar: {
+      key: "repairProgressBar",
+      label: "修复进度条",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    gestureBackCloseComment: {
+      key: "dy-video-gestureBackCloseComment",
+      label: "手势返回关闭评论区",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    waitToRemovePauseDialog: {
+      key: "dy-video-waitToRemovePauseDialog",
+      label: "监听并关闭【长时间无操作，已暂停播放】弹窗",
+      defaultValue: true,
+      owner: owner$1,
+    },
+    hookCopyLinkButton: {
+      key: "dy-video-hookCopyLinkButton",
+      label: "修改复制链接内容",
+      defaultValue: true,
+      owner: owner$1,
+    },
+    autoEnterElementFullScreen: {
+      key: "autoEnterElementFullScreen",
+      label: "自动进入网页全屏",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    doubleClickAction: {
+      key: "dy-video-doubleClickAction",
+      label: "双击video动作",
+      defaultValue: "",
+      owner: owner$1,
+    },
+    removeStyleBottom: {
+      key: "dy-video-removeStyle-bottom",
+      label: "移除video的bottom偏移",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    disableRightToolbarTransform: {
+      key: "dy-video-disableRightToolbarTransform",
+      label: "禁用右侧工具栏的transform",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    objectFit: {
+      key: "dy-video-object-fit",
+      label: "object-fit",
+      defaultValue: "",
+      owner: owner$1,
+    },
+    allowSelectTitleText: {
+      key: "dy-video-allowSelectTitleText",
+      label: "解除视频文案复制限制",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    playerCollectShowScroll: {
+      key: "dy-video-playerCollectShowScroll",
+      label: "收藏夹显示滚动条",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    commentTimeJump: {
+      key: "dy-video-commentTimeJump",
+      label: "评论区时间可跳转",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    showLikeCommentCollectShareCount: {
+      key: "dy-video-showLikeCommentCollectShareCount",
+      label: "显示点赞、评论、收藏、分享的具体数量",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    parseVideo: {
+      key: "parseVideo",
+      label: "视频解析",
+      defaultValue: true,
+      owner: owner$1,
+    },
+    backgroundColorEnabled: {
+      key: "dy-video-bgColor-enable",
+      label: "启用",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    backgroundColor: {
+      key: "dy-video-changeBackgroundColor",
+      label: "视频背景颜色",
+      defaultValue: "#000000",
+      owner: owner$1,
+    },
+    playbackRateEnabled: {
+      key: "dy-video-playbackrate",
+      label: "启用",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    playbackRateValue: {
+      key: "dy-video-playbackrate-select-value",
+      label: "固定倍速",
+      defaultValue: "",
+      owner: owner$1,
+    },
+    autoHideBottomControls: {
+      key: "dy-video-autoHideBottomControls",
+      label: "自动隐藏的控件",
+      defaultValue: "",
+      owner: owner$1,
+    },
+    autoHideBottomControlsDelayTime: {
+      key: "dy-video-autoHideBottomControls-delayTime",
+      label: "延迟自动隐藏的时间",
+      defaultValue: 3e3,
+      owner: owner$1,
+    },
+    rightToolBarAutoHide: {
+      key: "dy-video-rightToolBarAutoHide",
+      label: "自动隐藏右侧工具栏",
+      defaultValue: false,
+      owner: owner$1,
+    },
+    rightToolBarAutoHideDelayTime: {
+      key: "dy-video-rightToolBarAutoHide-delayTime",
+      label: "延迟自动隐藏的时间",
+      defaultValue: 3e3,
+      owner: owner$1,
+    },
+  };
+  var VIDEO_PLAYER_AUTO_ENTER_FULLSCREEN_SETTING_KEYS = [
+    DouYinVideoPlayerSettingRegistry.autoEnterElementFullScreen.key,
+    "search-autoEnterElementFullScreen",
+  ];
+  var VIDEO_PLAYER_BACKGROUND_COLOR_SETTING_KEYS = [
+    DouYinVideoPlayerSettingRegistry.backgroundColorEnabled.key,
+    DouYinVideoPlayerSettingRegistry.backgroundColor.key,
+  ];
+  var VIDEO_PLAYER_PLAYBACK_RATE_SETTING_KEYS = [
+    DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key,
+    DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
+  ];
   var DouYinNetWorkHook = {
     __ajaxHooker: null,
     get ajaxHooker() {
       if (this.__ajaxHooker == null) this.__ajaxHooker = utils.ajaxHooker();
       return this.__ajaxHooker;
     },
-    init() {},
+    init() {
+      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.hookHigherQuality.key, () => {
+        return this.hookVideoQuality();
+      });
+      Panel.execMenuOnce("dy-hook-recommend-no-user-profile", () => {
+        return this.hookRecommendNoUserProfile();
+      });
+      Panel.execMenuOnce("dy-video-disableReportPlayRecord", () => {
+        return this.disableReportPlayRecord();
+      });
+    },
     hookUserNoLoginResponse() {
       this.ajaxHooker.hook((request) => {
         const originResponse = request.response;
@@ -21847,6 +22188,235 @@
           response.responseText = JSON.stringify(data);
         };
       });
+    },
+    hookVideoQuality() {
+      log.info(`篡改显示视频清晰度，让其显示最高清晰度`);
+      const FAKE_RENDERER = "NVIDIA GeForce RTX 4080/PCIe/SSE2";
+      const FAKE_VENDOR = "NVIDIA Corporation";
+      if (_unsafeWindow.MediaCapabilities && _unsafeWindow.MediaCapabilities.prototype.decodingInfo) {
+        const orig = _unsafeWindow.MediaCapabilities.prototype.decodingInfo;
+        _unsafeWindow.MediaCapabilities.prototype.decodingInfo = function (cfg) {
+          if (cfg && cfg.video)
+            return Promise.resolve({
+              supported: true,
+              smooth: true,
+              powerEfficient: true,
+            });
+          return orig.call(this, cfg);
+        };
+      }
+      try {
+        Object.defineProperty(_unsafeWindow.navigator, "hardwareConcurrency", {
+          configurable: true,
+          get() {
+            return 16;
+          },
+        });
+      } catch (e) {
+        log.error("hardwareConcurrency 伪装失败", e.message);
+      }
+      try {
+        Object.defineProperty(_unsafeWindow.navigator, "deviceMemory", {
+          configurable: true,
+          get() {
+            return 64;
+          },
+        });
+      } catch (e) {
+        log.error("deviceMemory 伪装失败", e.message);
+      }
+      function wrapGetParameter(proto) {
+        if (!proto || !proto.getParameter) return;
+        const orig = proto.getParameter;
+        proto.getParameter = function (pname) {
+          try {
+            const ext = this.getExtension && this.getExtension("WEBGL_debug_renderer_info");
+            if (ext) {
+              if (pname === ext.UNMASKED_RENDERER_WEBGL) return FAKE_RENDERER;
+              if (pname === ext.UNMASKED_VENDOR_WEBGL) return FAKE_VENDOR;
+            }
+            if (pname === 7937) return FAKE_RENDERER;
+            if (pname === 7936) return FAKE_VENDOR;
+          } catch {}
+          return orig.call(this, pname);
+        };
+      }
+      if (_unsafeWindow.WebGLRenderingContext) wrapGetParameter(_unsafeWindow.WebGLRenderingContext.prototype);
+      if (_unsafeWindow.WebGL2RenderingContext) wrapGetParameter(_unsafeWindow.WebGL2RenderingContext.prototype);
+      function patchCanPlay(proto) {
+        if (!proto || !proto.canPlayType) return;
+        const orig = proto.canPlayType;
+        proto.canPlayType = function (type) {
+          if (/hev|hvc|av0|av1|vp0|mp4/i.test(type)) return "probably";
+          return orig.call(this, type);
+        };
+      }
+      patchCanPlay(_unsafeWindow.HTMLMediaElement && _unsafeWindow.HTMLMediaElement.prototype);
+      if (_unsafeWindow.MediaSource && _unsafeWindow.MediaSource.isTypeSupported) {
+        const orig = _unsafeWindow.MediaSource.isTypeSupported;
+        _unsafeWindow.MediaSource.isTypeSupported = function (type) {
+          if (/hev|hvc|av0|av1|vp0|mp4/i.test(type)) return true;
+          return orig.call(this, type);
+        };
+      }
+      const localAbTestKey = Object.keys(_unsafeWindow.localStorage).find((it) => {
+        return it.startsWith("__tea_sdk_ab_version_");
+      });
+      if (localAbTestKey) {
+        const abTestDataStr = _unsafeWindow.localStorage.getItem(localAbTestKey);
+        const abTestData = utils.toJSON(abTestDataStr);
+        if (abTestData["data"]) {
+          abTestData["data"]["exposure_defination"] = {
+            val: 1,
+            vid: "",
+          };
+          abTestData["data"]["has_2k"] = {
+            val: 1,
+            vid: "",
+          };
+          abTestData["data"]["has_hdr"] = {
+            val: 1,
+            vid: "",
+          };
+          _unsafeWindow.localStorage.setItem(localAbTestKey, JSON.stringify(abTestData));
+        }
+      }
+      const { remove } = this.ajaxHooker.hook((request) => {
+        const url = CommonUtil.fixUrl(request.url);
+        if (new URL(url).pathname.startsWith("/service/2/abtest_config/"))
+          request.response = (response) => {
+            const data = utils.toJSON(response.responseText);
+            if (data["data"]) {
+              data["data"]["has_2k"] = {
+                val: 1,
+                vid: "",
+              };
+              data["data"]["has_hdr"] = {
+                val: 1,
+                vid: "",
+              };
+            }
+            response.responseText = JSON.stringify(data);
+          };
+      });
+      return () => {
+        remove();
+      };
+    },
+    hookRecommendNoUserProfile() {
+      log.info(`劫持拉取的推荐视频请求`);
+      let ttwid = void 0;
+      const refreshTtwidCount = 5;
+      let currentRequestCount = 5;
+      const { remove } = this.ajaxHooker.hook(async (request) => {
+        const url = CommonUtil.fixUrl(request.url);
+        if (new URL(url).pathname.startsWith("/aweme/v1/web/tab/feed")) {
+          if (currentRequestCount >= refreshTtwidCount) {
+            ttwid = await ApiConfig.getTtwid();
+            currentRequestCount = 0;
+            log.success("new ttwid: " + ttwid);
+          }
+          if (!ttwid) return;
+          currentRequestCount++;
+          const recommendResponsePromise = httpx.get(url, {
+            anonymous: true,
+            headers: {
+              "User-Agent": utils.getRandomPCUA(),
+              Referer: "https://www.douyin.com/?recommend=1",
+              Accept: "*/*",
+              Cookie: "ttwid=" + ttwid,
+            },
+          });
+          const originResponse = request.response;
+          request.response = async (response) => {
+            const recommendResponse = await recommendResponsePromise;
+            if (recommendResponse.status) {
+              const dataText = recommendResponse.data.responseText || "";
+              if (utils.isNull(dataText)) log.error("ttwid 返回空 body（被风控）");
+              else {
+                const data = utils.toJSON(dataText);
+                if (data.status_code === 0 && data.aweme_list) response.responseText = dataText;
+              }
+            }
+            if (typeof originResponse === "function") await originResponse(response);
+          };
+        }
+      });
+      return () => {
+        remove();
+      };
+    },
+    disableReportPlayRecord() {
+      log.info(`[beta] 禁止上报观看记录`);
+      const RULES = [
+        {
+          id: "history_write",
+          label: "观看历史写入",
+          re: /\/aweme\/v1\/web\/history\/write\//,
+          fake: '{"status_code":0,"BaseResp":{"StatusCode":0}}',
+        },
+        {
+          id: "play_progress",
+          label: "播放进度上报",
+          re: /\/aweme\/v1\/web\/play\/progress\//,
+          fake: '{"status_code":0}',
+        },
+        {
+          id: "aweme_stats",
+          label: "播放统计上报",
+          re: /\/aweme\/v2\/web\/aweme\/stats\//,
+          fake: '{"status_code":0}',
+        },
+        {
+          id: "mcs_events",
+          label: "MCS 行为埋点",
+          re: /^https?:\/\/mcs\.zijieapi\.com\/list/,
+          fake: '{"e":0,"sc":1,"tc":1}',
+        },
+        {
+          id: "monitor_browser",
+          label: "前端监控上报",
+          re: /^https?:\/\/mon\.zijieapi\.com\/monitor_browser\/collect\//,
+          fake: "",
+        },
+        {
+          id: "page_turn",
+          label: "翻页行为上报",
+          re: /\/aweme\/v1\/web\/page\/turn\/offline/,
+          fake: '{"status_code":0}',
+        },
+      ];
+      const matchRule = function (url) {
+        if (!url) return;
+        const urlFixed = typeof url == "string" ? CommonUtil.fixUrl(url) : url.toString();
+        for (const item of RULES) {
+          if (!item.re.test(urlFixed)) continue;
+          return item;
+        }
+      };
+      const { remove } = this.ajaxHooker.hook((request) => {
+        const ret = matchRule(request.url);
+        if (ret) {
+          request.abort = true;
+          request.response = (response) => {
+            response.responseText = ret.fake;
+            response.text = ret.fake;
+          };
+        }
+      });
+      const nav = _unsafeWindow.navigator;
+      const origBeacon = nav.sendBeacon;
+      if (typeof origBeacon === "function")
+        nav.sendBeacon = function (url) {
+          try {
+            if (matchRule(url)) return true;
+          } catch {}
+          return origBeacon.apply(nav, arguments);
+        };
+      return () => {
+        remove();
+        nav.sendBeacon = origBeacon;
+      };
     },
   };
   var RouterBuilder = class RouterBuilder {
@@ -22353,6 +22923,9 @@
     },
     isLive(href) {
       return RouterUtil.hostName("live.douyin.com").r() || this.isFollowLive(href) || this.isRootLive(href);
+    },
+    isLiveUCenter() {
+      return this.isLive() && RouterUtil.builder().pathnameStartsWith("/ucenter/").r();
     },
     isCreator(href) {
       return RouterUtil.hostName("creator.douyin.com").r();
@@ -23234,6 +23807,149 @@
     return scheduledTask.cleanup;
   };
   var DouYinMutationScheduler = { register };
+  var DouYinUtils = {
+    isIgnoreKeyboardTarget($target) {
+      const $shadowRootActive = document.activeElement?.shadowRoot?.activeElement;
+      const $active = $target ?? $shadowRootActive ?? document.activeElement;
+      if ($active == null) return true;
+      const tagName = $active.tagName?.toLowerCase();
+      if (tagName === "input" || tagName === "textarea" || tagName === "select") return true;
+      if (
+        Boolean(
+          $active.closest(".DraftEditor-editorContainer") ||
+          $active.closest(".im-richtext-container") ||
+          $active.closest(".comment-input-container") ||
+          $active.closest(".danmakuInputContainer")
+        )
+      )
+        return true;
+      if ($active.closest(".pops") && $active.getRootNode() instanceof ShadowRoot) return true;
+      if ($active.closest('[contenteditable]:not([contenteditable="false"])')) return true;
+      return false;
+    },
+    isVerticalScreen() {
+      return !globalThis.screen.orientation.type.includes("landscape");
+    },
+    parseDuration(duration) {
+      if (typeof duration !== "number") duration = parseInt(duration);
+      if (isNaN(duration)) return duration.toString();
+      const zeroPadding = function (num) {
+        if (num < 10) return `0${num}`;
+        else return num;
+      };
+      if (duration < 60) return `0:${zeroPadding(duration)}`;
+      else if (duration >= 60 && duration < 3600) return `${Math.floor(duration / 60)}:${zeroPadding(duration % 60)}`;
+      else {
+        const hours = Math.floor(duration / 3600);
+        const minutes = Math.floor(duration / 60) % 60;
+        const seconds = duration % 60;
+        return `${hours}:${zeroPadding(minutes)}:${zeroPadding(seconds)}`;
+      }
+    },
+    isVideoEmptySrc($video) {
+      if (
+        $video != null &&
+        utils.isNull($video.src) &&
+        utils.isNull($video.currentSrc) &&
+        $video.srcObject == null &&
+        !$video.querySelector("source[src]")
+      )
+        return true;
+      return false;
+    },
+    simulateClick(target, options = {}) {
+      const { clientX = 0, clientY = 0, ...restOptions } = options;
+      target.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          clientX,
+          clientY,
+          bubbles: true,
+          cancelable: true,
+          ...restOptions,
+        })
+      );
+      target.dispatchEvent(
+        new PointerEvent("pointerup", {
+          clientX,
+          clientY,
+          bubbles: true,
+          cancelable: true,
+          ...restOptions,
+        })
+      );
+      target.dispatchEvent(
+        new MouseEvent("mousedown", {
+          clientX,
+          clientY,
+          bubbles: true,
+          cancelable: true,
+          ...restOptions,
+        })
+      );
+      target.dispatchEvent(
+        new MouseEvent("mouseup", {
+          clientX,
+          clientY,
+          bubbles: true,
+          cancelable: true,
+          ...restOptions,
+        })
+      );
+      target.dispatchEvent(
+        new MouseEvent("click", {
+          clientX,
+          clientY,
+          bubbles: true,
+          cancelable: true,
+          ...restOptions,
+        })
+      );
+    },
+    simulateTouchClick(target, clientX, clientY) {
+      if (clientX == null && clientY == null) {
+        const rect = target.getBoundingClientRect();
+        clientX = rect.left + rect.width / 2;
+        clientY = rect.top + rect.height / 2;
+      } else {
+        clientX = clientX ?? 0;
+        clientY = clientY ?? 0;
+      }
+      const touchOptions = {
+        touches: [
+          new Touch({
+            identifier: 0,
+            target,
+            clientX,
+            clientY,
+          }),
+        ],
+        changedTouches: [
+          new Touch({
+            identifier: 0,
+            target,
+            clientX,
+            clientY,
+          }),
+        ],
+        targetTouches: [
+          new Touch({
+            identifier: 0,
+            target,
+            clientX,
+            clientY,
+          }),
+        ],
+        bubbles: true,
+        cancelable: true,
+      };
+      target.dispatchEvent(new TouchEvent("touchstart", touchOptions));
+      target.dispatchEvent(new TouchEvent("touchend", touchOptions));
+      this.simulateClick(target, {
+        clientX,
+        clientY,
+      });
+    },
+  };
   var DouYinElementUtil = {
     watchFeedVideoListChange(callback) {
       let $os = null;
@@ -23324,7 +24040,7 @@
     getInViewVideo() {
       const $videos = Array.from($$("video"))
         .map(($video) => {
-          if (utils.isNull($video.src) && utils.isNull($video.currentSrc) && $video.srcObject == null) return;
+          if (DouYinUtils.isVideoEmptySrc($video)) return;
           return $video;
         })
         .filter((it) => it != null);
@@ -23360,9 +24076,19 @@
       utils.sortListByProperty(nodeInViewData, (it) => it.toCenter, false);
       return nodeInViewData;
     },
+    findUpward($el, selector) {
+      const $elChild = domUtils.selector(selector, $el);
+      if ($elChild) return $elChild;
+      while ($el.parentElement) {
+        $el = $el.parentElement;
+        const $elChild = domUtils.selector(selector, $el);
+        if ($elChild) return $elChild;
+      }
+    },
   };
   var DouYinAccount = {
     disguiseLogin() {
+      if (DouYinRouter.isLiveUCenter()) return;
       log.info("伪装登录");
       let result = [addBlockCSS(".login-tooltip-slot")];
       const WAIT_TIME = 2e4;
@@ -23702,8 +24428,16 @@
       block_lucky_bag: false,
       block_emoji: false,
       block_room_message: false,
+      listenerIds: [],
+    },
+    cleanup() {
+      this.$data.listenerIds.forEach((listenerId) => {
+        Panel.removeValueChangeListener(listenerId);
+      });
+      this.$data.listenerIds.length = 0;
     },
     init() {
+      this.cleanup();
       this.initRule();
       [
         {
@@ -23723,14 +24457,18 @@
           callback: (v) => (this.$data.block_room_message = v),
         },
       ].forEach((item) => {
-        Panel.addValueChangeListener(
+        const listenerId = Panel.addValueChangeListener(
           item.key,
           (_, value) => {
             item.callback(value);
           },
           { immediate: true }
         );
+        this.$data.listenerIds.push(listenerId);
       });
+      return () => {
+        this.cleanup();
+      };
     },
     initRule() {
       this.$data.rule.length = 0;
@@ -23819,14 +24557,14 @@
     filterMessage() {
       log.info("消息过滤");
       const lockFn = new utils.LockFunction(() => {
-        if (!DouYinRouter.isLive()) return;
+        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
         DouYinLiveMessageFilter.change();
       });
       DouYinLiveMessageFilter.init();
       const stopObserver = DouYinMutationScheduler.register({
         id: "live.messageFilter",
         scope: "live",
-        target: document.body,
+        target: document.body || document.documentElement,
         config: {
           childList: true,
           subtree: true,
@@ -23846,7 +24584,10 @@
 					height: 100% !important;
 				}
 			`),
-        () => stopObserver(),
+        () => {
+          stopObserver();
+          DouYinLiveMessageFilter.cleanup();
+        },
       ];
     },
     execFilter(messageInst, method) {
@@ -24172,25 +24913,13 @@
       });
     },
     hookKeyboard() {
-      const isIgnore = () => {
-        const $active = document.activeElement?.shadowRoot?.activeElement ?? document.activeElement;
-        if ($active == null) return true;
-        if (["input", "textarea"].includes($active?.tagName?.toLowerCase())) return true;
-        if (
-          Boolean(
-            $active?.closest(".DraftEditor-editorContainer") ||
-            $active?.closest(".im-richtext-container") ||
-            $active?.closest(".comment-input-container") ||
-            $active?.closest(".danmakuInputContainer")
-          )
-        )
-          return true;
-        if ($active?.closest(".pops") && $active?.getRootNode() instanceof ShadowRoot) return true;
-        return false;
+      const isIgnore = ($target) => {
+        return DouYinUtils.isIgnoreKeyboardTarget($target);
       };
       let timeId;
       const callback = (keyboardEvent) => {
         let flag = false;
+        if (DouYinRouter.isLiveUCenter()) return flag;
         const code = keyboardEvent.code;
         const otherCodeList = [];
         if (keyboardEvent.ctrlKey) otherCodeList.push("ctrl");
@@ -24210,6 +24939,7 @@
               if (option.code !== "Space") return;
               if (DouYinRouter.isChat() || DouYinRouter.isLive()) return;
               utils.workerClearTimeout(timeId);
+              if (isIgnore()) return;
               timeId = utils.workerSetTimeout(() => {
                 const videosInViewVideoList = DouYinElementUtil.getInViewVideo();
                 const playInViewList = DouYinElementUtil.getInViewPlayButton();
@@ -24343,26 +25073,7 @@
           },
         ];
         const otherKeyboardConfigList = [];
-        if (DouYinRouter.isIndex())
-          otherKeyboardConfigList.push(
-            {
-              enableKey: "dy-keyboard-hook-arrowUp-w",
-              code: ["KeyW"],
-            },
-            {
-              enableKey: "dy-keyboard-hook-arrowDown-s",
-              code: ["KeyS"],
-            },
-            {
-              enableKey: "dy-keyboard-hook-videoRewind",
-              code: ["KeyA"],
-            },
-            {
-              enableKey: "dy-keyboard-hook-videoFastForward",
-              code: ["KeyD"],
-            }
-          );
-        else if (DouYinRouter.isLive()) {
+        if (DouYinRouter.isLive() && !DouYinRouter.isLiveUCenter()) {
           otherKeyboardConfigList.push(
             {
               enableKey: "dy-live-threeScreen",
@@ -24390,16 +25101,40 @@
             }
           );
           keyboardConfigList = utils.uniqueArray(keyboardConfigList, otherKeyboardConfigList, (it1, it2) => {
-            return it1.code.toSorted().toString() === it2.code.toSorted().toString();
+            return (
+              `${it1.code.toSorted().toString()}|${(it1.otherCodeList ?? []).toSorted().toString()}` ===
+              `${it2.code.toSorted().toString()}|${(it2.otherCodeList ?? []).toSorted().toString()}`
+            );
           });
-        }
+        } else if (DouYinRouter.isIndex())
+          otherKeyboardConfigList.push(
+            {
+              enableKey: "dy-keyboard-hook-arrowUp-w",
+              code: ["KeyW"],
+            },
+            {
+              enableKey: "dy-keyboard-hook-arrowDown-s",
+              code: ["KeyS"],
+            },
+            {
+              enableKey: "dy-keyboard-hook-videoRewind",
+              code: ["KeyA"],
+            },
+            {
+              enableKey: "dy-keyboard-hook-videoFastForward",
+              code: ["KeyD"],
+            }
+          );
         keyboardConfigList = otherKeyboardConfigList.concat(keyboardConfigList);
         for (let index = 0; index < keyboardConfigList.length; index++) {
           const keyboardConfig = keyboardConfigList[index];
           if (keyboardConfig.code.includes(code)) {
-            if (Array.isArray(keyboardConfig.otherCodeList)) {
-              if (keyboardConfig.otherCodeList.find((item) => !otherCodeList.includes(item))) continue;
-            }
+            const expectedOtherCodeList = keyboardConfig.otherCodeList ?? [];
+            if (
+              otherCodeList.length !== expectedOtherCodeList.length ||
+              expectedOtherCodeList.some((item) => !otherCodeList.includes(item))
+            )
+              continue;
             if (!Panel.getValue(keyboardConfig.enableKey)) continue;
             if (typeof keyboardConfig.callback === "function") {
               const result = keyboardConfig.callback({
@@ -24417,7 +25152,7 @@
         }
         return flag;
       };
-      return domUtils.on(
+      const listener = domUtils.on(
         document,
         "keydown",
         (keyboardEvent) => {
@@ -24428,7 +25163,11 @@
           capture: true,
           overrideTarget: false,
         }
-      ).off;
+      );
+      return () => {
+        utils.workerClearTimeout(timeId);
+        listener.off();
+      };
     },
     liveMessage() {
       log.info(`对直播消息过滤的劫持`);
@@ -24482,31 +25221,53 @@
         }
       );
     },
-    async hookLiveMessageDecoder() {
-      DouYinLiveMessageFilter.init();
-      const decoder = await domUtils.wait(() => {
-        const decoder = unsafeWindow["__MESSAGE_INSTANCE__"]?.decoder;
-        return {
-          data: decoder,
-          success: typeof decoder?.decode === "function",
-        };
-      }, 5e3);
-      if (!decoder) {
-        log.warn("can't find live message decoder");
-        return DouYinLiveMessage.filterMessage();
-      }
-      log.success("hook live message decode success");
-      const decode = decoder?.decode;
-      decoder.decode = async function (...args2) {
-        const [_, method] = args2;
-        const payload = await Reflect.apply(decode, this, args2);
-        const flag = await DouYinLiveMessage.execFilter({ payload }, method);
-        if (typeof flag === "boolean" && flag) return {};
-        return payload;
+    hookLiveMessageDecoder() {
+      let cleaned = false;
+      const cleanupFilter = DouYinLiveMessageFilter.init();
+      const innerCleanups = [];
+      const runInnerCleanups = () => {
+        for (let index = innerCleanups.length - 1; index >= 0; index--) innerCleanups[index]();
+        innerCleanups.length = 0;
       };
+      domUtils
+        .wait(() => {
+          const decoder = unsafeWindow["__MESSAGE_INSTANCE__"]?.decoder;
+          return {
+            data: decoder,
+            success: typeof decoder?.decode === "function",
+          };
+        }, 5e3)
+        .then((decoder) => {
+          if (cleaned || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+          if (!decoder) {
+            log.warn("can't find live message decoder");
+            DouYinLiveMessage.filterMessage().forEach((item) => {
+              if (typeof item === "function") innerCleanups.push(item);
+              else if (item instanceof Element)
+                innerCleanups.push(() => {
+                  item.remove();
+                });
+            });
+            return;
+          }
+          log.success("hook live message decode success");
+          const decode = decoder?.decode;
+          decoder.decode = async function (...args2) {
+            const [_, method] = args2;
+            const payload = await Reflect.apply(decode, this, args2);
+            const flag = await DouYinLiveMessage.execFilter({ payload }, method);
+            if (typeof flag === "boolean" && flag) return {};
+            return payload;
+          };
+          innerCleanups.push(() => {
+            decoder.decode = decode;
+          });
+        });
       return [
         () => {
-          decoder.decode = decode;
+          cleaned = true;
+          runInnerCleanups();
+          cleanupFilter();
         },
       ];
     },
@@ -24528,7 +25289,12 @@
           }
           return mainValue;
         }
-      );
+      ).then((result) => {
+        if (result)
+          Panel.addUrlChangeWithExecMenuOnceListener(result.keyList, () => {
+            result.reload();
+          });
+      });
       Panel.execMenuOnce("shieldLeftNavigator-tab-home", () => {
         return this.block_tab_home();
       });
@@ -24635,19 +25401,19 @@
     block_panel_menu_setting() {
       log.info(`【屏蔽】设置`);
       return addBlockCSS(
-        '[data-e2e="douyin-navigation"] #panel-menu > div:has(path[d="M13.6032 3.57455L13.6012 3.5734C13.1238 3.29458 12.5424 3.17798 12.003 3.17798C11.4626 3.17798 10.8801 3.29506 10.4003 3.57252L10.4002 3.57256L5.91125 6.16801C5.8962 6.17671 5.88145 6.18593 5.86705 6.19566L5.84354 6.21152C5.45545 6.47347 5.12936 6.69357 4.8772 6.89334C4.615 7.10106 4.37899 7.32726 4.20899 7.62136C4.03466 7.92295 3.96491 8.23437 3.93338 8.55508C3.90423 8.8515 3.90425 9.20597 3.90427 9.6083V9.60833L3.90427 9.64131V14.3507L3.90427 14.3836V14.3837C3.90425 14.7881 3.90423 15.144 3.93334 15.4414C3.96481 15.7628 4.03439 16.0749 4.20852 16.377C4.37847 16.6719 4.61457 16.8985 4.877 17.1066C5.12925 17.3066 5.45543 17.5267 5.84343 17.7886L5.86705 17.8046C5.88145 17.8143 5.8962 17.8235 5.91125 17.8322L10.4002 20.4276C10.8801 20.7051 11.4625 20.8222 12.003 20.8222C12.5424 20.8222 13.1239 20.7056 13.6013 20.4267L13.6032 20.4257L18.0887 17.8322C18.1038 17.8235 18.1185 17.8143 18.1329 17.8046L18.1565 17.7887C18.5445 17.5267 18.8706 17.3066 19.1228 17.1069C19.385 16.8991 19.621 16.6729 19.791 16.3789C19.9653 16.0773 20.0351 15.7658 20.0666 15.4451C20.0957 15.1487 20.0957 14.7942 20.0957 14.3919V14.3919L20.0957 14.3589V9.64131L20.0957 9.60833V9.60831C20.0957 9.20598 20.0957 8.8515 20.0666 8.55508C20.0351 8.23437 19.9653 7.92295 19.791 7.62136C19.621 7.32726 19.385 7.10106 19.1228 6.89334C18.8706 6.69357 18.5445 6.47347 18.1564 6.21153L18.1329 6.19566C18.1185 6.18593 18.1038 6.17671 18.0887 6.16801L13.6032 3.57455ZM11.1512 4.87106C11.3488 4.75678 11.656 4.67798 12.003 4.67798C12.3506 4.67798 12.6538 4.75694 12.8454 4.86907L12.8454 4.86908L12.8489 4.87109L17.3153 7.45352C17.7211 7.72744 17.9929 7.91194 18.1913 8.06909C18.3882 8.22508 18.4583 8.31311 18.4923 8.37202C18.522 8.42343 18.5543 8.50378 18.5738 8.70186C18.5949 8.91616 18.5957 9.1962 18.5957 9.64131V14.3589C18.5957 14.804 18.5949 15.0841 18.5738 15.2983C18.5543 15.4964 18.522 15.5768 18.4923 15.6282C18.4583 15.6871 18.3882 15.7751 18.1913 15.9311C17.9929 16.0883 17.7211 16.2728 17.3153 16.5467L12.8489 19.1291L12.8489 19.1291L12.8454 19.1311C12.6538 19.2433 12.3506 19.3222 12.003 19.3222C11.656 19.3222 11.3488 19.2434 11.1512 19.1292L11.1511 19.1291L6.68465 16.5467C6.27885 16.2727 6.00712 16.0883 5.80886 15.9311C5.61219 15.7752 5.54221 15.6871 5.50811 15.628C5.47819 15.5761 5.44575 15.4948 5.42621 15.2952C5.4051 15.0796 5.40427 14.7978 5.40427 14.3507V9.64131C5.40427 9.1962 5.40511 8.91616 5.42618 8.70186C5.44565 8.50378 5.47793 8.42343 5.50764 8.37202C5.54169 8.31311 5.61175 8.22508 5.80866 8.06909C6.00703 7.91194 6.27888 7.72744 6.68464 7.45352L11.1511 4.87109L11.1512 4.87106ZM10.029 12C10.029 10.9114 10.9114 10.0289 12 10.0289C13.0886 10.0289 13.9711 10.9114 13.9711 12C13.9711 13.0886 13.0886 13.971 12 13.971C10.9114 13.971 10.029 13.0886 10.029 12ZM12 8.52893C10.083 8.52893 8.52896 10.083 8.52896 12C8.52896 13.917 10.083 15.471 12 15.471C13.917 15.471 15.4711 13.917 15.4711 12C15.4711 10.083 13.917 8.52893 12 8.52893Z"])'
+        '[data-e2e="douyin-navigation"] #panel-menu div:has(>#btn-feelgood) > div:has(path[d="M13.6032 3.57455L13.6012 3.5734C13.1238 3.29458 12.5424 3.17798 12.003 3.17798C11.4626 3.17798 10.8801 3.29506 10.4003 3.57252L10.4002 3.57256L5.91125 6.16801C5.8962 6.17671 5.88145 6.18593 5.86705 6.19566L5.84354 6.21152C5.45545 6.47347 5.12936 6.69357 4.8772 6.89334C4.615 7.10106 4.37899 7.32726 4.20899 7.62136C4.03466 7.92295 3.96491 8.23437 3.93338 8.55508C3.90423 8.8515 3.90425 9.20597 3.90427 9.6083V9.60833L3.90427 9.64131V14.3507L3.90427 14.3836V14.3837C3.90425 14.7881 3.90423 15.144 3.93334 15.4414C3.96481 15.7628 4.03439 16.0749 4.20852 16.377C4.37847 16.6719 4.61457 16.8985 4.877 17.1066C5.12925 17.3066 5.45543 17.5267 5.84343 17.7886L5.86705 17.8046C5.88145 17.8143 5.8962 17.8235 5.91125 17.8322L10.4002 20.4276C10.8801 20.7051 11.4625 20.8222 12.003 20.8222C12.5424 20.8222 13.1239 20.7056 13.6013 20.4267L13.6032 20.4257L18.0887 17.8322C18.1038 17.8235 18.1185 17.8143 18.1329 17.8046L18.1565 17.7887C18.5445 17.5267 18.8706 17.3066 19.1228 17.1069C19.385 16.8991 19.621 16.6729 19.791 16.3789C19.9653 16.0773 20.0351 15.7658 20.0666 15.4451C20.0957 15.1487 20.0957 14.7942 20.0957 14.3919V14.3919L20.0957 14.3589V9.64131L20.0957 9.60833V9.60831C20.0957 9.20598 20.0957 8.8515 20.0666 8.55508C20.0351 8.23437 19.9653 7.92295 19.791 7.62136C19.621 7.32726 19.385 7.10106 19.1228 6.89334C18.8706 6.69357 18.5445 6.47347 18.1564 6.21153L18.1329 6.19566C18.1185 6.18593 18.1038 6.17671 18.0887 6.16801L13.6032 3.57455ZM11.1512 4.87106C11.3488 4.75678 11.656 4.67798 12.003 4.67798C12.3506 4.67798 12.6538 4.75694 12.8454 4.86907L12.8454 4.86908L12.8489 4.87109L17.3153 7.45352C17.7211 7.72744 17.9929 7.91194 18.1913 8.06909C18.3882 8.22508 18.4583 8.31311 18.4923 8.37202C18.522 8.42343 18.5543 8.50378 18.5738 8.70186C18.5949 8.91616 18.5957 9.1962 18.5957 9.64131V14.3589C18.5957 14.804 18.5949 15.0841 18.5738 15.2983C18.5543 15.4964 18.522 15.5768 18.4923 15.6282C18.4583 15.6871 18.3882 15.7751 18.1913 15.9311C17.9929 16.0883 17.7211 16.2728 17.3153 16.5467L12.8489 19.1291L12.8489 19.1291L12.8454 19.1311C12.6538 19.2433 12.3506 19.3222 12.003 19.3222C11.656 19.3222 11.3488 19.2434 11.1512 19.1292L11.1511 19.1291L6.68465 16.5467C6.27885 16.2727 6.00712 16.0883 5.80886 15.9311C5.61219 15.7752 5.54221 15.6871 5.50811 15.628C5.47819 15.5761 5.44575 15.4948 5.42621 15.2952C5.4051 15.0796 5.40427 14.7978 5.40427 14.3507V9.64131C5.40427 9.1962 5.40511 8.91616 5.42618 8.70186C5.44565 8.50378 5.47793 8.42343 5.50764 8.37202C5.54169 8.31311 5.61175 8.22508 5.80866 8.06909C6.00703 7.91194 6.27888 7.72744 6.68464 7.45352L11.1511 4.87109L11.1512 4.87106ZM10.029 12C10.029 10.9114 10.9114 10.0289 12 10.0289C13.0886 10.0289 13.9711 10.9114 13.9711 12C13.9711 13.0886 13.0886 13.971 12 13.971C10.9114 13.971 10.029 13.0886 10.029 12ZM12 8.52893C10.083 8.52893 8.52896 10.083 8.52896 12C8.52896 13.917 10.083 15.471 12 15.471C13.917 15.471 15.4711 13.917 15.4711 12C15.4711 10.083 13.917 8.52893 12 8.52893Z"])'
       );
     },
     block_panel_menu_about() {
       log.info(`【屏蔽】关于`);
       return addBlockCSS(
-        '[data-e2e="douyin-navigation"] #panel-menu > div:has(path[d="M5.68365 7.62549C5.68365 6.55301 6.55307 5.68359 7.62555 5.68359C8.69803 5.68359 9.56744 6.55301 9.56744 7.62549C9.56744 8.69797 8.69803 9.56738 7.62555 9.56738C6.55307 9.56738 5.68365 8.69797 5.68365 7.62549ZM7.62555 4.18359C5.72464 4.18359 4.18365 5.72458 4.18365 7.62549C4.18365 9.52639 5.72464 11.0674 7.62555 11.0674C9.52645 11.0674 11.0674 9.52639 11.0674 7.62549C11.0674 5.72458 9.52645 4.18359 7.62555 4.18359ZM5.68365 16.3741C5.68365 15.3017 6.55307 14.4322 7.62555 14.4322C8.69803 14.4322 9.56744 15.3017 9.56744 16.3741C9.56744 17.4466 8.69803 18.316 7.62555 18.316C6.55307 18.316 5.68365 17.4466 5.68365 16.3741ZM7.62555 12.9322C5.72464 12.9322 4.18365 14.4732 4.18365 16.3741C4.18365 18.275 5.72464 19.816 7.62555 19.816C9.52646 19.816 11.0674 18.275 11.0674 16.3741C11.0674 14.4732 9.52646 12.9322 7.62555 12.9322ZM16.3741 5.68359C15.3017 5.68359 14.4322 6.55301 14.4322 7.62549C14.4322 8.69797 15.3017 9.56738 16.3741 9.56738C17.4466 9.56738 18.316 8.69797 18.316 7.62549C18.316 6.55301 17.4466 5.68359 16.3741 5.68359ZM12.9322 7.62549C12.9322 5.72458 14.4732 4.18359 16.3741 4.18359C18.275 4.18359 19.816 5.72458 19.816 7.62549C19.816 9.52639 18.275 11.0674 16.3741 11.0674C14.4732 11.0674 12.9322 9.52639 12.9322 7.62549ZM14.4322 16.3741C14.4322 15.3017 15.3017 14.4322 16.3741 14.4322C17.4466 14.4322 18.316 15.3017 18.316 16.3741C18.316 17.4466 17.4466 18.316 16.3741 18.316C15.3017 18.316 14.4322 17.4466 14.4322 16.3741ZM16.3741 12.9322C14.4732 12.9322 12.9322 14.4732 12.9322 16.3741C12.9322 18.275 14.4732 19.816 16.3741 19.816C18.275 19.816 19.816 18.275 19.816 16.3741C19.816 14.4732 18.275 12.9322 16.3741 12.9322Z"])'
+        '[data-e2e="douyin-navigation"] #panel-menu div:has(>#btn-feelgood) > div:has(path[d="M5.68365 7.62549C5.68365 6.55301 6.55307 5.68359 7.62555 5.68359C8.69803 5.68359 9.56744 6.55301 9.56744 7.62549C9.56744 8.69797 8.69803 9.56738 7.62555 9.56738C6.55307 9.56738 5.68365 8.69797 5.68365 7.62549ZM7.62555 4.18359C5.72464 4.18359 4.18365 5.72458 4.18365 7.62549C4.18365 9.52639 5.72464 11.0674 7.62555 11.0674C9.52645 11.0674 11.0674 9.52639 11.0674 7.62549C11.0674 5.72458 9.52645 4.18359 7.62555 4.18359ZM5.68365 16.3741C5.68365 15.3017 6.55307 14.4322 7.62555 14.4322C8.69803 14.4322 9.56744 15.3017 9.56744 16.3741C9.56744 17.4466 8.69803 18.316 7.62555 18.316C6.55307 18.316 5.68365 17.4466 5.68365 16.3741ZM7.62555 12.9322C5.72464 12.9322 4.18365 14.4732 4.18365 16.3741C4.18365 18.275 5.72464 19.816 7.62555 19.816C9.52646 19.816 11.0674 18.275 11.0674 16.3741C11.0674 14.4732 9.52646 12.9322 7.62555 12.9322ZM16.3741 5.68359C15.3017 5.68359 14.4322 6.55301 14.4322 7.62549C14.4322 8.69797 15.3017 9.56738 16.3741 9.56738C17.4466 9.56738 18.316 8.69797 18.316 7.62549C18.316 6.55301 17.4466 5.68359 16.3741 5.68359ZM12.9322 7.62549C12.9322 5.72458 14.4732 4.18359 16.3741 4.18359C18.275 4.18359 19.816 5.72458 19.816 7.62549C19.816 9.52639 18.275 11.0674 16.3741 11.0674C14.4732 11.0674 12.9322 9.52639 12.9322 7.62549ZM14.4322 16.3741C14.4322 15.3017 15.3017 14.4322 16.3741 14.4322C17.4466 14.4322 18.316 15.3017 18.316 16.3741C18.316 17.4466 17.4466 18.316 16.3741 18.316C15.3017 18.316 14.4322 17.4466 14.4322 16.3741ZM16.3741 12.9322C14.4732 12.9322 12.9322 14.4732 12.9322 16.3741C12.9322 18.275 14.4732 19.816 16.3741 19.816C18.275 19.816 19.816 18.275 19.816 16.3741C19.816 14.4732 18.275 12.9322 16.3741 12.9322Z"])'
       );
     },
     block_panel_menu_q_a() {
       log.info(`【屏蔽】问题/反馈`);
       return addBlockCSS(
-        '[data-e2e="douyin-navigation"] #panel-menu > div:has(path[d="M11.9999 4.75C7.99575 4.75 4.74976 7.99599 4.74976 12.0001C4.74976 16.0043 7.99575 19.2502 11.9999 19.2502C16.004 19.2502 19.25 16.0043 19.25 12.0001C19.25 10.5774 18.841 9.2525 18.1344 8.13394C16.8488 6.0989 14.5816 4.75 11.9999 4.75ZM3.24976 12.0001C3.24976 7.16756 7.16732 3.25 11.9999 3.25C15.1176 3.25 17.8537 4.88105 19.4025 7.33284C20.2561 8.68408 20.75 10.2856 20.75 12.0001C20.75 16.8327 16.8324 20.7502 11.9999 20.7502C7.16732 20.7502 3.24976 16.8327 3.24976 12.0001ZM8.25 10C8.25 7.92894 9.92894 6.25 12 6.25C14.0711 6.25 15.75 7.92894 15.75 10C15.75 11.8142 14.4617 13.3275 12.75 13.675V14.5H11.25V13C11.25 12.5858 11.5858 12.25 12 12.25C13.2426 12.25 14.25 11.2426 14.25 10C14.25 8.75736 13.2426 7.75 12 7.75C10.7574 7.75 9.75 8.75736 9.75 10H8.25ZM13.25 16.5625C13.25 17.2528 12.6903 17.8125 12 17.8125C11.3097 17.8125 10.75 17.2528 10.75 16.5625C10.75 15.8722 11.3097 15.3125 12 15.3125C12.6903 15.3125 13.25 15.8722 13.25 16.5625Z"])'
+        '[data-e2e="douyin-navigation"] #panel-menu div:has(>#btn-feelgood) > div:has(path[d="M11.9999 4.75C7.99575 4.75 4.74976 7.99599 4.74976 12.0001C4.74976 16.0043 7.99575 19.2502 11.9999 19.2502C16.004 19.2502 19.25 16.0043 19.25 12.0001C19.25 10.5774 18.841 9.2525 18.1344 8.13394C16.8488 6.0989 14.5816 4.75 11.9999 4.75ZM3.24976 12.0001C3.24976 7.16756 7.16732 3.25 11.9999 3.25C15.1176 3.25 17.8537 4.88105 19.4025 7.33284C20.2561 8.68408 20.75 10.2856 20.75 12.0001C20.75 16.8327 16.8324 20.7502 11.9999 20.7502C7.16732 20.7502 3.24976 16.8327 3.24976 12.0001ZM8.25 10C8.25 7.92894 9.92894 6.25 12 6.25C14.0711 6.25 15.75 7.92894 15.75 10C15.75 11.8142 14.4617 13.3275 12.75 13.675V14.5H11.25V13C11.25 12.5858 11.5858 12.25 12 12.25C13.2426 12.25 14.25 11.2426 14.25 10C14.25 8.75736 13.2426 7.75 12 7.75C10.7574 7.75 9.75 8.75736 9.75 10H8.25ZM13.25 16.5625C13.25 17.2528 12.6903 17.8125 12 17.8125C11.3097 17.8125 10.75 17.2528 10.75 16.5625C10.75 15.8722 11.3097 15.3125 12 15.3125C12.6903 15.3125 13.25 15.8722 13.25 16.5625Z"])'
       );
     },
     block_panel_menu_survey() {
@@ -24737,22 +25503,6 @@
   };
   var BlockTopNavigator = {
     init() {
-      Panel.exec(
-        ["shieldTopNavigator", "search-shieldTopNavigator"],
-        () => {
-          return this.shieldTopNavigator();
-        },
-        (keyList) => {
-          const [mainKey, childKey] = keyList;
-          const mainValue = Panel.getValue(mainKey);
-          const childValue = Panel.getValue(childKey);
-          if (DouYinRouter.isSearch()) {
-            if (childValue == 1) return true;
-            else if (childValue == 0) return false;
-          }
-          return mainValue;
-        }
-      );
       Panel.execMenuOnce(
         "shieldClientTip",
         () => {
@@ -24937,8 +25687,12 @@
         )
       );
       if (DouYinRouter.isSearch()) {
-        result.push(addBlockCSS("div:has(>div>div>.quick-access-nav-icon)"));
+        let cleaned = false;
+        result.push(addBlockCSS("div:has(>div>div>.quick-access-nav-icon)"), () => {
+          cleaned = true;
+        });
         domUtils.waitNode('li.semi-dropdown-item[role="menuitem"]:contains("快捷访问")', 1e4).then(($semi) => {
+          if (cleaned || !$semi || !DouYinRouter.isSearch()) return;
           domUtils.remove($semi);
         });
       } else if (DouYinRouter.isLive()) {
@@ -24968,11 +25722,12 @@
       return result;
     },
     shieldPrivateMessage() {
-      log.info("【屏蔽】私信");
+      log.info("【屏蔽】消息");
       const result = [];
       result.push(
         addBlockCSS(
           '#douyin-right-container pace-island[id^="island"] > div[class]:has(div[data-e2e="something-button"]) > ul:has(div[data-e2e="im-entry"])',
+          '.xgplayer >div:has(svg path[d="M11.348 18.245l6.883-11.841A1.6 1.6 0 0 0 16.847 4L3.13 4.007c-1.402 0-2.125 1.675-1.165 2.696L6.59 11.62a.1.1 0 0 1 .023.04l1.816 6.23c.394 1.35 2.213 1.572 2.92.355zM3.13 5.508L16.848 5.5c.03 0 .043.007.05.01a.11.11 0 0 1 .036.04.11.11 0 0 1 .016.051c0 .008 0 .022-.016.05l-6.882 11.84a.14.14 0 0 1-.026.035.048.048 0 0 1-.012.008.117.117 0 0 1-.06.007.117.117 0 0 1-.059-.021.046.046 0 0 1-.01-.011.142.142 0 0 1-.016-.04l-1.644-5.64 4.84-3.803c.184-.145.014-.433-.201-.342l-5.669 2.39-4.137-4.399a.141.141 0 0 1-.026-.034.045.045 0 0 1-.004-.014.116.116 0 0 1 .01-.06.116.116 0 0 1 .037-.05.045.045 0 0 1 .013-.005.141.141 0 0 1 .042-.005z"])',
           '#douyin-header pace-island[id^="island"] > div[class]:has(div[data-e2e="something-button"]) > ul:has(div[data-e2e="im-entry"])'
         )
       );
@@ -25010,7 +25765,8 @@
           'ul li div[data-e2e="something-button"] + div div:has(>a[download*="douyin-downloader"])',
           '#douyin-header pace-island[id^="island_"] ul > div:has(>a[class][download])',
           '#douyin-header pace-island[id^="island_"] ul[class] li div[data-e2e="im-entry"]  div>div div div:has(a[download][href])',
-          '#douyin-header header div[id^="douyin-header-menu"] pace-island[id^="island_"] .dy-tip-container div:has(+ #wallpaper-modal)'
+          '#douyin-header header div[id^="douyin-header-menu"] pace-island[id^="island_"] .dy-tip-container div:has(+ #wallpaper-modal)',
+          ".imChatClientGuideDownloadBar"
         )
       );
       if (DouYinRouter.isSearch())
@@ -25231,139 +25987,127 @@
       });
     },
   };
-  var DouYinUtils = {
-    isVerticalScreen() {
-      return !globalThis.screen.orientation.type.includes("landscape");
-    },
-    parseDuration(duration) {
-      if (typeof duration !== "number") duration = parseInt(duration);
-      if (isNaN(duration)) return duration.toString();
-      const zeroPadding = function (num) {
-        if (num < 10) return `0${num}`;
-        else return num;
-      };
-      if (duration < 60) return `0:${zeroPadding(duration)}`;
-      else if (duration >= 60 && duration < 3600) return `${Math.floor(duration / 60)}:${zeroPadding(duration % 60)}`;
-      else {
-        const hours = Math.floor(duration / 3600);
-        const minutes = Math.floor(duration / 60) % 60;
-        const seconds = duration % 60;
-        return `${hours}:${zeroPadding(minutes)}:${zeroPadding(seconds)}`;
-      }
-    },
-  };
-  var mobile_default$1 =
-    '/* 竖屏且高度小于550px */\n@media screen and (max-width: 550px) and (orientation: portrait) {\n  /* 右侧工具栏放大 */\n  .basePlayerContainer .positionBox {\n    bottom: 80px !important;\n    padding-right: 5px !important;\n    scale: unset !important;\n    transform: scale3d(1.12, 1.12, 1.12) !important;\n  }\n  /* 右侧工具栏的svg再放大 */\n  .basePlayerContainer .positionBox svg {\n    transform: scale3d(1.12, 1.12, 1.12);\n  }\n  /* 重置关注按钮的scale */\n  .basePlayerContainer .positionBox .dy-tip-container div[data-e2e="feed-follow-icon"] svg {\n    scale: unset !important;\n  }\n\n  /* 调整顶部搜索框的宽度 */\n  #douyin-header\n    div[data-click="doubleClick"]\n    > div[data-click="doubleClick"]\n    > div:has(input[data-e2e="searchbar-input"]) {\n    width: 150px;\n    padding-right: 0;\n    max-width: unset;\n    flex: 1;\n  }\n  /* 搜索框获取焦点时隐藏右侧的菜单 */\n  #douyin-header\n    div[data-click="doubleClick"]\n    > div[data-click="doubleClick"]:has(input[data-e2e="searchbar-input"]:focus)\n    [id^="douyin-header-menu"] {\n    display: none !important;\n  }\n  /* 搜索框获取焦点时自动放大宽度 */\n  #douyin-header\n    div[data-click="doubleClick"]\n    > div[data-click="doubleClick"]\n    > div:has(input[data-e2e="searchbar-input"]:focus) {\n    width: 100vw;\n    width: 100dvw;\n  }\n  /* 搜索页面 搜索详情的宽度、视频结果列表的宽度 */\n  #search-content-area > div,\n  #search-content-area > div div:has(+ #search-result-container),\n  #search-content-area > div #search-result-container {\n    width: 100%;\n    width: -webkit-fill-available;\n    width: -moz-available;\n  }\n  /* 搜索页面 视频右侧的工具栏缩小 */\n  #search-content-area .basePlayerContainer .positionBox {\n    bottom: 28px !important;\n    transform: scale3d(0.6, 0.6, 0.6) !important;\n  }\n  /* 搜索页面 搜索出的用户信息换行 */\n  #search-content-area #search-result-container ul[data-e2e="scroll-list"] li .search-result-card > div > div {\n    flex-wrap: wrap;\n  }\n  /* 搜索页面 搜索结果筛选选项 综合、视频、用户、直播的超出宽度换行 */\n  #search-content-area div:has(> div > div > span[data-key="general"]) {\n    overflow: auto;\n    gap: 10px;\n  }\n  /* 搜索页面 搜索结果筛选选项 */\n  #search-content-area div:has(> span[data-key="general"]) {\n    gap: 10px;\n  }\n  /* 搜索页面 搜索结果筛选选项弹窗修复 */\n  #search-content-area div:has(> div > span[data-key="general"]) {\n    position: unset !important;\n  }\n  /* 搜索页面 搜索结果筛选选项 */\n  #search-content-area div:has(> span[data-key="general"]) > * {\n    white-space: nowrap !important;\n    width: auto !important;\n    width: fit-content !important;\n    margin-left: 0px !important;\n    margin-right: 0px !important;\n  }\n  /* 去除设置min-width超出浏览器宽度的问题 */\n  body {\n    min-width: 100% !important;\n  }\n  /* 去除设置width导致顶部工具栏超出浏览器宽度的问题 */\n  #douyin-right-container #douyin-header {\n    width: 100%;\n  }\n  /* 去除设置 */\n  #douyin-right-container #douyin-header > div[data-click="doubleClick"] {\n    min-width: 100%;\n  }\n\n  /* /video/xxx页面 */\n  /* 点赞、评论、分享偏移 */\n  div[data-e2e="video-detail"] .leftContainer .basePlayerContainer .positionBox {\n    padding-right: 30px !important;\n  }\n  /* 底部工具栏右侧的按钮 */\n  div[data-e2e="video-detail"] .leftContainer .xgplayer.xgplayer-pc .xg-right-grid {\n    margin-right: 35px !important;\n  }\n  /* 评论区全屏 */\n  div[data-e2e="video-detail"] .leftContainer > div:has(.comment-mainContent[data-e2e="comment-list"]),\n  div[data-e2e="video-detail"] .leftContainer > div > div:has(.comment-mainContent[data-e2e="comment-list"]) {\n    width: 100dvw !important;\n  }\n\n  /* 设置视频区域的高度 */\n  #slidelist {\n    width: 100%;\n    height: calc(100dvh - var(--header-height)) !important;\n  }\n  /* 修正网页全屏下的视频高度 */\n  #slidelist[class*="isCssFullScreen"] {\n    height: round(nearest, 100dvh, 1px) !important;\n  }\n  /* 去除视频区域右侧偏移 */\n  .is-mobile-pc div[data-e2e="slideList"] {\n    padding-right: 0px !important;\n  }\n  /* 推荐视频的高度适配 */\n  #slidelist .page-recommend-container {\n    margin-top: 8px !important;\n    margin-bottom: 4px !important;\n  }\n  /* 网页全屏下的推荐视频的高度适配 */\n  #slidelist[class*="isCssFullScreen"] .page-recommend-container {\n    margin: 0px !important;\n  }\n  /* 底部工具栏右侧的按钮不换行显示 */\n  #slidelist .page-recommend-container xg-right-grid.xg-right-grid {\n    flex-wrap: nowrap;\n    white-space: nowrap;\n    overflow: auto;\n    align-items: start;\n    justify-content: start;\n    margin: 0px;\n  }\n}\n\n/* 横屏且高度小于550px */\n@media screen and (max-height: 550px) and (orientation: landscape) {\n  /* 右侧工具栏缩小 */\n  .basePlayerContainer .positionBox {\n    transform: scale(0.95) !important;\n    bottom: 42px !important;\n    padding-right: 10px !important;\n  }\n  /* 右侧工具栏的svg再缩小 */\n  .basePlayerContainer .positionBox svg {\n    transform: scale3d(0.95, 0.95, 0.95);\n  }\n  /* 修复全屏下不显示视频底部的控制栏 */\n  .isCssFullScreen [data-e2e="slideList"] {\n    min-height: auto !important;\n  }\n}\n';
+  var DouYinVideoElementAutoHideInjectAttr = "data-is-inject-mouse-hide";
   var createElementAutoHideTaskId = (delayTimeKey, selectors) => {
     const text = `${delayTimeKey}:${selectors.join("|")}`;
     let hash = 0;
     for (let index = 0; index < text.length; index++) hash = (hash * 31 + text.charCodeAt(index)) | 0;
     return `player.elementAutoHide.${delayTimeKey}.${Math.abs(hash).toString(36)}`;
   };
-  var DouYinVideoElementAutoHide = (delayTimeKey, selectors) => {
-    const isInjectAttrName = "data-is-inject-mouse-hide";
+  var DouYinVideoElementAutoHide = (delayTimeKey, selectors, opacityIsImportant = true) => {
     const opacityShowAttrName = "data-opacity-show";
     const opacityHideAttrName = "data-opacity-hide";
     const result = [];
-    const delayTime = () => Panel.getValue(delayTimeKey);
-    const hideStyle = (__delayTime__ = delayTime()) => {
+    const delayTime = Panel.getDynamicValue(delayTimeKey, Panel.getDefaultValue(delayTimeKey));
+    result.push(delayTime.destory);
+    const hideCSSText = (__delayTime__ = delayTime.value) => {
+      const importantCSSText = opacityIsImportant ? " !important" : "";
       if (__delayTime__ === 0)
         return `
             ${selectors.join(",")}{
-                opacity: 0 !important;
-                
-                &:hover,
-                &[${opacityShowAttrName}]{
-                    opacity: 1 !important;
+                opacity: 0${importantCSSText};
+                transition: ${__delayTime__ === 0 ? "none !important;" : "opacity .3s linear !important;"}
+
+                &[${opacityHideAttrName}]{
+                    opacity: 0${importantCSSText};
                 }
-                ${__delayTime__ === 0 ? "transition: none !important;" : ""}
+                &[${opacityShowAttrName}],
+                &:hover{
+                    opacity: 1${importantCSSText};
+                }
             }
             `;
       else
         return `
             ${selectors.join(",")}{
+                transition: opacity .3s linear !important;
+
                 &[${opacityHideAttrName}]{
-                    opacity: 0 !important;
+                    opacity: 0${importantCSSText};
+                }
+                &[${opacityShowAttrName}]{
+                    opacity: 1${importantCSSText};
                 }
                 &:hover{
-                    opacity: 1 !important;
+                    opacity: 1${importantCSSText};
                 }
             }
             `;
     };
-    const $style = addStyle(hideStyle());
+    const $style = addStyle(hideCSSText());
     result.push($style);
-    const listenerId = Panel.addValueChangeListener(delayTimeKey, (key, newValue, oldValue) => {
-      domUtils.html($style, hideStyle(newValue));
+    const listenerId = Panel.addValueChangeListener(delayTimeKey, (key, newValue) => {
+      domUtils.html($style, hideCSSText(newValue));
     });
     result.push(() => {
       Panel.removeValueChangeListener(listenerId);
     });
+    const elementCleanups = new Map();
+    const cleanupDisconnectedElements = () => {
+      elementCleanups.forEach((cleanup, $el) => {
+        if (!$el.isConnected) cleanup();
+      });
+    };
     const lockFn = new utils.LockFunction(() => {
       DouYinPerformance.measure(
         "player.observer.elementAutoHide.scan",
         () => {
+          if (DouYinRouter.isLive()) return;
+          cleanupDisconnectedElements();
           selectors.forEach((selector) => {
-            const $el = $(`${selector.trim()}:not([${isInjectAttrName}])`);
-            if (!$el) return;
-            $el.setAttribute(isInjectAttrName, "");
-            let timeId = 0;
-            const show = () => {
-              utils.workerClearTimeout(timeId);
-              if (delayTime() === 0) $el.setAttribute(opacityShowAttrName, "");
-              else $el.removeAttribute(opacityHideAttrName);
-            };
-            const hide = (enableDelayTime = false) => {
-              utils.workerClearTimeout(timeId);
-              if (enableDelayTime) {
-                timeId = utils.workerSetTimeout(() => {
-                  hide(false);
-                }, delayTime());
-                return;
-              }
-              if (delayTime() === 0) $el.removeAttribute(opacityShowAttrName);
-              else $el.setAttribute(opacityHideAttrName, "");
-            };
-            const showListener = domUtils.on($el, ["mouseenter", "touchstart"], (event) => {
-              show();
-            });
-            const hideListener = domUtils.on($el, ["mouseleave", "touchend", "touchcancel"], (event) => {
-              hide();
-            });
-            const interObserver = new IntersectionObserver(
-              (entries) => {
-                DouYinPerformance.measure("player.observer.elementAutoHide.intersection", () => {
-                  const intersection = entries[0];
-                  const intersectionObserverInfo = Reflect.get($el, "data-intersection-observer") || [];
-                  if (intersection.isIntersecting) {
-                    show();
-                    hide(true);
-                    intersectionObserverInfo.push({
-                      time: utils.formatTime(),
-                      message: "进入视图",
-                      isIntersecting: intersection.isIntersecting,
-                    });
-                  } else
-                    intersectionObserverInfo.push({
-                      time: utils.formatTime(),
-                      message: "离开视图",
-                      isIntersecting: intersection.isIntersecting,
-                    });
-                  Reflect.set($el, "data-intersection-observer", intersectionObserverInfo);
-                });
-              },
-              {
-                root: null,
-                rootMargin: "0px",
-                threshold: 0.03,
-              }
-            );
-            interObserver.observe($el);
-            result.push(() => {
-              showListener.off();
-              hideListener.off();
-              interObserver.unobserve($el);
-              interObserver.disconnect();
+            $$(`${selector.trim()}:not([${DouYinVideoElementAutoHideInjectAttr}])`).forEach(($el) => {
+              if ($el.querySelector(`[data-is-inject-mouse-hide]`)) return;
+              if ($el.closest(`[data-is-inject-mouse-hide]`)) return;
+              $el.setAttribute(DouYinVideoElementAutoHideInjectAttr, "");
+              let timeId;
+              const show = () => {
+                clearTimeout(timeId);
+                if (delayTime.value === 0) $el.setAttribute(opacityShowAttrName, "");
+                else {
+                  $el.removeAttribute(opacityHideAttrName);
+                  $el.setAttribute(opacityShowAttrName, "");
+                }
+              };
+              const hide = (isEnableDelayTime = false) => {
+                clearTimeout(timeId);
+                if (isEnableDelayTime) {
+                  timeId = setTimeout(() => {
+                    hide(!isEnableDelayTime);
+                  }, delayTime.value);
+                  return;
+                }
+                if (delayTime.value === 0) $el.removeAttribute(opacityShowAttrName);
+                else {
+                  $el.setAttribute(opacityHideAttrName, "");
+                  $el.removeAttribute(opacityShowAttrName);
+                }
+              };
+              const interObserver = new IntersectionObserver(
+                (entries) => {
+                  DouYinPerformance.measure("player.observer.elementAutoHide.intersection", () => {
+                    if (entries[0].isIntersecting) {
+                      show();
+                      hide(true);
+                    }
+                  });
+                },
+                {
+                  root: null,
+                  rootMargin: "50px",
+                  threshold: 0.1,
+                }
+              );
+              interObserver.observe($el);
+              const cleanupElement = () => {
+                clearTimeout(timeId);
+                interObserver.unobserve($el);
+                interObserver.disconnect();
+                $el.removeAttribute(DouYinVideoElementAutoHideInjectAttr);
+                $el.removeAttribute(opacityShowAttrName);
+                $el.removeAttribute(opacityHideAttrName);
+                elementCleanups.delete($el);
+              };
+              elementCleanups.set($el, cleanupElement);
             });
           });
         },
@@ -25388,295 +26132,13 @@
     });
     result.push(() => {
       stopObserver();
+      [...elementCleanups.values()].forEach((cleanup) => {
+        cleanup();
+      });
+      elementCleanups.clear();
     });
     return result;
   };
-  var owner$1 = "video-player";
-  var DouYinVideoPlayerSettingRegistry = {
-    chooseVideoDefinition: {
-      key: "chooseVideoDefinition",
-      label: "清晰度",
-      defaultValue: -2,
-      owner: owner$1,
-    },
-    fullScreen: {
-      key: "fullScreen",
-      label: "沉浸模式",
-      defaultValue: false,
-      owner: owner$1,
-    },
-    mobileMode: {
-      key: "mobileMode",
-      label: "手机模式",
-      defaultValue: false,
-      owner: owner$1,
-    },
-    changeCommentToBottom: {
-      key: "changeCommentToBottom",
-      label: "评论区移到中间",
-      defaultValue: true,
-      owner: owner$1,
-    },
-    repairProgressBar: {
-      key: "repairProgressBar",
-      label: "修复进度条",
-      defaultValue: false,
-      owner: owner$1,
-    },
-    gestureBackCloseComment: {
-      key: "dy-video-gestureBackCloseComment",
-      label: "手势返回关闭评论区",
-      defaultValue: false,
-      owner: owner$1,
-    },
-    waitToRemovePauseDialog: {
-      key: "dy-video-waitToRemovePauseDialog",
-      label: "监听并关闭【长时间无操作，已暂停播放】弹窗",
-      defaultValue: true,
-      owner: owner$1,
-    },
-    hookCopyLinkButton: {
-      key: "dy-video-hookCopyLinkButton",
-      label: "修改复制链接内容",
-      defaultValue: true,
-      owner: owner$1,
-    },
-    autoEnterElementFullScreen: {
-      key: "autoEnterElementFullScreen",
-      label: "自动进入网页全屏",
-      defaultValue: false,
-      owner: owner$1,
-    },
-    doubleClickAction: {
-      key: "dy-video-doubleClickAction",
-      label: "双击video动作",
-      defaultValue: "",
-      owner: owner$1,
-    },
-    removeStyleBottom: {
-      key: "dy-video-removeStyle-bottom",
-      label: "移除video的bottom偏移",
-      defaultValue: false,
-      owner: owner$1,
-    },
-    disableRightToolbarTransform: {
-      key: "dy-video-disableRightToolbarTransform",
-      label: "禁用右侧工具栏的transform",
-      defaultValue: false,
-      owner: owner$1,
-    },
-    objectFit: {
-      key: "dy-video-object-fit",
-      label: "object-fit",
-      defaultValue: "",
-      owner: owner$1,
-    },
-    allowSelectTitleText: {
-      key: "dy-video-allowSelectTitleText",
-      label: "解除视频文案复制限制",
-      defaultValue: false,
-      owner: owner$1,
-    },
-    playerCollectShowScroll: {
-      key: "dy-video-playerCollectShowScroll",
-      label: "收藏夹显示滚动条",
-      defaultValue: false,
-      owner: owner$1,
-    },
-    commentTimeJump: {
-      key: "dy-video-commentTimeJump",
-      label: "评论区时间可跳转",
-      defaultValue: false,
-      owner: owner$1,
-    },
-    parseVideo: {
-      key: "parseVideo",
-      label: "视频解析",
-      defaultValue: true,
-      owner: owner$1,
-    },
-    backgroundColorEnabled: {
-      key: "dy-video-bgColor-enable",
-      label: "启用",
-      defaultValue: false,
-      owner: owner$1,
-    },
-    backgroundColor: {
-      key: "dy-video-changeBackgroundColor",
-      label: "视频背景颜色",
-      defaultValue: "#000000",
-      owner: owner$1,
-    },
-    playbackRateEnabled: {
-      key: "dy-video-playbackrate",
-      label: "启用",
-      defaultValue: false,
-      owner: owner$1,
-    },
-    playbackRateValue: {
-      key: "dy-video-playbackrate-select-value",
-      label: "倍速",
-      defaultValue: 1,
-      owner: owner$1,
-    },
-    titleInfoAutoHide: {
-      key: "dy-video-titleInfoAutoHide",
-      label: "自动隐藏视频信息",
-      defaultValue: false,
-      owner: owner$1,
-    },
-    titleInfoAutoHideDelayTime: {
-      key: "dy-video-titleInfoAutoHide-delayTime",
-      label: "延迟自动隐藏的时间",
-      defaultValue: 3e3,
-      owner: owner$1,
-    },
-    videoControlsAutoHide: {
-      key: "dy-video-videoControlsAutoHide",
-      label: "自动隐藏视频控件",
-      defaultValue: false,
-      owner: owner$1,
-    },
-    videoControlsAutoHideDelayTime: {
-      key: "dy-video-videoControlsAutoHide-delayTime",
-      label: "延迟自动隐藏的时间",
-      defaultValue: 3e3,
-      owner: owner$1,
-    },
-    rightToolBarAutoHide: {
-      key: "dy-video-rightToolBarAutoHide",
-      label: "自动隐藏右侧工具栏",
-      defaultValue: false,
-      owner: owner$1,
-    },
-    rightToolBarAutoHideDelayTime: {
-      key: "dy-video-rightToolBarAutoHide-delayTime",
-      label: "延迟自动隐藏的时间",
-      defaultValue: 3e3,
-      owner: owner$1,
-    },
-  };
-  var VIDEO_PLAYER_AUTO_ENTER_FULLSCREEN_SETTING_KEYS = [
-    DouYinVideoPlayerSettingRegistry.autoEnterElementFullScreen.key,
-    "search-autoEnterElementFullScreen",
-  ];
-  var VIDEO_PLAYER_BACKGROUND_COLOR_SETTING_KEYS = [
-    DouYinVideoPlayerSettingRegistry.backgroundColorEnabled.key,
-    DouYinVideoPlayerSettingRegistry.backgroundColor.key,
-  ];
-  var VIDEO_PLAYER_PLAYBACK_RATE_SETTING_KEYS = [
-    DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key,
-    DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
-  ];
-  function changeCommentToBottom() {
-    log.info("评论区移到中间");
-    return [
-      addStyle(`
-      /* 竖屏样式 */
-      @media screen and (orientation: portrait) {
-        #sliderVideo[data-e2e="feed-video"] #videoSideBar #relatedVideoCard,
-        #sliderVideo[data-e2e="feed-video"] #videoSideCard #relatedVideoCard{
-          display: none !important;
-        }
-        /* 左侧的视频宽度撑满 */
-        #sliderVideo[data-e2e] .playerContainer,
-        #slideMode[data-e2e] .playerContainer{
-          width: 100% !important;
-        }
-        /* 右侧的评论区宽度撑满，position使用absolute */
-        #sliderVideo[data-e2e="feed-active-video"] #videoSideBar:has(#relatedVideoCard),
-        #slideMode[data-e2e="feed-active-video"] #videoSideBar:has(#relatedVideoCard),
-        #sliderVideo[data-e2e="feed-active-video"] #videoSideCard:has(#relatedVideoCard),
-        #slideMode[data-e2e="feed-active-video"] #videoSideCard:has(#relatedVideoCard){
-          width: 100%;
-          height: 75%;
-          left: 0;
-          right: 0;
-          bottom: 0;
-          background-color: rgba(0, 0, 0, 0.9);
-          transition: height .15s linear !important;
-          position: absolute;
-        }
-      }
-		`),
-    ];
-  }
-  function mobileMode() {
-    log.info("启用手机模式");
-    const result = [];
-    DouYin.initialScale();
-    result.push(addBlockCSS("img#douyin-temp-sidebar"), addStyle(mobile_default$1));
-    Panel.onceExec(DouYinVideoPlayerSettingRegistry.repairProgressBar.key, () => {
-      result.push(...repairVideoProgressBar());
-    });
-    return result;
-  }
-  function repairVideoProgressBar() {
-    log.info("修复进度条按钮");
-    const result = [
-      addStyle(`
-			/* 禁止触发touch事件，因为会影响到按钮点击不到 */
-      @media screen and (max-width: 600px) and (orientation: portrait),
-        screen and (max-height: 600px) and (orientation: landscape) {
-        xg-outer,
-        xg-inners {
-          pointer-events: none;
-        }
-      }
-			`),
-    ];
-    const mobileMode = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.mobileMode.key);
-    const repairProgressBar = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.repairProgressBar.key);
-    result.push(mobileMode.destory, repairProgressBar.destory);
-    let touchStartOff;
-    let touchEndOff;
-    result.push(() => {
-      touchStartOff?.();
-      touchEndOff?.();
-    });
-    const checkEnable = () => {
-      return mobileMode.value || repairProgressBar.value;
-    };
-    const isMobile = () => {
-      if (DouYinUtils.isVerticalScreen()) return window.innerWidth <= 600;
-      else return window.innerHeight <= 600;
-    };
-    domUtils.onReady(() => {
-      const touchStartListener = domUtils.on(
-        document.body,
-        "touchstart",
-        "xg-progress",
-        (event, $click) => {
-          if (!checkEnable()) return;
-          if (!isMobile()) return;
-          const $xg_outer = $click.querySelector("xg-outer");
-          if ($xg_outer) $xg_outer.style.height = "6px";
-        },
-        {
-          capture: true,
-          overrideTarget: false,
-        }
-      );
-      const touchEndListener = domUtils.on(
-        document.body,
-        "touchend",
-        "xg-progress",
-        (event, $click) => {
-          if (!checkEnable()) return;
-          if (!isMobile()) return;
-          const $xg_outer = $click.querySelector("xg-outer");
-          if ($xg_outer) $xg_outer.style.height = "";
-        },
-        {
-          capture: true,
-          overrideTarget: false,
-        }
-      );
-      touchStartOff = touchStartListener.off;
-      touchEndOff = touchEndListener.off;
-    });
-    return result;
-  }
   function changeBackgroundColor(color) {
     log.info("修改视频背景颜色");
     return addStyle(`
@@ -25686,29 +26148,54 @@
 		/* 用户主页的视频 */
 		.basePlayerContainer .imgBackground,
 		/* 搜索的图文视频 */
-		.basePlayerContainer .dySwiperSlide img+div{
+		.basePlayerContainer .dySwiperSlide img+div,
+    /* 直播间背景色 */
+    [data-e2e="feed-live"] .douyin-player-dynamic-background > div[style*="background"]{
 			background: ${color}  !important;
 		}
 		`);
   }
-  function titleInfoAutoHide() {
-    log.info(`自动隐藏视频信息`);
-    return DouYinVideoElementAutoHide(DouYinVideoPlayerSettingRegistry.titleInfoAutoHideDelayTime.key, [
-      "#video-info-wrap",
-      ".basePlayerContainer .player-position-box-bottom",
-      '[data-e2e="feed-live"] .douyin-player > div:has([aria-label*="直播"])',
-    ]);
-  }
-  function videoControlsAutoHide() {
-    log.info(`自动隐藏视频控件`);
-    return DouYinVideoElementAutoHide(DouYinVideoPlayerSettingRegistry.videoControlsAutoHideDelayTime.key, [
-      `xg-controls.xgplayer-controls`,
-      `[data-e2e="feed-live"] .douyin-player-controls`,
-    ]);
+  function autoHideBottomControls(value) {
+    log.info(`自动隐藏视频底部的控件`);
+    const delayTimeKey = DouYinVideoPlayerSettingRegistry.autoHideBottomControlsDelayTime.key;
+    const hideConfig = {
+      info: () =>
+        DouYinVideoElementAutoHide(
+          delayTimeKey,
+          [
+            "div:has(>#video-info-wrap)",
+            ".player-position-box-bottom",
+            '.douyin-player > div:has([aria-label*="直播"])',
+          ],
+          false
+        ),
+      controls: () =>
+        DouYinVideoElementAutoHide(delayTimeKey, ["xg-controls.xgplayer-controls", ".douyin-player-controls"]),
+    };
+    if (value === "info") return hideConfig.info();
+    else if (value === "controls") return hideConfig.controls();
+    else if (value === "info-controls")
+      return [
+        ...hideConfig.info(),
+        ...hideConfig.controls(),
+        addStyle(`
+        div:has(div[${DouYinVideoElementAutoHideInjectAttr}]:hover #video-info-wrap) xg-controls.xgplayer-controls,
+        div:has(xg-controls.xgplayer-controls:hover) div:has(>#video-info-wrap)[data-opacity-hide],
+        div:has(.player-position-box-bottom:hover) xg-controls.xgplayer-controls,
+        div:has(xg-controls.xgplayer-controls:hover) .player-position-box-bottom{
+            opacity: 1 !important;
+        }
+        /* 直播 */
+        .douyin-player:has([${DouYinVideoElementAutoHideInjectAttr}]:hover [aria-label*="直播"]) .douyin-player-controls,
+        div:has(.douyin-player-controls:hover) .douyin-player > div:has([aria-label*="直播"]){
+          opacity: 1 !important;
+        }
+      `),
+      ];
   }
   function rightToolBarAutoHide() {
     log.info(`自动隐藏右侧工具栏`);
-    const result = DouYinVideoElementAutoHide(DouYinVideoPlayerSettingRegistry.titleInfoAutoHideDelayTime.key, [
+    const result = DouYinVideoElementAutoHide(DouYinVideoPlayerSettingRegistry.rightToolBarAutoHideDelayTime.key, [
       ".positionBox",
       '[data-e2e="feed-live"] .douyin-player > div:has(svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"])',
     ]);
@@ -25725,7 +26212,8 @@
     log.info(`移除video的bottom偏移`);
     return addStyle(`
 			div:has( > div > pace-island > #video-info-wrap ),
-			xg-video-container.xg-video-container{
+			xg-video-container.xg-video-container,
+      .douyin-player-video-container{
 				bottom: 0 !important;
 			}
 		`);
@@ -25775,54 +26263,150 @@
   }
   var DouYinVideoBlock_BottomToolbar_PlayerComponents = {
     init() {
-      Panel.execMenuOnce("shieldBottomVideoToolBar", () => {
-        return this.blockBottomVideoToolBar();
-      });
-      Panel.execMenuOnce("shieldBottomVideoToolBar-play", () => {
-        return this.blockPlay();
-      });
-      Panel.execMenuOnce("shieldBottomVideoToolBar-refresh", () => {
-        return this.blockRefresh();
-      });
-      Panel.execMenuOnce("shieldBottomVideoToolBar-time", () => {
-        return this.blockTime();
-      });
-      Panel.execMenuOnce("shieldBottomVideoToolbar-blockChapterContainer", () => {
-        return this.blockChapterContainer();
-      });
-      Panel.execMenuOnce("shieldBottomVideoToolbarDanmuContainer", () => {
-        return this.blockBottomVideoToolbarDanmuContainer();
-      });
-      Panel.execMenuOnce("shieldBottomVideoToolbar-autoPlay", () => {
-        return this.autoPlay();
-      });
-      Panel.execMenuOnce("shieldBottomVideoToolbar-aiNotes", () => {
-        return this.aiNotes();
-      });
-      Panel.execMenuOnce("shieldBottomVideoToolbar-clearScreen", () => {
-        return this.clearScreen();
-      });
-      Panel.execMenuOnce("shieldBottomVideoToolbar-playclarity", () => {
-        return this.playclarity();
-      });
-      Panel.execMenuOnce("shieldBottomVideoToolbar-playback", () => {
-        return this.playback();
-      });
-      Panel.execMenuOnce("shieldBottomVideoToolbar-watchLater", () => {
-        return this.watchLater();
-      });
-      Panel.execMenuOnce("shieldBottomVideoToolbar-miniMode", () => {
-        return this.miniMode();
-      });
-      Panel.execMenuOnce("shieldBottomVideoToolbar-volume", () => {
-        return this.volume();
-      });
-      Panel.execMenuOnce("shieldBottomVideoToolbar-pageFullScreen", () => {
-        return this.pageFullScreen();
-      });
-      Panel.execMenuOnce("shieldBottomVideoToolbar-fullScreen", () => {
-        return this.fullScreen();
-      });
+      Panel.execMenuOnce(
+        "shieldBottomVideoToolBar",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.blockBottomVideoToolBar();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "shieldBottomVideoToolBar-play",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.blockPlay();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "shieldBottomVideoToolBar-refresh",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.blockRefresh();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "shieldBottomVideoToolBar-time",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.blockTime();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "shieldBottomVideoToolbar-blockChapterContainer",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.blockChapterContainer();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "shieldBottomVideoToolbarDanmuContainer",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.blockBottomVideoToolbarDanmuContainer();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "shieldBottomVideoToolbar-autoPlay",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.autoPlay();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "shieldBottomVideoToolbar-aiNotes",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.aiNotes();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "shieldBottomVideoToolbar-clearScreen",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.clearScreen();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "shieldBottomVideoToolbar-playclarity",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.playclarity();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "shieldBottomVideoToolbar-playback",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.playback();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "shieldBottomVideoToolbar-watchLater",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.watchLater();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "shieldBottomVideoToolbar-miniMode",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.miniMode();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "shieldBottomVideoToolbar-volume",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.volume();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "shieldBottomVideoToolbar-pageFullScreen",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.pageFullScreen();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "shieldBottomVideoToolbar-fullScreen",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.fullScreen();
+        },
+        void 0,
+        true
+      );
     },
     blockBottomVideoToolBar() {
       log.info("【屏蔽】播放器组件");
@@ -25832,7 +26416,13 @@
         addStyle(`
         /* 视频信息往下移 */
 			  #sliderVideo[data-e2e="feed-active-video"] div:has( > div > #video-info-wrap),
-        div:has(> #video-info-wrap){
+        div:has(> #video-info-wrap),
+        /* 右侧的 点赞、评论、收藏、分享下移 */
+        .positionBox,
+        /* 直播间的信息往下移 */
+        [data-e2e="feed-live"] .douyin-player > div:has([aria-label*="直播中"]),
+        /* 直播间的最右侧的更多按钮往下移 */
+        [data-e2e="feed-live"] .douyin-player > div:has(svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"]){
             bottom: 0px !important;
         }
       `),
@@ -25850,7 +26440,8 @@
       log.info(`【屏蔽】播放时长`);
       return addBlockCSS(
         ".xgplayer-time",
-        ".search-result-card .xgplayer[id^='oK_'] xg-controls.xgplayer-controls xg-left-grid.xg-left-grid .xgplayer-play+xg-icon.xgplayer-time"
+        ".search-result-card .xgplayer[id^='oK_'] xg-controls.xgplayer-controls xg-left-grid.xg-left-grid .xgplayer-play+xg-icon.xgplayer-time",
+        ".douyin-player-controls .douyin-player-time"
       );
     },
     blockChapterContainer() {
@@ -25859,7 +26450,10 @@
     },
     blockBottomVideoToolbarDanmuContainer() {
       log.info("【屏蔽】底部视频工具栏的弹幕容器");
-      return addBlockCSS('xg-controls xg-inner-controls .danmakuContainer[data-e2e="danmaku-container"]');
+      return addBlockCSS(
+        'xg-controls xg-inner-controls .danmakuContainer[data-e2e="danmaku-container"]',
+        ".douyin-player-controls .danmakuContainer"
+      );
     },
     aiNotes() {
       log.info(`【屏蔽】AI笔记`);
@@ -25870,28 +26464,29 @@
       return addBlockCSS(
         ".xgplayer-autoplay-setting",
         '[data-e2e="feed-live"] xg-controls xg-right-grid .pluginContainer',
-        ".douyin-player-controls .douyin-player-controls-right slot:last-child:not([data-index])"
+        ".douyin-player-controls .douyin-player-controls-right slot:last-child:not([data-index])",
+        ".douyin-player-autoplay-setting"
       );
     },
     clearScreen() {
       log.info(`【屏蔽】清屏`);
-      return addBlockCSS(".xgplayer-immersive-switch-setting");
+      return addBlockCSS(".xgplayer-immersive-switch-setting", ".douyin-player-immersive-switch-setting");
     },
     playclarity() {
       log.info(`【屏蔽】清晰度`);
-      return addBlockCSS(".xgplayer-playclarity-setting");
+      return addBlockCSS(".xgplayer-playclarity-setting", ".douyin-player-playclarity-setting");
     },
     playback() {
       log.info(`【屏蔽】倍速`);
-      return addBlockCSS(".xgplayer-playback-setting");
+      return addBlockCSS(".xgplayer-playback-setting", ".douyin-player-playback-setting");
     },
     watchLater() {
       log.info(`【屏蔽】稍后再看`);
-      return addBlockCSS(".xgplayer-watch-later");
+      return addBlockCSS(".xgplayer-watch-later", ".douyin-player-watch-later");
     },
     miniMode() {
       log.info(`【屏蔽】小窗模式`);
-      return addBlockCSS(".xgplayer-pip");
+      return addBlockCSS(".xgplayer-pip", ".douyin-player-inpicture");
     },
     volume() {
       log.info(`【屏蔽】音量`);
@@ -25899,11 +26494,11 @@
     },
     pageFullScreen() {
       log.info(`【屏蔽】网页全屏`);
-      return addBlockCSS(".xgplayer-page-full-screen");
+      return addBlockCSS(".xgplayer-page-full-screen", ".douyin-player-page-full-screen");
     },
     fullScreen() {
       log.info(`【屏蔽】进入全屏`);
-      return addBlockCSS(".xgplayer-fullscreen");
+      return addBlockCSS(".xgplayer-fullscreen", ".douyin-player-fullscreen");
     },
   };
   var DouYinVideoBlock_BottomToolbar_videoInfo = {
@@ -25919,6 +26514,9 @@
       });
       Panel.execMenuOnce("dy-video-bottom-shieldVideoUnderTitleTag", () => {
         return this.blockVideoUnderTitleTag();
+      });
+      Panel.execMenuOnce("dy-video-blockVideoTag", () => {
+        return this.blockVideoTag();
       });
       Panel.execMenuOnce("dy-video-blockAIIdentifyTheScreen", () => {
         return this.blockAIIdentifyTheScreen();
@@ -25953,24 +26551,31 @@
         "span:has(+div #video-info-wrap):has(img)",
         ".xgplayer .player-position-box-bottom:not(:has(>:only-child)) > div:nth-child(1):has(img[src*='game_center'])",
         ".basePlayerContainer .player-position-box-bottom:not(:has(>:only-child)) > div:nth-child(1):has(img[src*='game_center'])",
-        ".player-position-box-bottom .xgplayer-shop-anchor"
+        ".player-position-box-bottom .xgplayer-shop-anchor",
+        '.douyin-player>div>div:has(img[src*="/game_center/"]):not(:has(#video-info-wrap))'
       );
     },
     blockVideoUnderTitleTag() {
       log.info(`【屏蔽】视频标题下的标签`);
       return [addBlockCSS("#video-info-wrap .under-title-tag", '.video-info-detail [data-e2e="video-desc"] + div')];
     },
+    blockVideoTag() {
+      log.info(`【屏蔽】视频标签`);
+      return addBlockCSS('[data-e2e="video-desc"] span:has(>a[href*="douyin.com/search"])');
+    },
     blockAIIdentifyTheScreen() {
       log.info(`【屏蔽】识别画面`);
       return [
         addBlockCSS(
           '.under-title-tag + div:has(svg g[filter*="icon_ai_svg__filter"])',
-          '[data-e2e="video-desc"] + div:has(svg g[filter*="icon_ai_svg__filter"]):not(:has(.under-title-tag))'
+          '[data-e2e="video-desc"] + div:has(svg g[filter*="icon_ai_svg__filter"]):not(:has(.under-title-tag))',
+          '.video-info-detail > div > div > div:has(path[d="M5.352 3.497A2.66 2.66 0 0 1 8.12 1.003l.073.004a2.65 2.65 0 0 1 1.838.938c.399.474.629 1.086.605 1.744l-.003.064a2.506 2.506 0 0 1-.076.485l-.068.262 1.15-.295.066-.016c1.393-.322 2.825.479 3.2 1.836l.03.108a2.557 2.557 0 0 1-.314 1.911l-.035.057c-.336.52-.857.925-1.5 1.107l-.063.017a2.617 2.617 0 0 1-.493.079l-.274.017.642.988.037.056c.728 1.185.42 2.739-.73 3.524l-.057.038a2.668 2.668 0 0 1-2.043.357l-.066-.015a2.63 2.63 0 0 1-1.533-1.063l-.035-.053-.034-.053a2.635 2.635 0 0 1-.194-.384l-.101-.25-.755.904c-.913 1.094-2.545 1.306-3.677.458l-.054-.041a2.582 2.582 0 0 1-.976-1.801l-.006-.066a2.566 2.566 0 0 1 .947-2.16l.21-.173-1.108-.427C1.363 8.636.653 7.135 1.168 5.8A2.62 2.62 0 0 1 2.67 4.302a2.68 2.68 0 0 1 2.382.218l.23.143.07-1.168zm2.726-1.313a1.437 1.437 0 0 0-1.52 1.281v.005l-.275 4.462a.027.027 0 0 1-.031.024l-.007-.002-.098-.037-1.259-.486c.1-.167.168-.359.186-.578l.003-.054a1.43 1.43 0 0 0-.739-1.321l-.049-.025-.062-.03a1.453 1.453 0 0 0-.883-.09l-.06.014a1.43 1.43 0 0 0-.986.856 1.414 1.414 0 0 0 .767 1.82l.005.002 4.227 1.637c.018.007.022.029.012.04l-.066.08-.86 1.03a1.366 1.366 0 0 0-.462-.336l-.04-.017-.05-.02a1.477 1.477 0 0 0-1.503.284l-.04.037a1.409 1.409 0 0 0 .11 2.098 1.458 1.458 0 0 0 1.993-.156l.002-.002.001-.001 2.889-3.45a.03.03 0 0 1 .023-.01c.008 0 .014.002.018.006l.004.006.055.086.728 1.121c-.167.072-.326.18-.465.329l-.03.031a1.419 1.419 0 0 0-.2 1.587 1.456 1.456 0 0 0 2.058.546 1.409 1.409 0 0 0 .465-1.916v-.003l-.002-.002-2.442-3.77-.003-.006a.025.025 0 0 1 .02-.032l.1-.026 1.31-.337c.02.193.08.387.195.576.305.493.887.772 1.469.678l.067-.013c.333-.069.611-.246.81-.483l.174-.262c.149-.286.2-.622.122-.959l-.01-.043a1.441 1.441 0 0 0-1.706-1.027h-.006L7.64 6.447h-.001c-.008.003-.017 0-.024-.005a.027.027 0 0 1-.01-.022l.008-.12.08-1.31A1.444 1.444 0 0 0 9.42 3.819a1.387 1.387 0 0 0-.178-.924l-.033-.053a1.44 1.44 0 0 0-1.086-.654l-.045-.004z"])'
         ),
       ];
     },
     blockClickUpdateReminder() {
       const lockFn = new utils.LockFunction(() => {
+        if (DouYinRouter.isLive()) return;
         const $reminder = $$(".basePlayerContainer div:has(>div>div):contains('及时接收作品更新提醒')");
         if ($reminder.length) {
           for (const $reminderItem of $reminder) {
@@ -26144,9 +26749,15 @@
   };
   var DouYinVideoBlock_Live_PlayerCompomemts = {
     init() {
-      Panel.execMenuOnce("dy-video-live-block-playComponents-refresh", () => {
-        return this.blockRefresh();
-      });
+      Panel.execMenuOnce(
+        "dy-video-live-block-playComponents-refresh",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.blockRefresh();
+        },
+        void 0,
+        true
+      );
     },
     blockRefresh() {
       log.info(`【屏蔽】刷新`);
@@ -26205,111 +26816,118 @@
     },
     $el: { hideMenuStyle: null },
     init() {
-      const ExecMenu = [
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-clearScreen",
-          callback: () => {
-            return this.clearScreen();
+      Panel.onceExec("dy-video-block-right-menu", () => {
+        const ExecMenu = [
+          {
+            enable: false,
+            key: "dy-video-player-block-right-menu-clearScreen",
+            callback: () => {
+              return this.clearScreen();
+            },
           },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-comment",
-          callback: () => {
-            return this.comment();
+          {
+            enable: false,
+            key: "dy-video-player-block-right-menu-comment",
+            callback: () => {
+              return this.comment();
+            },
           },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-like",
-          callback: () => {
-            return this.like();
+          {
+            enable: false,
+            key: "dy-video-player-block-right-menu-like",
+            callback: () => {
+              return this.like();
+            },
           },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-enterAuthorHomePage",
-          callback: () => {
-            return this.enterAuthorHomePage();
+          {
+            enable: false,
+            key: "dy-video-player-block-right-menu-enterAuthorHomePage",
+            callback: () => {
+              return this.enterAuthorHomePage();
+            },
           },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-recommendToFriends",
-          callback: () => {
-            return this.recommendToFriends();
+          {
+            enable: false,
+            key: "dy-video-player-block-right-menu-recommendToFriends",
+            callback: () => {
+              return this.recommendToFriends();
+            },
           },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-share",
-          callback: () => {
-            return this.share();
+          {
+            enable: false,
+            key: "dy-video-player-block-right-menu-share",
+            callback: () => {
+              return this.share();
+            },
           },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-notInterested",
-          callback: () => {
-            return this.notInterested();
+          {
+            enable: false,
+            key: "dy-video-player-block-right-menu-notInterested",
+            callback: () => {
+              return this.notInterested();
+            },
           },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-feedback",
-          callback: () => {
-            return this.feedback();
+          {
+            enable: false,
+            key: "dy-video-player-block-right-menu-feedback",
+            callback: () => {
+              return this.feedback();
+            },
           },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-report",
-          callback: () => {
-            return this.report();
+          {
+            enable: false,
+            key: "dy-video-player-block-right-menu-report",
+            callback: () => {
+              return this.report();
+            },
           },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-enterDetailsPage",
-          callback: () => {
-            return this.enterDetailsPage();
+          {
+            enable: false,
+            key: "dy-video-player-block-right-menu-enterDetailsPage",
+            callback: () => {
+              return this.enterDetailsPage();
+            },
           },
-        },
-      ];
-      const handleMenuBlock = () => {
-        if (ExecMenu.every((it) => it.enable)) {
-          if (this.$el.hideMenuStyle == null) {
-            const selectorList = [
-              this.$data.menuSelector,
-              this.$data.menuSelector_sliderVideo,
-              this.$data.menuSelector_slideMode,
-              this.$data.menuSelector_onlyVideo,
-            ];
-            this.$el.hideMenuStyle = addBlockCSS(...selectorList);
-          } else if (!document.contains(this.$el.hideMenuStyle)) document.head.appendChild(this.$el.hideMenuStyle);
-        } else if (this.$el.hideMenuStyle != null) {
-          this.$el.hideMenuStyle.remove();
-          this.$el.hideMenuStyle = null;
-        }
-      };
-      ExecMenu.forEach((item) => {
-        Panel.execMenuOnce(
-          item.key,
-          () => {
-            item.enable = true;
-            return item.callback();
-          },
-          false,
-          true
-        );
-        Panel.addValueChangeListener(item.key, (key, newValue, oldValue) => {
-          const findValue = ExecMenu.find((it) => it.key === key);
-          if (findValue) findValue.enable = newValue;
-          handleMenuBlock();
+        ];
+        ExecMenu.forEach((item) => {
+          item.enable = Boolean(Panel.getValue(item.key));
         });
+        const handleMenuBlock = () => {
+          if (!DouYinRouter.isLive() && ExecMenu.every((it) => it.enable)) {
+            if (this.$el.hideMenuStyle == null) {
+              const selectorList = [
+                this.$data.menuSelector,
+                this.$data.menuSelector_sliderVideo,
+                this.$data.menuSelector_slideMode,
+                this.$data.menuSelector_onlyVideo,
+              ];
+              this.$el.hideMenuStyle = addBlockCSS(...selectorList);
+            } else if (!document.contains(this.$el.hideMenuStyle)) document.head.appendChild(this.$el.hideMenuStyle);
+          } else if (this.$el.hideMenuStyle != null) {
+            this.$el.hideMenuStyle.remove();
+            this.$el.hideMenuStyle = null;
+          }
+        };
+        ExecMenu.forEach((item) => {
+          Panel.execMenuOnce(
+            item.key,
+            () => {
+              item.enable = true;
+              handleMenuBlock();
+              if (DouYinRouter.isLive()) return;
+              return item.callback();
+            },
+            false,
+            true
+          );
+          Panel.addValueChangeListener(item.key, (key, newValue) => {
+            const findValue = ExecMenu.find((it) => it.key === key);
+            if (findValue) findValue.enable = Boolean(newValue);
+            handleMenuBlock();
+          });
+        });
+        handleMenuBlock();
       });
-      handleMenuBlock();
     },
     clearScreen() {
       log.info(`【屏蔽】右键菜单-清屏`);
@@ -26370,50 +26988,56 @@
     $data: { menuSelector: '[data-e2e="feed-live"] div[style*="top:"][style*="left:"]:not([style*="transform:"])' },
     $el: { hideMenuStyle: null },
     init() {
-      const ExecMenu = [
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-live-not-interested",
-          callback: () => {
-            return this.notInterested();
+      Panel.onceExec("dy-video-block-right-menu-live", () => {
+        const ExecMenu = [
+          {
+            enable: false,
+            key: "dy-video-player-block-right-menu-live-not-interested",
+            callback: () => {
+              return this.notInterested();
+            },
           },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-live-report",
-          callback: () => {
-            return this.report();
+          {
+            enable: false,
+            key: "dy-video-player-block-right-menu-live-report",
+            callback: () => {
+              return this.report();
+            },
           },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-live-open-blank-room",
-          callback: () => {
-            return this.openBlankRoom();
+          {
+            enable: false,
+            key: "dy-video-player-block-right-menu-live-open-blank-room",
+            callback: () => {
+              return this.openBlankRoom();
+            },
           },
-        },
-      ];
-      const handleMenuBlock = () => {
-        if (ExecMenu.every((it) => it.enable)) {
-          if (this.$el.hideMenuStyle == null) this.$el.hideMenuStyle = addBlockCSS(`${this.$data.menuSelector}`);
-          else if (!document.contains(this.$el.hideMenuStyle)) document.head.appendChild(this.$el.hideMenuStyle);
-        } else if (this.$el.hideMenuStyle != null) {
-          this.$el.hideMenuStyle.remove();
-          this.$el.hideMenuStyle = null;
-        }
-      };
-      ExecMenu.forEach((item) => {
-        Panel.execMenuOnce(item.key, () => {
-          item.enable = true;
-          return item.callback();
+        ];
+        ExecMenu.forEach((item) => {
+          item.enable = Boolean(Panel.getValue(item.key));
         });
-        Panel.addValueChangeListener(item.key, (key, newValue, oldValue) => {
-          const findValue = ExecMenu.find((it) => it.key === key);
-          if (findValue) findValue.enable = newValue;
-          handleMenuBlock();
+        const handleMenuBlock = () => {
+          if (ExecMenu.every((it) => it.enable)) {
+            if (this.$el.hideMenuStyle == null) this.$el.hideMenuStyle = addBlockCSS(`${this.$data.menuSelector}`);
+            else if (!document.contains(this.$el.hideMenuStyle)) document.head.appendChild(this.$el.hideMenuStyle);
+          } else if (this.$el.hideMenuStyle != null) {
+            this.$el.hideMenuStyle.remove();
+            this.$el.hideMenuStyle = null;
+          }
+        };
+        ExecMenu.forEach((item) => {
+          Panel.execMenuOnce(item.key, () => {
+            item.enable = true;
+            handleMenuBlock();
+            return item.callback();
+          });
+          Panel.addValueChangeListener(item.key, (key, newValue) => {
+            const findValue = ExecMenu.find((it) => it.key === key);
+            if (findValue) findValue.enable = Boolean(newValue);
+            handleMenuBlock();
+          });
         });
+        handleMenuBlock();
       });
-      handleMenuBlock();
     },
     notInterested() {
       log.info(`【屏蔽】右键菜单-直播间-不感兴趣`);
@@ -26513,10 +27137,20 @@
     },
     blockUserLiveSmallWindow() {
       log.info(`【屏蔽】直播小窗`);
-      return addBlockCSS(
-        'a[href*="live.douyin.com"] + div[style*="absolute"]:has(#slider-card[data-e2e="feed-live"] a[href*="live.douyin.com"])',
-        'a[href*="live.douyin.com"] + div[style*="absolute"]:empty'
-      );
+      return [
+        addBlockCSS(
+          'a[href*="live.douyin.com"] + div[style*="absolute"]:has(#slider-card[data-e2e="feed-live"] a[href*="live.douyin.com"])',
+          'a[href*="live.douyin.com"] + div[style*="absolute"]:empty',
+          "body > .__pre_create_player__ .LivePlayer_PreCreatePlayer",
+          '[data-e2e="feed-active-video"] .LivePlayer_Preview',
+          '[data-e2e="feed-active-video"] a[href*="live.douyin.com/"]+[style*="absolute"]'
+        ),
+        addStyle(`
+        [data-e2e="feed-live"] .LivePlayer_Preview{
+          display: block !important;
+        }
+      `),
+      ];
     },
     blockUserLiveFlashingAvatar() {
       log.info(`【屏蔽】右侧直播时闪烁的头像`);
@@ -26623,6 +27257,7 @@
       Panel.execMenuOnce(
         "shieldSearchFloatingBar",
         () => {
+          if (DouYinRouter.isLive()) return;
           return this.blockSearchFloatingBar();
         },
         void 0,
@@ -26631,6 +27266,7 @@
       Panel.execMenuOnce(
         "shieldCloseFullScreenButton",
         () => {
+          if (DouYinRouter.isLive()) return;
           return this.blockCloseFullScreenButton();
         },
         void 0,
@@ -26648,6 +27284,15 @@
       Panel.execMenuOnce("dy-video-watchAndRemoveFullScreenTip", () => {
         return this.watchAndRemoveFullScreenTip();
       });
+      Panel.execMenuOnce(
+        "dy-video-blockMessage",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.blockMessage();
+        },
+        void 0,
+        true
+      );
       DouYinVideoBlock_BottomToolbar_videoInfo.init();
       DouYinVideoBlock_BottomToolbar_PlayerComponents.init();
       DouYinVideoBlock_RightToolbar.init();
@@ -26673,7 +27318,11 @@
       log.info("【屏蔽】搜索悬浮栏");
       const result = [];
       result.push(
-        addBlockCSS("#slideMode + div", '.playerContainer .slider-video>div>div:has([data-e2e="searchbar-button"])')
+        addBlockCSS(
+          "#slideMode + div",
+          '.playerContainer .slider-video>div>div:has([data-e2e="searchbar-button"]):not([class*="douyin-player"])',
+          '.douyin-player > div:has([data-e2e="searchbar-input"])'
+        )
       );
       if (DouYinRouter.isSearch() || DouYinRouter.isDiscover())
         result.push(
@@ -26689,6 +27338,10 @@
             '[data-e2e="video-detail"] .video-detail-container > div > div > div:nth-child(2):has( div> input[data-e2e="searchbar-input"])'
           )
         );
+      else if (DouYinRouter.isNote())
+        result.push(
+          addBlockCSS('.note-detail-container > div > div:has( > div > div input[data-e2e="searchbar-input"])')
+        );
       else if (DouYinRouter.isJingXuan() || DouYinRouter.isHot())
         result.push(
           addBlockCSS(
@@ -26702,7 +27355,7 @@
       const result = [];
       result.push(
         addBlockCSS(
-          '.playerContainer .slider-video > div > div:has(path[d="M17.448 17.448a1.886 1.886 0 0 1-2.668 0L9 11.668l-5.78 5.78A1.886 1.886 0 1 1 .552 14.78L6.332 9 .552 3.22A1.886 1.886 0 1 1 3.22.552L9 6.332l5.78-5.78a1.886 1.886 0 1 1 2.668 2.668L11.668 9l5.78 5.78a1.886 1.886 0 0 1 0 2.668z"])',
+          '.playerContainer .slider-video > div > div:not([class*="douyin-player"]):has(path[d="M17.448 17.448a1.886 1.886 0 0 1-2.668 0L9 11.668l-5.78 5.78A1.886 1.886 0 1 1 .552 14.78L6.332 9 .552 3.22A1.886 1.886 0 1 1 3.22.552L9 6.332l5.78-5.78a1.886 1.886 0 1 1 2.668 2.668L11.668 9l5.78 5.78a1.886 1.886 0 0 1 0 2.668z"])',
           'div:has(>svg path[d="M17.448 17.448a1.886 1.886 0 0 1-2.668 0L9 11.668l-5.78 5.78A1.886 1.886 0 1 1 .552 14.78L6.332 9 .552 3.22A1.886 1.886 0 1 1 3.22.552L9 6.332l5.78-5.78a1.886 1.886 0 1 1 2.668 2.668L11.668 9l5.78 5.78a1.886 1.886 0 0 1 0 2.668z"])'
         )
       );
@@ -26740,25 +27393,403 @@
     },
     watchAndRemoveFullScreenTip() {
       log.info(`【屏蔽】ESC或Y可退出网页全屏`);
+      let cleaned = false;
+      let stopObserver;
       const lockFn = new utils.LockFunction(() => {
-        if (DouYinRouter.isLive()) return;
+        if (cleaned || DouYinRouter.isLive()) return;
         domUtils.remove('body>div:has(>div:only-child)[style*="z-index"]:not(.semi-portal):contains("可退出网页全屏")');
       });
+      domUtils.onReady(() => {
+        if (cleaned) return;
+        stopObserver = DouYinMutationScheduler.register({
+          id: "video.block.fullScreenTip",
+          scope: "player",
+          target: document.body || document.documentElement,
+          config: { childList: true },
+          mutationSelectors: ["body > div"],
+          immediate: true,
+          run: () => {
+            lockFn.run();
+          },
+          meta: () => ({ pathname: window.location.pathname }),
+        });
+      });
+      return () => {
+        cleaned = true;
+        stopObserver?.();
+        stopObserver = void 0;
+      };
+    },
+    blockMessage() {
+      log.info(`【屏蔽】消息`);
+      return addBlockCSS(
+        '.xgplayer > div[style*="transform"]:has(>img[src^="data:image"])',
+        '.douyin-player>div:has(path[d="M11.348 18.245l6.883-11.841A1.6 1.6 0 0 0 16.847 4L3.13 4.007c-1.402 0-2.125 1.675-1.165 2.696L6.59 11.62a.1.1 0 0 1 .023.04l1.816 6.23c.394 1.35 2.213 1.572 2.92.355zM3.13 5.508L16.848 5.5c.03 0 .043.007.05.01a.11.11 0 0 1 .036.04.11.11 0 0 1 .016.051c0 .008 0 .022-.016.05l-6.882 11.84a.14.14 0 0 1-.026.035.048.048 0 0 1-.012.008.117.117 0 0 1-.06.007.117.117 0 0 1-.059-.021.046.046 0 0 1-.01-.011.142.142 0 0 1-.016-.04l-1.644-5.64 4.84-3.803c.184-.145.014-.433-.201-.342l-5.669 2.39-4.137-4.399a.141.141 0 0 1-.026-.034.045.045 0 0 1-.004-.014.116.116 0 0 1 .01-.06.116.116 0 0 1 .037-.05.045.045 0 0 1 .013-.005.141.141 0 0 1 .042-.005z"])',
+        '.xgplayer>div:has(path[d="M11.348 18.245l6.883-11.841A1.6 1.6 0 0 0 16.847 4L3.13 4.007c-1.402 0-2.125 1.675-1.165 2.696L6.59 11.62a.1.1 0 0 1 .023.04l1.816 6.23c.394 1.35 2.213 1.572 2.92.355zM3.13 5.508L16.848 5.5c.03 0 .043.007.05.01a.11.11 0 0 1 .036.04.11.11 0 0 1 .016.051c0 .008 0 .022-.016.05l-6.882 11.84a.14.14 0 0 1-.026.035.048.048 0 0 1-.012.008.117.117 0 0 1-.06.007.117.117 0 0 1-.059-.021.046.046 0 0 1-.01-.011.142.142 0 0 1-.016-.04l-1.644-5.64 4.84-3.803c.184-.145.014-.433-.201-.342l-5.669 2.39-4.137-4.399a.141.141 0 0 1-.026-.034.045.045 0 0 1-.004-.014.116.116 0 0 1 .01-.06.116.116 0 0 1 .037-.05.045.045 0 0 1 .013-.005.141.141 0 0 1 .042-.005z"])'
+      );
+    },
+  };
+  var GestureBack = class {
+    isBacking = false;
+    config;
+    constructor(config) {
+      this.config = config;
+      this.enterGestureBackMode = this.enterGestureBackMode.bind(this);
+      this.quitGestureBackMode = this.quitGestureBackMode.bind(this);
+      this.popStateEvent = this.popStateEvent.bind(this);
+      if (typeof this.config.backDelayTime !== "number" || isNaN(this.config.backDelayTime))
+        this.config.backDelayTime = 150;
+      if (this.config.win == null) this.config.win = self;
+    }
+    popStateEvent(event) {
+      domUtils.preventEvent(event);
+      if (this.isBacking) return;
+      this.quitGestureBackMode(true);
+    }
+    removePopStateEvent() {
+      domUtils.off(this.config.win, "popstate", this.popStateEvent, { capture: true });
+    }
+    enterGestureBackMode() {
+      log.success("进入手势模式");
+      let pushUrl = this.config.hash;
+      if (!pushUrl.startsWith("#")) {
+        if (!pushUrl.startsWith("/")) pushUrl = "/" + pushUrl;
+        pushUrl = "#" + pushUrl;
+      }
+      if (this.config.useUrl)
+        pushUrl =
+          this.config.win.location.origin +
+          this.config.win.location.pathname +
+          this.config.win.location.search +
+          pushUrl;
+      this.config.win.history.pushState({}, "", pushUrl);
+      this.removePopStateEvent();
+      log.success("监听popstate事件");
+      domUtils.on(this.config.win, "popstate", this.popStateEvent, { capture: true });
+    }
+    async quitGestureBackMode(isUrlChange = false) {
+      this.isBacking = true;
+      log.success("退出手势模式");
+      if (typeof this.config.beforeHistoryBackCallBack === "function")
+        this.config.beforeHistoryBackCallBack(isUrlChange);
+      let maxDate = Date.now() + 1e3 * 5;
+      while (true) {
+        if (Date.now() > maxDate) {
+          log.error("未知情况，history.back()失败，无法退出手势模式");
+          break;
+        }
+        if (this.config.win.location.hash.endsWith(this.config.hash)) {
+          log.info("history.back()");
+          this.config.win.history.back();
+          await utils$1.sleep(this.config.backDelayTime || 150);
+        } else break;
+      }
+      log.success("移除popstate事件");
+      this.removePopStateEvent();
+      this.isBacking = false;
+      if (typeof this.config.afterHistoryBackCallBack === "function") this.config.afterHistoryBackCallBack(isUrlChange);
+    }
+  };
+  var mobile_default$1 =
+    '/* 竖屏且高度小于550px */\n@media screen and (max-width: 550px) and (orientation: portrait) {\n  /* 右侧工具栏放大 */\n  .basePlayerContainer .positionBox {\n    bottom: 80px !important;\n    padding-right: 5px !important;\n    scale: unset !important;\n    transform: scale3d(1.12, 1.12, 1.12) !important;\n  }\n  /* 右侧工具栏的svg再放大 */\n  .basePlayerContainer .positionBox svg {\n    transform: scale3d(1.12, 1.12, 1.12);\n  }\n  /* 重置关注按钮的scale */\n  .basePlayerContainer .positionBox .dy-tip-container div[data-e2e="feed-follow-icon"] svg {\n    scale: unset !important;\n  }\n\n  /* 调整顶部搜索框的宽度 */\n  #douyin-header\n    div[data-click="doubleClick"]\n    > div[data-click="doubleClick"]\n    > div:has(input[data-e2e="searchbar-input"]) {\n    width: 150px;\n    padding-right: 0;\n    max-width: unset;\n    flex: 1;\n  }\n  /* 搜索框获取焦点时隐藏右侧的菜单 */\n  #douyin-header\n    div[data-click="doubleClick"]\n    > div[data-click="doubleClick"]:has(input[data-e2e="searchbar-input"]:focus)\n    [id^="douyin-header-menu"] {\n    display: none !important;\n  }\n  /* 搜索框获取焦点时自动放大宽度 */\n  #douyin-header\n    div[data-click="doubleClick"]\n    > div[data-click="doubleClick"]\n    > div:has(input[data-e2e="searchbar-input"]:focus) {\n    width: 100vw;\n    width: 100dvw;\n  }\n  /* 搜索页面 搜索详情的宽度、视频结果列表的宽度 */\n  #search-content-area > div,\n  #search-content-area > div div:has(+ #search-result-container),\n  #search-content-area > div #search-result-container {\n    width: 100%;\n    width: -webkit-fill-available;\n    width: -moz-available;\n  }\n  /* 搜索页面 视频右侧的工具栏缩小 */\n  #search-content-area .basePlayerContainer .positionBox {\n    bottom: 28px !important;\n    transform: scale3d(0.6, 0.6, 0.6) !important;\n  }\n  /* 搜索页面 搜索出的用户信息换行 */\n  #search-content-area #search-result-container ul[data-e2e="scroll-list"] li .search-result-card > div > div {\n    flex-wrap: wrap;\n  }\n  /* 搜索页面 搜索结果筛选选项 综合、视频、用户、直播的超出宽度换行 */\n  #search-content-area div:has(> div > div > span[data-key="general"]) {\n    overflow: auto;\n    gap: 10px;\n  }\n  /* 搜索页面 搜索结果筛选选项 */\n  #search-content-area div:has(> span[data-key="general"]) {\n    gap: 10px;\n  }\n  /* 搜索页面 搜索结果筛选选项弹窗修复 */\n  #search-content-area div:has(> div > span[data-key="general"]) {\n    position: unset !important;\n  }\n  /* 搜索页面 搜索结果筛选选项 */\n  #search-content-area div:has(> span[data-key="general"]) > * {\n    white-space: nowrap !important;\n    width: auto !important;\n    width: fit-content !important;\n    margin-left: 0px !important;\n    margin-right: 0px !important;\n  }\n  /* 去除设置min-width超出浏览器宽度的问题 */\n  body {\n    min-width: 100% !important;\n  }\n  /* 去除设置width导致顶部工具栏超出浏览器宽度的问题 */\n  #douyin-right-container #douyin-header {\n    width: 100%;\n  }\n  /* 去除设置 */\n  #douyin-right-container #douyin-header > div[data-click="doubleClick"] {\n    min-width: 100%;\n  }\n\n  /* /video/xxx页面 */\n  /* 点赞、评论、分享偏移 */\n  div[data-e2e="video-detail"] .leftContainer .basePlayerContainer .positionBox {\n    padding-right: 30px !important;\n  }\n  /* 底部工具栏右侧的按钮 */\n  div[data-e2e="video-detail"] .leftContainer .xgplayer.xgplayer-pc .xg-right-grid {\n    margin-right: 35px !important;\n  }\n  /* 评论区全屏 */\n  div[data-e2e="video-detail"] .leftContainer > div:has(.comment-mainContent[data-e2e="comment-list"]),\n  div[data-e2e="video-detail"] .leftContainer > div > div:has(.comment-mainContent[data-e2e="comment-list"]) {\n    width: calc(100dvw - 20px) !important;\n  }\n\n  /* 设置视频区域的高度 */\n  #slidelist {\n    width: 100%;\n    height: calc(100dvh - var(--header-height)) !important;\n  }\n  /* 修正网页全屏下的视频高度 */\n  #slidelist[class*="isCssFullScreen"] {\n    height: round(nearest, 100dvh, 1px) !important;\n  }\n  /* 去除视频区域右侧偏移 */\n  .is-mobile-pc div[data-e2e="slideList"] {\n    padding-right: 0px !important;\n  }\n  /* 推荐视频的高度适配 */\n  #slidelist .page-recommend-container {\n    margin-top: 8px !important;\n    margin-bottom: 4px !important;\n  }\n  /* 网页全屏下的推荐视频的高度适配 */\n  #slidelist[class*="isCssFullScreen"] .page-recommend-container {\n    margin: 0px !important;\n  }\n  /* 底部工具栏右侧的按钮不换行显示 */\n  #slidelist .page-recommend-container xg-right-grid.xg-right-grid {\n    flex-wrap: nowrap;\n    white-space: nowrap;\n    overflow: auto;\n    align-items: start;\n    justify-content: start;\n    margin: 0px;\n  }\n}\n\n/* 横屏且高度小于550px */\n@media screen and (max-height: 550px) and (orientation: landscape) {\n  /* 右侧工具栏缩小 */\n  .basePlayerContainer .positionBox {\n    transform: scale(0.95) !important;\n    bottom: 42px !important;\n    padding-right: 10px !important;\n  }\n  /* 右侧工具栏的svg再缩小 */\n  .basePlayerContainer .positionBox svg {\n    transform: scale3d(0.95, 0.95, 0.95);\n  }\n  /* 修复全屏下不显示视频底部的控制栏 */\n  .isCssFullScreen [data-e2e="slideList"] {\n    min-height: auto !important;\n  }\n}\n';
+  var portraitCommentSplit_default =
+    '@media screen and (orientation: portrait) {\n  #sliderVideo[data-e2e="feed-active-video"],\n  #slideMode[data-e2e="feed-active-video"] {\n    --comment-height: 60%;\n  }\n  /* 当前观看的视频 */\n  [data-e2e="feed-active-video"]:has([data-comment-show]) .playerContainer {\n    height: calc(100% - var(--comment-height)) !important;\n  }\n}\n/* 如果是小屏，则屏蔽以下组件 */\n@media screen and (orientation: portrait) and (max-height: 1024px) {\n  /* 评论区打开状态 */\n  [data-e2e="feed-active-video"]:has([data-comment-show]) {\n    /* 右侧工具栏 */\n    & .playerContainer .positionBox,\n    /* 底部信息区域 */\n    & .playerContainer .player-position-box-bottom {\n      display: none !important;\n    }\n  }\n}\n';
+  var DouYinVideoMobileMode = {
+    init() {
+      Panel.execMenuOnce(
+        [DouYinVideoPlayerSettingRegistry.mobileMode.key, DouYinVideoPlayerSettingRegistry.changeCommentToBottom.key],
+        () => {
+          return this.changeCommentToBottom();
+        }
+      );
+      Panel.execMenuOnce(
+        [DouYinVideoPlayerSettingRegistry.mobileMode.key, DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.key],
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return this.gestureBackCloseComment();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        [DouYinVideoPlayerSettingRegistry.mobileMode.key, DouYinVideoPlayerSettingRegistry.repairProgressBar.key],
+        () => {
+          const result = [];
+          Panel.onceExec(DouYinVideoPlayerSettingRegistry.repairProgressBar.key, () => {
+            result.push(...this.repairVideoProgressBar());
+          });
+          return result;
+        }
+      );
+      domUtils.onReady(() => {
+        Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.mobileMode.key, () => {
+          return this.mobileMode();
+        });
+      });
+    },
+    mobileMode() {
+      log.info("启用手机模式");
+      const result = [];
+      DouYin.initialScale();
+      result.push(addBlockCSS("img#douyin-temp-sidebar"), addStyle(mobile_default$1));
+      Panel.onceExec(DouYinVideoPlayerSettingRegistry.repairProgressBar.key, () => {
+        result.push(...this.repairVideoProgressBar());
+      });
+      result.push(
+        addStyle(`
+          #douyin-right-container .parent-route-container [data-e2e="video-detail"]{
+            min-width: unset !important;
+            padding: 0 10px;
+
+            & .basePlayerContainer{
+               min-width: unset !important;
+            }
+            & [data-e2e="detail-video-info"] > div{
+              flex-flow: wrap;
+            }
+          }
+        `)
+      );
+      return result;
+    },
+    changeCommentToBottom() {
+      log.info("自适应评论区");
+      const results = [
+        addStyle(`
+      /* 竖屏样式 */
+      @media screen and (orientation: portrait) {
+         #sliderVideo[data-e2e="feed-active-video"],
+         #slideMode[data-e2e="feed-active-video"]{
+          --comment-height: 75%;
+         }
+        #sliderVideo[data-e2e="feed-video"] #videoSideBar #relatedVideoCard,
+        #sliderVideo[data-e2e="feed-video"] #videoSideCard #relatedVideoCard{
+          display: none !important;
+        }
+        /* 左侧的视频宽度撑满 */
+        #sliderVideo[data-e2e] .playerContainer,
+        #slideMode[data-e2e] .playerContainer{
+          width: 100% !important;
+        }
+        /* 右侧的评论区宽度撑满，position使用absolute */
+        #sliderVideo[data-e2e="feed-active-video"] #videoSideBar:has(#relatedVideoCard),
+        #slideMode[data-e2e="feed-active-video"] #videoSideBar:has(#relatedVideoCard),
+        #sliderVideo[data-e2e="feed-active-video"] #videoSideCard:has(#relatedVideoCard),
+        #slideMode[data-e2e="feed-active-video"] #videoSideCard:has(#relatedVideoCard){
+          width: 100%;
+          height: var(--comment-height);
+          left: 0;
+          right: 0;
+          bottom: 0;
+          background-color: rgba(0, 0, 0, 0.9);
+          transition: height .15s linear !important;
+          position: absolute;
+        }
+      }
+		`),
+        addStyle(portraitCommentSplit_default),
+      ];
+      const portraitMediaQuery =
+        typeof window.matchMedia === "function" ? window.matchMedia("(orientation: portrait)") : null;
+      const isPortraitViewport = () => {
+        return portraitMediaQuery ? portraitMediaQuery.matches : DouYinUtils.isVerticalScreen();
+      };
+      const lockFn = new utils.LockFunction(() => {
+        DouYinPerformance.measure("player.mobileMode.commentSplit.scan", () => {
+          if (DouYinRouter.isLive()) {
+            $$("[data-comment-show]").forEach(($el) => {
+              $el.removeAttribute("data-comment-show");
+            });
+            return;
+          }
+          const $comment = $('[data-e2e="feed-active-video"] #videoSideCard');
+          if (!$comment) return;
+          if (!isPortraitViewport()) {
+            $comment.removeAttribute("data-comment-show");
+            return;
+          }
+          const width = domUtils.width($comment, true);
+          const opacity = domUtils.css($comment, "opacity");
+          if (width && opacity != "0") $comment.setAttribute("data-comment-show", "");
+          else $comment.removeAttribute("data-comment-show");
+        });
+      }, 100);
       const stopObserver = DouYinMutationScheduler.register({
-        id: "video.block.fullScreenTip",
+        id: "player.mobileMode.commentSplit",
         scope: "player",
-        target: document.body,
-        config: { childList: true },
-        mutationSelectors: ["body > div"],
+        target: document,
+        config: {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["class"],
+        },
+        mutationSelectors: [
+          '[data-e2e="feed-active-video"] #videoSideCard',
+          "#videoSideCard",
+          '#sliderVideo[data-e2e="feed-active-video"]',
+          '#slideMode[data-e2e="feed-active-video"]',
+        ],
         immediate: true,
+        minIntervalMs: 100,
         run: () => {
           lockFn.run();
         },
         meta: () => ({ pathname: window.location.pathname }),
       });
-      return () => {
+      const visibilityChangeListener = domUtils.on(document, "visibilitychange", () => {
+        if (!document.hidden) lockFn.run();
+      });
+      const pageChangeListener = domUtils.on(
+        window,
+        ["resize", "pageshow"],
+        () => {
+          lockFn.run();
+        },
+        { passive: true }
+      );
+      results.push(() => {
         stopObserver();
+        visibilityChangeListener.off();
+        pageChangeListener.off();
+        $$("[data-comment-show]").forEach(($el) => {
+          $el.removeAttribute("data-comment-show");
+        });
+      });
+      return results;
+    },
+    gestureBackCloseComment() {
+      log.info(`手势返回关闭评论区`);
+      const gestureback = new GestureBack({
+        hash: DouYinGestureBackHashConfig.videoCommentDrawer,
+        useUrl: true,
+        beforeHistoryBackCallBack(isUrlChange) {
+          if (isUrlChange) closeComment();
+        },
+      });
+      const $closeSelector = `#relatedVideoCard .semi-tabs + div svg:has(path[d="M22.133 23.776a1.342 1.342 0 1 0 1.898-1.898l-4.112-4.113 4.112-4.112a1.342 1.342 0 0 0-1.898-1.898l-4.112 4.112-4.113-4.112a1.342 1.342 0 1 0-1.898 1.898l4.113 4.112-4.113 4.113a1.342 1.342 0 0 0 1.898 1.898l4.113-4.113 4.112 4.113z"])`;
+      function closeComment() {
+        const $close = $($closeSelector);
+        if ($close) {
+          const rect = utils.getReactInstance($close);
+          if (rect) {
+            const fn = rect.reactProps?.onClick;
+            if (typeof fn === "function") fn();
+            else qmsg.error("调用关闭评论区按钮的onClick函数失败");
+          } else qmsg.error("获取关闭评论区按钮react信息失败");
+        } else qmsg.error("未找到关闭评论区的按钮");
+      }
+      let cleaned = false;
+      const result1 = domUtils.on(
+        document,
+        "click",
+        `.xgplayer div[data-e2e="feed-comment-icon"]`,
+        () => {
+          log.info(`手势 => 打开评论区`);
+          domUtils.waitNode($closeSelector, 1e4).then(($el) => {
+            if (cleaned || !$el || DouYinRouter.isLive()) return;
+            log.info(`手势 => 评论区出现`);
+            gestureback.enterGestureBackMode();
+          });
+        },
+        {
+          capture: true,
+          overrideTarget: false,
+        }
+      );
+      const result2 = domUtils.on(
+        document,
+        "click",
+        $closeSelector,
+        () => {
+          log.info(`手势 => 关闭评论区`);
+          gestureback.quitGestureBackMode();
+        },
+        {
+          capture: true,
+          overrideTarget: false,
+        }
+      );
+      return [
+        () => {
+          cleaned = true;
+          result1.off();
+          result2.off();
+          gestureback.removePopStateEvent();
+        },
+      ];
+    },
+    repairVideoProgressBar() {
+      log.info("修复进度条按钮");
+      const result = [
+        addStyle(`
+          /* 禁止触发touch事件，因为会影响到按钮点击不到 */
+          @media screen and (max-width: 600px) and (orientation: portrait),
+            screen and (max-height: 600px) and (orientation: landscape) {
+            xg-outer,
+            xg-inners {
+              pointer-events: none;
+            }
+          }
+          `),
+      ];
+      const mobileMode = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.mobileMode.key);
+      const repairProgressBar = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.repairProgressBar.key);
+      result.push(mobileMode.destory, repairProgressBar.destory);
+      let cleaned = false;
+      let touchStartOff;
+      let touchEndOff;
+      result.push(() => {
+        cleaned = true;
+        touchStartOff?.();
+        touchEndOff?.();
+        touchStartOff = void 0;
+        touchEndOff = void 0;
+        Panel.deleteOnceExec(DouYinVideoPlayerSettingRegistry.repairProgressBar.key);
+      });
+      const checkEnable = () => {
+        return mobileMode.value || repairProgressBar.value;
       };
+      const isMobile = () => {
+        if (DouYinUtils.isVerticalScreen()) return window.innerWidth <= 600;
+        else return window.innerHeight <= 600;
+      };
+      domUtils.onReady(() => {
+        if (cleaned) return;
+        const touchStartListener = domUtils.on(
+          document.body,
+          "touchstart",
+          "xg-progress",
+          (event, $click) => {
+            if (!checkEnable()) return;
+            if (!isMobile()) return;
+            const $xg_outer = $click.querySelector("xg-outer");
+            if ($xg_outer) $xg_outer.style.height = "6px";
+          },
+          {
+            capture: true,
+            overrideTarget: false,
+          }
+        );
+        const touchEndListener = domUtils.on(
+          document.body,
+          "touchend",
+          "xg-progress",
+          (event, $click) => {
+            if (!checkEnable()) return;
+            if (!isMobile()) return;
+            const $xg_outer = $click.querySelector("xg-outer");
+            if ($xg_outer) $xg_outer.style.height = "";
+          },
+          {
+            capture: true,
+            overrideTarget: false,
+          }
+        );
+        touchStartOff = touchStartListener.off;
+        touchEndOff = touchEndListener.off;
+      });
+      return result;
     },
   };
   var DouYinVideoPlayerBlockMouseHoverTip = {
@@ -26883,9 +27914,13 @@
       const walker = document.createTreeWalker($comment, NodeFilter.SHOW_TEXT, {
         acceptNode: (node) => {
           const text = node.textContent || "";
-          return timePatterns.some((pattern) => pattern.test(text))
+          const result = timePatterns.some((pattern) => pattern.test(text))
             ? NodeFilter.FILTER_ACCEPT
             : NodeFilter.FILTER_REJECT;
+          if (result === NodeFilter.FILTER_ACCEPT) {
+            if (node.parentElement?.closest("[data-click-from='title']")) return NodeFilter.FILTER_REJECT;
+          }
+          return result;
         },
       });
       const textNodes = [];
@@ -26900,7 +27935,7 @@
             const timestamp = transformTime(match);
             if (typeof timestamp === "number" && !isNaN(timestamp)) {
               hasTimeMatch = true;
-              return `<span class="dy-comment-time" data-time="${timestamp}">${match}</span>`;
+              return `<span class="dy-comment-time" data-time="${timestamp}" data-type="gm-script">${match}</span>`;
             }
             return match;
           });
@@ -26930,7 +27965,7 @@
           }
           $video = $videoContainer.querySelector('[data-e2e="player-container"] video');
         } else {
-          const $videoContainer = $click.closest(".sliderVideo");
+          const $videoContainer = $click.closest(".sliderVideo") || $click.closest('[data-e2e="feed-active-video"]');
           if (!$videoContainer) {
             qmsg.error("未找到视频容器");
             return;
@@ -26995,8 +28030,9 @@
       addStyle(`
         .dy-comment-time{
           cursor: pointer;
-          color: #48a4ff;
+          color: #48a4ff !important;
           text-decoration: none;
+          margin-right: .2em;
         }
       `),
       () => {
@@ -28055,7 +29091,7 @@
     },
     addParseVideoInfoButton: {
       key: "shieldVideo-add-parseVideoInfoButton",
-      label: "新增 {...} 按钮",
+      label: "添加 {...} 按钮",
       defaultValue: true,
       owner,
     },
@@ -28147,15 +29183,17 @@
         width: PanelUISize.info.width,
         height: PanelUISize.info.height,
         style: `
-                .btn-control{
-                    display: inline-block;
-                    margin: 10px;
-                    padding: 10px;
-                    border: 1px solid #ccc;
-                    border-radius: 5px;
-                    cursor: pointer;
-                }
-            `,
+      .pops{
+        max-height: 90dvh;
+      }
+      .btn-control{
+          display: inline-block;
+          margin: 10px;
+          padding: 10px;
+          border: 1px solid #ccc;
+          border-radius: 5px;
+          cursor: pointer;
+      }`,
       });
       const $local = $alert.$shadowRoot.querySelector(".btn-control[data-mode='local']");
       const $network = $alert.$shadowRoot.querySelector(".btn-control[data-mode='network']");
@@ -28206,6 +29244,11 @@
                 height: PanelUISize.info.height,
                 mask: { enable: true },
                 drag: true,
+                style: `
+            .pops{
+              max-height: 90dvh;
+            }
+            `,
               });
             })
           ) {
@@ -28301,6 +29344,11 @@
           drag: true,
           width: PanelUISize.info.width,
           height: "auto",
+          style: `
+        .pops{
+          max-height: 90dvh;
+        }
+        `,
         });
         const $promptInput = $prompt.$shadowRoot.querySelector("input");
         const $promptOk = $prompt.$shadowRoot.querySelector(".pops-prompt-btn-ok");
@@ -28862,8 +29910,10 @@
       DouYinPerformance.increment(`filter.response.${scopeName}.filtered`, result.filter, { count: result.count });
     };
     const xhr_hook_callback_1 = (scopeName, request) => {
-      request.response = (response) =>
-        DouYinPerformance.measure(
+      const originResponse = request.response;
+      request.response = async (response) => {
+        if (typeof originResponse === "function") await originResponse(response);
+        return DouYinPerformance.measure(
           `filter.response.${scopeName}.total`,
           async () => {
             const filterRules = state.getFilterRules(scopeName);
@@ -28909,6 +29959,7 @@
           },
           () => getSafeResponseMeta(scopeName, response.finalUrl)
         );
+      };
     };
     const xhr_hook_callback_2 = (scopeName, request) => {
       request.response = (response) =>
@@ -29290,11 +30341,11 @@
 			`,
       });
     };
-    const createButton = () => {
-      return domUtils.createElement("xg-icon", {
+    const createButton = (isDyPlayer) => {
+      const $btn = domUtils.createElement(isDyPlayer ? "dy-icon" : "xg-icon", {
         className: "gm-video-filter-parse-btn",
         innerHTML: `
-        <div class="xgplayer-icon">
+        <div class="xgplayer-icon ${isDyPlayer ? "douyin-player-icon" : ""}">
           <span role="img" class="semi-icon semi-icon-default">
             <svg
               viewBox="0 0 32 32"
@@ -29318,25 +30369,50 @@
         <div class="xg-tips">解析信息</div>
 				`,
       });
+      if (isDyPlayer) {
+        $btn.querySelector(".xg-tips")?.remove();
+        const $icon = $btn.querySelector(".xgplayer-icon");
+        $btn.style.display = "flex";
+        $btn.style.alignItems = "center";
+        if ($icon) {
+          $icon.style.height = "auto";
+          $icon.style.lineHeight = "unset";
+        }
+      }
+      return $btn;
+    };
+    const ensureVideoParseButton = ($rightGrid, isDyPlayer, enableVideoDownloadBtn) => {
+      let $btn = $rightGrid.querySelector(".gm-video-filter-parse-btn");
+      if (!$btn) {
+        $btn = createButton(isDyPlayer);
+        domUtils.on($btn, "click", async (event) => {
+          domUtils.preventEvent(event);
+          const $basePlayerContainer = $rightGrid.closest(".basePlayerContainer");
+          if (!$basePlayerContainer) {
+            qmsg.error("获取.basePlayerContainer失败");
+            return;
+          }
+          await onClick($basePlayerContainer);
+        });
+      }
+      if (enableVideoDownloadBtn) {
+        const $downloadBtn = $rightGrid.querySelector(".gm-video-download-btn");
+        if ($downloadBtn) {
+          if ($downloadBtn.nextElementSibling !== $btn) domUtils.after($downloadBtn, $btn);
+        } else if (!$btn.parentElement) domUtils.prepend($rightGrid, $btn);
+      } else if ($rightGrid.firstElementChild !== $btn) domUtils.prepend($rightGrid, $btn);
     };
     const lockFn = new utils.LockFunction(() => {
       DouYinPerformance.measure(
         "filter.parseButton.scan",
         () => {
           if (DouYinRouter.isLive()) return;
+          const enableVideoDownloadBtn = Boolean(Panel.getValue("dy-video-downloader-addDownloadButton"));
           $$(".basePlayerContainer xg-right-grid").forEach(($xgRightGrid) => {
-            if ($xgRightGrid.querySelector(".gm-video-filter-parse-btn")) return;
-            const $gmFilterParseBtn = createButton();
-            domUtils.on($gmFilterParseBtn, "click", async (event) => {
-              domUtils.preventEvent(event);
-              const $basePlayerContainer = $xgRightGrid.closest(".basePlayerContainer");
-              if (!$basePlayerContainer) {
-                qmsg.error("获取.basePlayerContainer失败");
-                return;
-              }
-              await onClick($basePlayerContainer);
-            });
-            domUtils.prepend($xgRightGrid, $gmFilterParseBtn);
+            ensureVideoParseButton($xgRightGrid, false, enableVideoDownloadBtn);
+          });
+          $$(".basePlayerContainer .douyin-player-controls-right").forEach(($playerControlsRight) => {
+            ensureVideoParseButton($playerControlsRight, true, enableVideoDownloadBtn);
           });
           [
             ...Array.from($$('[data-e2e="feed-live"] xg-right-grid')),
@@ -29344,7 +30420,7 @@
           ].forEach(($xgRightGrid) => {
             if ($xgRightGrid.querySelector(".gm-video-filter-parse-btn")) return;
             if (!utils.isVisible($xgRightGrid, false)) return;
-            const $gmFilterParseBtn = createButton();
+            const $gmFilterParseBtn = createButton(false);
             domUtils.on($gmFilterParseBtn, "click", async (event) => {
               domUtils.preventEvent(event);
               const $liveContainer = $xgRightGrid.closest('[data-e2e="feed-live"]');
@@ -29382,7 +30458,8 @@
     });
     return [
       addStyle(`
-      xg-icon .xg-tips{
+      xg-icon .xg-tips,
+      [data-e2e="living-container"] .gm-video-filter-parse-btn{
         display: none;
       }
 			.basePlayerContainer .gm-video-filter-parse-btn{
@@ -29436,12 +30513,16 @@
     });
     return result;
   };
-  var ShortCut = class {
+  var ShortCut = class ShortCut {
+    static #waitPressCount = 0;
     KEY = "short-cut";
     #data = {
       otherShortCutOptions: [],
+      otherShortCutInstances: [],
       localOptions: [],
       currentWaitEnterPressInstanceHandler: null,
+      listenerOffList: [],
+      listenGeneration: 0,
     };
     #flag = { isWaitPress: false };
     constructor(KEY) {
@@ -29457,7 +30538,13 @@
       this.#data.localOptions = localOptions ?? this.getLocalAllOptions();
     }
     isWaitKeyboardPress() {
-      return this.#flag.isWaitPress;
+      return this.#flag.isWaitPress || ShortCut.#waitPressCount > 0;
+    }
+    addOtherShortCutInstance(...instances) {
+      instances.forEach((instance) => {
+        if (instance && instance !== this && !this.#data.otherShortCutInstances.includes(instance))
+          this.#data.otherShortCutInstances.push(instance);
+      });
     }
     getStorageKey() {
       return this.KEY;
@@ -29527,17 +30614,26 @@
         else return this.translateKeyboardValueToButtonText(localOption.value);
       } else return defaultShowText;
     }
+    clearGlobalKeyboardListener() {
+      this.#data.listenGeneration++;
+      while (this.#data.listenerOffList.length) this.#data.listenerOffList.pop()?.();
+    }
     initGlobalKeyboardListener(shortCutOption, config) {
-      if (!this.#data.localOptions.length) {
-        log.warn("快捷键配置为空");
-        return;
-      }
+      this.clearGlobalKeyboardListener();
+      if (!this.#data.localOptions.length) log.info("快捷键配置为空，保持监听以便录入后立即生效");
+      const generation = this.#data.listenGeneration;
       const setListenKeyboard = ($target, option) => {
-        domUtils.onKeyboard(
+        const keyboardListener = domUtils.onKeyboard(
           $target,
           "keydown",
           async (keyName, keyValue, ohterCodeList, event) => {
-            if (this.#flag.isWaitPress) return;
+            if (
+              this.#flag.isWaitPress ||
+              ShortCut.#waitPressCount > 0 ||
+              !this.#data.localOptions.length ||
+              Reflect.get(event, "disableHook")
+            )
+              return;
             if (config?.isPrevent) domUtils.preventEvent(event);
             if (config?.onlyStopPropagation) domUtils.preventEvent(event, true);
             const tempOptionStr = JSON.stringify({
@@ -29552,20 +30648,30 @@
             });
             if (findShortcuts.length)
               for (const findShortcut of findShortcuts) {
-                log.info("调用快捷键", findShortcut);
-                if (typeof config?.beforeCallBack === "function") {
-                  const flag = await config.beforeCallBack();
-                  if (typeof flag === "boolean" && !flag) return;
-                }
                 const targetOptions = option.filter((item) => {
                   return item.menuKey === findShortcut.key;
                 });
-                if (targetOptions.length)
-                  for (const option of targetOptions) await option.option.callback(findShortcut.key);
+                if (!targetOptions.length) continue;
+                log.info("调用快捷键", findShortcut);
+                if (typeof config?.beforeCallBack === "function") {
+                  const rawBeforeResult = config.beforeCallBack();
+                  const isPromiseLike = (value) => {
+                    return value != null && typeof value.then === "function";
+                  };
+                  const beforeResult = isPromiseLike(rawBeforeResult) ? await rawBeforeResult : rawBeforeResult;
+                  if (typeof beforeResult === "boolean" && !beforeResult) return;
+                  else if (typeof beforeResult === "object" && beforeResult) {
+                    if (beforeResult.isPrevent) domUtils.preventEvent(event);
+                    if (beforeResult.onlyStopPropagation) domUtils.preventEvent(event, true);
+                  }
+                }
+                for (const targetOption of targetOptions) await targetOption.option.callback(findShortcut.key);
+                config?.afterCallBack?.();
               }
           },
           { capture: Boolean(config?.capture) }
         );
+        this.#data.listenerOffList.push(keyboardListener.off);
       };
       const WindowShortCutOptions = [];
       const ElementShortCutOptions = [];
@@ -29587,21 +30693,38 @@
             });
         });
       });
-      setListenKeyboard(window, WindowShortCutOptions);
-      domUtils.onReady(() => {
-        ElementShortCutOptions.forEach(async (ElementShortCutOption) => {
-          const option = ElementShortCutOption.option;
-          let target = null;
-          if (typeof option.target === "string") target = await domUtils.waitNode(option.target, 1e4);
-          else if (typeof option.target === "function") target = await option.target();
-          else target = option.target;
-          if (target) setListenKeyboard(target, [ElementShortCutOption]);
+      if (WindowShortCutOptions.length) setListenKeyboard(window, WindowShortCutOptions);
+      if (ElementShortCutOptions.length)
+        domUtils.onReady(() => {
+          if (generation !== this.#data.listenGeneration) return;
+          ElementShortCutOptions.forEach(async (ElementShortCutOption) => {
+            const option = ElementShortCutOption.option;
+            let target = null;
+            if (typeof option.target === "string") target = await domUtils.waitNode(option.target, 1e4);
+            else if (typeof option.target === "function") target = await option.target();
+            else target = option.target;
+            if (generation !== this.#data.listenGeneration) return;
+            if (target) setListenKeyboard(target, [ElementShortCutOption]);
+          });
         });
-      });
+      return () => {
+        this.clearGlobalKeyboardListener();
+      };
     }
     async enterShortcutKeys(key) {
+      this.cancelEnterShortcutKeys();
       this.#flag.isWaitPress = true;
+      ShortCut.#waitPressCount++;
       return new Promise((resolve) => {
+        let settled = false;
+        const finishWaitPress = () => {
+          if (this.#flag.isWaitPress) {
+            this.#flag.isWaitPress = false;
+            ShortCut.#waitPressCount = Math.max(0, ShortCut.#waitPressCount - 1);
+          }
+          keyboardListener.off();
+          this.#data.currentWaitEnterPressInstanceHandler = null;
+        };
         const keyboardListener = domUtils.onKeyboard(window, "keyup", (keyName, keyValue, ohterCodeList) => {
           const currentOption = {
             keyName,
@@ -29614,6 +30737,10 @@
             let allOptions = this.getLocalAllOptions();
             if (Array.isArray(this.#data.otherShortCutOptions))
               allOptions = allOptions.concat(this.#data.otherShortCutOptions);
+            if (this.#data.otherShortCutInstances.length)
+              this.#data.otherShortCutInstances.forEach((otherInstance) => {
+                allOptions = allOptions.concat(otherInstance.getLocalAllOptions());
+              });
             const localConflictOptions = allOptions.filter((localValue) => {
               if (localValue.key === key) return false;
               const localShortCutJSONString = JSON.stringify(localValue.value);
@@ -29645,17 +30772,29 @@
               localConflictOptions: [],
             };
           } finally {
-            if (typeof this.#data.currentWaitEnterPressInstanceHandler === "function")
-              this.#data.currentWaitEnterPressInstanceHandler();
-            this.#data.currentWaitEnterPressInstanceHandler = null;
-            resolve(result);
+            finishWaitPress();
+            if (!settled) {
+              settled = true;
+              resolve(result);
+            }
           }
         });
-        this.#data.currentWaitEnterPressInstanceHandler = null;
         this.#data.currentWaitEnterPressInstanceHandler = () => {
-          this.#flag.isWaitPress = false;
-          keyboardListener.off();
-          this.#data.currentWaitEnterPressInstanceHandler = null;
+          finishWaitPress();
+          if (!settled) {
+            settled = true;
+            resolve({
+              status: false,
+              canceled: true,
+              key,
+              option: {
+                keyName: "",
+                keyValue: "",
+                ohterCodeList: [],
+              },
+              localConflictOptions: [],
+            });
+          }
         };
       });
     }
@@ -29696,8 +30835,15 @@
             shortCut.cancelEnterShortcutKeys();
           },
         });
-        const { status, option, key: isUsedKey } = await shortCut.enterShortcutKeys(key);
+        const {
+          status,
+          canceled,
+          option,
+          key: isUsedKey,
+          localConflictOptions,
+        } = await shortCut.enterShortcutKeys(key);
         $loading.close();
+        if (canceled) return;
         if (status) {
           if (typeof afterEnterShortCutCallBack === "function") {
             const flag = await afterEnterShortCutCallBack(option, shortCut);
@@ -29708,7 +30854,10 @@
           }
           log.success("录入快捷键", option);
           qmsg.success("录入成功");
-        } else qmsg.error(`快捷键 ${shortCut.translateKeyboardValueToButtonText(option)} 已被 ${isUsedKey} 占用`);
+        } else {
+          const conflictKeyText = localConflictOptions.map((item) => item.key).join("、") || isUsedKey;
+          qmsg.error(`快捷键 ${shortCut.translateKeyboardValueToButtonText(option)} 已被 ${conflictKeyText} 占用`);
+        }
       }
       domUtils.html($btn, getButtonText());
     });
@@ -29977,17 +31126,22 @@
                       shortCut.cancelEnterShortcutKeys();
                     },
                   });
-                  shortCut.enterShortcutKeys(shortCutKey).then(({ status, option, key: isUsedKey }) => {
-                    $loading.close();
-                    if (status) {
-                      log.success("录入快捷键", option);
-                      qmsg.success("录入成功");
-                      renderKeyboard();
-                    } else
-                      qmsg.error(
-                        `快捷键 ${shortCut.translateKeyboardValueToButtonText(option)} 已被 ${isUsedKey} 占用`
-                      );
-                  });
+                  shortCut
+                    .enterShortcutKeys(shortCutKey)
+                    .then(({ status, canceled, option, key: isUsedKey, localConflictOptions }) => {
+                      $loading.close();
+                      if (canceled) return;
+                      if (status) {
+                        log.success("录入快捷键", option);
+                        qmsg.success("录入成功");
+                        renderKeyboard();
+                      } else {
+                        const conflictKeyText = localConflictOptions.map((item) => item.key).join("、") || isUsedKey;
+                        qmsg.error(
+                          `快捷键 ${shortCut.translateKeyboardValueToButtonText(option)} 已被 ${conflictKeyText} 占用`
+                        );
+                      }
+                    });
                 },
               },
             ],
@@ -30159,6 +31313,9 @@
         mask: { enable: true },
         style: `
       ${__pops__.config.cssText.panelCSS}
+      .pops{
+        max-height: 90dvh;
+      }
       .rule-form-container li{
         display: flex;
         align-items: flex-start;
@@ -30259,6 +31416,9 @@
         },
         style: `
       ${__pops__.config.cssText.panelCSS}
+      .pops{
+        max-height: 90dvh;
+      }
       .rule-view-search-container{
         display: flex;
         align-items: center;
@@ -31153,6 +32313,7 @@
       this.ensureDynamicValues();
       this.execFilter();
       domUtils.onReady(() => {
+        if (DouYinRouter.isLive()) return;
         Panel.execMenuOnce(DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key, () => {
           return this.registerFeatureLifecycle("dy-video-filter-parse-button", () => this.addParseButton());
         });
@@ -31177,7 +32338,7 @@
       return this.$data.getFilterRules(scopeName, useEnableRule);
     },
     execFilter() {
-      Panel.execMenuOnce(this.$key.ENABLE_KEY, async () => {
+      Panel.execMenuOnce(this.$key.ENABLE_KEY, () => {
         log.info(`执行视频过滤器`);
         return this.registerFeatureLifecycle("dy-video-filter-network-hook", () => {
           return registerVideoFilterNetworkHook(this.$data);
@@ -31203,6 +32364,290 @@
       return createVideoFilterRuleTemplateData();
     },
   };
+  function showCompleteLikeCommentCollectShareCount() {
+    log.info(`显示点赞、评论、收藏、分享的具体数量`);
+    const filterBase = DouYinVideoFilter.$data.filterBase;
+    const lockFn = new utils.LockFunction(() => {
+      let candidateCount = 0;
+      DouYinPerformance.measure(
+        "player.showFullCounts.scan",
+        () => {
+          if (DouYinRouter.isLive()) return;
+          const $containers = $$(".basePlayerContainer:not([data-show-full-count])");
+          candidateCount = $containers.length;
+          $containers.forEach(($basePlayerContainer) => {
+            const basePlayerContainerReactFiber = utils.getReactInstance($basePlayerContainer)?.reactFiber;
+            if (!basePlayerContainerReactFiber) return;
+            const awemeInfo = utils.queryProperty(basePlayerContainerReactFiber, (target) => {
+              if (typeof target.memoizedProps === "object" && target.memoizedProps != null)
+                if (typeof target.memoizedProps.awemeInfo === "object" && target.memoizedProps.awemeInfo != null)
+                  return {
+                    isFind: true,
+                    data: target.memoizedProps.awemeInfo,
+                  };
+                else if (typeof target.return === "object" && target.return != null)
+                  return {
+                    isFind: false,
+                    data: target.return,
+                  };
+                else
+                  return {
+                    isFind: false,
+                    data: null,
+                  };
+              else
+                return {
+                  isFind: false,
+                  data: null,
+                };
+            });
+            if (!awemeInfo) return;
+            let transformAwemeInfo;
+            const transformAwemeInfoWithDOM = filterBase.parseAwemeInfoDictData(awemeInfo, "dom", true);
+            if (
+              typeof transformAwemeInfoWithDOM.awemeId === "string" &&
+              DouYinVideoFilter.$data.networkAwemeInfoMap.has(transformAwemeInfoWithDOM.awemeId)
+            )
+              transformAwemeInfo = DouYinVideoFilter.$data.networkAwemeInfoMap.get(
+                transformAwemeInfoWithDOM.awemeId
+              ).transformAwemeInfo;
+            else transformAwemeInfo = transformAwemeInfoWithDOM;
+            let $digg, $comment, $collect, $share;
+            if (DouYinRouter.isVideo()) {
+              $digg = $(
+                '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(1) > span:not(:has(>*))'
+              );
+              $comment = $(
+                '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(2) > span:not(:has(>*))'
+              );
+              $collect = $(
+                '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(3) > span:not(:has(>*))'
+              );
+              $share = $(
+                '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(4) > span:not(:has(>*))'
+              );
+            } else {
+              $digg = $basePlayerContainer.querySelector(
+                '[data-e2e="video-player-digg"] > div:last-child:not(:has(>*))'
+              );
+              $comment = $basePlayerContainer.querySelector(
+                '[data-e2e="feed-comment-icon"] > div:last-child:not(:has(>*))'
+              );
+              $collect = $basePlayerContainer.querySelector(
+                '[data-e2e="video-player-collect"] > div:last-child:not(:has(>*))'
+              );
+              $share = $basePlayerContainer.querySelector(
+                '[data-e2e="video-player-share"] > div:last-child:not(:has(>*))'
+              );
+            }
+            if (!$digg && !$comment && !$collect && !$share) return;
+            $basePlayerContainer.setAttribute("data-show-full-count", "true");
+            if ($digg) domUtils.text($digg, transformAwemeInfo.diggCount);
+            if ($comment) domUtils.text($comment, transformAwemeInfo.commentCount);
+            if ($collect) domUtils.text($collect, transformAwemeInfo.collectCount);
+            if ($share) domUtils.text($share, transformAwemeInfo.shareCount);
+          });
+        },
+        () => ({
+          pathname: window.location.pathname,
+          candidateCount,
+        })
+      );
+    });
+    const stopObserver = DouYinMutationScheduler.register({
+      id: "player.showFullCounts",
+      scope: "player",
+      target: document,
+      config: {
+        subtree: true,
+        childList: true,
+      },
+      mutationSelectors: [".basePlayerContainer", '[data-e2e="detail-video-info"]'],
+      immediate: true,
+      minIntervalMs: 150,
+      run: () => {
+        lockFn.run();
+      },
+      meta: () => ({ pathname: window.location.pathname }),
+    });
+    return () => {
+      stopObserver();
+      $$(".basePlayerContainer[data-show-full-count]").forEach(($el) => {
+        $el.removeAttribute("data-show-full-count");
+      });
+    };
+  }
+  var DouYinShortCut = {
+    shortCut: new ShortCut("general-short-cut"),
+    $data: {},
+    init() {
+      this.shortCut.initGlobalKeyboardListener(this.shorCutMapOption(), {
+        capture: true,
+        beforeCallBack() {
+          if (DouYinRouter.isLiveUCenter() || DouYinUtils.isIgnoreKeyboardTarget()) return false;
+          return { onlyStopPropagation: true };
+        },
+      });
+    },
+    shorCutMapOption() {
+      return {
+        "shortcut-shieldLeftNavigator": {
+          callback() {
+            log.info("触发快捷键 ==> 【屏蔽】左侧导航栏");
+            const KEY = "shieldLeftNavigator";
+            const enable = Panel.getValue(KEY);
+            Panel.setValue(KEY, !enable);
+          },
+        },
+      };
+    },
+  };
+  var DouYinVideoPlayerShortCut = {
+    shortCut: new ShortCut("video-short-cut"),
+    $data: { rateMap: ["0.75", "1", "1.25", "1.5", "1.75", "2", "3"] },
+    init() {
+      this.shortCut.initGlobalKeyboardListener(this.shorCutMapOption(), {
+        capture: true,
+        beforeCallBack() {
+          if (DouYinRouter.isLive() || DouYinUtils.isIgnoreKeyboardTarget()) return false;
+          return { onlyStopPropagation: true };
+        },
+      });
+    },
+    shorCutMapOption() {
+      return {
+        "dy-video-rate-low": {
+          callback() {
+            log.info("触发快捷键 ==> 调用倍速：小");
+            const currentRate = _unsafeWindow.sessionStorage.getItem("player_playbackratio") ?? "1";
+            const findIndex = DouYinVideoPlayerShortCut.$data.rateMap.findIndex((rate) => {
+              return rate === currentRate;
+            });
+            if (findIndex === 0) {
+              log.warn("触发快捷键 ==> 已是最小倍速: " + currentRate);
+              return;
+            }
+            const prevRate = DouYinVideoPlayerShortCut.$data.rateMap[findIndex - 1];
+            log.info("触发快捷键 ==> 设置倍速: " + prevRate);
+            DouYinVideoPlayer.chooseVideoRate(prevRate);
+          },
+        },
+        "dy-video-rate-up": {
+          callback() {
+            log.info("触发快捷键 ==> 调用倍速：大");
+            const currentRate = _unsafeWindow.sessionStorage.getItem("player_playbackratio") ?? "1";
+            const findIndex = DouYinVideoPlayerShortCut.$data.rateMap.findIndex((rate) => {
+              return rate === currentRate;
+            });
+            if (findIndex === DouYinVideoPlayerShortCut.$data.rateMap.length - 1) {
+              log.warn("触发快捷键 ==> 已是最大倍速: " + currentRate);
+              return;
+            }
+            const nextRate = DouYinVideoPlayerShortCut.$data.rateMap[findIndex + 1];
+            log.info("触发快捷键 ==> 设置倍速: " + nextRate);
+            DouYinVideoPlayer.chooseVideoRate(nextRate);
+          },
+        },
+        "dy-video-shortcut-immersionMode": {
+          callback() {
+            let value = Panel.getValue(
+              DouYinVideoPlayerSettingRegistry.fullScreen.key,
+              DouYinVideoPlayerSettingRegistry.fullScreen.defaultValue
+            );
+            if (typeof value === "boolean") value = !value;
+            else value = true;
+            log.info("触发快捷键 ==> 沉浸模式：" + value);
+            Panel.setValue(DouYinVideoPlayerSettingRegistry.fullScreen.key, value);
+          },
+        },
+        "dy-video-shortcut-immersionMode-bottomInfoWrap-rightToolBar": {
+          callback() {
+            let value = Panel.getValue(
+              DouYinVideoPlayerSettingRegistry.fullScreen.key,
+              DouYinVideoPlayerSettingRegistry.fullScreen.defaultValue
+            );
+            const defaultValue = "bottomInfoWrap-rightToolBar";
+            if (value === defaultValue) value = false;
+            else value = defaultValue;
+            log.info("触发快捷键 ==> 沉浸模式：" + value);
+            Panel.setValue(DouYinVideoPlayerSettingRegistry.fullScreen.key, value);
+          },
+        },
+        "dy-video-shortcut-changeVideoMuted": {
+          callback() {
+            log.info(`触发快捷键 ==> 切换静音状态`);
+            $$("video[src]").forEach(($video) => {
+              if (DouYinUtils.isVideoEmptySrc($video)) return;
+              const muted = !$video.muted;
+              log.success(`切换video标签的静音状态为 ${muted}`);
+              $video.muted = muted;
+            });
+          },
+        },
+        "dy-video-shortcut-parseVideo": {
+          callback() {
+            log.info(`触发快捷键 ==> 视频解析`);
+            const videosInViewVideoList = DouYinElementUtil.getInViewVideo();
+            const $shareList = $$('[data-e2e="video-player-share"]');
+            const playerShareInViewList = DouYinElementUtil.getInViewNode($shareList);
+            if (!videosInViewVideoList.length && !playerShareInViewList.length) {
+              log.error("未找到在可视区域内的视频/图文");
+              return;
+            }
+            const $el = videosInViewVideoList?.[0]?.$el || playerShareInViewList?.[0]?.$el;
+            DouYinVideoPlayer.supportVideoDownloader($el);
+          },
+        },
+        "dy-video-shortcut-playbackRate": {
+          callback() {
+            log.info("触发快捷键 ==> 倍速播放");
+            const enable = !Panel.getValue(
+              DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key,
+              DouYinVideoPlayerSettingRegistry.playbackRateEnabled.defaultValue
+            );
+            const rate = Panel.getValue(
+              DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
+              DouYinVideoPlayerSettingRegistry.playbackRateValue.defaultValue
+            );
+            if (enable) {
+              if (utils.isNull(rate)) {
+                qmsg.error("请先选择固定倍速");
+                return;
+              }
+              qmsg.success("开启倍速：" + rate);
+            } else qmsg.info("关闭倍速");
+            Panel.setValue(DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key, enable);
+          },
+        },
+        "dy-video-shortcut-nextChapter": {
+          callback() {
+            log.info("触发快捷键 ==> 下一章");
+            const $video = DouYinElementUtil.getInViewVideo()[0]?.$el;
+            if (!$video) {
+              qmsg.error("未找到在可视区域内的视频");
+              return;
+            }
+            const $container = $video.closest(".xgplayer, .douyin-player") || $video.closest(".basePlayerContainer");
+            if (!$container) {
+              qmsg.error("未找到视频容器");
+              return;
+            }
+            const $nextChapter = domUtils?.selector(
+              '[data-e2e="chapter-container"] span:contains("下一章")',
+              $container
+            );
+            if (!$nextChapter) {
+              qmsg.error("未找到【下一章】");
+              return;
+            }
+            $nextChapter.click();
+          },
+        },
+      };
+    },
+  };
+  DouYinShortCut.shortCut.addOtherShortCutInstance(DouYinVideoPlayerShortCut.shortCut);
+  DouYinVideoPlayerShortCut.shortCut.addOtherShortCutInstance(DouYinShortCut.shortCut);
   function supportVideoDownloader($parseNode) {
     log.info("视频下载支持");
     const showParseInfoDialog = (data) => {
@@ -31225,15 +32670,31 @@
         `;
       if (data.videoDownloadInfo) {
         data.videoDownloadInfo.urlInfoList.forEach((downloadInfo) => {
-          const videoQualityInfo = `${downloadInfo.width}x${downloadInfo.height} @${downloadInfo.fps}`;
+          const { width: videoWidth, height: videoHeight } = downloadInfo;
+          const videoQualityInfo = `${videoWidth}x${videoHeight} @${downloadInfo.fps}`;
+          let videoQualityTransform = videoWidth.toString();
+          const qualityMax = Math.max(videoWidth, videoHeight);
+          const qualityMin = Math.min(videoWidth, videoHeight);
+          if (qualityMax > 1920 && qualityMin > 1080)
+            if (qualityMax > 7e3 && qualityMax < 9e3) videoQualityTransform = "8K";
+            else if (qualityMax > 3500) videoQualityTransform = "4K";
+            else if (qualityMax > 2e3) videoQualityTransform = "2K";
+            else videoQualityTransform = `${qualityMin}P`;
+          else videoQualityTransform = `${qualityMin}P`;
           let downloadFileName = data.videoDownloadInfo.fileName;
-          downloadFileName = transformDownloadFileName({ quality: videoQualityInfo }, downloadFileName);
+          downloadFileName = transformDownloadFileName(
+            {
+              quality: videoQualityInfo,
+              "quality-t": videoQualityTransform,
+            },
+            downloadFileName
+          );
           downloadFileName = downloadFileName + "." + downloadInfo.format;
           showParseVideoInfoHTML += `
           <div class="dy-link-item">
             <div class="dy-link-item-name">
               <span>清晰度信息：</span>
-              <span>${videoQualityInfo}</span>
+              <span>${videoQualityInfo} - ${videoQualityTransform}</span>
             </div>
             <div class="dy-link-item-size">
               <span>视频大小：</span>
@@ -31241,7 +32702,7 @@
             </div>
             <div class="dy-link-item-download-uri">
               <span>下载地址：</span>
-              <a href="${downloadInfo.url}" data-format="mp4" data-file-name="${downloadFileName}">${downloadInfo.url}</a>
+              <a href="${downloadInfo.url}" data-format="mp4" data-file-name="${downloadFileName}" download="${downloadFileName}">${downloadInfo.url}</a>
             </div>
             ${
               downloadInfo.backUrl.length
@@ -31251,7 +32712,7 @@
                 ${downloadInfo.backUrl
                   .map((url, index) => {
                     return `
-                    <a href="${url}" data-format="mp4" data-file-name="${downloadFileName}">地址${index + 1}</a>
+                    <a href="${url}" data-format="mp4" data-file-name="${downloadFileName}" download="${downloadFileName}">地址${index + 1}</a>
                   `;
                   })
                   .join("，")}
@@ -31293,7 +32754,7 @@
             </div>
             <div class="dy-link-item-download-uri">
               <span>下载地址：</span>
-              <a href="${downloadInfo.url}" data-format="mp3" data-file-name="${downloadFileName}">${downloadInfo.url}</a>
+              <a href="${downloadInfo.url}" data-format="mp3" data-file-name="${downloadFileName}" download="${downloadFileName}">${downloadInfo.url}</a>
             </div>
             ${
               downloadInfo.backUrl.length
@@ -31303,7 +32764,7 @@
                 ${downloadInfo.backUrl
                   .map((url, index) => {
                     return `
-                    <a href="${url}" data-format="mp3" data-file-name="${downloadFileName}">地址${index + 1}</a>
+                    <a href="${url}" data-format="mp3" data-file-name="${downloadFileName}" download="${downloadFileName}">地址${index + 1}</a>
                   `;
                   })
                   .join("，")}
@@ -31321,13 +32782,19 @@
         data.pictureDownloadInfo?.urlInfoList.forEach((downloadInfo, index) => {
           const pictureSizeInfo = `${downloadInfo.width}x${downloadInfo.height}`;
           let downloadFileName = data.pictureDownloadInfo.fileName;
-          downloadFileName = transformDownloadFileName({ quality: pictureSizeInfo }, downloadFileName);
+          downloadFileName = transformDownloadFileName(
+            {
+              quality: pictureSizeInfo,
+              "quality-t": pictureSizeInfo,
+            },
+            downloadFileName
+          );
           downloadFileName = downloadFileName + ".png";
           showParsePictureInfoHTML += `
           <div class="dy-link-item">
             <div class="dy-card-wrapper">
               <div class="dy-img-wrapper">
-                <a href="${downloadInfo.url}" data-format="png" data-file-name="${downloadFileName}" class="dy-cover-link">
+                <a class="dy-cover-link" href="${downloadInfo.url}" data-format="png" data-file-name="${downloadFileName}" download="${downloadFileName}">
                   <img src="${downloadInfo.url}" loading="lazy" />
                 </a>
               </div>
@@ -31367,6 +32834,7 @@
         height: window.innerHeight > 550 ? "550px" : "80vh",
         drag: true,
         dragLimit: true,
+        only: true,
         style: `
           .dy-link-info-wrapper,
           .dy-link-download-wrapper{
@@ -31561,7 +33029,7 @@
       fileNameTemplate = Panel.getValue("dy-video-parseVideo-downloadFileName")
     ) => {
       for (const key in data) {
-        if (!Object.hasOwn(data, key)) continue;
+        if (!Reflect.has(data, key)) continue;
         const value = data[key];
         if (value == null) continue;
         const valueStr = value?.toString();
@@ -31575,20 +33043,64 @@
     };
     const addDownloadButton = () => {
       const downloadButtonClassName = "gm-video-download-btn";
-      const createButton = () => {
-        return domUtils.createElement("xg-icon", {
+      const createButton = (isDyPlayer) => {
+        const $btn = domUtils.createElement(isDyPlayer ? "dy-icon" : "xg-icon", {
           className: downloadButtonClassName,
           innerHTML: `
-        <div class="xgplayer-icon">
-          <span role="img" class="semi-icon semi-icon-default">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="1em" height="1em" style="font-size: 1.2em;">
-              <path fill="currentColor" d="M28,22v6H4v-6H2v8h28V22H28z M17,19.33L17,5h-2v14.33L11.59,15.91l-1.41,1.41l6,6 l6-6l-1.41-1.41L17,19.33z"/>
-            </svg>
-          </span>
-        </div>
-        <div class="xg-tips">下载</div>
+          <div class="xgplayer-icon ${isDyPlayer ? "douyin-player-icon" : ""}" style="display: flex;">
+            <span role="img" class="semi-icon semi-icon-default">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="1em" height="1em" style="font-size: 1.2em;">
+                <path fill="currentColor" d="M28,22v6H4v-6H2v8h28V22H28z M17,19.33L17,5h-2v14.33L11.59,15.91l-1.41,1.41l6,6 l6-6l-1.41-1.41L17,19.33z"/>
+              </svg>
+            </span>
+          </div>
+          <div class="xg-tips">下载${
+            DouYinVideoPlayerShortCut.shortCut.hasOption("dy-video-shortcut-parseVideo")
+              ? `<span class="shortcutKey" style="
+              vertical-align: baseline;
+              color: var(--color-bg-toast);
+              background: #fff;
+              border: 1px solid #fff;
+              border-radius: 3px;
+              justify-content: center;
+              align-items: center;
+              padding: 0 3px;
+              margin: 0 5px;
+              font-family: PingFang SC, DFPKingGothicGB-Medium, sans-serif;
+              font-size: 13px;
+              font-weight: 500;
+              line-height: 21px;
+              display: inline-flex;">${DouYinVideoPlayerShortCut.shortCut.getShowText("dy-video-shortcut-parseVideo", "")}</span>`
+              : ""
+          }</div>
 				`,
         });
+        if (isDyPlayer) {
+          $btn.querySelector(".xg-tips")?.remove();
+          const $icon = $btn.querySelector(".xgplayer-icon");
+          $btn.style.display = "flex";
+          $btn.style.alignItems = "center";
+          if ($icon) {
+            $icon.style.height = "auto";
+            $icon.style.lineHeight = "unset";
+          }
+        }
+        return $btn;
+      };
+      const ensureDownloadButton = ($rightGrid, isDyPlayer) => {
+        let $btn = $rightGrid.querySelector(".gm-video-download-btn");
+        if (!$btn) {
+          $btn = createButton(isDyPlayer);
+          domUtils.on($btn, "click", async (event) => {
+            domUtils.preventEvent(event);
+            await onClick($btn);
+          });
+        }
+        if ($rightGrid.firstElementChild !== $btn) {
+          domUtils.prepend($rightGrid, $btn);
+          return true;
+        }
+        return false;
       };
       const lockFn = new utils.LockFunction(() => {
         let candidateCount = 0;
@@ -31597,16 +33109,14 @@
           "player.downloadButton.scan",
           () => {
             if (DouYinRouter.isLive()) return;
-            const rightGrids = $$(`.basePlayerContainer xg-right-grid:not(:has(.${downloadButtonClassName}))`);
-            candidateCount = rightGrids.length;
-            rightGrids.forEach(($xgRightGrid) => {
-              const $btn = createButton();
-              domUtils.on($btn, "click", async (event) => {
-                domUtils.preventEvent(event);
-                await onClick($btn);
-              });
-              domUtils.prepend($xgRightGrid, $btn);
-              insertedCount++;
+            const xgRightGrids = $$(".basePlayerContainer xg-right-grid");
+            const dyRightGrids = $$(".basePlayerContainer .douyin-player-controls-right");
+            candidateCount = xgRightGrids.length + dyRightGrids.length;
+            xgRightGrids.forEach(($xgRightGrid) => {
+              if (ensureDownloadButton($xgRightGrid, false)) insertedCount++;
+            });
+            dyRightGrids.forEach(($playerControlsRight) => {
+              if (ensureDownloadButton($playerControlsRight, true)) insertedCount++;
             });
           },
           () => ({
@@ -31624,7 +33134,7 @@
           subtree: true,
           childList: true,
         },
-        mutationSelectors: [".basePlayerContainer xg-right-grid"],
+        mutationSelectors: [".basePlayerContainer xg-right-grid", ".basePlayerContainer .douyin-player-controls-right"],
         immediate: true,
         minIntervalMs: 100,
         run: () => {
@@ -31787,14 +33297,17 @@
         },
         { capture: true }
       );
-      Panel.execMenuOnce("dy-video-downloader-addDownloadButton", () => {
-        const { off } = addDownloadButton();
-        return [
-          () => {
-            off();
-          },
-        ];
-      });
+      Panel.execMenuOnce(
+        [DouYinVideoPlayerSettingRegistry.parseVideo.key, "dy-video-downloader-addDownloadButton"],
+        () => {
+          const { off } = addDownloadButton();
+          return [
+            () => {
+              off();
+            },
+          ];
+        }
+      );
       return [listener.off];
     }
   }
@@ -31818,63 +33331,6 @@
       return '[id^="living_player_container"] .douyin-player .douyin-player-controls-right svg:has(>path[d="M7.5 10a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V10zm3 4.5v-2h1.499V11h2v2.5a1 1 0 0 1-1 1H10.5zM20 11h-2v2.498a1 1 0 0 0 1 1h2.5v-2H20V11zm0 8.5h1.5v-2H19a1 1 0 0 0-1 1V21h2v-1.5zM12 21v-1.498h-1.5v-2H13a1 1 0 0 1 1 1V21h-2z"])';
     },
   };
-  var GestureBack = class {
-    isBacking = false;
-    config;
-    constructor(config) {
-      this.config = config;
-      this.enterGestureBackMode = this.enterGestureBackMode.bind(this);
-      this.quitGestureBackMode = this.quitGestureBackMode.bind(this);
-      this.popStateEvent = this.popStateEvent.bind(this);
-      if (typeof this.config.backDelayTime !== "number" || isNaN(this.config.backDelayTime))
-        this.config.backDelayTime = 150;
-      if (this.config.win == null) this.config.win = self;
-    }
-    popStateEvent(event) {
-      domUtils.preventEvent(event);
-      if (this.isBacking) return;
-      this.quitGestureBackMode(true);
-    }
-    enterGestureBackMode() {
-      log.success("进入手势模式");
-      let pushUrl = this.config.hash;
-      if (!pushUrl.startsWith("#")) {
-        if (!pushUrl.startsWith("/")) pushUrl = "/" + pushUrl;
-        pushUrl = "#" + pushUrl;
-      }
-      if (this.config.useUrl)
-        pushUrl =
-          this.config.win.location.origin +
-          this.config.win.location.pathname +
-          this.config.win.location.search +
-          pushUrl;
-      this.config.win.history.pushState({}, "", pushUrl);
-      log.success("监听popstate事件");
-      domUtils.on(this.config.win, "popstate", this.popStateEvent, { capture: true });
-    }
-    async quitGestureBackMode(isUrlChange = false) {
-      this.isBacking = true;
-      log.success("退出手势模式");
-      if (typeof this.config.beforeHistoryBackCallBack === "function")
-        this.config.beforeHistoryBackCallBack(isUrlChange);
-      let maxDate = Date.now() + 1e3 * 5;
-      while (true) {
-        if (Date.now() > maxDate) {
-          log.error("未知情况，history.back()失败，无法退出手势模式");
-          break;
-        }
-        if (this.config.win.location.hash.endsWith(this.config.hash)) {
-          log.info("history.back()");
-          this.config.win.history.back();
-          await utils$1.sleep(this.config.backDelayTime || 150);
-        } else break;
-      }
-      log.success("移除popstate事件");
-      domUtils.off(this.config.win, "popstate", this.popStateEvent, { capture: true });
-      this.isBacking = false;
-      if (typeof this.config.afterHistoryBackCallBack === "function") this.config.afterHistoryBackCallBack(isUrlChange);
-    }
-  };
   var DouYinVideoPlayerState = { isWaitEnterFullScreen: false };
   function fullScreen(mode) {
     log.info("沉浸模式：" + mode);
@@ -31885,6 +33341,7 @@
       result.push(DouYinVideoBlock_RightToolbar.blockToolBar());
       result.push(DouYinVideoBlock_BottomToolbar_videoInfo.blockVideoInfoWrap());
       result.push(DouYinVideoBlock_BottomToolbar_PlayerComponents.blockBottomVideoToolBar());
+      result.push(DouYinVideoBlock.blockMessage());
       result.push(
         addStyle(`
 			/* 视频全屏 */
@@ -31909,33 +33366,25 @@
       result.push(
         addStyle(`
         ${[
-          ...[
-            "#video-info-wrap",
-            ".basePlayerContainer .player-position-box-bottom",
-            '[data-e2e="feed-live"] .douyin-player > div:has([aria-label*="直播"])',
-          ],
-          ...[`xg-controls.xgplayer-controls`, `[data-e2e="feed-live"] .douyin-player-controls`],
-          ...[
-            ".positionBox",
-            '[data-e2e="feed-live"] .douyin-player > div:has(svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"])',
-          ],
+          "#video-info-wrap",
+          ".basePlayerContainer .player-position-box-bottom",
+          '[data-e2e="feed-live"] .douyin-player > div:has([aria-label*="直播"])',
+          `xg-controls.xgplayer-controls`,
+          `[data-e2e="feed-live"] .douyin-player-controls`,
+          ".positionBox",
+          '[data-e2e="feed-live"] .douyin-player > div:has(svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"])',
         ].join(",")}{
           opacity: 0 !important;
         }
         ${[
-          ...[
-            ".playerContainer:not(:has(.xgplayer-inactive)):hover #video-info-wrap",
-            ".playerContainer:not(:has(.xgplayer-inactive)):hover .basePlayerContainer .player-position-box-bottom",
-            '[data-e2e="feed-live"]:hover [data-e2e="basicPlayer"] > div:has([aria-label*="直播"])',
-          ],
-          ...[
-            ".playerContainer:not(:has(.xgplayer-inactive)):hover xg-controls.xgplayer-controls",
-            '[data-e2e="feed-live"]:hover .douyin-player-controls',
-          ],
-          ...[
-            ".playerContainer:not(:has(.xgplayer-inactive)):hover .positionBox",
-            '[data-e2e="feed-live"]:hover .douyin-player > div:has(svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"])',
-          ],
+          ".playerContainer:not(:has(.xgplayer-inactive)):hover #video-info-wrap",
+          ".playerContainer:not(:has(.xgplayer-inactive)):hover .basePlayerContainer .player-position-box-bottom",
+          '[data-e2e="feed-live"]:hover [data-e2e="basicPlayer"] > div:has([aria-label*="直播"])',
+          '[data-e2e="feed-live"]:hover .douyin-player > div:has([aria-label*="直播"])',
+          ".playerContainer:not(:has(.xgplayer-inactive)):hover xg-controls.xgplayer-controls",
+          '[data-e2e="feed-live"]:hover .douyin-player-controls',
+          ".playerContainer:not(:has(.xgplayer-inactive)):hover .positionBox",
+          '[data-e2e="feed-live"]:hover .douyin-player > div:has(svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"])',
         ].join(",")}{
           opacity: 1 !important;
         }
@@ -31995,6 +33444,9 @@
               log.success(`成功自动进入${isWebSiteFullScreen ? "网页" : ""}全屏：通过点击按钮触发的方式`);
               $target.click();
             },
+            failWait: () => {
+              DouYinVideoPlayerState.isWaitEnterFullScreen = false;
+            },
           }
         );
       });
@@ -32034,59 +33486,6 @@
       }
     ).off;
   }
-  function gestureBackCloseComment() {
-    log.info(`手势返回关闭评论区`);
-    const gestureback = new GestureBack({
-      hash: DouYinGestureBackHashConfig.videoCommentDrawer,
-      useUrl: true,
-      beforeHistoryBackCallBack(isUrlChange) {
-        if (isUrlChange) closeComment();
-      },
-    });
-    const $closeSelector = `#relatedVideoCard .semi-tabs + div svg:has(path[d="M22.133 23.776a1.342 1.342 0 1 0 1.898-1.898l-4.112-4.113 4.112-4.112a1.342 1.342 0 0 0-1.898-1.898l-4.112 4.112-4.113-4.112a1.342 1.342 0 1 0-1.898 1.898l4.113 4.112-4.113 4.113a1.342 1.342 0 0 0 1.898 1.898l4.113-4.113 4.112 4.113z"])`;
-    function closeComment() {
-      const $close = $($closeSelector);
-      if ($close) {
-        const rect = utils.getReactInstance($close);
-        if (rect) {
-          const fn = rect.reactProps?.onClick;
-          if (typeof fn === "function") fn();
-          else qmsg.error("调用关闭评论区按钮的onClick函数失败");
-        } else qmsg.error("获取关闭评论区按钮react信息失败");
-      } else qmsg.error("未找到关闭评论区的按钮");
-    }
-    const result1 = domUtils.on(
-      document,
-      "click",
-      `.xgplayer div[data-e2e="feed-comment-icon"]`,
-      () => {
-        log.info(`手势 => 打开评论区`);
-        domUtils.waitNode($closeSelector, 1e4).then(($el) => {
-          if (!$el) return;
-          log.info(`手势 => 评论区出现`);
-          gestureback.enterGestureBackMode();
-        });
-      },
-      {
-        capture: true,
-        overrideTarget: false,
-      }
-    );
-    const result2 = domUtils.on(
-      document,
-      "click",
-      $closeSelector,
-      () => {
-        log.info(`手势 => 关闭评论区`);
-        gestureback.quitGestureBackMode();
-      },
-      {
-        capture: true,
-        overrideTarget: false,
-      }
-    );
-    return [result1.off, result2.off];
-  }
   function waitToRemovePauseDialog() {
     log.info("监听信息区域【长时间无操作，已暂停播放】弹窗");
     const checkDialogToClose = ($ele) => {
@@ -32125,6 +33524,7 @@
       DouYinPerformance.measure(
         "player.pauseDialog.scan",
         () => {
+          if (DouYinRouter.isLive()) return;
           if (!waitToRemovePauseDialog.value) return;
           const candidates = [
             ...Array.from($$(`.basePlayerContainer xg-bar.xg-right-bar + div`)),
@@ -32172,37 +33572,139 @@
       {
         done: 1,
         gearClarity: "20",
+        qualityType: 72,
         gearName: "超清 4K",
         gearType: -2,
-        qualityType: 72,
+        clarityReal: [
+          "adapt_lowest_4_1",
+          "normal_1080_0",
+          "adapt_lowest_1440_1",
+          "low_720_0",
+          "normal_720_0",
+          "low_540_0",
+          "normal_540_0",
+          "adapt_lowest_1080_1",
+          "lower_540_0",
+          "adapt_low_540_0",
+          "720_2_1",
+          "540_2_1",
+          "540_3_1",
+        ],
       },
       {
         done: 1,
         gearClarity: "10",
+        qualityType: 7,
         gearName: "超清 2K",
         gearType: -1,
-        qualityType: 7,
+        clarityReal: [
+          "adapt_lowest_4_1",
+          "normal_1080_0",
+          "adapt_lowest_1440_1",
+          "low_720_0",
+          "normal_720_0",
+          "low_540_0",
+          "normal_540_0",
+          "adapt_lowest_1080_1",
+          "lower_540_0",
+          "adapt_low_540_0",
+          "720_2_1",
+          "540_2_1",
+          "540_3_1",
+        ],
       },
       {
         done: 1,
         gearClarity: "5",
         gearName: "高清 1080P",
         gearType: 1,
-        qualityType: 2,
+        clarityReal: [
+          "normal_1080_0",
+          "normal_1080_0",
+          "normal_720_0",
+          "low_720_0",
+          "normal_540_0",
+          "low_720_0",
+          "low_540_0",
+          "low_540_0",
+          "lower_540_0",
+          "adapt_low_540_0",
+          "adapt_low_540_0",
+          "adapt_lowest_1080_1",
+          "720_2_1",
+          "720_2_1",
+          "720_3_1",
+          "540_2_1",
+          "720_3_1",
+          "540_2_1",
+          "720_4_1",
+          "720_4_1",
+          "540_3_1",
+          "540_3_1",
+        ],
+        qualityType: 1,
       },
       {
         done: 1,
         gearClarity: "4",
         gearName: "高清 720P",
         gearType: 2,
-        qualityType: 15,
+        clarityReal: [
+          "normal_1080_0",
+          "normal_1080_0",
+          "normal_720_0",
+          "low_720_0",
+          "normal_540_0",
+          "low_720_0",
+          "low_540_0",
+          "low_540_0",
+          "lower_540_0",
+          "adapt_low_540_0",
+          "adapt_low_540_0",
+          "adapt_lowest_1080_1",
+          "720_2_1",
+          "720_2_1",
+          "720_3_1",
+          "540_2_1",
+          "720_3_1",
+          "540_2_1",
+          "720_4_1",
+          "720_4_1",
+          "540_3_1",
+          "540_3_1",
+        ],
+        qualityType: 10,
       },
       {
         done: 1,
         gearClarity: "3",
         gearName: "标清 540P",
         gearType: 3,
-        qualityType: 21,
+        clarityReal: [
+          "normal_1080_0",
+          "normal_1080_0",
+          "normal_720_0",
+          "low_720_0",
+          "normal_540_0",
+          "low_720_0",
+          "low_540_0",
+          "low_540_0",
+          "lower_540_0",
+          "adapt_low_540_0",
+          "adapt_low_540_0",
+          "adapt_lowest_1080_1",
+          "720_2_1",
+          "720_2_1",
+          "720_3_1",
+          "540_2_1",
+          "720_3_1",
+          "540_2_1",
+          "720_4_1",
+          "720_4_1",
+          "540_3_1",
+          "540_3_1",
+        ],
+        qualityType: 20,
       },
       {
         done: 1,
@@ -32216,19 +33718,54 @@
         gearClarity: "0",
         gearName: "智能",
         gearType: 0,
+        clarityReal: [
+          "normal_1080_0",
+          "normal_1080_0",
+          "normal_720_0",
+          "low_720_0",
+          "normal_540_0",
+          "low_720_0",
+          "low_540_0",
+          "low_540_0",
+          "lower_540_0",
+          "adapt_low_540_0",
+          "adapt_low_540_0",
+          "adapt_lowest_1080_1",
+          "720_2_1",
+          "720_2_1",
+          "720_3_1",
+          "540_2_1",
+          "720_3_1",
+          "540_2_1",
+          "720_4_1",
+          "720_4_1",
+          "540_3_1",
+          "540_3_1",
+        ],
+      },
+      {
+        done: -999,
+        gearClarity: "-999",
+        gearName: "无",
+        gearType: -999,
       },
     ].find((item) => item.gearType === mode);
-    function setVideoQuality(value) {
-      _unsafeWindow.sessionStorage.setItem(QualitySessionKey, value);
-    }
+    const setVideoQuality = function (value, valueStr) {
+      const localQualityStr = _unsafeWindow.sessionStorage.getItem(QualitySessionKey);
+      if (localQualityStr) {
+        if (utils.toJSON(localQualityStr)?.["gearName"] === value.gearName) return;
+      }
+      _unsafeWindow.sessionStorage.setItem(QualitySessionKey, valueStr);
+    };
     if (choose) {
+      if (choose.gearName === "无") return;
       const chooseStr = JSON.stringify(choose);
       const intervalId = setInterval(() => {
-        setVideoQuality(chooseStr);
-      }, 250);
+        setVideoQuality(choose, chooseStr);
+      }, 200);
       const timeoutId = setTimeout(() => {
         clearInterval(intervalId);
-      }, 10 * 1e3);
+      }, 1 * 1e3);
       log.success("设置当前视频的清晰度: " + choose.gearName);
       return () => {
         clearInterval(intervalId);
@@ -32236,51 +33773,66 @@
       };
     } else log.error("该清晰度不存在: " + mode);
   }
-  function chooseVideoRate(rate = "1") {
+  function chooseVideoRate(rate = "1", options) {
     const Definition_Key = "player_playbackratio";
-    function setRate(value = "1") {
-      _unsafeWindow.sessionStorage.setItem(Definition_Key, value);
-      $$("xg-icon.xgplayer-playback-setting").forEach(($playbackSetting) => {
+    const setRate = function (value = "1") {
+      _unsafeWindow.sessionStorage.setItem(Definition_Key, String(value));
+      let isSuccess = false;
+      const $$playbackSetting = [...$$("xg-icon.xgplayer-playback-setting"), ...$$(".douyin-player-playback-setting")];
+      if (!$$playbackSetting.length) {
+        if (!options?.silent) qmsg.error("未找到倍速按钮元素");
+        return false;
+      }
+      $$playbackSetting.forEach(($playbackSetting) => {
+        const $video = DouYinElementUtil.findUpward($playbackSetting, "video");
+        if ($video) $video.playbackRate = Number(value);
         const updatePlayBackRatio =
           utils.getReactInstance($playbackSetting).reactContainer?.memoizedState?.element?.props?.xgCase
             ?.updatePlayBackRatio;
-        if (typeof updatePlayBackRatio === "function") updatePlayBackRatio();
-        else qmsg.error("设置倍速失败，原因：未找到更新播放倍速的函数");
+        if (typeof updatePlayBackRatio === "function") {
+          updatePlayBackRatio();
+          isSuccess = true;
+        }
       });
-    }
-    setRate(rate);
+      if (!isSuccess) {
+        if (!options?.silent) qmsg.error("设置倍速失败，原因：未找到更新播放倍速的函数");
+      } else log.success("调用函数设置倍速成功");
+      return isSuccess;
+    };
+    return setRate(rate);
   }
   function objectFit(value) {
     if (!["fill", "contain", "cover", "none", "scale-down"].includes(value)) return;
     log.info(`自定义video object-fit`);
     return addStyle(`
-		.xgplayer video {
+		.xgplayer video,
+    .douyin-player video {
 			object-fit: ${value};
 		}
 		`);
   }
   function playbackrate(rate) {
+    const numericRate = Number(rate);
+    if (utils.isNull(rate) || Number.isNaN(numericRate)) return;
     log.info(`自定义播放倍速：${rate}`);
+    const rateStr = String(rate);
     const lockFn = new utils.LockFunction(() => {
-      let candidateCount = 0;
-      let appliedCount = 0;
+      let applied = false;
       DouYinPerformance.measure(
         "player.playbackRate.scan",
         () => {
           if (DouYinRouter.isLive()) return;
-          const videos = $$("video");
-          candidateCount = videos.length;
-          videos.forEach(($video) => {
-            if ($video.closest('[data-e2e="feed-live"]')) return;
-            $video.playbackRate = rate;
-            appliedCount++;
-          });
+          applied = Boolean(chooseVideoRate(rateStr, { silent: true }));
+          if (!applied)
+            $$("video").forEach(($video) => {
+              if ($video.closest('[data-e2e="feed-live"]')) return;
+              $video.playbackRate = numericRate;
+            });
         },
         () => ({
           pathname: window.location.pathname,
-          rate,
-          candidateCount,
-          appliedCount,
+          rate: numericRate,
+          applied,
         })
       );
     });
@@ -32292,7 +33844,7 @@
         subtree: true,
         childList: true,
       },
-      mutationSelectors: ["video"],
+      mutationSelectors: ["video", "xg-icon.xgplayer-playback-setting", ".douyin-player-playback-setting"],
       immediate: true,
       minIntervalMs: 200,
       run: () => {
@@ -32304,15 +33856,17 @@
         stopObserver();
       },
       () => {
-        $$("video").forEach(($video) => {
-          $video.playbackRate = 1;
-        });
+        if (!chooseVideoRate("1", { silent: true }))
+          $$("video").forEach(($video) => {
+            $video.playbackRate = 1;
+          });
       },
     ];
   }
   function registerVideoPlayerSettingBindings(target) {
     const registerRouteQuality = () => {
       DouYinLifecycle.register("dy-video-choose-quality", "route", () => {
+        if (DouYinRouter.isLive()) return;
         return target.chooseQuality(
           Panel.getValue(
             DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key,
@@ -32321,12 +33875,15 @@
         );
       });
     };
-    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.changeCommentToBottom.key, () => {
-      return target.changeCommentToBottom();
-    });
-    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.fullScreen.key, (config) => {
-      return target.fullScreen(config.value);
-    });
+    Panel.execMenuOnce(
+      DouYinVideoPlayerSettingRegistry.fullScreen.key,
+      (config) => {
+        if (DouYinRouter.isLive()) return;
+        return target.fullScreen(config.value);
+      },
+      void 0,
+      true
+    );
     Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.parseVideo.key, () => {
       return target.supportVideoDownloader();
     });
@@ -32336,6 +33893,7 @@
     Panel.exec(
       VIDEO_PLAYER_AUTO_ENTER_FULLSCREEN_SETTING_KEYS,
       () => {
+        if (DouYinRouter.isLive()) return;
         target.autoEnterElementFullScreen();
       },
       (keyList) => {
@@ -32359,28 +33917,32 @@
     Panel.execMenuOnce(VIDEO_PLAYER_BACKGROUND_COLOR_SETTING_KEYS, (option) => {
       return target.changeBackgroundColor(option.value[1]);
     });
-    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.repairProgressBar.key, () => {
-      const result = [];
-      Panel.onceExec(DouYinVideoPlayerSettingRegistry.repairProgressBar.key, () => {
-        result.push(...target.repairVideoProgressBar());
-      });
-      return result;
-    });
-    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.key, () => {
-      return target.gestureBackCloseComment();
-    });
-    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.removeStyleBottom.key, () => {
-      return target.removeStyleBottom();
-    });
+    Panel.execMenuOnce(
+      DouYinVideoPlayerSettingRegistry.removeStyleBottom.key,
+      () => {
+        if (DouYinRouter.isLive()) return;
+        return target.removeStyleBottom();
+      },
+      void 0,
+      true
+    );
     Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.disableRightToolbarTransform.key, () => {
       return target.disableRightToolbarTransform();
     });
     registerRouteQuality();
-    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.objectFit.key, (option) => {
-      return target.objectFit(option.value);
-    });
+    Panel.execMenuOnce(
+      DouYinVideoPlayerSettingRegistry.objectFit.key,
+      (option) => {
+        if (DouYinRouter.isLive()) return;
+        return target.objectFit(option.value);
+      },
+      void 0,
+      true
+    );
     Panel.execMenuOnce(VIDEO_PLAYER_PLAYBACK_RATE_SETTING_KEYS, (option) => {
-      return target.playbackrate(option.value[1]);
+      const rate = option.value[1];
+      if (utils.isNull(rate)) return;
+      return target.playbackrate(rate);
     });
     Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.allowSelectTitleText.key, () => {
       return target.allowSelectTitleText();
@@ -32393,140 +33955,32 @@
       Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key, () => {
         return target.waitToRemovePauseDialog();
       });
-      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.mobileMode.key, () => {
-        return target.mobileMode();
-      });
-      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.titleInfoAutoHide.key, () => {
-        return target.titleInfoAutoHide();
-      });
-      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.videoControlsAutoHide.key, () => {
-        return target.videoControlsAutoHide();
-      });
-      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.rightToolBarAutoHide.key, () => {
-        return target.rightToolBarAutoHide();
-      });
+      Panel.execMenuOnce(
+        DouYinVideoPlayerSettingRegistry.autoHideBottomControls.key,
+        (config) => {
+          if (DouYinRouter.isLive()) return;
+          return target.autoHideBottomControls(config.value);
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        DouYinVideoPlayerSettingRegistry.rightToolBarAutoHide.key,
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return target.rightToolBarAutoHide();
+        },
+        void 0,
+        true
+      );
       Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.commentTimeJump.key, () => {
         return target.commentTimeJump();
       });
+      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.showLikeCommentCollectShareCount.key, () => {
+        return target.showCompleteLikeCommentCollectShareCount();
+      });
     });
   }
-  var DouYinVideoPlayerShortCut = {
-    shortCut: new ShortCut("video-short-cut"),
-    $data: { rateMap: ["0.75", "1", "1.25", "1.5", "1.75", "2", "3"] },
-    init() {
-      this.shortCut.initGlobalKeyboardListener(this.shorCutMapOption(), {
-        capture: true,
-        beforeCallBack() {
-          if (DouYinRouter.isLive()) return;
-        },
-      });
-    },
-    shorCutMapOption() {
-      return {
-        "dy-video-rate-low": {
-          callback() {
-            log.info("触发快捷键 ==> 调用倍速：小");
-            const currentRate = _unsafeWindow.sessionStorage.getItem("player_playbackratio") ?? "1";
-            const findIndex = DouYinVideoPlayerShortCut.$data.rateMap.findIndex((rate) => {
-              return rate === currentRate;
-            });
-            if (findIndex === 0) {
-              log.warn("触发快捷键 ==> 已是最小倍速: " + currentRate);
-              return;
-            }
-            const prevRate = DouYinVideoPlayerShortCut.$data.rateMap[findIndex - 1];
-            log.info("触发快捷键 ==> 设置倍速: " + prevRate);
-            DouYinVideoPlayer.chooseVideoRate(prevRate);
-          },
-        },
-        "dy-video-rate-up": {
-          callback() {
-            log.info("触发快捷键 ==> 调用倍速：大");
-            const currentRate = _unsafeWindow.sessionStorage.getItem("player_playbackratio") ?? "1";
-            const findIndex = DouYinVideoPlayerShortCut.$data.rateMap.findIndex((rate) => {
-              return rate === currentRate;
-            });
-            if (findIndex === DouYinVideoPlayerShortCut.$data.rateMap.length - 1) {
-              log.warn("触发快捷键 ==> 已是最大倍速: " + currentRate);
-              return;
-            }
-            const nextRate = DouYinVideoPlayerShortCut.$data.rateMap[findIndex + 1];
-            log.info("触发快捷键 ==> 设置倍速: " + nextRate);
-            DouYinVideoPlayer.chooseVideoRate(nextRate);
-          },
-        },
-        "dy-video-shortcut-immersionMode": {
-          callback() {
-            let value = Panel.getValue(
-              DouYinVideoPlayerSettingRegistry.fullScreen.key,
-              DouYinVideoPlayerSettingRegistry.fullScreen.defaultValue
-            );
-            if (typeof value === "boolean") value = !value;
-            else value = true;
-            log.info("触发快捷键 ==> 沉浸模式：" + value);
-            Panel.setValue(DouYinVideoPlayerSettingRegistry.fullScreen.key, value);
-          },
-        },
-        "dy-video-shortcut-immersionMode-bottomInfoWrap-rightToolBar": {
-          callback() {
-            let value = Panel.getValue(
-              DouYinVideoPlayerSettingRegistry.fullScreen.key,
-              DouYinVideoPlayerSettingRegistry.fullScreen.defaultValue
-            );
-            const defaultValue = "bottomInfoWrap-rightToolBar";
-            if (value === defaultValue) value = false;
-            else value = defaultValue;
-            log.info("触发快捷键 ==> 沉浸模式：" + value);
-            Panel.setValue(DouYinVideoPlayerSettingRegistry.fullScreen.key, value);
-          },
-        },
-        "dy-video-shortcut-changeVideoMuted": {
-          callback() {
-            log.info(`触发快捷键 ==> 切换静音状态`);
-            $$("video[src]").forEach(($video) => {
-              if (utils.isNull($video.src)) return;
-              const muted = !$video.muted;
-              log.success(`切换video标签的静音状态为 ${muted}`);
-              $video.muted = muted;
-            });
-          },
-        },
-        "dy-video-shortcut-parseVideo": {
-          callback() {
-            log.info(`触发快捷键 ==> 视频解析`);
-            const videosInViewVideoList = DouYinElementUtil.getInViewVideo();
-            const $shareList = $$('[data-e2e="video-player-share"]');
-            const playerShareInViewList = DouYinElementUtil.getInViewNode($shareList);
-            if (!videosInViewVideoList.length && !playerShareInViewList.length) {
-              log.error("未找到在可视区域内的视频/图文");
-              return;
-            }
-            const $el = videosInViewVideoList?.[0]?.$el || playerShareInViewList?.[0]?.$el;
-            DouYinVideoPlayer.supportVideoDownloader($el);
-          },
-        },
-        "dy-video-shortcut-playbackRate": {
-          callback() {
-            log.info("触发快捷键 ==> 倍速播放");
-            const enable = !Boolean(
-              Panel.getValue(
-                DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key,
-                DouYinVideoPlayerSettingRegistry.playbackRateEnabled.defaultValue
-              )
-            );
-            if (enable) {
-              const rate = Panel.getValue(
-                DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
-                DouYinVideoPlayerSettingRegistry.playbackRateValue.defaultValue
-              );
-              qmsg.success("开启倍速：" + rate);
-            } else qmsg.info("关闭倍速");
-            Panel.setValue(DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key, enable);
-          },
-        },
-      };
-    },
-  };
   var DouYinVideoPlayer = {
     $flag: DouYinVideoPlayerState,
     init() {
@@ -32535,6 +33989,7 @@
         DouYinVideoPlayerShortCut.init();
       });
       DouYinVideoPlayerBlockMouseHoverTip.init();
+      DouYinVideoMobileMode.init();
       registerVideoPlayerSettingBindings(this);
     },
     fullScreen(mode) {
@@ -32547,7 +34002,7 @@
       return doubleClickAction(action);
     },
     changeCommentToBottom() {
-      return changeCommentToBottom();
+      return DouYinVideoMobileMode.changeCommentToBottom();
     },
     chooseQuality(mode = 0) {
       return chooseQuality(mode);
@@ -32562,25 +34017,22 @@
       return hookCopyLinkButton();
     },
     mobileMode() {
-      return mobileMode();
+      return DouYinVideoMobileMode.mobileMode();
     },
     repairVideoProgressBar() {
-      return repairVideoProgressBar();
+      return DouYinVideoMobileMode.repairVideoProgressBar();
     },
     changeBackgroundColor(color) {
       return changeBackgroundColor(color);
     },
-    titleInfoAutoHide() {
-      return titleInfoAutoHide();
-    },
-    videoControlsAutoHide() {
-      return videoControlsAutoHide();
+    autoHideBottomControls(value) {
+      return autoHideBottomControls(value);
     },
     rightToolBarAutoHide() {
       return rightToolBarAutoHide();
     },
     gestureBackCloseComment() {
-      return gestureBackCloseComment();
+      return DouYinVideoMobileMode.gestureBackCloseComment();
     },
     waitToRemovePauseDialog() {
       return waitToRemovePauseDialog();
@@ -32606,33 +34058,85 @@
     commentTimeJump() {
       return commentTimeJump();
     },
+    showCompleteLikeCommentCollectShareCount() {
+      return showCompleteLikeCommentCollectShareCount();
+    },
   };
+  var isLiveBlockActive = () => DouYinRouter.isLive() && !DouYinRouter.isLiveUCenter();
   var DouYinLiveBlock_ChatRoom = {
     init() {
-      Panel.execMenuOnce("live-shieldChatRoom", () => {
-        return this.shieldChatRoom();
-      });
-      Panel.execMenuOnce("live-shielChatRoomVipSeats", () => {
-        return this.shielChatRoomVipSeats();
-      });
-      Panel.execMenuOnce("live-shieldDoubleScreen", () => {
-        return this.shieldDoubleScreen();
-      });
-      Panel.execMenuOnce("dy-live-shieldUserLevelIcon", () => {
-        return this.shieldUserLevelIcon();
-      });
-      Panel.execMenuOnce("dy-live-shieldUserVIPIcon", () => {
-        return this.shieldUserVIPIcon();
-      });
-      Panel.execMenuOnce("dy-live-shieldUserFansIcon", () => {
-        return this.shieldUserFansIcon();
-      });
-      Panel.execMenuOnce("dy-live-shieldMessage", () => {
-        return this.shieldMessage();
-      });
-      Panel.execMenuOnce("dy-live-blockBottomArea", () => {
-        return this.blockBottomArea();
-      });
+      Panel.execMenuOnce(
+        "live-shieldChatRoom",
+        () => {
+          if (!isLiveBlockActive()) return;
+          return this.shieldChatRoom();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "live-shielChatRoomVipSeats",
+        () => {
+          if (!isLiveBlockActive()) return;
+          return this.shielChatRoomVipSeats();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "live-shieldDoubleScreen",
+        () => {
+          if (!isLiveBlockActive()) return;
+          return this.shieldDoubleScreen();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "dy-live-shieldUserLevelIcon",
+        () => {
+          if (!isLiveBlockActive()) return;
+          return this.shieldUserLevelIcon();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "dy-live-shieldUserVIPIcon",
+        () => {
+          if (!isLiveBlockActive()) return;
+          return this.shieldUserVIPIcon();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "dy-live-shieldUserFansIcon",
+        () => {
+          if (!isLiveBlockActive()) return;
+          return this.shieldUserFansIcon();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "dy-live-shieldMessage",
+        () => {
+          if (!isLiveBlockActive()) return;
+          return this.shieldMessage();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "dy-live-blockBottomArea",
+        () => {
+          if (!isLiveBlockActive()) return;
+          return this.blockBottomArea();
+        },
+        void 0,
+        true
+      );
     },
     shieldChatRoom() {
       log.info("【屏蔽】评论区（聊天室）");
@@ -32685,8 +34189,9 @@
       return [
         addBlockCSS(
           "#chatroom .webcast-chatroom___bottom-message",
-          `#chatroom > div > div> pace-island:has(div[style*="new_grade_enter"])`,
-          '#chatroom > div > div> div:has(div[style*="new_grade_enter"])'
+          `#chatroom > div > div> pace-island:has([style*="new_grade_enter"])`,
+          '#chatroom > div > div> div:has([style*="new_grade_enter"])',
+          '#chatroom > div > div> div:has([style*="/enter"])'
         ),
       ];
     },
@@ -32701,9 +34206,15 @@
   };
   var DouYinLiveBlock_VideoAreaRightMenu = {
     init() {
-      Panel.execMenuOnce("dy-live-blockVideoRightMenu-downloadClient", () => {
-        return this.blockDownloadClient();
-      });
+      Panel.execMenuOnce(
+        "dy-live-blockVideoRightMenu-downloadClient",
+        () => {
+          if (!isLiveBlockActive()) return;
+          return this.blockDownloadClient();
+        },
+        void 0,
+        true
+      );
     },
     blockDownloadClient() {
       log.info(`【屏蔽】右键菜单-下载客户端`);
@@ -32712,27 +34223,69 @@
   };
   var DouYinLiveBlock = {
     init() {
-      Panel.execMenuOnce("live-shieldGiftColumn", () => {
-        return this.shieldGiftColumn();
-      });
-      Panel.execMenuOnce("live-shieldTopToolBarInfo", () => {
-        return this.shieldTopToolBarInfo();
-      });
-      Panel.execMenuOnce("live-shieldGiftEffects", () => {
-        return this.shieldGiftEffects();
-      });
-      Panel.execMenuOnce("live-shieldLucky", () => {
-        return this.shieldLucky();
-      });
-      Panel.execMenuOnce("live-shielYellowCar", () => {
-        return this.shieldYellowCar();
-      });
-      Panel.execMenuOnce("live-shieldDanmuku", () => {
-        return this.shieldDanmu();
-      });
-      Panel.execMenuOnce("live-block-exhibition-banner-dylive-tooltip", () => {
-        return this.block_exhibition_banner_dylive_tooltip();
-      });
+      Panel.execMenuOnce(
+        "live-shieldGiftColumn",
+        () => {
+          if (!isLiveBlockActive()) return;
+          return this.shieldGiftColumn();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "live-shieldTopToolBarInfo",
+        () => {
+          if (!isLiveBlockActive()) return;
+          return this.shieldTopToolBarInfo();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "live-shieldGiftEffects",
+        () => {
+          if (!isLiveBlockActive()) return;
+          return this.shieldGiftEffects();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "live-shieldLucky",
+        () => {
+          if (!isLiveBlockActive()) return;
+          return this.shieldLucky();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "live-shielYellowCar",
+        () => {
+          if (!isLiveBlockActive()) return;
+          return this.shieldYellowCar();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "live-shieldDanmuku",
+        () => {
+          if (!isLiveBlockActive()) return;
+          return this.shieldDanmu();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "live-block-exhibition-banner-dylive-tooltip",
+        () => {
+          if (!isLiveBlockActive()) return;
+          return this.block_exhibition_banner_dylive_tooltip();
+        },
+        void 0,
+        true
+      );
       DouYinLiveBlock_ChatRoom.init();
       DouYinLiveBlock_VideoAreaRightMenu.init();
     },
@@ -32753,12 +34306,21 @@
           bottom: 0 !important;
       }`),
       ];
+      let cleaned = false;
+      let $multiCameraStyle;
       domUtils.waitNode("#BottomLayout:contains('多机位')", 1e4).then(($el) => {
-        if (!$el) return;
+        if (cleaned || !$el) return;
         domUtils.attr($el, "data-multi-camera", "true");
-        result.push(addBlockCSS("#BottomLayout[data-multi-camera] .gitBarOptimizeEnabled"));
+        $multiCameraStyle = addBlockCSS("#BottomLayout[data-multi-camera] .gitBarOptimizeEnabled");
       });
-      return result;
+      return [
+        ...result,
+        () => {
+          cleaned = true;
+          $multiCameraStyle?.remove();
+          $multiCameraStyle = void 0;
+        },
+      ];
     },
     shieldTopToolBarInfo() {
       log.info("【屏蔽】顶栏信息");
@@ -32826,6 +34388,7 @@
           return typeof reactPropInst?.onMouseEnter === "function" && typeof reactPropInst?.onMouseLeave === "function";
         },
         set(reactPropInst, $el) {
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
           log.info(`【屏蔽】送礼信息-弹出弹幕设置面板`);
           const onMouseEnter = reactPropInst.onMouseEnter;
           const onMouseLeave = reactPropInst.onMouseLeave;
@@ -32839,6 +34402,7 @@
               2e3
             )
             .then(($el) => {
+              if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
               try {
                 if (!$el) {
                   log.error(`【屏蔽】送礼信息-未找到送礼信息按钮`);
@@ -32872,6 +34436,7 @@
           return typeof reactPropInst?.onMouseEnter === "function" && typeof reactPropInst?.onMouseLeave === "function";
         },
         set(reactPropInst, $el) {
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
           log.info(`【屏蔽】福袋口令-弹出弹幕设置面板`);
           const onMouseEnter = reactPropInst.onMouseEnter;
           const onMouseLeave = reactPropInst.onMouseLeave;
@@ -32885,6 +34450,7 @@
               2e3
             )
             .then(($el) => {
+              if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
               try {
                 if (!$el) {
                   log.error(`【屏蔽】福袋口令-未找到福袋口令按钮`);
@@ -32917,8 +34483,11 @@
     $data: { blockChatRoom: false },
     init() {
       this.shortCut.initGlobalKeyboardListener(this.getShortCutOptions(), {
+        capture: true,
         beforeCallBack() {
-          if (!DouYinRouter.isLive()) return false;
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter() || DouYinUtils.isIgnoreKeyboardTarget())
+            return false;
+          return { onlyStopPropagation: true };
         },
       });
     },
@@ -32994,6 +34563,8 @@
       };
     },
   };
+  DouYinShortCut.shortCut.addOtherShortCutInstance(DouYinLiveShortCut.shortCut);
+  DouYinLiveShortCut.shortCut.addOtherShortCutInstance(DouYinShortCut.shortCut);
   var DouYinLivePlayerBlock = {
     init() {
       Panel.execMenuOnce("dy-live-player-block", () => {
@@ -33227,24 +34798,37 @@
   var DouYinLive = {
     init() {
       DouYinLiveBlock.init();
-      DouYinLiveShortCut.init();
+      Panel.onceExec("dy-live-short-cut", () => {
+        DouYinLiveShortCut.init();
+      });
       DouYinLiveDanmaku.init();
       DouYinLivePlayer.init();
-      Panel.onceExec("live-parsePlayerInstance", () => {
-        return DouYinLivePlayer.registerMenu();
+      DouYinLifecycle.register("dy-live-parse-player-menu", "route", () => {
+        DouYinLivePlayer.registerMenu();
+        return () => {
+          MenuRegister.delete("live-parsePlayerInstance");
+          DouYinLivePlayer.$el.$player = null;
+          DouYinLivePlayer.$data.playerInstance = null;
+        };
       });
       Panel.execMenuOnce(
         "live-pauseVideo",
         () => {
-          if (!DouYinRouter.isLive()) return;
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
           return this.disableVideoAutoPlay();
         },
         void 0,
         true
       );
-      Panel.exec(["live-bgColor-enable", "live-changeBackgroundColor"], () => {
-        return this.changeBackgroundColor();
-      });
+      Panel.execMenuOnce(
+        ["live-bgColor-enable", "live-changeBackgroundColor"],
+        () => {
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+          return this.changeBackgroundColor();
+        },
+        void 0,
+        true
+      );
       Panel.execMenuOnce("live-prevent-wheel-switchLiveRoom", (option) => {
         log.info(`禁用鼠标滚轮切换直播间`);
         const switchLiveRoom = Panel.getDynamicValue(option.key[0]);
@@ -33254,7 +34838,7 @@
             ["wheel", "mousewheel"],
             (evt) => {
               if (!switchLiveRoom.value) return;
-              if (!DouYinRouter.isLive()) return;
+              if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
               domUtils.preventEvent(evt, true);
             },
             {
@@ -33268,19 +34852,47 @@
       Panel.execMenu("dy-live-quickGift", () => {
         return this.disableQuickGift();
       });
-      Panel.execMenuOnce(["dy-live-doubleClickAction", "dy-live-oneClickAction"], (option) => {
-        const doubleClickActionValue = option.value[0];
-        const oneClickActionValue = option.value[1];
-        if (doubleClickActionValue == "" && oneClickActionValue == "") return;
-        return this.oneClickOrDoubleClickAction(doubleClickActionValue, oneClickActionValue);
-      });
+      Panel.execMenuOnce(
+        ["dy-live-doubleClickAction", "dy-live-oneClickAction"],
+        (option) => {
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+          const doubleClickActionValue = option.value[0];
+          const oneClickActionValue = option.value[1];
+          if (doubleClickActionValue == "" && oneClickActionValue == "") return;
+          return this.oneClickOrDoubleClickAction(doubleClickActionValue, oneClickActionValue);
+        },
+        void 0,
+        true
+      );
       domUtils.onReady(() => {
-        Panel.execMenuOnce("live-danmu-shield-rule-enable", async () => {
-          return DouYinHook.hookLiveMessageDecoder();
-        });
-        Panel.execMenuOnce("live-waitToRemovePauseDialog", () => {
-          return this.waitToRemovePauseDialog();
-        });
+        Panel.execMenuOnce(
+          "live-danmu-shield-rule-enable",
+          () => {
+            if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+            return DouYinHook.hookLiveMessageDecoder();
+          },
+          void 0,
+          true
+        );
+        Panel.execMenuOnce(
+          "live-waitToRemovePauseDialog",
+          () => {
+            if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+            return this.waitToRemovePauseDialog();
+          },
+          void 0,
+          true
+        );
+        Panel.execMenuOnce(
+          "dy-live-showLiveRoomAudienceCount",
+          () => {
+            if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+            return this.showRoomUserCount();
+          },
+          void 0,
+          true
+        );
+        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
         Panel.execMenu("live-chooseQuality", (option) => {
           if (option.value === "auto") return;
           this.chooseQuality(option.value);
@@ -33302,6 +34914,7 @@
           return typeof reactInstance?.memoizedProps?.onClick === "function";
         },
         set(reactInstance, $target) {
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
           const $xgIcon = $target.closest("xg-icon");
           if ($xgIcon && domUtils.text($xgIcon).includes("退出网页全屏")) {
             log.warn("抖音已自动进入网页全屏，不执行脚本的操作");
@@ -33337,6 +34950,7 @@
             );
           },
           set(reactInstance) {
+            if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
             const qualityHandler = reactInstance.children.props.children.props.qualityHandler;
             const currentQualityList = qualityHandler.getCurrentQualityList();
             if (!currentQualityList.includes(quality)) {
@@ -33370,6 +34984,7 @@
             );
           },
           set(reactPropInst) {
+            if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
             const qualityHandler = reactPropInst.return.memoizedProps.qualityHandler;
             const currentQualityList = reactPropInst?.return?.memoizedProps?.qualityList;
             if (!currentQualityList.includes(quality)) {
@@ -33400,6 +35015,7 @@
           return typeof reactPropInst?.onClick === "function";
         },
         set(reactPropInst, $el) {
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
           log.success(`调用onClick切换至画质【${domUtils.text($el)}】`);
           reactPropInst.onClick();
         },
@@ -33528,7 +35144,7 @@
         DouYinPerformance.measure(
           "live.pauseDialog.scan",
           () => {
-            if (!waitToRemovePauseDialog.value) return;
+            if (!waitToRemovePauseDialog.value || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
             const elementTimingList = $$("body > div[elementtiming='element-timing']");
             const bodyDialogList = $$('body > div:not([id="root"]):not(:empty)');
             const tipsLayoutList = $$("#TipsLayout > div");
@@ -33584,7 +35200,7 @@
       let cleaned = false;
       let cleanupRegisteredListeners;
       domUtils.waitAnyNode(selector, 1e4).then(($video) => {
-        if (cleaned || !$video) return;
+        if (cleaned || !$video || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
         $video.autoplay = false;
         $video.pause();
         const timeout = 3e3;
@@ -33676,6 +35292,7 @@
           window,
           "keydown",
           (evt) => {
+            if (DouYinUtils.isIgnoreKeyboardTarget()) return;
             if (evt.code === "Space" && !evt.ctrlKey && !evt.altKey && !evt.shiftKey && !evt.metaKey) {
               domUtils.preventEvent(evt);
               stopInitialListeners(true);
@@ -33721,6 +35338,7 @@
           return typeof reactPropInst?.memoizedProps?.onClick === "function";
         },
         set(reactPropInst, $el) {
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
           log.info(`自动关闭聊天室-点击关闭聊天室按钮`);
           $el.click();
         },
@@ -33730,13 +35348,14 @@
       log.info(`禁用快捷键送礼 - localStorage处理`);
       window.localStorage.setItem("disable_shortcut_key_v2", "false");
     },
-    async oneClickOrDoubleClickAction(doubleClickAction, oneClickAction) {
+    oneClickOrDoubleClickAction(doubleClickAction, oneClickAction) {
       const isWebSiteFullScreen = doubleClickAction === "website-fullscreen";
       log.info("双击video动作：" + doubleClickAction);
       const listener = domUtils.onOneOrDouble(
         document,
         '[id^="living_player_container"] .douyin-player',
         (evt, $selector, options) => {
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
           const $click = evt.target;
           if ($click instanceof Element) {
             if ($click.closest(".douyin-player-controls")) return;
@@ -33773,19 +35392,94 @@
         },
       ];
     },
+    showRoomUserCount() {
+      log.info(`显示直播间具体人数`);
+      let cleaned = false;
+      let stopObserver;
+      domUtils.waitNode('[data-e2e="live-room-audience"]', 1e4).then(($audience) => {
+        if (cleaned || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+        if (!$audience) {
+          log.error("未找到观众人数元素");
+          return;
+        }
+        if (!$audience.closest('[data-e2e="living-container"]')) {
+          log.error("未找到直播间容器");
+          return;
+        }
+        const react = utils.getReactInstance($audience)?.reactFiber;
+        if (!react) {
+          log.error("未找到react实例");
+          return;
+        }
+        const lockFn = new utils.LockFunction(async () => {
+          if (cleaned || !$audience.isConnected || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+          const display_value = utils.queryProperty(react, (target) => {
+            const __display_value__ =
+              target?.memoizedProps?.value?.store?.roomStore?.roomInfo?.room?.room_view_stats?.display_value;
+            if (typeof __display_value__ === "number")
+              return {
+                isFind: true,
+                data: __display_value__,
+              };
+            else
+              return {
+                isFind: false,
+                data: target?.return,
+              };
+          });
+          if (typeof display_value === "number") {
+            const displayText = String(display_value);
+            if ($audience.textContent !== displayText) {
+              domUtils.text($audience, displayText);
+              log.info(`更新人数：${displayText}`);
+              await utils.sleep(500);
+            }
+          }
+        });
+        stopObserver = DouYinMutationScheduler.register({
+          id: "live.showRoomUserCount",
+          scope: "live",
+          target: document.body || document.documentElement,
+          config: {
+            subtree: true,
+            childList: true,
+          },
+          mutationSelectors: ['[data-e2e="live-room-audience"]', '[data-e2e="living-container"]'],
+          immediate: true,
+          minIntervalMs: 200,
+          run: () => {
+            lockFn.run();
+          },
+          meta: () => ({ pathname: window.location.pathname }),
+        });
+      });
+      return [
+        () => {
+          cleaned = true;
+          stopObserver?.();
+          stopObserver = void 0;
+        },
+      ];
+    },
   };
   var block_default$7 =
     '/* 右侧视频信息里的 下载客户端，桌面快捷访问 */\n[data-e2e="note-detail"] div:has(> [data-e2e="user-info"]) > div:has(a[download*="douyin-downloader"]) {\n  display: none !important;\n}\n';
   var DouYinNote = {
     init() {
-      addStyle(block_default$7);
+      DouYinLifecycle.register("dy-note-block-css", "route", () => addStyle(block_default$7));
     },
   };
   var DouYinRecommend = {
     init() {
-      Panel.execMenuOnce("dy-recommend-pauseVideo", () => {
-        return this.pauseVideo();
-      });
+      Panel.execMenuOnce(
+        "dy-recommend-pauseVideo",
+        () => {
+          if (!DouYinRouter.isRecommend()) return;
+          return this.pauseVideo();
+        },
+        void 0,
+        true
+      );
       Panel.execMenuOnce("dy-recommend-disableVideoSatisfaction", () => {
         this.disableVideoSatisfaction();
       });
@@ -33796,73 +35490,77 @@
         });
       });
     },
-    async pauseVideo() {
+    pauseVideo() {
       log.info(`禁止自动播放`);
-      const $video = await domUtils.waitAnyNode(
-        ['.page-recommend-container [data-e2e="feed-active-video"] video'],
-        1e4
-      );
-      if (!$video) return;
-      $video.autoplay = false;
-      $video.pause();
-      const timeout = 3e3;
-      domUtils.off($video, "play", void 0, { capture: true }, (value) => {
-        return value.callback.toString().includes("disable autoplay listener remove tag");
-      });
-      domUtils.off($video.parentElement, "click", void 0, {}, (value) => {
-        return value.callback.toString().includes("disable autoplay listener remove tag");
-      });
-      domUtils.off(window, "keydown", void 0, { capture: true }, (value) => {
-        return value.callback.toString().includes("disable autoplay listener remove tag");
-      });
-      const offAllListener = () => {
-        clearTimeout(timeId);
-        playListener.off();
-        clickListener.off();
-        keyboardListener?.off();
-        log.info(`已移除监听自动播放`);
-      };
-      const playCallback = (evt) => {
-        domUtils.preventEvent(evt);
+      let cleaned = false;
+      let cleanupListeners;
+      domUtils.waitAnyNode(['.page-recommend-container [data-e2e="feed-active-video"] video'], 1e4).then(($video) => {
+        if (cleaned || !$video || !DouYinRouter.isRecommend()) return;
         $video.autoplay = false;
         $video.pause();
-        log.success("成功禁止自动播放视频");
-      };
-      const playListener = domUtils.on($video, "play", playCallback, { capture: true });
-      const clickListener = domUtils.on(
-        $video.parentElement,
-        "click",
-        (evt) => {
+        const timeout = 3e3;
+        domUtils.off($video, "play", void 0, { capture: true }, (value) => {
+          return value.callback.toString().includes("disable autoplay listener remove tag");
+        });
+        domUtils.off($video.parentElement, "click", void 0, {}, (value) => {
+          return value.callback.toString().includes("disable autoplay listener remove tag");
+        });
+        domUtils.off(window, "keydown", void 0, { capture: true }, (value) => {
+          return value.callback.toString().includes("disable autoplay listener remove tag");
+        });
+        const offAllListener = () => {
+          clearTimeout(timeId);
+          playListener.off();
+          clickListener.off();
+          keyboardListener?.off();
+          cleanupListeners = void 0;
+          log.info(`已移除监听自动播放`);
+        };
+        const playCallback = (evt) => {
           domUtils.preventEvent(evt);
-          offAllListener();
-          if ($video.paused) $video.play();
-          else $video.pause();
-        },
-        {
-          capture: true,
-          once: true,
-        }
-      );
-      const keyboardListener = domUtils.on(
-        window,
-        "keydown",
-        (evt) => {
-          if (evt.code === "Space" && !evt.ctrlKey && !evt.altKey && !evt.shiftKey && !evt.metaKey) {
+          $video.autoplay = false;
+          $video.pause();
+          log.success("成功禁止自动播放视频");
+        };
+        const playListener = domUtils.on($video, "play", playCallback, { capture: true });
+        const clickListener = domUtils.on(
+          $video.parentElement,
+          "click",
+          (evt) => {
             domUtils.preventEvent(evt);
             offAllListener();
             if ($video.paused) $video.play();
             else $video.pause();
+          },
+          {
+            capture: true,
+            once: true,
           }
-        },
-        {
-          capture: true,
-          once: true,
-        }
-      );
-      const timeId = setTimeout(offAllListener, timeout);
+        );
+        const keyboardListener = domUtils.on(
+          window,
+          "keydown",
+          (evt) => {
+            if (DouYinUtils.isIgnoreKeyboardTarget()) return;
+            if (evt.code === "Space" && !evt.ctrlKey && !evt.altKey && !evt.shiftKey && !evt.metaKey) {
+              domUtils.preventEvent(evt);
+              offAllListener();
+              if ($video.paused) $video.play();
+              else $video.pause();
+            }
+          },
+          {
+            capture: true,
+            once: true,
+          }
+        );
+        const timeId = setTimeout(offAllListener, timeout);
+        cleanupListeners = offAllListener;
+      });
       return [
         () => {
-          offAllListener();
+          cleaned = true;
+          cleanupListeners?.();
         },
       ];
     },
@@ -34025,6 +35723,10 @@
           stopObserver();
           const $videos = queryActiveVideo(void 0, true);
           domUtils.off($videos, "ended");
+          $$(`video[${attrFlagName}]`).forEach(($video) => {
+            domUtils.off($video, "ended");
+            $video.removeAttribute(attrFlagName);
+          });
         },
         keyboardHookPageUpAndDown.destory,
       ];
@@ -34038,40 +35740,101 @@
     '/* 去除顶部的padding距离 */\n#douyin-right-container {\n  padding-top: 0;\n}\n/* 放大放大顶部的综合、视频、用户等header的宽度 */\n#search-content-area > div > div:nth-child(1) > div:nth-child(1) {\n  width: 100vw;\n}\n/* 放大顶部的综合、视频、用户等header */\n#search-content-area > div > div:nth-child(1) > div:nth-child(1) > div {\n  transform: scale(0.8);\n}\n/* 视频宽度 */\nul[data-e2e="scroll-list"] {\n  padding: 0px 10px;\n}\n#sliderVideo {\n  width: -webkit-fill-available;\n}\n/* 距离是顶部导航栏的高度 */\n#search-content-area {\n  margin-top: var(--header-height, 56px);\n}\n/* 从其它页面进入搜索页面，例如路径是/root/search，会出现返回按钮 */\n#douyin-header header {\n  flex-direction: row-reverse !important;\n}\n#douyin-header header > div:nth-child(2) {\n  position: unset !important;\n}\n/* 调整视频列表的宽度 */\n@media screen and (max-width: 550px) {\n  #sliderVideo {\n    width: 100%;\n  }\n  /* 调整顶部搜索框的宽度 */\n  #component-header\n    div[data-click="doubleClick"]\n    > div[data-click="doubleClick"]\n    > div:has(input[data-e2e="searchbar-input"]) {\n    width: -webkit-fill-available;\n    width: -moz-available;\n    padding-right: 0;\n  }\n}\n';
   var DouYinSearchBlock = {
     init() {
-      Panel.execMenuOnce("douyin-search-shieldReleatedSearches", () => {
-        return this.shieldReleatedSearches();
-      });
-      Panel.execMenuOnce("douyin-search-blockAIAsk", () => {
-        return this.blockAIAsk();
-      });
-      Panel.execMenuOnce("douyin-search-blockAskAI", () => {
-        return this.blockAskAI();
-      });
-      Panel.execMenuOnce("dy-search-blockUserLiveFlashingAvatar", () => {
-        return this.blockUserLiveFlashingAvatar();
-      });
-      Panel.execMenuOnce("dy-search-blockKeywordsOptions", () => {
-        return this.blockKeywordsOptions();
-      });
-      Panel.execMenuOnce("dy-search-blockSideBar", () => {
-        return this.blockSideBar();
-      });
-      Panel.execMenuOnce("dy-search-blockAIAssistant", () => {
-        return this.blockAIAssistant();
-      });
-      Panel.execMenuOnce("dy-search-blockColumn", () => {
-        return this.blockColumn();
-      });
-      Panel.execMenuOnce("dy-search-blockSingleColumn", () => {
-        return this.blockSingleColumn();
-      });
-      Panel.execMenuOnce("dy-search-blockFilter", () => {
-        return this.blockFilter();
-      });
+      Panel.execMenuOnce(
+        "douyin-search-shieldReleatedSearches",
+        () => {
+          if (!DouYinRouter.isSearch()) return;
+          return this.shieldReleatedSearches();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "douyin-search-blockAIAsk",
+        () => {
+          if (!DouYinRouter.isSearch()) return;
+          return this.blockAIAsk();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "douyin-search-blockAskAI",
+        () => {
+          if (!DouYinRouter.isSearch()) return;
+          return this.blockAskAI();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "dy-search-blockUserLiveFlashingAvatar",
+        () => {
+          if (!DouYinRouter.isSearch()) return;
+          return this.blockUserLiveFlashingAvatar();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "dy-search-blockKeywordsOptions",
+        () => {
+          if (!DouYinRouter.isSearch()) return;
+          return this.blockKeywordsOptions();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "dy-search-blockSideBar",
+        () => {
+          if (!DouYinRouter.isSearch()) return;
+          return this.blockSideBar();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "dy-search-blockAIAssistant",
+        () => {
+          if (!DouYinRouter.isSearch()) return;
+          return this.blockAIAssistant();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "dy-search-blockColumn",
+        () => {
+          if (!DouYinRouter.isSearch()) return;
+          return this.blockColumn();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "dy-search-blockSingleColumn",
+        () => {
+          if (!DouYinRouter.isSearch()) return;
+          return this.blockSingleColumn();
+        },
+        void 0,
+        true
+      );
+      Panel.execMenuOnce(
+        "dy-search-blockFilter",
+        () => {
+          if (!DouYinRouter.isSearch()) return;
+          return this.blockFilter();
+        },
+        void 0,
+        true
+      );
       this.resizeSearchFilterBar();
     },
     resizeSearchFilterBar() {
       domUtils.onReady(() => {
+        if (!DouYinRouter.isSearch()) return;
         const $searchFilter = $("div:has(+#search-result-container)");
         const $searchResultContainer = $("#search-result-container");
         if (!$searchFilter) return;
@@ -34180,12 +35943,32 @@
       Panel.execMenuOnce("dy-search-allowContextMenu", () => {
         return this.allowContextMenu();
       });
-      Panel.execMenuOnce("mobileMode", (option) => {
-        return this.mobileMode(option);
+      DouYinLifecycle.register("dy-search-mobile-mode", "route", () => {
+        let cleanupMobileMode;
+        const syncMobileMode = (enabled) => {
+          cleanupMobileMode?.();
+          cleanupMobileMode = void 0;
+          if (enabled) cleanupMobileMode = this.mobileMode();
+        };
+        syncMobileMode(Boolean(Panel.getValue("mobileMode")));
+        const listenerId = Panel.addValueChangeListener("mobileMode", (_key, newValue) => {
+          syncMobileMode(Boolean(newValue));
+        });
+        return () => {
+          Panel.removeValueChangeListener(listenerId);
+          cleanupMobileMode?.();
+          cleanupMobileMode = void 0;
+        };
       });
-      Panel.execMenuOnce("dy-search-disableClickToEnterFullScreen", () => {
-        return this.disableClickToEnterFullScreen();
-      });
+      Panel.execMenuOnce(
+        "dy-search-disableClickToEnterFullScreen",
+        () => {
+          if (!DouYinRouter.isSearch()) return;
+          return this.disableClickToEnterFullScreen();
+        },
+        void 0,
+        true
+      );
       Panel.execMenuOnce("dy-search-setSearchResultFilterWithVideoStyle", (option) => {
         return this.setSearchResultFilterWithVideoStyle(option.value);
       });
@@ -34199,16 +35982,23 @@
         live: '#search-toolbar-container span[data-key="live"]',
       };
       if (!(value in typeSelectors)) throw new Error(`搜索结果类型错误：${value}`);
-      domUtils.waitNode(typeSelectors[value], 1e4).then(($el) => {
-        if (!$el) return;
-        $el.click();
+      DouYinLifecycle.register("dy-search-set-result-type", "route", () => {
+        let cleaned = false;
+        domUtils.waitNode(typeSelectors[value], 1e4).then(($el) => {
+          if (cleaned || !$el || !DouYinRouter.isSearch()) return;
+          $el.click();
+        });
+        return () => {
+          cleaned = true;
+        };
       });
     },
-    mobileMode(option) {
+    mobileMode() {
       log.info("搜索-手机模式");
-      let result = [];
-      result.push(addStyle(mobile_default));
-      result.push(
+      let cleaned = false;
+      const styleElements = [];
+      styleElements.push(addStyle(mobile_default));
+      styleElements.push(
         addStyle(`
 			@media screen and (max-width: 550px){
 				div#search-body-container {
@@ -34261,9 +36051,10 @@
 			}
 		`)
       );
-      domUtils.waitNode("#relatedVideoCard").then(($relatedVideoCard) => {
+      domUtils.waitNode("#relatedVideoCard", 1e4).then(($relatedVideoCard) => {
+        if (cleaned || !$relatedVideoCard) return;
         log.info("评论区展开的className：" + $relatedVideoCard.className);
-        option.addStoreValue(
+        styleElements.push(
           addStyle(`
 					html[data-vertical-screen]
 						#sliderVideo[data-e2e="feed-active-video"]
@@ -34272,7 +36063,13 @@
 					}`)
         );
       });
-      return result;
+      return () => {
+        cleaned = true;
+        styleElements.forEach(($style) => {
+          $style.remove();
+        });
+        styleElements.length = 0;
+      };
     },
     disableClickToEnterFullScreen() {
       log.info("搜索-禁止点击视频区域进入全屏");
@@ -34498,9 +36295,10 @@
   };
   var DouYinUser = {
     init() {
-      addStyle(block_default$6);
+      DouYinLifecycle.register("dy-user-block-css", "route", () => addStyle(block_default$6));
       DouYinUserBlock.init();
       domUtils.onReady(() => {
+        if (!DouYinRouter.isUser()) return;
         Panel.execMenu("dy-user-addShowUserUID", () => {
           return this.addShowUserUID();
         });
@@ -34514,6 +36312,7 @@
           return typeof reactInstance?.return?.memoizedProps?.userInfo?.uid === "string";
         },
         set(reactInstance, $target) {
+          if (!DouYinRouter.isUser()) return;
           const uid = reactInstance?.return?.memoizedProps?.userInfo?.uid;
           domUtils.remove($target.querySelectorAll(`.${nodeClassName}`));
           const $userUID = domUtils.createElement(
@@ -34543,7 +36342,7 @@
     '/* 单个视频页面右侧的 下载客户端，桌面快捷访问 */\ndiv[data-e2e="video-detail"] div > :has(> div:last-child > a[href*="douyin-pc-web"]) {\n  display: none !important;\n}\n';
   var DouYinVideo = {
     init() {
-      addStyle(block_default$5);
+      DouYinLifecycle.register("dy-video-block-css", "route", () => addStyle(block_default$5));
     },
   };
   var DouYinUrlHandler = {
@@ -34569,36 +36368,231 @@
       return "https://www.douyin.com/search/" + encodeURIComponent(searchText);
     },
   };
-  var DouYinShortCut = {
-    shortCut: new ShortCut("general-short-cut"),
-    $data: {},
-    init() {
-      this.shortCut.initGlobalKeyboardListener(this.shorCutMapOption(), { capture: true });
-    },
-    shorCutMapOption() {
-      return {
-        "shortcut-shieldLeftNavigator": {
-          callback() {
-            log.info("触发快捷键 ==> 【屏蔽】左侧导航栏");
-            const KEY = "shieldLeftNavigator";
-            const enable = Panel.getValue(KEY);
-            Panel.setValue(KEY, !enable);
+  var DyChat = {
+    init() {},
+    async autoKeepTheSparkAlive() {
+      if (!CommonUtil.isTopWindow()) return;
+      const execTimeKey = "dy-chat-autoKeepTheSparkAlive-latestRunTimeStamp";
+      const latestRunTime = Panel.getValue(execTimeKey);
+      if (
+        latestRunTime &&
+        utils.formatTime(latestRunTime, "yyyy-MM-dd") === utils.formatTime(Date.now(), "yyyy-MM-dd")
+      ) {
+        log.info("自动续火花：今天已经运行过了。执行时间：" + utils.formatTime(latestRunTime));
+        return;
+      }
+      if (!DouYinRouter.isChat()) {
+        window.open("https://www.douyin.com/chat", "_blank");
+        return;
+      }
+      const needRunUserList = Panel.getValue("dy-chat-autoKeepTheSparkAlive-userList", "")
+        .split("\n")
+        .map((it) => {
+          it = it.trim();
+          if (it === "") return;
+          if (isNaN(parseInt(it))) return;
+          return it;
+        })
+        .filter((it) => it != null);
+      if (needRunUserList.length !== 0) {
+        await domUtils.onReady();
+        if (!DouYinRouter.isChat()) return;
+        const getFireTip = (text) => {
+          const message = `
+            <div style="text-align: center;">「续火花」</div>
+            ${
+              text.trim().startsWith("<") || text.trim().endsWith(">")
+                ? text
+                : `
+                <p style="text-align: left;">${text}</p>
+            `
+            }
+        `;
+          log.info(message);
+          return message;
+        };
+        let abortedByRoute = false;
+        const $loading = qmsg.loading(getFireTip("正在获取消息列表中，请稍后..."), {
+          onClose() {
+            if (!abortedByRoute) Panel.setValue(execTimeKey, Date.now());
           },
-        },
-        "shortcut-shieldTopNavigator": {
-          callback() {
-            log.info("触发快捷键 ==> 【屏蔽】顶部导航栏");
-            const KEY = "shieldTopNavigator";
-            const enable = Panel.getValue(KEY);
-            Panel.setValue(KEY, !enable);
-          },
-        },
-      };
+        });
+        await domUtils.waitNode('.conversationConversationListwrapper [data-e2e="conversation-item"]', 6e4);
+        if (!DouYinRouter.isChat()) {
+          abortedByRoute = true;
+          $loading.close();
+          return;
+        }
+        log.info(`自动续火花`);
+        const chatUserList = [];
+        $$('[data-e2e="conversation-item"]').forEach(($item) => {
+          const reactFiber = utils.getReactInstance($item).reactFiber;
+          if (!reactFiber) return;
+          const conversation = reactFiber?.return?.memoizedProps?.conversation;
+          if (!conversation) return;
+          const uid = conversation?.toParticipantUserId;
+          const userId = conversation?.toParticipantSecUserId;
+          const latestChatTime =
+            conversation?.myLastVisibleMessage?.createdAt || conversation?.myLastMessage?.createdAt;
+          chatUserList.push({
+            $el: $item,
+            itemInfo: conversation,
+            userInfo: {
+              uid,
+              userId,
+              latestChatTime,
+              latestChatTimeStr: utils.formatTime(latestChatTime),
+            },
+          });
+        });
+        if (!chatUserList.length) {
+          $loading.close();
+          qmsg.error("获取消息列表失败");
+          return;
+        }
+        const sendText = Panel.getValue("dy-chat-autoKeepTheSparkAlive-sendText", "续火花");
+        let isRunCount = 0;
+        let successCount = 0;
+        let failCount = 0;
+        for (const runUserItem of needRunUserList) {
+          if (!DouYinRouter.isChat()) {
+            abortedByRoute = true;
+            $loading.close();
+            return;
+          }
+          isRunCount++;
+          const userItem = chatUserList.find((it) => it.userInfo.uid.toString() === runUserItem.toString());
+          if (!userItem) {
+            failCount++;
+            $loading.setHTML(
+              getFireTip(`
+          <div style="text-align: left;">
+            <p>进度：${isRunCount}/${needRunUserList.length}</p>
+            <p>成功：${successCount} 失败：${failCount}</p>
+            <p>用户id：${runUserItem}</p>
+            <p>日志：未找到该用户，3s后执行下一个</p>
+          </div>
+        `)
+            );
+            log.error(`消息列表中未找到用户id为${runUserItem}的用户`);
+            await utils.sleep(3e3);
+            continue;
+          }
+          if (
+            utils.formatTime(userItem.userInfo.latestChatTime, "yyyy-MM-dd") ===
+            utils.formatTime(new Date(), "yyyy-MM-dd")
+          ) {
+            successCount++;
+            $loading.setHTML(
+              getFireTip(`
+          <div style="text-align: left;">
+            <p>进度：${isRunCount}/${needRunUserList.length}</p>
+            <p>成功：${successCount} 失败：${failCount}</p>
+            <p>用户id：${runUserItem}</p>
+            <p>日志：该用户今日已发送消息，3s后执行下一个</p>
+          </div>
+        `)
+            );
+            await utils.sleep(3e3);
+            continue;
+          }
+          $loading.setHTML(
+            getFireTip(`
+          <div style="text-align: left;">
+            <p>进度：${isRunCount}/${needRunUserList.length}</p>
+            <p>成功：${successCount} 失败：${failCount}</p>
+            <p>用户id：${userItem.userInfo.uid}</p>
+            <p>最后聊天时间：${userItem.userInfo.latestChatTimeStr}</p>
+            <p>日志：正在等待进入聊天窗口，请稍后...</p>
+          </div>
+        `)
+          );
+          DouYinUtils.simulateClick(userItem.$el);
+          if (!$(".componentsRightPanelwrapper")) {
+            qmsg.error("获取聊天窗口失败");
+            $loading.close();
+            return;
+          }
+          await utils.sleep(3e3);
+          if (!DouYinRouter.isChat()) {
+            abortedByRoute = true;
+            $loading.close();
+            return;
+          }
+          $loading.setHTML(
+            getFireTip(`
+          <div style="text-align: left;">
+            <p>进度：${isRunCount}/${needRunUserList.length}</p>
+            <p>成功：${successCount} 失败：${failCount}</p>
+            <p>用户id：${userItem.userInfo.uid}</p>
+            <p>最后聊天时间：${userItem.userInfo.latestChatTimeStr}</p>
+            <p>日志：发送消息中，请稍后...</p>
+          </div>
+        `)
+          );
+          const $editor = $(".editor-kit-container");
+          if (!$editor) {
+            qmsg.error("获取editor元素失败");
+            $loading.close();
+            return;
+          }
+          const editor = utils.getReactInstance($editor).reactFiber?.return?.memoizedProps?.editor;
+          if (!editor) {
+            qmsg.error("获取editor实例失败");
+            $loading.close();
+            return;
+          }
+          if (typeof editor?.setHTML !== "function") {
+            qmsg.error("获取editor实例的setHTML函数失败");
+            $loading.close();
+            return;
+          }
+          editor?.setHTML(sendText);
+          const $sendBtn = $(".messageMsgInputpublishBtn");
+          if (!$sendBtn) {
+            qmsg.error("获取发送按钮失败");
+            $loading.close();
+            return;
+          }
+          await utils.sleep(1e3);
+          if (!DouYinRouter.isChat()) {
+            abortedByRoute = true;
+            $loading.close();
+            return;
+          }
+          DouYinUtils.simulateClick($sendBtn);
+          successCount++;
+          $loading.setHTML(
+            getFireTip(`
+          <div style="text-align: left;">
+            <p>进度：${isRunCount}/${needRunUserList.length}</p>
+            <p>成功：${successCount} 失败：${failCount}</p>
+            <p>用户id：${userItem.userInfo.uid}</p>
+            <p>最后聊天时间：${userItem.userInfo.latestChatTimeStr}</p>
+            <p>日志：已发送消息，3s后执行下一个</p>
+          </div>
+        `)
+          );
+          await utils.sleep(3e3);
+        }
+        qmsg.info("续火花执行完毕");
+        $loading.setHTML(
+          getFireTip(`
+          <div style="text-align: left;">
+            <p>进度：${isRunCount}/${needRunUserList.length}</p>
+            <p>成功：${successCount} 失败：${failCount}</p>
+            <p>日志：已全部执行完毕，5s后自动关闭该消息提示</p>
+          </div>
+        `)
+        );
+        await utils.sleep(5e3);
+        $loading.close();
+      }
     },
   };
   var DouYin = {
     init() {
-      if (!(DouYinRouter.isIndex() || DouYinRouter.isLive())) {
+      if (!(DouYinRouter.isIndex() || DouYinRouter.isLive()) || DouYinRouter.isLiveUCenter()) {
         if (!CommonUtil.isTopWindow()) {
           log.info("当前 iframe 不在主站或直播页面，跳过初始化");
           return;
@@ -34617,22 +36611,34 @@
       DouYinLifecycle.register("douyin-route-init", "route", () => {
         DouYinPerformance.measure("douyin.route.init", () => this.initRouteScope());
       });
+      DouYinLifecycle.register(
+        "douyin-global-hook-init",
+        "global",
+        () => {
+          DouYinPerformance.measure("douyin.global.hook.init", () => DouYinHook.init());
+        },
+        { singleton: true }
+      );
     },
     initGlobalScope() {
       Panel.onceExec("dy-global-block-css", () => {
         return this.removeAds();
       });
       DouYinGestureBackClearHash();
-      DouYinHook.init();
       DouYinNetWorkHook.init();
       DouYinBlock.init();
       DouYinShortCut.init();
       Panel.execMenuOnce("watchLoginDialogToClose", () => {
         return DouYinAccount.watchLoginDialogToClose();
       });
-      Panel.execMenuOnce("disguiseLogin", () => {
-        return DouYinAccount.disguiseLogin();
-      });
+      Panel.execMenuOnce(
+        "disguiseLogin",
+        () => {
+          return DouYinAccount.disguiseLogin();
+        },
+        void 0,
+        true
+      );
       Panel.execMenuOnce("dy-initialScale", () => {
         return this.initialScale();
       });
@@ -34649,6 +36655,9 @@
       );
       Panel.execMenuOnce("dy-search-click-to-new-tab", () => {
         return this.navSearchClickToNewTab();
+      });
+      Panel.execMenuOnce("dy-chat-autoKeepTheSparkAlive", () => {
+        return DyChat.autoKeepTheSparkAlive();
       });
     },
     initRouteScope() {
@@ -34683,6 +36692,9 @@
         } else if (DouYinRouter.isHot()) {
           log.info(`Router: 热点榜`);
           this.initRouteModule("hot", () => DouYinHot.init());
+        } else if (DouYinRouter.isChat()) {
+          log.info(`Router: 聊天页面`);
+          this.initRouteModule("chat", () => DyChat.init());
         } else log.warn("子router: " + window.location.href);
       } else if (window.location.hostname.startsWith("lf-zt.douyin.com")) {
       } else log.error("未适配router: " + window.location.href);
@@ -34731,7 +36743,7 @@
       return $meta;
     },
     async removeMetaAppleItunesApp() {
-      const $metaList = await domUtils.waitNodeList(['meta[name="apple-itunes-app"]'], 1e4);
+      const $metaList = await domUtils.waitNodeList('meta[name="apple-itunes-app"]', document, 1e4);
       if (!$metaList) return;
       domUtils.remove($metaList);
     },
@@ -35207,6 +37219,166 @@
       } else log.error("未知M-router: " + window.location.hostname);
     },
   };
+  var UIDialogCode = (config) => {
+    const translateCallback = (text, translateMap) => {
+      if (config && typeof config.translateCallback === "function") return config.translateCallback(text, translateMap);
+      else {
+        if (typeof translateMap === "object" && translateMap)
+          for (const key in translateMap) text = text.replaceAll(`{{${key}}}`, translateMap[key]);
+        return text;
+      }
+    };
+    const exportConfig = (
+      fileName = `${SCRIPT_NAME}_data-${utils.formatTime(Date.now(), "yyyy_MM_dd_HH_mm_ss")}.json`,
+      fileData
+    ) => {
+      const exportToFile = (fileName, fileData) => {
+        if (typeof fileData !== "string") fileData = CommonUtil.toStr(fileData);
+        const blob = new Blob([fileData]);
+        const blobUrl = globalThis.URL.createObjectURL(blob);
+        domUtils
+          .createElement("a", {
+            href: blobUrl,
+            download: fileName,
+          })
+          .click();
+        utils.workerSetTimeout(() => {
+          globalThis.URL.revokeObjectURL(blobUrl);
+        }, 500);
+      };
+      const $alert = __pops__.alert({
+        title: {
+          text: translateCallback("请选择导出方式"),
+          position: "center",
+        },
+        content: {
+          text: `
+            <div class="btn-control" data-mode="export-to-file">${translateCallback("导出至文件")}</div>
+            <div class="btn-control" data-mode="export-to-clipboard">${translateCallback("导出至剪贴板")}</div>
+            `,
+          html: true,
+        },
+        btn: {
+          ok: { enable: false },
+          close: {
+            enable: true,
+            callback(details) {
+              details.close();
+            },
+          },
+        },
+        drag: true,
+        mask: { enable: true },
+        width: PanelUISize.info.width,
+        height: PanelUISize.info.height,
+        style: `
+          .pops{
+            max-height: 90dvh;
+          }
+          .btn-control{
+            display: inline-block;
+            margin: 10px;
+            padding: 10px;
+            border: 1px solid #ccc;
+            border-radius: 5px;
+            cursor: pointer;
+          }
+          .btn-control:hover{
+            color: #409eff;
+            border-color: #c6e2ff;
+            background-color: #ecf5ff;
+          }`,
+      });
+      const $exportToFile = $alert.$shadowRoot.querySelector(".btn-control[data-mode='export-to-file']");
+      const $exportToClipboard = $alert.$shadowRoot.querySelector(".btn-control[data-mode='export-to-clipboard']");
+      domUtils.on($exportToFile, "click", async (event) => {
+        domUtils.preventEvent(event);
+        try {
+          if (typeof config?.exportFileName === "function") fileName = await config.exportFileName();
+          else if (typeof config?.exportFileName === "string") fileName = config.exportFileName;
+          exportToFile(fileName, fileData);
+          $alert.close();
+        } catch (error) {
+          qmsg.error(error.toString(), { consoleLogContent: true });
+        }
+      });
+      domUtils.on($exportToClipboard, "click", async () => {
+        if (await utils.copy(fileData)) {
+          qmsg.success(translateCallback("复制成功"));
+          $alert.close();
+        } else qmsg.error(translateCallback("复制失败"));
+      });
+    };
+    const $textarea = __pops__
+      .confirm({
+        title: {
+          text: translateCallback(config?.titleText ?? "配置"),
+          position: "center",
+        },
+        content: {
+          text: `<textarea name="config-value" id="config" readonly></textarea>`,
+          html: true,
+        },
+        btn: {
+          ok: {
+            enable: config?.isEnableImport ?? false,
+            type: "primary",
+            text: translateCallback("导入"),
+            callback() {
+              config?.importCallback?.();
+            },
+          },
+          cancel: {
+            enable: config?.isEnableExport ?? true,
+            text: translateCallback("导出"),
+            callback() {
+              exportConfig(void 0, config?.getConfigData());
+            },
+          },
+        },
+        width: PanelSizeUtil.width < 450 ? "90vw" : "450px",
+        height: "auto",
+        style: `
+    .pops{
+        max-height: 90dvh;
+    }
+    .pops-content textarea {
+        --textarea-bd-color: #dcdfe6;
+        display: inline-block;
+        resize: vertical;
+        padding: 5px 15px;
+        margin: 0;
+        line-height: normal;
+        box-sizing: border-box;
+        color: #606266;
+        border: 0;
+        border-radius: 0;
+        outline: none;
+        -webkit-appearance: none;
+        -moz-appearance: none;
+        appearance: none;
+        background: none;
+        width: 100%;
+        height: 100%;
+        appearance: none;
+        resize: none;
+    }
+    .pops-content textarea{
+        height: 500px;
+    }
+    .pops-content textarea:focus {
+        --textarea-bd-color: #3677f0;
+    }
+    .pops-content textarea:hover {
+        --textarea-bd-color: #c0c4cc;
+    }
+    `,
+      })
+      .$shadowRoot.querySelector("textarea");
+    const data = config?.getConfigShowData ? config.getConfigShowData() : config?.getConfigData();
+    $textarea.value = CommonUtil.toStr(data);
+    return { $textarea };
+  };
   var afterEnterDeepMenuCallBack = (formConfig, container) => {
     const $oneClickOpen = container.$sectionBodyContainer.querySelector(".keyboard-oneClickOpen");
     const $oneClickClose = container.$sectionBodyContainer.querySelector(".keyboard-oneClickClose");
@@ -35229,12 +37401,22 @@
     });
   };
   var AutoOpenOrClose = {
-    text: `
+    text: (text) => {
+      return `
 		<p>注：开启是启用该功能、关闭是不启用|不执行该功能</p>
-        <a href="javascript:;" class="keyboard-oneClickOpen">一键全部开启</a>
-        <br>
-        <a href="javascript:;" class="keyboard-oneClickClose">一键全部关闭</a>
-    `,
+    <a href="javascript:;" class="keyboard-oneClickOpen">一键全部开启</a>
+    <br>
+    <a href="javascript:;" class="keyboard-oneClickClose">一键全部关闭</a>
+    ${
+      utils.isNull(text)
+        ? ""
+        : `
+      <br>
+      <p>${text}</p>
+    `
+    }
+    `;
+    },
     afterEnterDeepMenuCallBack,
   };
   function queryGPUInfo() {
@@ -35242,7 +37424,11 @@
     const $canvas = domUtils.createElement("canvas");
     const gl = $canvas.getContext("webgl") || $canvas.getContext("experimental-webgl");
     const debugRenderInfo = isFirefox ? null : gl.getExtension("WEBGL_debug_renderer_info");
-    return gl.getParameter(debugRenderInfo?.UNMASKED_RENDERER_WEBGL ?? gl?.RENDERER);
+    return (
+      gl.getParameter(debugRenderInfo?.UNMASKED_RENDERER_WEBGL ?? gl?.RENDERER) +
+      "&nbsp;&nbsp;hardwareConcurrency=" +
+      navigator.hardwareConcurrency
+    );
   }
   var PanelGeneralConfig = {
     id: "panel-general-config",
@@ -35364,13 +37550,32 @@
                 log.error(error);
                 gpuInfo = error.toString();
               }
-              domUtils.text($leftDesc, gpuInfo);
+              domUtils.html($leftDesc, gpuInfo);
               domUtils.append($li, $left);
               return $li;
             },
             void 0,
             { text: "WebGL" }
           ),
+          UIButton("abTestConfig", "测试配置", "查看", void 0, false, false, "primary", () => {
+            const $loading = qmsg.loading("获取中...");
+            const keys = Object.keys(window.localStorage);
+            let abTestConfigText;
+            const abTestConfigKey = keys.find((it) => {
+              return it.startsWith("__tea_sdk_ab_version_");
+            });
+            if (typeof abTestConfigKey === "string")
+              abTestConfigText = JSON.stringify(utils.toJSON(window.localStorage.getItem(abTestConfigKey)), null, 2);
+            $loading.close();
+            if (typeof abTestConfigText === "string")
+              UIDialogCode({
+                getConfigData() {
+                  return abTestConfigText;
+                },
+                titleText: "abTestConfig",
+              });
+            else qmsg.error("未获取到abTestConfig数据");
+          }),
           {
             text: "功能",
             type: "deepMenu",
@@ -35401,6 +37606,7 @@
                     void 0,
                     "当地址栏改变时，功能重载，建议开启"
                   ),
+                  UISwitch("[beta] 禁止上报观看记录", "dy-video-disableReportPlayRecord"),
                   UISwitch("移除某些Cookie", "dy-cookie-remove__ac__", false, void 0, "阻止触发验证弹窗（maybe）"),
                   UISwitch(
                     "新标签页打开搜索结果",
@@ -35435,15 +37641,6 @@
                     void 0,
                     DouYinShortCut.shortCut
                   ),
-                  UIButtonShortCut(
-                    "【屏蔽】顶部导航栏",
-                    void 0,
-                    "shortcut-shieldTopNavigator",
-                    void 0,
-                    "点击录入快捷键",
-                    void 0,
-                    DouYinShortCut.shortCut
-                  ),
                 ],
               },
             ],
@@ -35460,7 +37657,7 @@
               },
               {
                 type: "container",
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 views: [
                   UISwitch("赞|取消赞", "dy-keyboard-hook-likeOrDislike", false, void 0, "Z/双击空格"),
                   UISwitch("评论", "dy-keyboard-hook-comment", false, void 0, "X"),
@@ -35511,7 +37708,7 @@
             views: [
               {
                 type: "container",
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 views: [
                   UISwitch(
                     "【屏蔽】登录弹窗",
@@ -35533,7 +37730,7 @@
             views: [
               {
                 type: "container",
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 views: [UISwitch("【屏蔽】左侧导航栏", "shieldLeftNavigator")],
               },
               {
@@ -35589,18 +37786,9 @@
             afterEnterDeepMenuCallBack: AutoOpenOrClose.afterEnterDeepMenuCallBack,
             views: [
               {
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 type: "container",
-                views: [
-                  UISwitch(
-                    "【屏蔽】顶部导航栏",
-                    "shieldTopNavigator",
-                    false,
-                    void 0,
-                    "不建议开启，会导致推荐列表的视频逐渐错位"
-                  ),
-                  UISwitch("【屏蔽】顶部右侧的菜单栏", "shield-topNav-rightMenu"),
-                ],
+                views: [UISwitch("【屏蔽】顶部右侧的菜单栏", "shield-topNav-rightMenu")],
               },
               {
                 type: "container",
@@ -35612,7 +37800,7 @@
                   UISwitch("【屏蔽】客户端", "shieldClient", true),
                   UISwitch("【屏蔽】快捷访问", "shieldQuickAccess"),
                   UISwitch("【屏蔽】通知", "shieldNotifitation"),
-                  UISwitch("【屏蔽】私信", "shieldPrivateMessage"),
+                  UISwitch("【屏蔽】消息", "shieldPrivateMessage"),
                   UISwitch("【屏蔽】投稿", "shieldSubmission"),
                   UISwitch("【屏蔽】壁纸", "shieldWallpaper"),
                   UISwitch("【屏蔽】更多", "shield-topNav-rightMenu-more"),
@@ -35627,7 +37815,7 @@
             afterEnterDeepMenuCallBack: AutoOpenOrClose.afterEnterDeepMenuCallBack,
             views: [
               {
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 type: "container",
                 views: [
                   UISwitch("【屏蔽】搜索框", "shieldSearch"),
@@ -35647,7 +37835,7 @@
             views: [
               {
                 type: "container",
-                text: AutoOpenOrClose.text + "<br>视频区域-右侧工具栏",
+                text: AutoOpenOrClose.text() + "<br>视频区域-右侧工具栏",
                 views: [
                   UISwitch("进入作者主页", "dy-video-mouseHoverTip-rightToolBar-enterUserHome", false),
                   UISwitch("关注", "dy-video-mouseHoverTip-rightToolBar-follow"),
@@ -35725,9 +37913,20 @@
                         text: "智能",
                         value: 0,
                       },
+                      {
+                        text: "无",
+                        value: -999,
+                      },
                     ],
                     void 0,
                     "自行选择清晰度"
+                  ),
+                  UISwitch(
+                    DouYinVideoPlayerSettingRegistry.hookHigherQuality.label,
+                    DouYinVideoPlayerSettingRegistry.hookHigherQuality.key,
+                    DouYinVideoPlayerSettingRegistry.hookHigherQuality.defaultValue,
+                    void 0,
+                    "(不一定生效)显示超清2k、超清4k的画质选项，但是可能会造成卡顿"
                   ),
                   UISelect(
                     DouYinVideoPlayerSettingRegistry.fullScreen.label,
@@ -35753,34 +37952,6 @@
                     ],
                     void 0,
                     "隐藏右侧工具栏、底部信息栏等"
-                  ),
-                  UISwitch(
-                    DouYinVideoPlayerSettingRegistry.mobileMode.label,
-                    DouYinVideoPlayerSettingRegistry.mobileMode.key,
-                    DouYinVideoPlayerSettingRegistry.mobileMode.defaultValue,
-                    void 0,
-                    "放大文字和图标"
-                  ),
-                  UISwitch(
-                    DouYinVideoPlayerSettingRegistry.changeCommentToBottom.label,
-                    DouYinVideoPlayerSettingRegistry.changeCommentToBottom.key,
-                    DouYinVideoPlayerSettingRegistry.changeCommentToBottom.defaultValue,
-                    void 0,
-                    "修改评论区为中间弹出而非右侧区域"
-                  ),
-                  UISwitch(
-                    DouYinVideoPlayerSettingRegistry.repairProgressBar.label,
-                    DouYinVideoPlayerSettingRegistry.repairProgressBar.key,
-                    DouYinVideoPlayerSettingRegistry.repairProgressBar.defaultValue,
-                    void 0,
-                    "修复移动端不能点击拖拽和定位进度的问题（仅移动端使用）"
-                  ),
-                  UISwitch(
-                    DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.label,
-                    DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.key,
-                    DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.defaultValue,
-                    void 0,
-                    "浏览器手势返回时关闭评论区"
                   ),
                   UISwitch(
                     DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.label,
@@ -35881,12 +38052,56 @@
                     DouYinVideoPlayerSettingRegistry.commentTimeJump.defaultValue,
                     void 0
                   ),
+                  UISwitch(
+                    DouYinVideoPlayerSettingRegistry.showLikeCommentCollectShareCount.label,
+                    DouYinVideoPlayerSettingRegistry.showLikeCommentCollectShareCount.key,
+                    DouYinVideoPlayerSettingRegistry.showLikeCommentCollectShareCount.defaultValue
+                  ),
                 ],
               },
               {
                 type: "container",
                 text: "",
                 views: [
+                  {
+                    type: "deepMenu",
+                    text: "手机模式",
+                    views: [
+                      {
+                        type: "container",
+                        text: "",
+                        views: [
+                          UISwitch(
+                            DouYinVideoPlayerSettingRegistry.mobileMode.label,
+                            DouYinVideoPlayerSettingRegistry.mobileMode.key,
+                            DouYinVideoPlayerSettingRegistry.mobileMode.defaultValue,
+                            void 0
+                          ),
+                          UISwitch(
+                            DouYinVideoPlayerSettingRegistry.changeCommentToBottom.label,
+                            DouYinVideoPlayerSettingRegistry.changeCommentToBottom.key,
+                            DouYinVideoPlayerSettingRegistry.changeCommentToBottom.defaultValue,
+                            void 0,
+                            "自动根据浏览器的显示调整评论区的位置"
+                          ),
+                          UISwitch(
+                            DouYinVideoPlayerSettingRegistry.repairProgressBar.label,
+                            DouYinVideoPlayerSettingRegistry.repairProgressBar.key,
+                            DouYinVideoPlayerSettingRegistry.repairProgressBar.defaultValue,
+                            void 0,
+                            "修复移动端不能点击拖拽和定位进度的问题"
+                          ),
+                          UISwitch(
+                            DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.label,
+                            DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.key,
+                            DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.defaultValue,
+                            void 0,
+                            "浏览器手势返回时关闭评论区"
+                          ),
+                        ],
+                      },
+                    ],
+                  },
                   {
                     type: "deepMenu",
                     text: "解析下载",
@@ -35945,6 +38160,10 @@
                       <div>
                         <code>{quality}</code>
                         <p>：视频清晰度，例如：3840x2160 @60</p>
+                      </div>
+                      <div>
+                        <code>{quality-t}</code>
+                        <p>：视频清晰度，例如：4K、2K</p>
                       </div>
                       <div>
                         <code>{downloadTime}</code>
@@ -36008,19 +38227,37 @@
                     views: [
                       {
                         type: "container",
-                        text: "视频信息",
+                        text: "视频的底部",
                         views: [
-                          UISwitch(
-                            DouYinVideoPlayerSettingRegistry.titleInfoAutoHide.label,
-                            DouYinVideoPlayerSettingRegistry.titleInfoAutoHide.key,
-                            DouYinVideoPlayerSettingRegistry.titleInfoAutoHide.defaultValue,
+                          UISelect(
+                            DouYinVideoPlayerSettingRegistry.autoHideBottomControls.label,
+                            DouYinVideoPlayerSettingRegistry.autoHideBottomControls.key,
+                            DouYinVideoPlayerSettingRegistry.autoHideBottomControls.defaultValue,
+                            [
+                              {
+                                text: "无",
+                                value: "",
+                              },
+                              {
+                                text: "视频信息",
+                                value: "info",
+                              },
+                              {
+                                text: "视频控件",
+                                value: "controls",
+                              },
+                              {
+                                text: "视频信息 + 视频控件",
+                                value: "info-controls",
+                              },
+                            ],
                             void 0,
                             "鼠标移入时自动显示，鼠标移除时自动隐藏"
                           ),
                           UISlider(
-                            DouYinVideoPlayerSettingRegistry.titleInfoAutoHideDelayTime.label,
-                            DouYinVideoPlayerSettingRegistry.titleInfoAutoHideDelayTime.key,
-                            DouYinVideoPlayerSettingRegistry.titleInfoAutoHideDelayTime.defaultValue,
+                            DouYinVideoPlayerSettingRegistry.autoHideBottomControlsDelayTime.label,
+                            DouYinVideoPlayerSettingRegistry.autoHideBottomControlsDelayTime.key,
+                            DouYinVideoPlayerSettingRegistry.autoHideBottomControlsDelayTime.defaultValue,
                             0,
                             8e3,
                             void 0,
@@ -36028,32 +38265,6 @@
                               return `${value}ms`;
                             },
                             "设置首次延迟自动隐藏视频信息的时间，单位（ms）",
-                            100
-                          ),
-                        ],
-                      },
-                      {
-                        type: "container",
-                        text: "底部的视频控件",
-                        views: [
-                          UISwitch(
-                            DouYinVideoPlayerSettingRegistry.videoControlsAutoHide.label,
-                            DouYinVideoPlayerSettingRegistry.videoControlsAutoHide.key,
-                            DouYinVideoPlayerSettingRegistry.videoControlsAutoHide.defaultValue,
-                            void 0,
-                            "鼠标移入时自动显示，鼠标移除时自动隐藏"
-                          ),
-                          UISlider(
-                            DouYinVideoPlayerSettingRegistry.videoControlsAutoHideDelayTime.label,
-                            DouYinVideoPlayerSettingRegistry.videoControlsAutoHideDelayTime.key,
-                            DouYinVideoPlayerSettingRegistry.videoControlsAutoHideDelayTime.defaultValue,
-                            0,
-                            8e3,
-                            void 0,
-                            (value) => {
-                              return `${value}ms`;
-                            },
-                            "设置首次延迟自动隐藏视频标题的时间，单位（ms）",
                             100
                           ),
                         ],
@@ -36169,16 +38380,48 @@
                             DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
                             DouYinVideoPlayerSettingRegistry.playbackRateValue.defaultValue,
                             [
-                              0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 3.75, 4, 5, 6, 7,
-                              8, 9, 10, 11, 12, 13, 14, 15, 16,
+                              "无",
+                              0.25,
+                              0.5,
+                              0.75,
+                              1,
+                              1.25,
+                              1.5,
+                              1.75,
+                              2,
+                              2.25,
+                              2.5,
+                              2.75,
+                              3,
+                              3.25,
+                              3.5,
+                              3.75,
+                              4,
+                              5,
+                              6,
+                              7,
+                              8,
+                              9,
+                              10,
+                              11,
+                              12,
+                              13,
+                              14,
+                              15,
+                              16,
                             ].map((it) => {
+                              if (it == "无")
+                                return {
+                                  text: it,
+                                  value: "",
+                                };
                               return {
                                 text: String(it),
                                 value: Number(String(it)),
                               };
                             }),
                             void 0,
-                            "选择视频播放的速度"
+                            "选择视频播放的固定速度，该值与快捷键调整的倍速冲突"
                           ),
                         ],
                       },
@@ -36259,6 +38502,15 @@
                     void 0,
                     DouYinVideoPlayerShortCut.shortCut
                   ),
+                  UIButtonShortCut(
+                    "下一章",
+                    "如果视频存在【下一章】按钮，则可通过快捷键快捷触发",
+                    "dy-video-shortcut-nextChapter",
+                    void 0,
+                    "点击录入快捷键",
+                    void 0,
+                    DouYinVideoPlayerShortCut.shortCut
+                  ),
                 ],
               },
             ],
@@ -36270,7 +38522,7 @@
             views: [
               {
                 type: "container",
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 views: [
                   UISwitch("上翻页", "dy-keyboard-hook-arrowUp-w", false, void 0, "W"),
                   UISwitch("下翻页", "dy-keyboard-hook-arrowDown-s", false, void 0, "S"),
@@ -36340,7 +38592,7 @@
             afterEnterDeepMenuCallBack: AutoOpenOrClose.afterEnterDeepMenuCallBack,
             views: [
               {
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 type: "container",
                 views: [
                   UISwitch(
@@ -36378,7 +38630,7 @@
             views: [
               {
                 type: "container",
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 views: [
                   UISwitch("【屏蔽】视频信息", "dy-video-bottom-shieldVideoInfoWrap", false),
                   UISwitch(
@@ -36400,6 +38652,13 @@
                     void 0,
                     "例如：<code>相关搜索</code>、<code>AI搜索</code>、<code>合集</code>、<code>汽水音乐</code>...等"
                   ),
+                  UISwitch(
+                    "【屏蔽】视频标签",
+                    "dy-video-blockVideoTag",
+                    false,
+                    void 0,
+                    "黄色的标签，例如：<code>#女团</code>"
+                  ),
                   UISwitch("【屏蔽】及时接收作品更新提醒", "dy-video-blockClickUpdateReminder", false),
                   UISwitch(
                     "【屏蔽】作者声明",
@@ -36420,7 +38679,7 @@
             views: [
               {
                 type: "container",
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 views: [
                   UISwitch("【屏蔽】播放器组件", "shieldBottomVideoToolBar", false, void 0, "整个播放器组件"),
                   UISwitch("【屏蔽】播放", "shieldBottomVideoToolBar-play", false, void 0, "播放|暂停按钮"),
@@ -36455,7 +38714,7 @@
             views: [
               {
                 type: "container",
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 views: [
                   UISwitch("【屏蔽】清屏", "dy-video-player-block-right-menu-clearScreen"),
                   UISwitch("【屏蔽】评论", "dy-video-player-block-right-menu-comment"),
@@ -36487,7 +38746,7 @@
             views: [
               {
                 type: "container",
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 views: [
                   UISwitch("【屏蔽】右侧的展开评论按钮", "shieldRightExpandCommentButton"),
                   UISwitch("【屏蔽】搜索悬浮栏", "shieldSearchFloatingBar", false, void 0, "一般出现在左上角"),
@@ -36514,6 +38773,7 @@
                     "该图标暂停视频时显示在视频中间"
                   ),
                   UISwitch("【屏蔽】ESC或Y可退出网页全屏", "dy-video-watchAndRemoveFullScreenTip", false),
+                  UISwitch("【屏蔽】消息", "dy-video-blockMessage", false, void 0, "一般出现在视频的右上角"),
                 ],
               },
             ],
@@ -36525,7 +38785,7 @@
             views: [
               {
                 type: "container",
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text("顶部的TAB"),
                 views: [
                   UISwitch("【屏蔽】详情", "dy-video-comment-blockDetails"),
                   UISwitch("【屏蔽】TA的作品", "dy-video-comment-blockTAWork"),
@@ -36538,7 +38798,7 @@
               },
               {
                 type: "container",
-                text: "",
+                text: "评论下方的工具栏",
                 views: [
                   UISwitch("【屏蔽】回复", "dy-video-comment-blockReply"),
                   UISwitch("【屏蔽】分享", "dy-video-comment-blockShare"),
@@ -36548,7 +38808,7 @@
               },
               {
                 type: "container",
-                text: "",
+                text: "其它",
                 views: [
                   UISwitch("【屏蔽】底部的评论工具栏", "dy-video-shieldUserCommentToolBar"),
                   UISwitch(
@@ -36569,7 +38829,7 @@
             views: [
               {
                 type: "container",
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 views: [
                   UISwitch(
                     "【屏蔽】点击或按<code>F</code>进入直播间",
@@ -36694,7 +38954,7 @@
             afterEnterDeepMenuCallBack: AutoOpenOrClose.afterEnterDeepMenuCallBack,
             views: [
               {
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 type: "container",
                 views: [
                   UISwitch(
@@ -36757,39 +39017,6 @@
                     ],
                     void 0,
                     ["通用", "布局屏蔽-左侧导航栏", "【屏蔽】左侧导航栏"].map((it) => `<code>${it}</code>`).join("-")
-                  ),
-                ],
-              },
-            ],
-          },
-          {
-            text: "布局屏蔽-顶部导航栏",
-            type: "deepMenu",
-            views: [
-              {
-                text: "",
-                type: "container",
-                views: [
-                  UISelect(
-                    "【屏蔽】顶部导航栏",
-                    "search-shieldTopNavigator",
-                    -1,
-                    () => [
-                      {
-                        text: `跟随主设置（${PopsPanelStorageApi.get("shieldTopNavigator") ? "是" : "否"}）`,
-                        value: -1,
-                      },
-                      {
-                        text: "是",
-                        value: 1,
-                      },
-                      {
-                        text: "否",
-                        value: 0,
-                      },
-                    ],
-                    void 0,
-                    ["通用", "布局屏蔽-顶部导航栏", "【屏蔽】顶部导航栏"].map((it) => `<code>${it}</code>`).join("-")
                   ),
                 ],
               },
@@ -36871,6 +39098,7 @@
                       value: "switch-video-play-state",
                     },
                   ]),
+                  UISwitch("显示直播间在线观众具体人数", "dy-live-showLiveRoomAudienceCount", false),
                 ],
               },
               {
@@ -36995,7 +39223,7 @@
             views: [
               {
                 type: "container",
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 views: [
                   UISwitch("三屏画面", "dy-live-threeScreen", false, void 0, "S"),
                   UISwitch("刷新", "dy-live-refresh", false, void 0, "R"),
@@ -37071,7 +39299,7 @@
             afterEnterDeepMenuCallBack: AutoOpenOrClose.afterEnterDeepMenuCallBack,
             views: [
               {
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 type: "container",
                 views: [
                   UISwitch(
@@ -37125,7 +39353,7 @@
             views: [
               {
                 type: "container",
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 views: [UISwitch("【屏蔽】播放器组件", "dy-live-player-block", false, void 0, "整个播放器组件")],
               },
               {
@@ -37159,7 +39387,7 @@
             afterEnterDeepMenuCallBack: AutoOpenOrClose.afterEnterDeepMenuCallBack,
             views: [
               {
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 type: "container",
                 views: [
                   UISwitch("【屏蔽】聊天室", "live-shieldChatRoom"),
@@ -37224,7 +39452,7 @@
             views: [
               {
                 type: "container",
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 views: [
                   UISwitch("【屏蔽】用户名", "dy-user-block-name"),
                   UISwitch("【屏蔽】关注", "dy-user-block-follow"),
@@ -37255,7 +39483,7 @@
             views: [
               {
                 type: "container",
-                text: AutoOpenOrClose.text,
+                text: AutoOpenOrClose.text(),
                 views: [
                   UISwitch("【屏蔽】作品", "dy-user-works-block-works"),
                   UISwitch("【屏蔽】推荐", "dy-user-works-block-recommend"),
@@ -37452,6 +39680,13 @@
             "注意：请勿和推荐页面自带的<code>连播</code>功能同时使用"
           ),
           UISwitch("禁用视频满意评价", "dy-recommend-disableVideoSatisfaction"),
+          UISwitch(
+            "[beta] 随机用户画像",
+            "dy-hook-recommend-no-user-profile",
+            void 0,
+            void 0,
+            "用随机的用户画像去拉取推荐视频"
+          ),
         ],
       },
     ],
@@ -37478,6 +39713,56 @@
       },
     ],
   };
+  var PanelChatConfig = {
+    id: "panel-config-chat",
+    title: "聊天",
+    views: [
+      {
+        type: "container",
+        text: "续火花",
+        views: [
+          UISwitch("启用", "dy-chat-autoKeepTheSparkAlive", false),
+          UIButton(
+            "最后执行时间",
+            "自动执行续火花的时间，可点击按钮进行时间重置",
+            () => {
+              const timeStamp = Panel.getValue("dy-chat-autoKeepTheSparkAlive-latestRunTimeStamp");
+              if (timeStamp) return utils.formatTime(timeStamp);
+              return "无";
+            },
+            void 0,
+            false,
+            false,
+            "primary",
+            () => {
+              if (confirm("是否要重置最后执行时间？")) {
+                Panel.deleteValue("dy-chat-autoKeepTheSparkAlive-latestRunTimeStamp");
+                qmsg.success("重置成功");
+              }
+            }
+          ),
+          UIInput(
+            "",
+            "dy-chat-autoKeepTheSparkAlive-sendText",
+            "续火花",
+            "用于发送消息的内容",
+            void 0,
+            "请输入发送消息的内容"
+          ),
+          UITextArea("用户列表", "dy-chat-autoKeepTheSparkAlive-userList", "", "用户uid，每行一个（注意：不是抖音号）"),
+        ],
+        afterAddToUListCallBack(viewConfig, container) {
+          const $style = document.createElement("style");
+          $style.textContent = `
+            [data-key="dy-chat-autoKeepTheSparkAlive-userList"] .pops-panel-textarea textarea{
+                height: 150px;
+            }
+          `;
+          container.target?.appendChild($style);
+        },
+      },
+    ],
+  };
   PanelContent.addContentConfig([
     PanelGeneralConfig,
     PanelVideoConfig,
@@ -37486,6 +39771,7 @@
     PanelLiveConfig,
     PanelFollowrConfig,
     PanelUserConfig,
+    PanelChatConfig,
     PanelHotConfig,
   ]);
   PanelContent.addContentConfig([

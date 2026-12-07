@@ -6,36 +6,96 @@ import { Panel } from "@components/setting/panel";
 
 export const DouYinSearchBlock = {
   init() {
-    Panel.execMenuOnce("douyin-search-shieldReleatedSearches", () => {
-      return this.shieldReleatedSearches();
-    });
-    Panel.execMenuOnce("douyin-search-blockAIAsk", () => {
-      return this.blockAIAsk();
-    });
-    Panel.execMenuOnce("douyin-search-blockAskAI", () => {
-      return this.blockAskAI();
-    });
-    Panel.execMenuOnce("dy-search-blockUserLiveFlashingAvatar", () => {
-      return this.blockUserLiveFlashingAvatar();
-    });
-    Panel.execMenuOnce("dy-search-blockKeywordsOptions", () => {
-      return this.blockKeywordsOptions();
-    });
-    Panel.execMenuOnce("dy-search-blockSideBar", () => {
-      return this.blockSideBar();
-    });
-    Panel.execMenuOnce("dy-search-blockAIAssistant", () => {
-      return this.blockAIAssistant();
-    });
-    Panel.execMenuOnce("dy-search-blockColumn", () => {
-      return this.blockColumn();
-    });
-    Panel.execMenuOnce("dy-search-blockSingleColumn", () => {
-      return this.blockSingleColumn();
-    });
-    Panel.execMenuOnce("dy-search-blockFilter", () => {
-      return this.blockFilter();
-    });
+    Panel.execMenuOnce(
+      "douyin-search-shieldReleatedSearches",
+      () => {
+        if (!DouYinRouter.isSearch()) return;
+        return this.shieldReleatedSearches();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "douyin-search-blockAIAsk",
+      () => {
+        if (!DouYinRouter.isSearch()) return;
+        return this.blockAIAsk();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "douyin-search-blockAskAI",
+      () => {
+        if (!DouYinRouter.isSearch()) return;
+        return this.blockAskAI();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "dy-search-blockUserLiveFlashingAvatar",
+      () => {
+        if (!DouYinRouter.isSearch()) return;
+        return this.blockUserLiveFlashingAvatar();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "dy-search-blockKeywordsOptions",
+      () => {
+        if (!DouYinRouter.isSearch()) return;
+        return this.blockKeywordsOptions();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "dy-search-blockSideBar",
+      () => {
+        if (!DouYinRouter.isSearch()) return;
+        return this.blockSideBar();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "dy-search-blockAIAssistant",
+      () => {
+        if (!DouYinRouter.isSearch()) return;
+        return this.blockAIAssistant();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "dy-search-blockColumn",
+      () => {
+        if (!DouYinRouter.isSearch()) return;
+        return this.blockColumn();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "dy-search-blockSingleColumn",
+      () => {
+        if (!DouYinRouter.isSearch()) return;
+        return this.blockSingleColumn();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "dy-search-blockFilter",
+      () => {
+        if (!DouYinRouter.isSearch()) return;
+        return this.blockFilter();
+      },
+      void 0,
+      true
+    );
     this.resizeSearchFilterBar();
   },
   /**
@@ -43,6 +103,7 @@ export const DouYinSearchBlock = {
    */
   resizeSearchFilterBar() {
     DOMUtils.onReady(() => {
+      if (!DouYinRouter.isSearch()) return;
       const $searchFilter = $<HTMLElement>("div:has(+#search-result-container)");
       const $searchResultContainer = $<HTMLElement>("#search-result-container");
       if (!$searchFilter) {

@@ -1,7 +1,9 @@
 import { $$, log } from "@/env";
+import { DouYinShortCut } from "@/main/DouYinShortCut";
 import { ShortCut, type ShortCutOption } from "@components/utils/ShortCut";
 import { Panel } from "@components/setting/panel";
 import { DouYinElementUtil } from "@/utils/DouYinElementUtil";
+import { DouYinUtils } from "@/utils/DouYinUtils";
 import Qmsg from "qmsg";
 import { DouYinRouter } from "@/router/DouYinRouter";
 
@@ -12,11 +14,15 @@ export const DouYinLiveShortCut = {
   },
   init() {
     this.shortCut.initGlobalKeyboardListener(this.getShortCutOptions(), {
+      capture: true,
       beforeCallBack() {
-        if (!DouYinRouter.isLive()) {
-          // 仅允许在直播页面下生效
+        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter() || DouYinUtils.isIgnoreKeyboardTarget()) {
+          // 仅允许在直播页面且非输入框焦点下生效
           return false;
         }
+        return {
+          onlyStopPropagation: true,
+        };
       },
     });
   },
@@ -93,3 +99,6 @@ export const DouYinLiveShortCut = {
     };
   },
 };
+
+DouYinShortCut.shortCut.addOtherShortCutInstance(DouYinLiveShortCut.shortCut);
+DouYinLiveShortCut.shortCut.addOtherShortCutInstance(DouYinShortCut.shortCut);

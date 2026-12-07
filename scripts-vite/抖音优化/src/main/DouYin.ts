@@ -26,10 +26,11 @@ import { DouYinVideoPlayer } from "./video/player/DouYinVideoPlayer";
 import { DouYinUrlHandler } from "@/router/DouYinUrlHandler";
 import { DouYinRouterChangeData } from "./DouYinRouterChangeData";
 import { DouYinShortCut } from "./DouYinShortCut";
+import { DyChat } from "./chat/DyChat";
 
 export const DouYin = {
   init() {
-    if (!(DouYinRouter.isIndex() || DouYinRouter.isLive())) {
+    if (!(DouYinRouter.isIndex() || DouYinRouter.isLive()) || DouYinRouter.isLiveUCenter()) {
       // 抖音会加载多个同域 iframe；非目标 iframe 跳过初始化即可，不应制造 error 噪音。
       if (!CommonUtil.isTopWindow()) {
         log.info("当前 iframe 不在主站或直播页面，跳过初始化");
@@ -52,6 +53,17 @@ export const DouYin = {
     DouYinLifecycle.register("douyin-route-init", "route", () => {
       DouYinPerformance.measure("douyin.route.init", () => this.initRouteScope());
     });
+    // 快捷键劫持放到最后，避免自定义快捷键也被劫持。
+    DouYinLifecycle.register(
+      "douyin-global-hook-init",
+      "global",
+      () => {
+        DouYinPerformance.measure("douyin.global.hook.init", () => DouYinHook.init());
+      },
+      {
+        singleton: true,
+      }
+    );
   },
   /**
    * 初始化整个脚本生命周期内只需要注册一次的全局能力。
@@ -61,16 +73,20 @@ export const DouYin = {
       return this.removeAds();
     });
     DouYinGestureBackClearHash();
-    DouYinHook.init();
     DouYinNetWorkHook.init();
     DouYinBlock.init();
     DouYinShortCut.init();
     Panel.execMenuOnce("watchLoginDialogToClose", () => {
       return DouYinAccount.watchLoginDialogToClose();
     });
-    Panel.execMenuOnce("disguiseLogin", () => {
-      return DouYinAccount.disguiseLogin();
-    });
+    Panel.execMenuOnce(
+      "disguiseLogin",
+      () => {
+        return DouYinAccount.disguiseLogin();
+      },
+      void 0,
+      true
+    );
     Panel.execMenuOnce("dy-initialScale", () => {
       return this.initialScale();
     });
@@ -89,6 +105,10 @@ export const DouYin = {
 
     Panel.execMenuOnce("dy-search-click-to-new-tab", () => {
       return this.navSearchClickToNewTab();
+    });
+
+    Panel.execMenuOnce("dy-chat-autoKeepTheSparkAlive", () => {
+      return DyChat.autoKeepTheSparkAlive();
     });
   },
   /**
@@ -128,6 +148,9 @@ export const DouYin = {
       } else if (DouYinRouter.isHot()) {
         log.info(`Router: 热点榜`);
         this.initRouteModule("hot", () => DouYinHot.init());
+      } else if (DouYinRouter.isChat()) {
+        log.info(`Router: 聊天页面`);
+        this.initRouteModule("chat", () => DyChat.init());
       } else {
         log.warn("子router: " + window.location.href);
       }
@@ -193,8 +216,9 @@ export const DouYin = {
    * 移除<meta>标签name="apple-itunes-app"
    */
   async removeMetaAppleItunesApp() {
-    const $metaList = await DOMUtils.waitNodeList<NodeListOf<HTMLMeterElement>>(
-      ['meta[name="apple-itunes-app"]'],
+    const $metaList = await DOMUtils.waitNodeList<NodeListOf<HTMLMetaElement>>(
+      'meta[name="apple-itunes-app"]',
+      document,
       10000
     );
     if (!$metaList) {

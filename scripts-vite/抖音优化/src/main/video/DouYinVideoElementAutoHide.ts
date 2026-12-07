@@ -1,7 +1,10 @@
-import { $, addStyle, DOMUtils, utils } from "@/env";
+import { $$, addStyle, DOMUtils, utils } from "@/env";
 import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
+import { DouYinRouter } from "@/router/DouYinRouter";
 import { Panel } from "@components/setting/panel";
+
+export const DouYinVideoElementAutoHideInjectAttr = "data-is-inject-mouse-hide";
 
 const createElementAutoHideTaskId = (delayTimeKey: string, selectors: string[]) => {
   const text = `${delayTimeKey}:${selectors.join("|")}`;
@@ -16,140 +19,153 @@ const createElementAutoHideTaskId = (delayTimeKey: string, selectors: string[]) 
  * 自动隐藏元素
  * @param delayTimeKey 延迟时间
  * @param selectors 选择器
+ * @param opacityIsImportant 是否强制应用透明度
  */
-export const DouYinVideoElementAutoHide = (delayTimeKey: string, selectors: string[]) => {
-  const isInjectAttrName = "data-is-inject-mouse-hide";
+export const DouYinVideoElementAutoHide = (
+  delayTimeKey: string,
+  selectors: string[],
+  opacityIsImportant: boolean = true
+) => {
   const opacityShowAttrName = "data-opacity-show";
   const opacityHideAttrName = "data-opacity-hide";
   const result: any[] = [];
-  const delayTime = () => Panel.getValue<number>(delayTimeKey);
+  const delayTime = Panel.getDynamicValue<number>(delayTimeKey, Panel.getDefaultValue(delayTimeKey));
+  result.push(delayTime.destory);
 
-  const hideStyle = (__delayTime__ = delayTime()) => {
+  const hideCSSText = (__delayTime__ = delayTime.value) => {
+    const importantCSSText = opacityIsImportant ? " !important" : "";
     if (__delayTime__ === 0) {
       // 直接隐藏
       return /*css*/ `
             ${selectors.join(",")}{
-                opacity: 0 !important;
-                
-                &:hover,
-                &[${opacityShowAttrName}]{
-                    opacity: 1 !important;
+                opacity: 0${importantCSSText};
+                transition: ${__delayTime__ === 0 ? "none !important;" : "opacity .3s linear !important;"}
+
+                &[${opacityHideAttrName}]{
+                    opacity: 0${importantCSSText};
                 }
-                ${__delayTime__ === 0 ? "transition: none !important;" : ""}
+                &[${opacityShowAttrName}],
+                &:hover{
+                    opacity: 1${importantCSSText};
+                }
             }
             `;
     } else {
       // 主动添加隐藏属性才会隐藏
       return /*css*/ `
             ${selectors.join(",")}{
+                transition: opacity .3s linear !important;
+
                 &[${opacityHideAttrName}]{
-                    opacity: 0 !important;
+                    opacity: 0${importantCSSText};
+                }
+                &[${opacityShowAttrName}]{
+                    opacity: 1${importantCSSText};
                 }
                 &:hover{
-                    opacity: 1 !important;
+                    opacity: 1${importantCSSText};
                 }
             }
             `;
     }
   };
-  const $style = addStyle(hideStyle());
+  const $style = addStyle(hideCSSText());
   result.push($style);
-  const listenerId = Panel.addValueChangeListener(delayTimeKey, (key, newValue, oldValue) => {
-    DOMUtils.html($style, hideStyle(newValue));
+  const listenerId = Panel.addValueChangeListener(delayTimeKey, (key, newValue) => {
+    DOMUtils.html($style, hideCSSText(newValue));
   });
   result.push(() => {
     Panel.removeValueChangeListener(listenerId);
   });
+  const elementCleanups = new Map<HTMLElement, () => void>();
+  const cleanupDisconnectedElements = () => {
+    elementCleanups.forEach((cleanup, $el) => {
+      if (!$el.isConnected) {
+        cleanup();
+      }
+    });
+  };
   const lockFn = new utils.LockFunction(() => {
     DouYinPerformance.measure(
       "player.observer.elementAutoHide.scan",
       () => {
+        if (DouYinRouter.isLive()) {
+          return;
+        }
+        cleanupDisconnectedElements();
         /** 视频信息列表 */
         selectors.forEach((selector) => {
-          const $el = $<HTMLElement>(`${selector.trim()}:not([${isInjectAttrName}])`);
-          if (!$el) {
-            return;
-          }
+          $$<HTMLElement>(`${selector.trim()}:not([${DouYinVideoElementAutoHideInjectAttr}])`).forEach(($el) => {
+            if ($el.querySelector(`[${DouYinVideoElementAutoHideInjectAttr}]`)) return;
+            if ($el.closest(`[${DouYinVideoElementAutoHideInjectAttr}]`)) return;
+            $el.setAttribute(DouYinVideoElementAutoHideInjectAttr, "");
 
-          $el.setAttribute(isInjectAttrName, "");
-          let timeId: number | undefined = 0;
-          /**
-           * 显示
-           */
-          const show = () => {
-            utils.workerClearTimeout(timeId);
-            if (delayTime() === 0) {
-              // 默认隐藏的，强制显示
-              $el.setAttribute(opacityShowAttrName, "");
-            } else {
-              // 移除隐藏的
-              $el.removeAttribute(opacityHideAttrName);
-            }
-          };
-          /**
-           * 隐藏
-           */
-          const hide = (enableDelayTime: boolean = false) => {
-            utils.workerClearTimeout(timeId);
-            if (enableDelayTime) {
-              timeId = utils.workerSetTimeout(() => {
-                hide(false);
-              }, delayTime());
-              return;
-            }
-            if (delayTime() === 0) {
-              // 这个是默认隐藏，移除显示的
+            let timeId: ReturnType<typeof setTimeout> | undefined;
+            /**
+             * 显示
+             */
+            const show = () => {
+              clearTimeout(timeId);
+              if (delayTime.value === 0) {
+                // 默认隐藏的，强制显示
+                $el.setAttribute(opacityShowAttrName, "");
+              } else {
+                // 移除隐藏
+                $el.removeAttribute(opacityHideAttrName);
+                // 添加强制显示
+                $el.setAttribute(opacityShowAttrName, "");
+              }
+            };
+            /**
+             * 隐藏
+             */
+            const hide = (isEnableDelayTime: boolean = false) => {
+              clearTimeout(timeId);
+              if (isEnableDelayTime) {
+                timeId = setTimeout(() => {
+                  hide(!isEnableDelayTime);
+                }, delayTime.value);
+                return;
+              }
+              if (delayTime.value === 0) {
+                // 这个是默认隐藏，移除显示的
+                $el.removeAttribute(opacityShowAttrName);
+              } else {
+                // 隐藏
+                $el.setAttribute(opacityHideAttrName, "");
+                // 移除强制显示
+                $el.removeAttribute(opacityShowAttrName);
+              }
+            };
+            const interObserver = new IntersectionObserver(
+              (entries) => {
+                DouYinPerformance.measure("player.observer.elementAutoHide.intersection", () => {
+                  const intersection = entries[0];
+                  if (intersection.isIntersecting) {
+                    // 进入视图 强制显示，然后延迟隐藏
+                    show();
+                    hide(true);
+                  }
+                });
+              },
+              {
+                root: null,
+                rootMargin: "50px",
+                threshold: 0.1,
+              }
+            );
+            interObserver.observe($el);
+
+            const cleanupElement = () => {
+              clearTimeout(timeId);
+              interObserver.unobserve($el);
+              interObserver.disconnect();
+              $el.removeAttribute(DouYinVideoElementAutoHideInjectAttr);
               $el.removeAttribute(opacityShowAttrName);
-            } else {
-              // 隐藏
-              $el.setAttribute(opacityHideAttrName, "");
-            }
-          };
-          const showListener = DOMUtils.on($el, ["mouseenter", "touchstart"], (event) => {
-            show();
-          });
-          const hideListener = DOMUtils.on($el, ["mouseleave", "touchend", "touchcancel"], (event) => {
-            hide();
-          });
-          const interObserver = new IntersectionObserver(
-            (entries) => {
-              DouYinPerformance.measure("player.observer.elementAutoHide.intersection", () => {
-                const intersection = entries[0];
-                const intersectionObserverInfo = Reflect.get($el, "data-intersection-observer") || [];
-                if (intersection.isIntersecting) {
-                  // 进入视图 强制显示，然后延迟隐藏
-                  show();
-                  hide(true);
-                  intersectionObserverInfo.push({
-                    time: utils.formatTime(),
-                    message: "进入视图",
-                    isIntersecting: intersection.isIntersecting,
-                  });
-                } else {
-                  // 离开视图 直接显示吧，下次显示就不用强制过渡显示了
-                  // show();
-                  intersectionObserverInfo.push({
-                    time: utils.formatTime(),
-                    message: "离开视图",
-                    isIntersecting: intersection.isIntersecting,
-                  });
-                }
-                Reflect.set($el, "data-intersection-observer", intersectionObserverInfo);
-              });
-            },
-            {
-              root: null,
-              rootMargin: "0px",
-              threshold: 0.03,
-            }
-          );
-          interObserver.observe($el);
-
-          result.push(() => {
-            showListener.off();
-            hideListener.off();
-            interObserver.unobserve($el);
-            interObserver.disconnect();
+              $el.removeAttribute(opacityHideAttrName);
+              elementCleanups.delete($el);
+            };
+            elementCleanups.set($el, cleanupElement);
           });
         });
       },
@@ -179,6 +195,10 @@ export const DouYinVideoElementAutoHide = (delayTimeKey: string, selectors: stri
 
   result.push(() => {
     stopObserver();
+    [...elementCleanups.values()].forEach((cleanup) => {
+      cleanup();
+    });
+    elementCleanups.clear();
   });
 
   return result;

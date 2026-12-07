@@ -1,4 +1,5 @@
 import { DOMUtils, log, utils } from "@/env";
+import { DouYinRouter } from "@/router/DouYinRouter";
 import { Panel } from "@components/setting/panel";
 import { ReactUtils } from "@components/utils/ReactUtils";
 
@@ -21,6 +22,9 @@ export const DouYinLiveDanmaku = {
         return typeof reactPropInst?.onMouseEnter === "function" && typeof reactPropInst?.onMouseLeave === "function";
       },
       set(reactPropInst, $el) {
+        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+          return;
+        }
         log.info(`【屏蔽】送礼信息-弹出弹幕设置面板`);
         const onMouseEnter = reactPropInst.onMouseEnter;
         const onMouseLeave = reactPropInst.onMouseLeave;
@@ -32,6 +36,9 @@ export const DouYinLiveDanmaku = {
             ),
           2000
         ).then(($el) => {
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+            return;
+          }
           try {
             if (!$el) {
               log.error(`【屏蔽】送礼信息-未找到送礼信息按钮`);
@@ -68,6 +75,9 @@ export const DouYinLiveDanmaku = {
         return typeof reactPropInst?.onMouseEnter === "function" && typeof reactPropInst?.onMouseLeave === "function";
       },
       set(reactPropInst, $el) {
+        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+          return;
+        }
         log.info(`【屏蔽】福袋口令-弹出弹幕设置面板`);
         const onMouseEnter = reactPropInst.onMouseEnter;
         const onMouseLeave = reactPropInst.onMouseLeave;
@@ -79,6 +89,9 @@ export const DouYinLiveDanmaku = {
             ),
           2000
         ).then(($el) => {
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+            return;
+          }
           try {
             if (!$el) {
               log.error(`【屏蔽】福袋口令-未找到福袋口令按钮`);

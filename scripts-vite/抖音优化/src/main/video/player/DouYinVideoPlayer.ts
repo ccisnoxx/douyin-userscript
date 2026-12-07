@@ -6,15 +6,16 @@
  */
 import { Panel } from "@components/setting/panel";
 import { DouYinVideoBlock } from "../block/DouYinVideoBlock";
+import { DouYinVideoMobileMode } from "./DouYinVideoMobileMode";
 import { DouYinVideoPlayerBlockMouseHoverTip } from "./DouYinVideoPlayerBlockMouseHoverTip";
 import { commentTimeJump as applyCommentTimeJump } from "./DouYinVideoPlayerCommentTimeJump";
 import { hookCopyLinkButton as applyHookCopyLinkButton } from "./DouYinVideoPlayerCopyLink";
+import { showCompleteLikeCommentCollectShareCount as applyShowCompleteLikeCommentCollectShareCount } from "./DouYinVideoPlayerCounts";
 import { supportVideoDownloader as applySupportVideoDownloader } from "./DouYinVideoPlayerDownloader";
 import {
   autoEnterElementFullScreen as applyAutoEnterElementFullScreen,
   doubleClickAction as applyDoubleClickAction,
   fullScreen as applyFullScreen,
-  gestureBackCloseComment as applyGestureBackCloseComment,
 } from "./DouYinVideoPlayerFullscreen";
 import { waitToRemovePauseDialog as applyWaitToRemovePauseDialog } from "./DouYinVideoPlayerPauseDialog";
 import {
@@ -28,16 +29,12 @@ import { DouYinVideoPlayerShortCut } from "./DouYinVideoPlayerShortCut";
 import { DouYinVideoPlayerState } from "./DouYinVideoPlayerState";
 import {
   allowSelectTitleText as applyAllowSelectTitleText,
+  autoHideBottomControls as applyAutoHideBottomControls,
   changeBackgroundColor as applyChangeBackgroundColor,
-  changeCommentToBottom as applyChangeCommentToBottom,
   disableRightToolbarTransform as applyDisableRightToolbarTransform,
-  mobileMode as applyMobileMode,
   playerCollectShowScroll as applyPlayerCollectShowScroll,
   removeStyleBottom as applyRemoveStyleBottom,
-  repairVideoProgressBar as applyRepairVideoProgressBar,
   rightToolBarAutoHide as applyRightToolBarAutoHide,
-  titleInfoAutoHide as applyTitleInfoAutoHide,
-  videoControlsAutoHide as applyVideoControlsAutoHide,
 } from "./DouYinVideoPlayerStyles";
 import type {
   VideoPlayerDoubleClickAction,
@@ -55,6 +52,7 @@ export const DouYinVideoPlayer = {
       DouYinVideoPlayerShortCut.init();
     });
     DouYinVideoPlayerBlockMouseHoverTip.init();
+    DouYinVideoMobileMode.init();
     registerVideoPlayerSettingBindings(this);
   },
   fullScreen(mode: VideoPlayerFullScreenMode) {
@@ -67,7 +65,7 @@ export const DouYinVideoPlayer = {
     return applyDoubleClickAction(action);
   },
   changeCommentToBottom() {
-    return applyChangeCommentToBottom();
+    return DouYinVideoMobileMode.changeCommentToBottom();
   },
   chooseQuality(mode = 0) {
     return applyChooseQuality(mode);
@@ -82,25 +80,22 @@ export const DouYinVideoPlayer = {
     return applyHookCopyLinkButton();
   },
   mobileMode() {
-    return applyMobileMode();
+    return DouYinVideoMobileMode.mobileMode();
   },
   repairVideoProgressBar() {
-    return applyRepairVideoProgressBar();
+    return DouYinVideoMobileMode.repairVideoProgressBar();
   },
   changeBackgroundColor(color: string) {
     return applyChangeBackgroundColor(color);
   },
-  titleInfoAutoHide() {
-    return applyTitleInfoAutoHide();
-  },
-  videoControlsAutoHide() {
-    return applyVideoControlsAutoHide();
+  autoHideBottomControls(value: "info" | "controls" | "info-controls") {
+    return applyAutoHideBottomControls(value);
   },
   rightToolBarAutoHide() {
     return applyRightToolBarAutoHide();
   },
   gestureBackCloseComment() {
-    return applyGestureBackCloseComment();
+    return DouYinVideoMobileMode.gestureBackCloseComment();
   },
   waitToRemovePauseDialog() {
     return applyWaitToRemovePauseDialog();
@@ -114,7 +109,7 @@ export const DouYinVideoPlayer = {
   objectFit(value: string) {
     return applyObjectFit(value);
   },
-  playbackrate(rate: number) {
+  playbackrate(rate: number | string) {
     return applyPlaybackrate(rate);
   },
   allowSelectTitleText() {
@@ -125,5 +120,8 @@ export const DouYinVideoPlayer = {
   },
   commentTimeJump() {
     return applyCommentTimeJump();
+  },
+  showCompleteLikeCommentCollectShareCount() {
+    return applyShowCompleteLikeCommentCollectShareCount();
   },
 };

@@ -3,6 +3,7 @@ import { DouYinLiveMessage } from "@/main/live/DouYinLiveMessage";
 import { DouYinLiveMessageFilter } from "@/main/live/DouYinLiveMessageFilter";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { DouYinElementUtil } from "@/utils/DouYinElementUtil";
+import { DouYinUtils } from "@/utils/DouYinUtils";
 import { OriginPrototype } from "@components/env.base";
 import { Hook } from "@components/hook/Hook";
 import { Panel } from "@components/setting/panel";
@@ -64,26 +65,8 @@ export const DouYinHook = {
      * @returns
      * + true 忽略
      */
-    const isIgnore = (): boolean => {
-      const $shadowRootActive = document.activeElement?.shadowRoot?.activeElement;
-      const $active = $shadowRootActive ?? document.activeElement;
-      if ($active == null) return true;
-      // 输入框内不触发
-      const isInputNode = ["input", "textarea"].includes($active?.tagName?.toLowerCase());
-      if (isInputNode) return true;
-      const isCommentEditor = Boolean(
-        $active?.closest(".DraftEditor-editorContainer") ||
-        $active?.closest(".im-richtext-container") ||
-        // 评论区输入框
-        $active?.closest(".comment-input-container") ||
-        // 弹幕输入框
-        $active?.closest(".danmakuInputContainer")
-      );
-      if (isCommentEditor) return true;
-      // pops弹窗内
-      const isInPops = $active?.closest(".pops") && $active?.getRootNode() instanceof ShadowRoot;
-      if (isInPops) return true;
-      return false;
+    const isIgnore = ($target?: HTMLElement): boolean => {
+      return DouYinUtils.isIgnoreKeyboardTarget($target);
     };
     let timeId: number;
 
@@ -93,6 +76,9 @@ export const DouYinHook = {
      */
     const callback = (keyboardEvent: KeyboardEvent) => {
       let flag = false;
+      if (DouYinRouter.isLiveUCenter()) {
+        return flag;
+      }
       /** 键值字符串 */
       const code = keyboardEvent.code;
       /** 组合键列表 */
@@ -140,6 +126,7 @@ export const DouYinHook = {
             if (option.code !== "Space") return;
             if (DouYinRouter.isChat() || DouYinRouter.isLive()) return;
             utils.workerClearTimeout(timeId);
+            if (isIgnore()) return;
             timeId = utils.workerSetTimeout(() => {
               const videosInViewVideoList = DouYinElementUtil.getInViewVideo();
               const playInViewList = DouYinElementUtil.getInViewPlayButton();
@@ -274,28 +261,8 @@ export const DouYinHook = {
       ];
 
       const otherKeyboardConfigList: typeof keyboardConfigList = [];
-      if (DouYinRouter.isIndex()) {
-        // 主站
-        otherKeyboardConfigList.push(
-          {
-            enableKey: "dy-keyboard-hook-arrowUp-w",
-            code: ["KeyW"],
-          },
-          {
-            enableKey: "dy-keyboard-hook-arrowDown-s",
-            code: ["KeyS"],
-          },
-          {
-            enableKey: "dy-keyboard-hook-videoRewind",
-            code: ["KeyA"],
-          },
-          {
-            enableKey: "dy-keyboard-hook-videoFastForward",
-            code: ["KeyD"],
-          }
-        );
-      } else if (DouYinRouter.isLive()) {
-        // 直播
+      if (DouYinRouter.isLive() && !DouYinRouter.isLiveUCenter()) {
+        // 直播（先于 isIndex 判断，以兼容主站内的 /root/live/ 与 /follow/live/ SPA 直播路由）
         otherKeyboardConfigList.push(
           {
             enableKey: "dy-live-threeScreen",
@@ -324,22 +291,43 @@ export const DouYinHook = {
         );
 
         keyboardConfigList = utils.uniqueArray(keyboardConfigList, otherKeyboardConfigList, (it1, it2) => {
-          const compare1 = it1.code.toSorted().toString();
-          const compare2 = it2.code.toSorted().toString();
+          const compare1 = `${it1.code.toSorted().toString()}|${(it1.otherCodeList ?? []).toSorted().toString()}`;
+          const compare2 = `${it2.code.toSorted().toString()}|${(it2.otherCodeList ?? []).toSorted().toString()}`;
           return compare1 === compare2;
         });
+      } else if (DouYinRouter.isIndex()) {
+        // 主站
+        otherKeyboardConfigList.push(
+          {
+            enableKey: "dy-keyboard-hook-arrowUp-w",
+            code: ["KeyW"],
+          },
+          {
+            enableKey: "dy-keyboard-hook-arrowDown-s",
+            code: ["KeyS"],
+          },
+          {
+            enableKey: "dy-keyboard-hook-videoRewind",
+            code: ["KeyA"],
+          },
+          {
+            enableKey: "dy-keyboard-hook-videoFastForward",
+            code: ["KeyD"],
+          }
+        );
       }
       keyboardConfigList = otherKeyboardConfigList.concat(keyboardConfigList);
       for (let index = 0; index < keyboardConfigList.length; index++) {
         const keyboardConfig = keyboardConfigList[index];
         if (keyboardConfig.code.includes(code)) {
-          // code 匹配
-          if (Array.isArray(keyboardConfig.otherCodeList)) {
-            const findValue = keyboardConfig.otherCodeList.find((item) => !otherCodeList.includes(item));
-            if (findValue) {
-              // otherCodeList 不匹配
-              continue;
-            }
+          // code 匹配，严格比对修饰键，避免无修饰单键规则误拦 Ctrl/Cmd/Alt/Shift 组合键
+          const expectedOtherCodeList = keyboardConfig.otherCodeList ?? [];
+          if (
+            otherCodeList.length !== expectedOtherCodeList.length ||
+            expectedOtherCodeList.some((item) => !otherCodeList.includes(item))
+          ) {
+            // otherCodeList 不匹配
+            continue;
           }
           if (!Panel.getValue(keyboardConfig.enableKey)) {
             // 未启用
@@ -383,7 +371,10 @@ export const DouYinHook = {
         overrideTarget: false,
       }
     );
-    return listener.off;
+    return () => {
+      utils.workerClearTimeout(timeId);
+      listener.off();
+    };
   },
   /**
    * 对直播消息过滤的劫持
@@ -461,10 +452,17 @@ export const DouYinHook = {
   /**
    * 劫持消息解码函数
    */
-  async hookLiveMessageDecoder() {
-    DouYinLiveMessageFilter.init();
-    // return DouYinLiveMessage.filterMessage();
-    const decoder = await DOMUtils.wait(() => {
+  hookLiveMessageDecoder() {
+    let cleaned = false;
+    const cleanupFilter = DouYinLiveMessageFilter.init();
+    const innerCleanups: (() => void)[] = [];
+    const runInnerCleanups = () => {
+      for (let index = innerCleanups.length - 1; index >= 0; index--) {
+        innerCleanups[index]();
+      }
+      innerCleanups.length = 0;
+    };
+    DOMUtils.wait(() => {
       // @ts-expect-error
       const __MESSAGE_INSTANCE__ = unsafeWindow["__MESSAGE_INSTANCE__"];
       const decoder: {
@@ -476,33 +474,52 @@ export const DouYinHook = {
         data: decoder,
         success: typeof decoder?.decode === "function",
       };
-    }, 5000);
-    if (!decoder) {
-      log.warn("can't find live message decoder");
-      return DouYinLiveMessage.filterMessage();
-    }
-    log.success("hook live message decode success");
-    const decode = decoder?.decode;
-    decoder.decode = async function (...args2: any[]) {
-      const [_, method] = args2;
-      const payload = await Reflect.apply(decode, this, args2);
-      const flag = await DouYinLiveMessage.execFilter(
-        {
-          payload: payload,
-        },
-        method
-      );
-      if (typeof flag === "boolean" && flag) {
-        if (import.meta.env.DEV) {
-          log.success(`过滤：`, payload);
-        }
-        return {};
+    }, 5000).then((decoder) => {
+      if (cleaned || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+        return;
       }
-      return payload;
-    };
+      if (!decoder) {
+        log.warn("can't find live message decoder");
+        const fallbackResult = DouYinLiveMessage.filterMessage();
+        fallbackResult.forEach((item) => {
+          if (typeof item === "function") {
+            innerCleanups.push(item);
+          } else if (item instanceof Element) {
+            innerCleanups.push(() => {
+              item.remove();
+            });
+          }
+        });
+        return;
+      }
+      log.success("hook live message decode success");
+      const decode = decoder?.decode;
+      decoder.decode = async function (...args2: any[]) {
+        const [_, method] = args2;
+        const payload = await Reflect.apply(decode, this, args2);
+        const flag = await DouYinLiveMessage.execFilter(
+          {
+            payload: payload,
+          },
+          method
+        );
+        if (typeof flag === "boolean" && flag) {
+          if (import.meta.env.DEV) {
+            log.success(`过滤：`, payload);
+          }
+          return {};
+        }
+        return payload;
+      };
+      innerCleanups.push(() => {
+        decoder.decode = decode;
+      });
+    });
     return [
       () => {
-        decoder.decode = decode;
+        cleaned = true;
+        runInnerCleanups();
+        cleanupFilter();
       },
     ];
   },

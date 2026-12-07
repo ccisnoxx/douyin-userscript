@@ -1,33 +1,84 @@
 import { addStyle, DOMUtils, log } from "@/env";
+import { DouYinRouter } from "@/router/DouYinRouter";
 import { addBlockCSS } from "@components/env.base";
 import { Panel } from "@components/setting/panel";
 
+const isLiveBlockActive = () => DouYinRouter.isLive() && !DouYinRouter.isLiveUCenter();
+
 export const DouYinLiveBlock_ChatRoom = {
   init() {
-    Panel.execMenuOnce("live-shieldChatRoom", () => {
-      return this.shieldChatRoom();
-    });
-    Panel.execMenuOnce("live-shielChatRoomVipSeats", () => {
-      return this.shielChatRoomVipSeats();
-    });
-    Panel.execMenuOnce("live-shieldDoubleScreen", () => {
-      return this.shieldDoubleScreen();
-    });
-    Panel.execMenuOnce("dy-live-shieldUserLevelIcon", () => {
-      return this.shieldUserLevelIcon();
-    });
-    Panel.execMenuOnce("dy-live-shieldUserVIPIcon", () => {
-      return this.shieldUserVIPIcon();
-    });
-    Panel.execMenuOnce("dy-live-shieldUserFansIcon", () => {
-      return this.shieldUserFansIcon();
-    });
-    Panel.execMenuOnce("dy-live-shieldMessage", () => {
-      return this.shieldMessage();
-    });
-    Panel.execMenuOnce("dy-live-blockBottomArea", () => {
-      return this.blockBottomArea();
-    });
+    Panel.execMenuOnce(
+      "live-shieldChatRoom",
+      () => {
+        if (!isLiveBlockActive()) return;
+        return this.shieldChatRoom();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "live-shielChatRoomVipSeats",
+      () => {
+        if (!isLiveBlockActive()) return;
+        return this.shielChatRoomVipSeats();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "live-shieldDoubleScreen",
+      () => {
+        if (!isLiveBlockActive()) return;
+        return this.shieldDoubleScreen();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "dy-live-shieldUserLevelIcon",
+      () => {
+        if (!isLiveBlockActive()) return;
+        return this.shieldUserLevelIcon();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "dy-live-shieldUserVIPIcon",
+      () => {
+        if (!isLiveBlockActive()) return;
+        return this.shieldUserVIPIcon();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "dy-live-shieldUserFansIcon",
+      () => {
+        if (!isLiveBlockActive()) return;
+        return this.shieldUserFansIcon();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "dy-live-shieldMessage",
+      () => {
+        if (!isLiveBlockActive()) return;
+        return this.shieldMessage();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "dy-live-blockBottomArea",
+      () => {
+        if (!isLiveBlockActive()) return;
+        return this.blockBottomArea();
+      },
+      void 0,
+      true
+    );
   },
   /**
    * 【屏蔽】评论区（聊天室）
@@ -103,13 +154,13 @@ export const DouYinLiveBlock_ChatRoom = {
    */
   shieldMessage() {
     log.info("【屏蔽】信息播报");
-    // 暂时失效
     return [
       addBlockCSS(
         "#chatroom .webcast-chatroom___bottom-message",
         // 上面的滚动播报，xxx进入/加入了直播间
-        `#chatroom > div > div> pace-island:has(div[style*="new_grade_enter"])`,
-        '#chatroom > div > div> div:has(div[style*="new_grade_enter"])'
+        `#chatroom > div > div> pace-island:has([style*="new_grade_enter"])`,
+        '#chatroom > div > div> div:has([style*="new_grade_enter"])',
+        '#chatroom > div > div> div:has([style*="/enter"])'
       ),
     ];
   },
@@ -128,9 +179,15 @@ export const DouYinLiveBlock_ChatRoom = {
 
 export const DouYinLiveBlock_VideoAreaRightMenu = {
   init() {
-    Panel.execMenuOnce("dy-live-blockVideoRightMenu-downloadClient", () => {
-      return this.blockDownloadClient();
-    });
+    Panel.execMenuOnce(
+      "dy-live-blockVideoRightMenu-downloadClient",
+      () => {
+        if (!isLiveBlockActive()) return;
+        return this.blockDownloadClient();
+      },
+      void 0,
+      true
+    );
   },
   /**
    * 【屏蔽】右键菜单-下载客户端
@@ -151,27 +208,69 @@ export const DouYinLiveBlock_VideoAreaRightMenu = {
  */
 export const DouYinLiveBlock = {
   init() {
-    Panel.execMenuOnce("live-shieldGiftColumn", () => {
-      return this.shieldGiftColumn();
-    });
-    Panel.execMenuOnce("live-shieldTopToolBarInfo", () => {
-      return this.shieldTopToolBarInfo();
-    });
-    Panel.execMenuOnce("live-shieldGiftEffects", () => {
-      return this.shieldGiftEffects();
-    });
-    Panel.execMenuOnce("live-shieldLucky", () => {
-      return this.shieldLucky();
-    });
-    Panel.execMenuOnce("live-shielYellowCar", () => {
-      return this.shieldYellowCar();
-    });
-    Panel.execMenuOnce("live-shieldDanmuku", () => {
-      return this.shieldDanmu();
-    });
-    Panel.execMenuOnce("live-block-exhibition-banner-dylive-tooltip", () => {
-      return this.block_exhibition_banner_dylive_tooltip();
-    });
+    Panel.execMenuOnce(
+      "live-shieldGiftColumn",
+      () => {
+        if (!isLiveBlockActive()) return;
+        return this.shieldGiftColumn();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "live-shieldTopToolBarInfo",
+      () => {
+        if (!isLiveBlockActive()) return;
+        return this.shieldTopToolBarInfo();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "live-shieldGiftEffects",
+      () => {
+        if (!isLiveBlockActive()) return;
+        return this.shieldGiftEffects();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "live-shieldLucky",
+      () => {
+        if (!isLiveBlockActive()) return;
+        return this.shieldLucky();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "live-shielYellowCar",
+      () => {
+        if (!isLiveBlockActive()) return;
+        return this.shieldYellowCar();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "live-shieldDanmuku",
+      () => {
+        if (!isLiveBlockActive()) return;
+        return this.shieldDanmu();
+      },
+      void 0,
+      true
+    );
+    Panel.execMenuOnce(
+      "live-block-exhibition-banner-dylive-tooltip",
+      () => {
+        if (!isLiveBlockActive()) return;
+        return this.block_exhibition_banner_dylive_tooltip();
+      },
+      void 0,
+      true
+    );
     DouYinLiveBlock_ChatRoom.init();
     DouYinLiveBlock_VideoAreaRightMenu.init();
   },
@@ -202,14 +301,23 @@ export const DouYinLiveBlock = {
       }`),
     ];
 
+    let cleaned = false;
+    let $multiCameraStyle: HTMLStyleElement | undefined;
     // 兼容 多机位
     DOMUtils.waitNode("#BottomLayout:contains('多机位')", 10000).then(($el) => {
-      if (!$el) return;
+      if (cleaned || !$el) return;
       DOMUtils.attr($el, "data-multi-camera", "true");
-      result.push(addBlockCSS("#BottomLayout[data-multi-camera] .gitBarOptimizeEnabled"));
+      $multiCameraStyle = addBlockCSS("#BottomLayout[data-multi-camera] .gitBarOptimizeEnabled");
     });
 
-    return result;
+    return [
+      ...result,
+      () => {
+        cleaned = true;
+        $multiCameraStyle?.remove();
+        $multiCameraStyle = undefined;
+      },
+    ];
   },
   /**
    * 【屏蔽】顶栏信息

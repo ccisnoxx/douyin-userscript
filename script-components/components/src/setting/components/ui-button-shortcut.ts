@@ -75,8 +75,11 @@ export const UIButtonShortCut = function (
           shortCut.cancelEnterShortcutKeys();
         },
       });
-      const { status, option, key: isUsedKey } = await shortCut.enterShortcutKeys(key);
+      const { status, canceled, option, key: isUsedKey, localConflictOptions } = await shortCut.enterShortcutKeys(key);
       $loading.close();
+      if (canceled) {
+        return;
+      }
       if (status) {
         if (typeof afterEnterShortCutCallBack === "function") {
           const flag = await afterEnterShortCutCallBack(option, shortCut);
@@ -88,7 +91,8 @@ export const UIButtonShortCut = function (
         log.success("录入快捷键", option);
         Qmsg.success("录入成功");
       } else {
-        Qmsg.error(`快捷键 ${shortCut.translateKeyboardValueToButtonText(option)} 已被 ${isUsedKey} 占用`);
+        const conflictKeyText = localConflictOptions.map((item) => item.key).join("、") || isUsedKey;
+        Qmsg.error(`快捷键 ${shortCut.translateKeyboardValueToButtonText(option)} 已被 ${conflictKeyText} 占用`);
       }
     }
     // 更新按钮文字

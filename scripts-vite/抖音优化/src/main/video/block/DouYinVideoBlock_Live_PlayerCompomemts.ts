@@ -1,12 +1,19 @@
 import { log } from "@/env";
+import { DouYinRouter } from "@/router/DouYinRouter";
 import { addBlockCSS } from "@components/env.base";
 import { Panel } from "@components/setting/panel";
 
 export const DouYinVideoBlock_Live_PlayerCompomemts = {
   init() {
-    Panel.execMenuOnce("dy-video-live-block-playComponents-refresh", () => {
-      return this.blockRefresh();
-    });
+    Panel.execMenuOnce(
+      "dy-video-live-block-playComponents-refresh",
+      () => {
+        if (DouYinRouter.isLive()) return;
+        return this.blockRefresh();
+      },
+      void 0,
+      true
+    );
   },
   /**
    * 【屏蔽】刷新

@@ -4,6 +4,7 @@
 import { $$, DOMUtils, log, utils } from "@/env";
 import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
+import { DouYinRouter } from "@/router/DouYinRouter";
 import { Panel } from "@components/setting/panel";
 import Qmsg from "qmsg";
 import { DouYinVideoPlayerSettingRegistry } from "./DouYinVideoPlayerSettingsRegistry";
@@ -56,6 +57,9 @@ export function waitToRemovePauseDialog() {
     DouYinPerformance.measure(
       "player.pauseDialog.scan",
       () => {
+        if (DouYinRouter.isLive()) {
+          return;
+        }
         if (!waitToRemovePauseDialog.value) {
           return;
         }

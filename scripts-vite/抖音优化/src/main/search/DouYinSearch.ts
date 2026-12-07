@@ -1,6 +1,7 @@
 import { DOMUtils, addStyle, cookieManager, log, utils } from "@/env";
+import { DouYinLifecycle } from "@/lifecycle/DouYinLifecycle";
 import { DouYinRouter } from "@/router/DouYinRouter";
-import { Panel, type ExecMenuCallBackOption } from "@components/setting/panel";
+import { Panel } from "@components/setting/panel";
 import Qmsg from "qmsg";
 import MobileCSS from "./css/mobile.css?raw";
 import { DouYinSearchBlock } from "./DouYinSearchBlock";
@@ -19,12 +20,35 @@ export const DouYinSearch = {
     Panel.execMenuOnce("dy-search-allowContextMenu", () => {
       return this.allowContextMenu();
     });
-    Panel.execMenuOnce("mobileMode", (option) => {
-      return this.mobileMode(option);
+    // 使用独立路由生命周期监听 mobileMode，避免与 DouYinVideoMobileMode 的 Panel.execMenuOnce("mobileMode") 冲突
+    DouYinLifecycle.register("dy-search-mobile-mode", "route", () => {
+      let cleanupMobileMode: (() => void) | undefined;
+      const syncMobileMode = (enabled: boolean) => {
+        cleanupMobileMode?.();
+        cleanupMobileMode = undefined;
+        if (enabled) {
+          cleanupMobileMode = this.mobileMode();
+        }
+      };
+      syncMobileMode(Boolean(Panel.getValue("mobileMode")));
+      const listenerId = Panel.addValueChangeListener("mobileMode", (_key, newValue) => {
+        syncMobileMode(Boolean(newValue));
+      });
+      return () => {
+        Panel.removeValueChangeListener(listenerId);
+        cleanupMobileMode?.();
+        cleanupMobileMode = undefined;
+      };
     });
-    Panel.execMenuOnce("dy-search-disableClickToEnterFullScreen", () => {
-      return this.disableClickToEnterFullScreen();
-    });
+    Panel.execMenuOnce(
+      "dy-search-disableClickToEnterFullScreen",
+      () => {
+        if (!DouYinRouter.isSearch()) return;
+        return this.disableClickToEnterFullScreen();
+      },
+      void 0,
+      true
+    );
     Panel.execMenuOnce("dy-search-setSearchResultFilterWithVideoStyle", (option) => {
       return this.setSearchResultFilterWithVideoStyle(option.value);
     });
@@ -44,20 +68,26 @@ export const DouYinSearch = {
     if (!(value in typeSelectors)) {
       throw new Error(`搜索结果类型错误：${value}`);
     }
-    DOMUtils.waitNode(typeSelectors[value], 1e4).then(($el) => {
-      if (!$el) return;
-      $el.click();
+    DouYinLifecycle.register("dy-search-set-result-type", "route", () => {
+      let cleaned = false;
+      DOMUtils.waitNode(typeSelectors[value], 1e4).then(($el) => {
+        if (cleaned || !$el || !DouYinRouter.isSearch()) return;
+        $el.click();
+      });
+      return () => {
+        cleaned = true;
+      };
     });
   },
   /**
    * 手机模式
-   * (由通用统一调用，勿放在本函数的init内)
    */
-  mobileMode(option: ExecMenuCallBackOption) {
+  mobileMode() {
     log.info("搜索-手机模式");
-    let result: HTMLStyleElement[] = [];
-    result.push(addStyle(MobileCSS));
-    result.push(
+    let cleaned = false;
+    const styleElements: HTMLStyleElement[] = [];
+    styleElements.push(addStyle(MobileCSS));
+    styleElements.push(
       addStyle(/*css*/ `
 			@media screen and (max-width: 550px){
 				div#search-body-container {
@@ -111,9 +141,12 @@ export const DouYinSearch = {
 		`)
     );
     /* 评论区展开才会出现 */
-    DOMUtils.waitNode<HTMLElement>("#relatedVideoCard").then(($relatedVideoCard) => {
+    DOMUtils.waitNode<HTMLElement>("#relatedVideoCard", 10000).then(($relatedVideoCard) => {
+      if (cleaned || !$relatedVideoCard) {
+        return;
+      }
       log.info("评论区展开的className：" + $relatedVideoCard.className);
-      option.addStoreValue(
+      styleElements.push(
         addStyle(/*css*/ `
 					html[data-vertical-screen]
 						#sliderVideo[data-e2e="feed-active-video"]
@@ -123,7 +156,13 @@ export const DouYinSearch = {
       );
     });
 
-    return result;
+    return () => {
+      cleaned = true;
+      styleElements.forEach(($style) => {
+        $style.remove();
+      });
+      styleElements.length = 0;
+    };
   },
   /**
    * 禁止点击视频区域进入全屏

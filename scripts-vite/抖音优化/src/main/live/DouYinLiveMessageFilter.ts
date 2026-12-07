@@ -14,8 +14,16 @@ export const DouYinLiveMessageFilter = {
     block_emoji: false,
     /** 【屏蔽】信息播报 */
     block_room_message: false,
+    listenerIds: [] as number[],
+  },
+  cleanup() {
+    this.$data.listenerIds.forEach((listenerId) => {
+      Panel.removeValueChangeListener(listenerId);
+    });
+    this.$data.listenerIds.length = 0;
   },
   init() {
+    this.cleanup();
     this.initRule();
     [
       {
@@ -35,7 +43,7 @@ export const DouYinLiveMessageFilter = {
         callback: (v: boolean) => (this.$data.block_room_message = v),
       },
     ].forEach((item) => {
-      Panel.addValueChangeListener(
+      const listenerId = Panel.addValueChangeListener(
         item.key,
         (_, value) => {
           item.callback(value);
@@ -44,7 +52,11 @@ export const DouYinLiveMessageFilter = {
           immediate: true,
         }
       );
+      this.$data.listenerIds.push(listenerId);
     });
+    return () => {
+      this.cleanup();
+    };
   },
   /**
    * 初始化|重置解析规则

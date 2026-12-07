@@ -1,6 +1,8 @@
-import { $$, log, utils } from "@/env";
+import { $$, DOMUtils, log, utils } from "@/env";
+import { DouYinShortCut } from "@/main/DouYinShortCut";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { DouYinElementUtil } from "@/utils/DouYinElementUtil";
+import { DouYinUtils } from "@/utils/DouYinUtils";
 import { Panel } from "@components/setting/panel";
 import { ShortCut, type ShortCutOption } from "@components/utils/ShortCut";
 import Qmsg from "qmsg";
@@ -17,10 +19,13 @@ export const DouYinVideoPlayerShortCut = {
     this.shortCut.initGlobalKeyboardListener(this.shorCutMapOption(), {
       capture: true,
       beforeCallBack() {
-        if (DouYinRouter.isLive()) {
-          // 不允许在直播下执行
-          return;
+        if (DouYinRouter.isLive() || DouYinUtils.isIgnoreKeyboardTarget()) {
+          // 不允许在直播或输入框焦点下执行
+          return false;
         }
+        return {
+          onlyStopPropagation: true,
+        };
       },
     });
   },
@@ -102,7 +107,7 @@ export const DouYinVideoPlayerShortCut = {
           log.info(`触发快捷键 ==> 切换静音状态`);
           const $videos = $$<HTMLVideoElement>("video[src]");
           $videos.forEach(($video) => {
-            if (utils.isNull($video.src)) return;
+            if (DouYinUtils.isVideoEmptySrc($video)) return;
             const muted = !$video.muted;
             log.success(`切换video标签的静音状态为 ${muted}`);
             $video.muted = muted;
@@ -126,17 +131,19 @@ export const DouYinVideoPlayerShortCut = {
       "dy-video-shortcut-playbackRate": {
         callback() {
           log.info("触发快捷键 ==> 倍速播放");
-          const enable = !Boolean(
-            Panel.getValue(
-              DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key,
-              DouYinVideoPlayerSettingRegistry.playbackRateEnabled.defaultValue
-            )
+          const enable = !Panel.getValue(
+            DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key,
+            DouYinVideoPlayerSettingRegistry.playbackRateEnabled.defaultValue
+          );
+          const rate = Panel.getValue(
+            DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
+            DouYinVideoPlayerSettingRegistry.playbackRateValue.defaultValue
           );
           if (enable) {
-            const rate = Panel.getValue(
-              DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
-              DouYinVideoPlayerSettingRegistry.playbackRateValue.defaultValue
-            );
+            if (utils.isNull(rate)) {
+              Qmsg.error("请先选择固定倍速");
+              return;
+            }
             Qmsg.success("开启倍速：" + rate);
           } else {
             Qmsg.info("关闭倍速");
@@ -144,6 +151,36 @@ export const DouYinVideoPlayerShortCut = {
           Panel.setValue(DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key, enable);
         },
       },
+      "dy-video-shortcut-nextChapter": {
+        callback() {
+          log.info("触发快捷键 ==> 下一章");
+          const videosInViewVideoList = DouYinElementUtil.getInViewVideo();
+          const $video = videosInViewVideoList[0]?.$el;
+          if (!$video) {
+            Qmsg.error("未找到在可视区域内的视频");
+            return;
+          }
+          const $container =
+            $video.closest<HTMLElement>(".xgplayer, .douyin-player") ||
+            $video.closest<HTMLElement>(".basePlayerContainer");
+          if (!$container) {
+            Qmsg.error("未找到视频容器");
+            return;
+          }
+          const $nextChapter = DOMUtils?.selector<HTMLElement>(
+            '[data-e2e="chapter-container"] span:contains("下一章")',
+            $container
+          );
+          if (!$nextChapter) {
+            Qmsg.error("未找到【下一章】");
+            return;
+          }
+          $nextChapter.click();
+        },
+      },
     };
   },
 };
+
+DouYinShortCut.shortCut.addOtherShortCutInstance(DouYinVideoPlayerShortCut.shortCut);
+DouYinVideoPlayerShortCut.shortCut.addOtherShortCutInstance(DouYinShortCut.shortCut);
