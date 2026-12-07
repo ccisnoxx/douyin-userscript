@@ -2,7 +2,9 @@
 
 基于 [WhiteSevs/TamperMonkeyScript](https://github.com/WhiteSevs/TamperMonkeyScript) 中的「抖音优化」油猴脚本独立维护并持续重构优化。所有运行时依赖均已内联打包进单文件产物，不依赖第三方 `@require` CDN，安装后即可自动检查更新。
 
-[![一键安装油猴脚本](https://img.shields.io/badge/%E6%B2%B9%E7%8C%B4%E4%B8%80%E9%94%AE%E5%AE%89%E8%A3%85-%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js-brightgreen?style=for-the-badge&logo=tampermonkey)](https://raw.githubusercontent.com/ccisnoxx/douyin-userscript/main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js)
+[![GitHub 直连安装](https://img.shields.io/badge/%E6%B2%B9%E7%8C%B4%E4%B8%80%E9%94%AE%E5%AE%89%E8%A3%85-GitHub%20Raw-brightgreen?style=for-the-badge&logo=tampermonkey)](https://raw.githubusercontent.com/ccisnoxx/douyin-userscript/main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js)
+[![国内镜像安装 jsDelivr](https://img.shields.io/badge/%E5%9B%BD%E5%86%85%E9%95%9C%E5%83%8F%E5%AE%89%E8%A3%85-jsDelivr%20Fastly-orange?style=for-the-badge&logo=jsdelivr)](https://fastly.jsdelivr.net/gh/ccisnoxx/douyin-userscript@main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js)
+[![国内镜像安装 ghfast](https://img.shields.io/badge/%E5%9B%BD%E5%86%85%E9%95%9C%E5%83%8F%E5%AE%89%E8%A3%85-ghfast%20%E4%BB%A3%E7%90%86-teal?style=for-the-badge&logo=cloudflare)](https://ghfast.top/https://raw.githubusercontent.com/ccisnoxx/douyin-userscript/main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0--only-blue?style=for-the-badge)](LICENSE)
 
 ## 快速安装
@@ -17,16 +19,18 @@
 
 ### 2. 安装「抖音优化」脚本
 
-- **方式一（推荐）**：直接点击上方 **「油猴一键安装」** 按钮，在弹出的脚本管理器安装页面点击 **安装**。
-- **方式二（通过 URL 安装）**：打开油猴管理面板 -> **实用工具** -> **从 URL 安装**，粘贴以下地址并点击安装：
+- **方式一（推荐）**：直接点击上方任意一键安装按钮（国内网络建议优先选择 **jsDelivr Fastly** 或 **ghfast 代理**），在弹出的脚本管理器安装页面点击 **安装**。
+- **方式二（通过 URL 安装）**：打开油猴管理面板 -> **实用工具** -> **从 URL 安装**，任选下方一条链接粘贴并安装：
 
-```text
-https://raw.githubusercontent.com/ccisnoxx/douyin-userscript/main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js
-```
+| 线路                        | 安装链接                                                                                                                                                                                   | 说明                                   |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------- |
+| GitHub Raw（官方源）        | `https://raw.githubusercontent.com/ccisnoxx/douyin-userscript/main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js`                    | 实时同步，需直连 GitHub                |
+| jsDelivr Fastly（国内镜像） | `https://fastly.jsdelivr.net/gh/ccisnoxx/douyin-userscript@main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js`                       | 国内访问稳定，CDN 缓存可能有数小时延迟 |
+| ghfast 代理（国内实时镜像） | `https://ghfast.top/https://raw.githubusercontent.com/ccisnoxx/douyin-userscript/main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js` | 实时拉取最新版（第三方公共代理）       |
 
 ### 3. 自动更新
 
-脚本已内置 `@downloadURL` 与 `@updateURL`（指向本仓库 `main` 分支最新构建产物）。仓库发布新版本后，脚本管理器会自动检查更新，也可在管理面板中手动点击「检查更新」。
+脚本默认内置指向 GitHub Raw 的 `@downloadURL` 与 `@updateURL`。仓库发布新版本后，脚本管理器会自动检查更新；若当前网络环境无法直连 `raw.githubusercontent.com`，可在油猴该脚本的「设置 -> 更新 -> 更新 URL」中替换为上方 `jsDelivr Fastly` 镜像链接（或在需要更新时直接点击镜像安装按钮覆盖升级）。
 
 ## 使用说明
 
