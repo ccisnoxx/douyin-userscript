@@ -4,10 +4,13 @@
  * Keep this module as the stable entry point for settings and `DouYin.ts`;
  * feature-specific behavior lives in state, network, parse-button, and rule-view modules.
  */
-import { DOMUtils, log } from "@/env";
-import { DouYinLifecycle, type DouYinLifecycleCleanupResult } from "@/lifecycle/DouYinLifecycle";
-import { DouYinRouter } from "@/router/DouYinRouter";
-import { Panel } from "@components/setting/panel";
+import { log } from "@/env";
+import {
+  defineActionFeature,
+  defineMenuFeature,
+  douYinFeatureRuntime,
+  isDouYinNonLiveIndexRoute,
+} from "@/runtime/FeatureRuntime";
 import { registerVideoFilterNetworkHook } from "./DouYinVideoFilterNetwork";
 import { addVideoFilterParseButton } from "./DouYinVideoFilterParseButton";
 import { DouYinVideoFilterSettingRegistry } from "./DouYinVideoFilterSettingsRegistry";
@@ -25,36 +28,47 @@ export const DouYinVideoFilter = {
   },
   $data: DouYinVideoFilterState,
   init() {
-    if (DouYinRouter.isLive()) {
-      DouYinLifecycle.cleanup("dy-video-filter-network-hook", "feature");
-      DouYinLifecycle.cleanup("dy-video-filter-parse-button", "feature");
-      Panel.deleteExecMenuOnce(this.$key.ENABLE_KEY);
-      Panel.deleteExecMenuOnce(DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key);
-      this.destroyDynamicValues();
-      return;
-    }
-    this.ensureDynamicValues();
-    this.execFilter();
-    DOMUtils.onReady(() => {
-      if (DouYinRouter.isLive()) {
-        return;
-      }
-      Panel.execMenuOnce(DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key, () => {
-        return this.registerFeatureLifecycle("dy-video-filter-parse-button", () => this.addParseButton());
-      });
-    });
+    douYinFeatureRuntime.registerMany([
+      defineActionFeature({
+        id: "dy-video-filter-dynamic-values",
+        scope: "route",
+        order: -20,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        mount: () => {
+          this.ensureDynamicValues();
+          return () => {
+            this.destroyDynamicValues();
+          };
+        },
+      }),
+      defineMenuFeature({
+        id: "dy-video-filter-network-hook",
+        scope: "route",
+        order: -10,
+        keys: this.$key.ENABLE_KEY,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        trackValues: false,
+        mount: () => {
+          log.info(`执行视频过滤器`);
+          return registerVideoFilterNetworkHook(this.$data);
+        },
+      }),
+      defineMenuFeature({
+        id: "dy-video-filter-parse-button",
+        scope: "route",
+        keys: DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        waitDomReady: true,
+        trackValues: false,
+        mount: () => this.addParseButton(),
+      }),
+    ]);
   },
   ensureDynamicValues() {
     this.$data.ensureDynamicValues();
   },
   destroyDynamicValues() {
     this.$data.destroyDynamicValues();
-  },
-  registerFeatureLifecycle(id: string, run: () => DouYinLifecycleCleanupResult) {
-    DouYinLifecycle.register(id, "feature", run);
-    return () => {
-      DouYinLifecycle.cleanup(id, "feature");
-    };
   },
   trimNetworkAwemeInfoMap(maxLength: number) {
     return this.$data.trimNetworkAwemeInfoMap(maxLength);
@@ -74,12 +88,20 @@ export const DouYinVideoFilter = {
    * 执行过滤
    */
   execFilter() {
-    Panel.execMenuOnce(this.$key.ENABLE_KEY, () => {
-      log.info(`执行视频过滤器`);
-      return this.registerFeatureLifecycle("dy-video-filter-network-hook", () => {
-        return registerVideoFilterNetworkHook(this.$data);
-      });
-    });
+    douYinFeatureRuntime.register(
+      defineMenuFeature({
+        id: "dy-video-filter-network-hook",
+        scope: "route",
+        order: -10,
+        keys: this.$key.ENABLE_KEY,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        trackValues: false,
+        mount: () => {
+          log.info(`执行视频过滤器`);
+          return registerVideoFilterNetworkHook(this.$data);
+        },
+      })
+    );
   },
   /**
    * 添加解析按钮

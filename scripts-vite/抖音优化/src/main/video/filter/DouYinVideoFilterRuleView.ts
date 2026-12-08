@@ -31,11 +31,28 @@ const generateStorageApi = (data: any) => {
   };
 };
 
+export const preserveNonFormRuleOptionFields = <T extends DouYinVideoFilterRuleDynamicOption>(
+  target: T,
+  source?: Partial<DouYinVideoFilterRuleDynamicOption> | null
+): T => {
+  if (!source) {
+    return target;
+  }
+  if (source.matchMode != null) {
+    target.matchMode = source.matchMode;
+  }
+  if (Array.isArray(source.requiredFields)) {
+    target.requiredFields = [...source.requiredFields];
+  }
+  return target;
+};
+
 export function createVideoFilterRuleView(
   state: typeof DouYinVideoFilterState = DouYinVideoFilterState,
   getTemplateData: () => DouYinVideoFilterRule = createVideoFilterRuleTemplateData
 ) {
   const panelHandlerComponents = pops.fn.PanelHandlerComponents();
+  const dynamicOptionSourceMap = new WeakMap<Element, DouYinVideoFilterRuleDynamicOption>();
   const ruleViewOption: RuleViewOption<DouYinVideoFilterRule> = {
     title: "视频过滤器",
     data: () => {
@@ -297,6 +314,7 @@ export function createVideoFilterRuleView(
 									<ul class="dynamic-forms"></ul>
 								`,
             });
+            dynamicOptionSourceMap.set($dynamicUListContainer, dynamicData);
             /** 删除按钮 */
             const $dynamicDelete = $dynamicUListContainer.querySelector<HTMLDivElement>(".dynamic-control-delete")!;
             // 设置删除事件
@@ -344,8 +362,9 @@ export function createVideoFilterRuleView(
           // 提交表单
           const $ulist_li = $form.querySelectorAll<HTMLLIElement>(".rule-form-ulist > li");
           const data: DouYinVideoFilterRule = getTemplateData();
-          if (isEdit) {
-            data.uuid = editData!.uuid;
+          if (isEdit && editData) {
+            data.uuid = editData.uuid;
+            preserveNonFormRuleOptionFields(data.data, editData.data);
           }
           $ulist_li.forEach(($li) => {
             const viewConfig = Reflect.get($li, panelHandlerComponents.$data.nodeStoreConfigKey);
@@ -386,6 +405,7 @@ export function createVideoFilterRuleView(
               const value = storageApi.get(key, defaultValue);
               Reflect.set(dynamicData, key, value);
             });
+            preserveNonFormRuleOptionFields(dynamicData, dynamicOptionSourceMap.get($inner));
             data.dynamicData!.push(dynamicData);
           });
           if (data.name.trim() === "") {

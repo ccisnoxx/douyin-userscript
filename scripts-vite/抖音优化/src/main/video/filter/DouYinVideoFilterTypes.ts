@@ -25,12 +25,24 @@ export type FilterResponseProcessResult = {
   filter: number;
 };
 
+export type FilterField = keyof DouYinVideoConversionInfo;
+
+export type FilterProjection = Partial<DouYinVideoConversionInfo> & {
+  readonly projectedFields: ReadonlySet<FilterField>;
+};
+
+export type FilterRuleStringMatchMode = "regexp" | "includes" | "equals";
+
 /** 过滤器规则-动态属性 */
 export type DouYinVideoFilterRuleDynamicOption = {
   /** 属性名 */
-  ruleName: keyof DouYinVideoConversionInfo | (keyof DouYinVideoConversionInfo)[];
+  ruleName: FilterField | FilterField[];
   /** 是否使用自定义函数处理 */
   isFunctionHandler?: boolean;
+  /** 字符串匹配模式（默认 regexp，保持历史规则兼容） */
+  matchMode?: FilterRuleStringMatchMode;
+  /** 自定义函数规则可选显式声明依赖字段，避免无条件触发完整投影 */
+  requiredFields?: FilterField[];
   /** 属性值 */
   ruleValue: string;
   /** 备注 */

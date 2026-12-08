@@ -4,11 +4,15 @@
  * The public `DouYinVideoFilter.$data` facade points at this singleton so
  * existing setting-panel callers can keep using the old access path while the
  * entry module sheds storage, cache, and dynamic-setting ownership.
+ *
+ * Legacy `networkAwemeInfoMap` is a thin compatibility adapter backed directly
+ * by `douYinAwemeStore` so hot network aweme data is never stored twice or
+ * exposed as sparse projections pretending to be full conversions.
  */
 import { Panel } from "@components/setting/panel";
 import Utils from "@whitesev/utils";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
-import { DEFAULT_HOT_AWEME_CACHE_MAX, douYinAwemeStore } from "../aweme/AwemeStore";
+import { createAwemeStoreLegacyAdapter, DEFAULT_HOT_AWEME_CACHE_MAX, douYinAwemeStore } from "../aweme/AwemeStore";
 import { DouYinVideoFilterBase } from "./DouYinVideoFilterBase";
 import { DouYinVideoFilterSettingRegistry } from "./DouYinVideoFilterSettingsRegistry";
 import { FilterRuleRepository } from "./FilterRuleRepository";
@@ -34,9 +38,9 @@ export const DouYinVideoFilterState = {
    */
   isFilterAwemeInfoListWithOnlyShowFilteredVideo: new Utils.Dictionary<string, DouYinVideoFilterRule[]>(),
   /**
-   * 网络接口的视频信息字典
+   * 网络接口的视频信息兼容视图（由 `douYinAwemeStore` 直接支撑，不再重复缓存）
    */
-  networkAwemeInfoMap: new Utils.Dictionary<string, DouYinVideoFilterNetworkAwemeInfo>(),
+  networkAwemeInfoMap: createAwemeStoreLegacyAdapter(douYinAwemeStore),
   /**
    * 是否添加解析按钮
    */
@@ -44,7 +48,6 @@ export const DouYinVideoFilterState = {
   __videoFilterRuleStorage: null as null | FilterRuleRepository,
   __filterBase: null as null | DouYinVideoFilterBase,
   __filterRuleVersion: 0,
-  __networkAwemeCacheSeq: 0,
   __filterRuleCache: null as null | {
     version: number;
     sortedRules: DouYinVideoFilterRule[];
@@ -102,50 +105,48 @@ export const DouYinVideoFilterState = {
     }
   },
   setNetworkAwemeInfo(awemeId: string, info: Omit<DouYinVideoFilterNetworkAwemeInfo, "index"> & { index?: number }) {
-    const items = this.networkAwemeInfoMap.getItems();
-    if (items.has(awemeId)) {
-      items.delete(awemeId);
-    }
-    items.set(awemeId, {
-      awemeInfo: info.awemeInfo,
-      transformAwemeInfo: info.transformAwemeInfo,
-      index: info.index ?? ++this.__networkAwemeCacheSeq,
+    douYinAwemeStore.recordNetworkAweme(info.awemeInfo, {
+      awemeId,
     });
   },
-  trimNetworkAwemeInfoMap(maxLength: number): number {
-    const items = this.networkAwemeInfoMap.getItems();
-    const normalizedMaxLength = Math.max(0, Math.min(maxLength, DEFAULT_HOT_AWEME_CACHE_MAX));
-    const overflowCount = items.size - normalizedMaxLength;
-    if (overflowCount <= 0) {
+  recordOnlyShowFilteredRule(
+    awemeId: string,
+    rule: DouYinVideoFilterRule,
+    maxLength: number = DEFAULT_HOT_AWEME_CACHE_MAX
+  ) {
+    const existing = this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.get(awemeId);
+    const nextList = existing ? [...existing] : [];
+    const existingIndex = nextList.findIndex((item) => item.uuid === rule.uuid);
+    if (existingIndex === -1) {
+      nextList.push(rule);
+    } else {
+      nextList[existingIndex] = rule;
+    }
+    // Refresh insertion order so trim evicts the oldest awemeIds first.
+    if (existing) {
+      this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.delete(awemeId);
+    }
+    this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.set(awemeId, nextList);
+    this.trimOnlyShowFilteredMap(maxLength);
+  },
+  trimOnlyShowFilteredMap(maxLength: number): number {
+    const normalizedLimit = Math.max(0, Math.floor(maxLength));
+    const keys = Array.from(this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.keys());
+    const overflow = keys.length - normalizedLimit;
+    if (overflow <= 0) {
       return 0;
     }
-    const startedAt = DouYinPerformance.isEnabled() ? performance.now() : undefined;
-    let removedCount = 0;
-    while (items.size > normalizedMaxLength) {
-      const oldest = items.keys().next();
-      if (oldest.done) {
-        break;
-      }
-      items.delete(oldest.value);
-      removedCount++;
+    for (let index = 0; index < overflow; index++) {
+      this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.delete(keys[index]);
     }
-    if (startedAt != null && removedCount > 0) {
-      DouYinPerformance.record("filter.cache.trim", performance.now() - startedAt, {
-        maxLength: normalizedMaxLength,
-        removedCount,
-        remainingSize: items.size,
-      });
-      DouYinPerformance.increment("filter.cache.trim.removedCount", removedCount, {
-        maxLength: normalizedMaxLength,
-        remainingSize: items.size,
-      });
-    }
-    return removedCount;
+    return overflow;
+  },
+  trimNetworkAwemeInfoMap(maxLength: number): number {
+    this.trimOnlyShowFilteredMap(maxLength);
+    return douYinAwemeStore.trim(maxLength, DEFAULT_HOT_AWEME_CACHE_MAX).hotRemoved;
   },
   resetDiagnosticsAndCaches() {
-    this.networkAwemeInfoMap.clear();
     this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.clear();
-    this.__networkAwemeCacheSeq = 0;
     douYinAwemeStore.clear();
     this.__filterBase?.clearRuleDiagnostics();
   },

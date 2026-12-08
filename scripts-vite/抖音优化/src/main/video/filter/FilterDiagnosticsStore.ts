@@ -16,6 +16,10 @@ export type FilterRuleDiagnostic = {
   lastError?: string;
   lastSampleAwemeId?: string;
   lastDurationMs?: number;
+  timeoutCount?: number;
+  consecutiveTimeoutCount?: number;
+  abortedCount?: number;
+  disabledReason?: string;
 };
 
 type FilterRuleDiagnosticContext = {
@@ -71,6 +75,36 @@ export class FilterDiagnosticsStore {
     diagnostic.lastSampleAwemeId = context.awemeId;
     diagnostic.lastDurationMs = context.durationMs;
     diagnostic.lastError = stringifyError(error);
+  }
+
+  recordTimeout(rule: DouYinVideoFilterRule, context: FilterRuleDiagnosticContext, error: unknown) {
+    const diagnostic = this.ensureRuleDiagnostic(rule);
+    diagnostic.lastScope = context.scope;
+    diagnostic.lastSampleAwemeId = context.awemeId;
+    diagnostic.lastDurationMs = context.durationMs;
+    diagnostic.lastError = stringifyError(error);
+    diagnostic.timeoutCount = (diagnostic.timeoutCount ?? 0) + 1;
+    diagnostic.consecutiveTimeoutCount = (diagnostic.consecutiveTimeoutCount ?? 0) + 1;
+    return diagnostic.consecutiveTimeoutCount;
+  }
+
+  resetConsecutiveTimeouts(ruleUuid: string) {
+    const diagnostic = this.ruleDiagnostics.get(ruleUuid);
+    if (diagnostic) {
+      diagnostic.consecutiveTimeoutCount = 0;
+    }
+  }
+
+  recordAborted(rule: DouYinVideoFilterRule, context: FilterRuleDiagnosticContext) {
+    const diagnostic = this.ensureRuleDiagnostic(rule);
+    diagnostic.lastScope = context.scope;
+    diagnostic.lastSampleAwemeId = context.awemeId;
+    diagnostic.abortedCount = (diagnostic.abortedCount ?? 0) + 1;
+  }
+
+  recordDisabled(rule: DouYinVideoFilterRule, reason: string) {
+    const diagnostic = this.ensureRuleDiagnostic(rule);
+    diagnostic.disabledReason = reason;
   }
 
   getRuleDiagnostic(ruleUuid: string) {

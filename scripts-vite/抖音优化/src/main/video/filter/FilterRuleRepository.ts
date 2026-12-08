@@ -6,6 +6,7 @@
  * entries; it does not migrate or guess missing business fields.
  */
 import { DOMUtils, httpx, log, pops, utils } from "@/env";
+import { DouYinUtils } from "@/utils/DouYinUtils";
 import { PanelUISize } from "@components/setting/panel-ui-size";
 import { RuleStorage } from "@components/utils/RuleStorage";
 import Qmsg from "qmsg";
@@ -50,6 +51,8 @@ const isValidRuleName = (value: unknown) => {
   return Array.isArray(value) && value.length > 0 && value.every((item) => isNonEmptyString(item));
 };
 
+const validMatchModes = new Set(["regexp", "includes", "equals"]);
+
 const validateDynamicOption = (value: unknown): value is DouYinVideoFilterRuleDynamicOption => {
   if (!isPlainObject(value)) {
     return false;
@@ -57,13 +60,22 @@ const validateDynamicOption = (value: unknown): value is DouYinVideoFilterRuleDy
   if (!isValidRuleName(value.ruleName)) {
     return false;
   }
-  if (typeof value.ruleValue !== "string") {
+  if (!isNonEmptyString(value.ruleValue)) {
     return false;
   }
   if (typeof value.remarks !== "string") {
     return false;
   }
   if (value.isFunctionHandler != null && typeof value.isFunctionHandler !== "boolean") {
+    return false;
+  }
+  if (value.matchMode != null && (typeof value.matchMode !== "string" || !validMatchModes.has(value.matchMode))) {
+    return false;
+  }
+  if (
+    value.requiredFields != null &&
+    (!Array.isArray(value.requiredFields) || !value.requiredFields.every((field) => isNonEmptyString(field)))
+  ) {
     return false;
   }
   return true;
@@ -85,19 +97,35 @@ const validateImportRule = (value: unknown): value is DouYinVideoFilterRule => {
   if (!isPlainObject(value.data)) {
     return false;
   }
-  if (!Array.isArray(value.data.scope) || value.data.scope.some((scope) => !validRuleScopes.has(scope))) {
+  if (
+    !Array.isArray(value.data.scope) ||
+    value.data.scope.length === 0 ||
+    value.data.scope.some((scope) => !validRuleScopes.has(scope))
+  ) {
     return false;
   }
   if (!isValidRuleName(value.data.ruleName)) {
     return false;
   }
-  if (typeof value.data.ruleValue !== "string") {
+  if (!isNonEmptyString(value.data.ruleValue)) {
     return false;
   }
   if (typeof value.data.remarks !== "string") {
     return false;
   }
   if (value.data.isFunctionHandler != null && typeof value.data.isFunctionHandler !== "boolean") {
+    return false;
+  }
+  if (
+    value.data.matchMode != null &&
+    (typeof value.data.matchMode !== "string" || !validMatchModes.has(value.data.matchMode))
+  ) {
+    return false;
+  }
+  if (
+    value.data.requiredFields != null &&
+    (!Array.isArray(value.data.requiredFields) || !value.data.requiredFields.every((field) => isNonEmptyString(field)))
+  ) {
     return false;
   }
   if (value.dynamicData != null) {
@@ -109,6 +137,47 @@ const validateImportRule = (value: unknown): value is DouYinVideoFilterRule => {
     }
   }
   return true;
+};
+
+export const isFunctionHandlerRule = (rule: DouYinVideoFilterRule): boolean => {
+  if (rule.data.isFunctionHandler) {
+    return true;
+  }
+  return Array.isArray(rule.dynamicData) && rule.dynamicData.some((item) => Boolean(item.isFunctionHandler));
+};
+
+export const applyImportedFunctionRulePolicy = (
+  rules: DouYinVideoFilterRule[],
+  policy: "enable" | "disable"
+): DouYinVideoFilterRule[] => {
+  if (policy === "enable") {
+    return rules;
+  }
+  return rules.map((rule) => {
+    if (!rule.enable || !isFunctionHandlerRule(rule)) {
+      return rule;
+    }
+    return {
+      ...rule,
+      enable: false,
+    };
+  });
+};
+
+const formatFunctionRulePreview = (rule: DouYinVideoFilterRule): string => {
+  const snippets: string[] = [];
+  if (rule.data.isFunctionHandler) {
+    snippets.push(rule.data.ruleValue.trim());
+  }
+  if (Array.isArray(rule.dynamicData)) {
+    rule.dynamicData.forEach((item) => {
+      if (item.isFunctionHandler) {
+        snippets.push(item.ruleValue.trim());
+      }
+    });
+  }
+  const combined = snippets.join(" ; ").replace(/\s+/g, " ");
+  return combined.length > 120 ? `${combined.slice(0, 120)}...` : combined;
 };
 
 const findInvalidRuleRegexError = (rule: DouYinVideoFilterRule): Error | null => {
@@ -130,11 +199,19 @@ const findInvalidRuleRegexError = (rule: DouYinVideoFilterRule): Error | null =>
 export const validateImportRules = (data: unknown[]) => {
   const validRules: DouYinVideoFilterRule[] = [];
   const skippedRules: RuleValidationSkipReason[] = [];
+  const seenUuids = new Set<string>();
   data.forEach((item, index) => {
     if (!validateImportRule(item)) {
       skippedRules.push({
         index,
         reason: `第 ${index + 1} 条规则缺少必要字段或字段类型不正确`,
+      });
+      return;
+    }
+    if (seenUuids.has(item.uuid)) {
+      skippedRules.push({
+        index,
+        reason: `第 ${index + 1} 条规则与同批次规则 uuid 重复（${item.uuid}）`,
       });
       return;
     }
@@ -146,6 +223,7 @@ export const validateImportRules = (data: unknown[]) => {
       });
       return;
     }
+    seenUuids.add(item.uuid);
     validRules.push(item);
   });
   return {
@@ -253,6 +331,103 @@ export class FilterRuleRepository {
         return false;
       }
 
+      let rulesToImport = validRules;
+      const enabledFunctionRules = validRules.filter((rule) => rule.enable && isFunctionHandlerRule(rule));
+      let disabledFunctionRuleCount = 0;
+      if (enabledFunctionRules.length > 0) {
+        const previewItems = enabledFunctionRules
+          .slice(0, 5)
+          .map((rule) => {
+            const name = DouYinUtils.escapeHtml(rule.name || rule.uuid);
+            const snippet = DouYinUtils.escapeHtml(formatFunctionRulePreview(rule));
+            return `<li><strong>${name}</strong>：<code>${snippet}</code></li>`;
+          })
+          .join("");
+        const moreTip =
+          enabledFunctionRules.length > 5
+            ? `<p style="margin-top: 6px;">其余 ${enabledFunctionRules.length - 5} 条未展开。</p>`
+            : "";
+        const functionRuleDecision = await new Promise<"disable" | "enable" | "cancel">((resolve) => {
+          let settled = false;
+          const finish = (decision: "disable" | "enable" | "cancel") => {
+            if (settled) {
+              return;
+            }
+            settled = true;
+            resolve(decision);
+          };
+          const $confirm = pops.confirm({
+            title: {
+              text: "安全确认：包含自定义脚本规则",
+              position: "center",
+            },
+            content: {
+              text: /*html*/ `
+                <div style="line-height: 1.6; word-break: break-all;">
+                  <p>检测到 <strong>${enabledFunctionRules.length}</strong> 条处于启用状态的自定义函数规则。此类规则会在命中视频时执行外部 JavaScript 代码，并具备脚本网络请求权限。</p>
+                  <ul style="margin: 8px 0 0 18px; padding: 0;">${previewItems}</ul>
+                  ${moreTip}
+                </div>
+              `,
+              html: true,
+            },
+            btn: {
+              ok: {
+                text: "以禁用状态导入（推荐）",
+                type: "primary",
+                callback(details) {
+                  details.close();
+                  finish("disable");
+                },
+              },
+              other: {
+                enable: true,
+                text: "仍保持启用导入",
+                type: "danger",
+                callback(details) {
+                  details.close();
+                  finish("enable");
+                },
+              },
+              cancel: {
+                enable: true,
+                text: "取消导入",
+                callback(details) {
+                  details.close();
+                  finish("cancel");
+                },
+              },
+              close: {
+                callback(details) {
+                  details.close();
+                  finish("cancel");
+                },
+              },
+            },
+            width: PanelUISize.info.width,
+            height: "auto",
+            mask: {
+              enable: true,
+              clickEvent: {
+                toClose: false,
+              },
+            },
+            drag: true,
+          });
+          $confirm?.emitter?.on("pops:before-destory", () => {
+            finish("cancel");
+          });
+        });
+        if (functionRuleDecision === "cancel") {
+          Qmsg.info("已取消导入");
+          return false;
+        }
+        rulesToImport = applyImportedFunctionRulePolicy(validRules, functionRuleDecision);
+        if (functionRuleDecision === "disable") {
+          disabledFunctionRuleCount = enabledFunctionRules.length;
+        }
+      }
+
       let allData = this.getAllRule();
       const addNewData: typeof allData = [];
       const repeatData: {
@@ -260,8 +435,8 @@ export class FilterRuleRepository {
         data: (typeof allData)["0"];
       }[] = [];
       let isRepeat = false;
-      for (let index = 0; index < validRules.length; index++) {
-        const dataItem = validRules[index];
+      for (let index = 0; index < rulesToImport.length; index++) {
+        const dataItem = rulesToImport[index];
         const findIndex = allData.findIndex((it) => it.uuid === dataItem.uuid);
         if (findIndex !== -1) {
           repeatData.push({
@@ -274,7 +449,15 @@ export class FilterRuleRepository {
       }
       if (repeatData.length) {
         const confirmRepeat = await new Promise<boolean>((resolve) => {
-          pops.alert({
+          let settled = false;
+          const finish = (value: boolean) => {
+            if (settled) {
+              return;
+            }
+            settled = true;
+            resolve(value);
+          };
+          const $repeatAlert = pops.alert({
             title: {
               text: "覆盖规则",
               position: "center",
@@ -287,21 +470,29 @@ export class FilterRuleRepository {
               close: {
                 callback(details) {
                   details.close();
-                  resolve(false);
+                  finish(false);
                 },
               },
               ok: {
                 text: "覆盖",
                 callback(details) {
                   details.close();
-                  resolve(true);
+                  finish(true);
                 },
               },
             },
             width: PanelUISize.info.width,
             height: PanelUISize.info.height,
-            mask: { enable: true },
+            mask: {
+              enable: true,
+              clickEvent: {
+                toClose: false,
+              },
+            },
             drag: true,
+          });
+          $repeatAlert?.emitter?.on("pops:before-destory", () => {
+            finish(false);
           });
         });
         if (confirmRepeat) {
@@ -316,6 +507,7 @@ export class FilterRuleRepository {
         allData = allData.concat(addNewData);
       }
       this.setAllRule(allData);
+      const disabledTip = disabledFunctionRuleCount > 0 ? `，已默认禁用 ${disabledFunctionRuleCount} 条脚本规则` : "";
       const skippedSummary = skippedRules.length
         ? `，跳过 ${skippedRules.length} 条：${skippedRules
             .slice(0, 3)
@@ -325,7 +517,7 @@ export class FilterRuleRepository {
       Qmsg.success(
         `共 ${data.length} 条规则，合法 ${validRules.length} 条，新增 ${addNewData.length} 条，覆盖 ${
           isRepeat ? repeatData.length : 0
-        } 条${skippedSummary}`
+        } 条${disabledTip}${skippedSummary}`
       );
       if (skippedRules.length) {
         log.warn("视频过滤器规则导入跳过项", skippedRules);
@@ -407,11 +599,19 @@ export class FilterRuleRepository {
                 return;
               }
               const $loading = Qmsg.loading("正在获取配置...");
-              const response = await httpx.get(url, {
-                allowInterceptConfig: false,
-              });
-              $loading.close();
-              if (!response.status) {
+              let response: Awaited<ReturnType<typeof httpx.get>> | undefined;
+              try {
+                response = await httpx.get(url, {
+                  allowInterceptConfig: false,
+                });
+              } catch (error) {
+                log.error("网络导入过滤规则异常", error);
+                Qmsg.error("获取配置失败", { consoleLogContent: true });
+                return;
+              } finally {
+                $loading.close();
+              }
+              if (!response?.status) {
                 log.error(response);
                 Qmsg.error("获取配置失败", { consoleLogContent: true });
                 return;

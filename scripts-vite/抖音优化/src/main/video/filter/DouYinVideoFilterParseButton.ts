@@ -5,9 +5,13 @@ import { addStyle, DOMUtils, log, pops } from "@/env";
 import { PanelUISize } from "@components/setting/panel-ui-size";
 import type { RuleView } from "@components/utils/RuleView";
 import Qmsg from "qmsg";
-import type { DouYinVideoConversionInfo } from "../../../../types/DouYinVideoType";
+import type {
+  DouYinVideoAwemeInfoWithDOM,
+  DouYinVideoAwemeInfoWithNetWork,
+  DouYinVideoConversionInfo,
+} from "../../../../types/DouYinVideoType";
 import { douYinAwemeStore } from "../aweme/AwemeStore";
-import { extractAwemeInfoFromElement } from "../player/DouYinPlayerRuntime";
+import { douYinPlayerRuntime } from "../player/DouYinPlayerRuntime";
 import { PlayerControlExtensionRegistry } from "../player/PlayerControlExtensionRegistry";
 import { registerNetworkAwemeConsumer } from "./DouYinVideoFilterNetwork";
 import type { DouYinVideoFilterState } from "./DouYinVideoFilterState";
@@ -27,7 +31,7 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
 
   // 按钮的点击回调
   const onClick = async ($container: HTMLElement) => {
-    const awemeInfo = extractAwemeInfoFromElement($container);
+    const { awemeInfo } = douYinPlayerRuntime.resolveAwemeIdentity($container);
     if (awemeInfo == null) {
       Qmsg.error("未获取到awemeInfo信息");
       return;
@@ -37,6 +41,7 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
       return;
     }
     let transformAwemeInfo: DouYinVideoConversionInfo;
+    let sourceAwemeInfo: DouYinVideoAwemeInfoWithDOM | DouYinVideoAwemeInfoWithNetWork = awemeInfo;
     let isFromNetWork = false;
     log.info("DOM上的的awemeInfo: ", awemeInfo);
     const transformAwemeInfoWithDOM = filterBase.parseAwemeInfoDictData(awemeInfo, "dom", false);
@@ -46,16 +51,21 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
     if (hotNetworkEntry) {
       isFromNetWork = true;
       transformAwemeInfo = hotNetworkEntry.transformAwemeInfo;
+      sourceAwemeInfo = hotNetworkEntry.awemeInfo;
       log.info(`网络请求的awemeInfo: `, hotNetworkEntry.awemeInfo);
       log.info(`网络请求解析出的transformAwemeInfo: `, hotNetworkEntry.transformAwemeInfo);
     } else if (typeof domAwemeId === "string" && state.networkAwemeInfoMap.has(domAwemeId)) {
       isFromNetWork = true;
       const awemeInfoMapData = state.networkAwemeInfoMap.get(domAwemeId);
-      // Always materialize full conversion from raw network aweme so partial sync filter projections
-      // never leak incomplete fields into the inspection dialog.
-      transformAwemeInfo = filterBase.parseAwemeInfoDictData(awemeInfoMapData.awemeInfo, "network", false);
-      log.info(`网络请求的awemeInfo: `, awemeInfoMapData.awemeInfo);
-      log.info(`网络请求解析出的transformAwemeInfo: `, transformAwemeInfo);
+      if (awemeInfoMapData) {
+        transformAwemeInfo = awemeInfoMapData.transformAwemeInfo;
+        sourceAwemeInfo = awemeInfoMapData.awemeInfo;
+        log.info(`网络请求的awemeInfo: `, awemeInfoMapData.awemeInfo);
+        log.info(`网络请求解析出的transformAwemeInfo: `, transformAwemeInfo);
+      } else {
+        transformAwemeInfo = transformAwemeInfoWithDOM;
+        isFromNetWork = false;
+      }
     } else {
       transformAwemeInfo = transformAwemeInfoWithDOM;
     }
@@ -75,7 +85,14 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
       targetFilterOption = targetFilterOption.concat(matchedFilterOption);
     } else {
       const filterRules = getFilterRules();
-      const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "dom", true, "dom");
+      const sourceType = isFromNetWork ? "network" : "dom";
+      const filterResult = await filterBase.checkAwemeInfoIsFilter(
+        filterRules,
+        sourceAwemeInfo,
+        sourceType,
+        true,
+        sourceType
+      );
       if (filterResult.matchedFilterRule.length) {
         isHasMatchedRules = true;
         targetFilterOption = targetFilterOption.concat(filterResult.matchedFilterRule);
@@ -193,26 +210,31 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
     order: 20,
     targetKinds: ["video", "live"],
     mount({ controlsRoot, isDyPlayer, targetKind }) {
-      let $btn = controlsRoot.querySelector<HTMLElement>(".gm-video-filter-parse-btn");
-      if (!$btn) {
-        $btn = createButton(targetKind === "live" ? false : isDyPlayer);
-        DOMUtils.on($btn, "click", async (event) => {
-          DOMUtils.preventEvent(event);
-          const containerSelector = targetKind === "live" ? '[data-e2e="feed-live"]' : ".basePlayerContainer";
-          const $targetContainer = controlsRoot.closest<HTMLElement>(containerSelector);
-          if (!$targetContainer) {
-            Qmsg.error(`未找到${containerSelector}`);
-            return;
-          }
-          try {
-            await onClick($targetContainer);
-          } catch (error) {
-            log.error("视频过滤器解析信息失败", error);
-            Qmsg.error(`解析视频信息失败：${error instanceof Error ? error.message : String(error)}`);
-          }
-        });
-      }
-      return $btn;
+      const $orphan = controlsRoot.querySelector<HTMLElement>(".gm-video-filter-parse-btn");
+      $orphan?.remove();
+      const $btn = createButton(targetKind === "live" ? false : isDyPlayer);
+      const listener = DOMUtils.on($btn, "click", async (event) => {
+        DOMUtils.preventEvent(event);
+        const containerSelector = targetKind === "live" ? '[data-e2e="feed-live"]' : ".basePlayerContainer";
+        const $targetContainer = controlsRoot.closest<HTMLElement>(containerSelector);
+        if (!$targetContainer) {
+          Qmsg.error(`未找到${containerSelector}`);
+          return;
+        }
+        try {
+          await onClick($targetContainer);
+        } catch (error) {
+          log.error("视频过滤器解析信息失败", error);
+          Qmsg.error(`解析视频信息失败：${error instanceof Error ? error.message : String(error)}`);
+        }
+      });
+      return {
+        element: $btn,
+        cleanup() {
+          listener.off();
+          $btn.remove();
+        },
+      };
     },
     unmount() {
       DOMUtils.remove(".gm-video-filter-parse-btn");
@@ -220,7 +242,7 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
   });
   return [
     addStyle(/*css*/ `
-      xg-icon .xg-tips,
+      xg-icon.gm-video-filter-parse-btn .xg-tips,
       [data-e2e="living-container"] .gm-video-filter-parse-btn{
         display: none;
       }

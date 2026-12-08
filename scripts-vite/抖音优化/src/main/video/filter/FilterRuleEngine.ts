@@ -1,5 +1,9 @@
 /**
  * Executes video filter rules against transformed aweme data and owns rule function caches.
+ *
+ * Supports hybrid sync/async plans where declarative rules and declarative options run
+ * synchronously without per-condition awaits and full conversions are materialized lazily
+ * only when an async custom function rule actually executes without declared `requiredFields`.
  */
 import { httpx, log, pops, utils } from "@/env";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
@@ -11,13 +15,20 @@ import type {
   DouYinVideoAwemeInfoWithNetWork,
   DouYinVideoConversionInfo,
 } from "../../../../types/DouYinVideoType";
-import type { DouYinVideoFilterRule, DouYinVideoFilterRuleDynamicOption } from "./DouYinVideoFilterTypes";
+import type {
+  DouYinVideoFilterRule,
+  DouYinVideoFilterRuleDynamicOption,
+  FilterField,
+  FilterProjection,
+  FilterRuleStringMatchMode,
+} from "./DouYinVideoFilterTypes";
 import { AwemeInfoTransformer } from "./AwemeInfoTransformer";
 import { FilterDiagnosticsStore, filterDiagnosticsStore, type FilterRuleDiagnostic } from "./FilterDiagnosticsStore";
 
 export type CompiledStringMatcher =
   | { kind: "regexp"; regexp: RegExp }
-  | { kind: "literal"; text: string }
+  | { kind: "includes"; text: string }
+  | { kind: "equals"; text: string }
   | { kind: "invalid"; error: Error };
 
 export type FilterRuleCheckConfig = {
@@ -40,17 +51,17 @@ export type FilterRuleCheckConfig = {
   /** 原始的awemeInfo */
   awemeInfo: any;
   /** 对awemeInfo转换后的信息 */
-  transformAwemeInfo: DouYinVideoConversionInfo;
+  transformAwemeInfo: DouYinVideoConversionInfo | FilterProjection;
   /** 当前的规则 */
   rule: DouYinVideoFilterRule;
-  /** 当前规则执行作用域 */
-  scopeName: string;
+  /** 当前匹配作用域（用于错误诊断） */
+  scopeName?: string;
 };
 
 export type FilterBatchPerfMetrics = {
   scopeName: string;
   ruleCount: number;
-  itemCount: number;
+  awemeCount: number;
   evaluatedAwemeCount: number;
   ruleAttemptCount: number;
   dynamicConditionAttemptCount: number;
@@ -58,22 +69,23 @@ export type FilterBatchPerfMetrics = {
   itemAwaitCount: number;
   customFunctionAwaitCount: number;
   awaitCount: number;
-  sliceCount: number;
   ruleCpuMs: number;
   maxRuleSliceMs: number;
-  lastRuleSliceMs: number;
+  sliceCount: number;
   slowRuleSliceCount: number;
 };
 
 export type FilterAwemeCheckResult<T extends boolean = false> = {
   /** 是否允许过滤 */
   isFilter: boolean;
-  /** 命中的过滤规则 */
+  /** 命中的规则 */
   matchedFilterRule: T extends true ? DouYinVideoFilterRule[] : DouYinVideoFilterRule | null;
-  /** 未命中的过滤规则 */
+  /** 未命中的规则 */
   notMatchedFilterRule: T extends true ? DouYinVideoFilterRule[] : null;
-  /** 解析出的视频信息 */
-  transformAwemeInfo: DouYinVideoConversionInfo;
+  /** 转换后的视频信息（按需为稀疏 `FilterProjection` 或完整 `DouYinVideoConversionInfo`） */
+  transformAwemeInfo: DouYinVideoConversionInfo | FilterProjection;
+  /** `transformAwemeInfo` 是否已物化为完整转换对象 */
+  isFullProjection: boolean;
   /** 原始视频信息 */
   awemeInfo: DouYinVideoAwemeInfoWithDOM | DouYinVideoAwemeInfoWithNetWork;
 };
@@ -81,11 +93,11 @@ export type FilterAwemeCheckResult<T extends boolean = false> = {
 export const createFilterBatchPerfMetrics = (
   scopeName: string,
   ruleCount: number,
-  itemCount: number
+  awemeCount: number
 ): FilterBatchPerfMetrics => ({
   scopeName,
   ruleCount,
-  itemCount,
+  awemeCount,
   evaluatedAwemeCount: 0,
   ruleAttemptCount: 0,
   dynamicConditionAttemptCount: 0,
@@ -93,22 +105,25 @@ export const createFilterBatchPerfMetrics = (
   itemAwaitCount: 0,
   customFunctionAwaitCount: 0,
   awaitCount: 0,
-  sliceCount: 0,
   ruleCpuMs: 0,
   maxRuleSliceMs: 0,
-  lastRuleSliceMs: 0,
+  sliceCount: 0,
   slowRuleSliceCount: 0,
 });
 
 const FILTER_RULE_SLOW_THRESHOLD_MS = 16;
-const DEFAULT_NETWORK_CUSTOM_FUNCTION_TIMEOUT_MS = 3000;
+const DEFAULT_NETWORK_CUSTOM_FUNCTION_TIMEOUT_MS = 1500;
 const DEFAULT_DOM_CUSTOM_FUNCTION_TIMEOUT_MS = 10000;
+const DEFAULT_MAX_CONSECUTIVE_TIMEOUTS = 3;
+const MAX_PREPARED_RULE_PLAN_CACHE = 32;
 
 export type FilterRuleEngineOptions = {
   customFunctionTimeoutMs?: {
     network?: number;
     dom?: number;
   };
+  /** 连续超时达到阈值后在当前会话暂停该规则，默认 3 次 */
+  maxConsecutiveTimeouts?: number;
 };
 
 const computeCpuPerAttemptMs = (ruleCpuMs: number, ruleAttemptCount: number) => {
@@ -118,20 +133,83 @@ const computeCpuPerAttemptMs = (ruleCpuMs: number, ruleAttemptCount: number) => 
   return Number((ruleCpuMs / ruleAttemptCount).toFixed(4));
 };
 
-const runWithTimeout = async <T>(promise: Promise<T>, timeoutMs: number, errorMessage: string): Promise<T> => {
+const isAbortError = (error: unknown): boolean => {
+  if (error instanceof Error && error.name === "AbortError") {
+    return true;
+  }
+  if (typeof DOMException !== "undefined" && error instanceof DOMException && error.name === "AbortError") {
+    return true;
+  }
+  return false;
+};
+
+class CustomFunctionTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CustomFunctionTimeoutError";
+  }
+}
+
+type TimeoutExecutionOutcome<T> =
+  | { status: "resolved"; value: T }
+  | { status: "timeout"; error: CustomFunctionTimeoutError };
+
+const runWithAbortableTimeout = async <T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  errorMessage: string,
+  controller: AbortController,
+  onLateAbortAcknowledged?: () => void
+): Promise<TimeoutExecutionOutcome<T>> => {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    return promise;
+    return {
+      status: "resolved",
+      value: await promise,
+    };
   }
   let timerId: ReturnType<typeof setTimeout> | undefined;
+  let timedOut = false;
+  let timeoutError: CustomFunctionTimeoutError | undefined;
+
+  // Attach late-settlement observer so post-timeout rejections never become unhandled rejections
+  // and abort-acknowledging functions are accounted separately from silent timeouts.
+  promise.then(
+    () => {},
+    (lateError) => {
+      if (timedOut && (lateError === timeoutError || isAbortError(lateError))) {
+        onLateAbortAcknowledged?.();
+      }
+    }
+  );
+
   try {
-    return await Promise.race([
+    const value = await Promise.race([
       promise,
       new Promise<never>((_, reject) => {
         timerId = setTimeout(() => {
-          reject(new Error(errorMessage));
+          timedOut = true;
+          timeoutError = new CustomFunctionTimeoutError(errorMessage);
+          try {
+            controller.abort(timeoutError);
+          } catch {
+            // Ignore abort listener errors from user-supplied rules.
+          }
+          reject(timeoutError);
         }, timeoutMs);
       }),
     ]);
+    return {
+      status: "resolved",
+      value,
+    };
+  } catch (error) {
+    if (timedOut && timeoutError && error === timeoutError) {
+      return {
+        status: "timeout",
+        error: timeoutError,
+      };
+    }
+    throw error;
   } finally {
     if (timerId !== undefined) {
       clearTimeout(timerId);
@@ -143,40 +221,40 @@ const commitRuleMatchAggregate = (metrics: FilterBatchPerfMetrics) => {
   if (metrics.ruleAttemptCount <= 0 && metrics.sliceCount <= 0) {
     return;
   }
-  const cpuPerAttemptMs = computeCpuPerAttemptMs(metrics.ruleCpuMs, metrics.ruleAttemptCount);
-  if (metrics.ruleAttemptCount > 0) {
-    DouYinPerformance.increment("filter.rule.attempts", metrics.ruleAttemptCount, {
-      scopeName: metrics.scopeName,
-      ruleCount: metrics.ruleCount,
-      itemCount: metrics.itemCount,
-      evaluatedAwemeCount: metrics.evaluatedAwemeCount,
-      cpuPerAttemptMs,
-    });
-  }
+  const roundedCpuMs = Math.round(metrics.ruleCpuMs * 100) / 100;
+  const roundedMaxSliceMs = Math.round(metrics.maxRuleSliceMs * 100) / 100;
+  const meta = {
+    scopeName: metrics.scopeName,
+    ruleCount: metrics.ruleCount,
+    awemeCount: metrics.awemeCount,
+    evaluatedAwemeCount: metrics.evaluatedAwemeCount,
+    ruleAttemptCount: metrics.ruleAttemptCount,
+    dynamicConditionAttemptCount: metrics.dynamicConditionAttemptCount,
+    customFunctionAttemptCount: metrics.customFunctionAttemptCount,
+    itemAwaitCount: metrics.itemAwaitCount,
+    customFunctionAwaitCount: metrics.customFunctionAwaitCount,
+    awaitCount: metrics.awaitCount,
+    sliceCount: metrics.sliceCount,
+    cpuPerAttemptMs: computeCpuPerAttemptMs(metrics.ruleCpuMs, metrics.ruleAttemptCount),
+  };
+
+  // Report true CPU slice duration & slice count (`filter.rule.cpuSlice`) separately
+  // from rule attempt volume (`filter.rule.attempts`) so attempt counts never masquerade
+  // as timing samples.
   if (metrics.sliceCount > 0) {
     DouYinPerformance.recordAggregate(
       "filter.rule.cpuSlice",
       {
         count: metrics.sliceCount,
-        totalMs: metrics.ruleCpuMs,
-        maxMs: metrics.maxRuleSliceMs,
-        lastMs: metrics.lastRuleSliceMs,
+        totalMs: roundedCpuMs,
+        maxMs: roundedMaxSliceMs,
         slowCount: metrics.slowRuleSliceCount,
       },
-      {
-        scopeName: metrics.scopeName,
-        ruleCount: metrics.ruleCount,
-        itemCount: metrics.itemCount,
-        evaluatedAwemeCount: metrics.evaluatedAwemeCount,
-        ruleAttemptCount: metrics.ruleAttemptCount,
-        cpuPerAttemptMs,
-        dynamicConditionAttemptCount: metrics.dynamicConditionAttemptCount,
-        customFunctionAttemptCount: metrics.customFunctionAttemptCount,
-        itemAwaitCount: metrics.itemAwaitCount,
-        customFunctionAwaitCount: metrics.customFunctionAwaitCount,
-        awaitCount: metrics.awaitCount,
-      }
+      meta
     );
+  }
+  if (metrics.ruleAttemptCount > 0) {
+    DouYinPerformance.increment("filter.rule.attempts", metrics.ruleAttemptCount, meta);
   }
 };
 
@@ -184,92 +262,83 @@ export const flushFilterBatchPerfMetrics = (metrics: FilterBatchPerfMetrics | un
   if (!metrics || !DouYinPerformance.isEnabled()) {
     return;
   }
-  const cpuPerAttemptMs = computeCpuPerAttemptMs(metrics.ruleCpuMs, metrics.ruleAttemptCount);
   commitRuleMatchAggregate(metrics);
-  DouYinPerformance.record(`filter.response.${metrics.scopeName}.ruleCpu`, metrics.ruleCpuMs, {
+  const scopePrefix = `filter.response.${metrics.scopeName}`;
+  const meta = {
     scopeName: metrics.scopeName,
     ruleCount: metrics.ruleCount,
-    itemCount: metrics.itemCount,
+    awemeCount: metrics.awemeCount,
     evaluatedAwemeCount: metrics.evaluatedAwemeCount,
-    sliceCount: metrics.sliceCount,
     ruleAttemptCount: metrics.ruleAttemptCount,
-    cpuPerAttemptMs,
     dynamicConditionAttemptCount: metrics.dynamicConditionAttemptCount,
     customFunctionAttemptCount: metrics.customFunctionAttemptCount,
     itemAwaitCount: metrics.itemAwaitCount,
     customFunctionAwaitCount: metrics.customFunctionAwaitCount,
     awaitCount: metrics.awaitCount,
-  });
-  DouYinPerformance.increment(`filter.response.${metrics.scopeName}.ruleAttempts`, metrics.ruleAttemptCount, {
-    scopeName: metrics.scopeName,
-    ruleCount: metrics.ruleCount,
-    evaluatedAwemeCount: metrics.evaluatedAwemeCount,
-    cpuPerAttemptMs,
-  });
+    sliceCount: metrics.sliceCount,
+    cpuPerAttemptMs: computeCpuPerAttemptMs(metrics.ruleCpuMs, metrics.ruleAttemptCount),
+  };
+  if (metrics.ruleAttemptCount > 0) {
+    DouYinPerformance.increment(`${scopePrefix}.ruleAttemptCount`, metrics.ruleAttemptCount, meta);
+  }
   if (metrics.dynamicConditionAttemptCount > 0) {
     DouYinPerformance.increment(
-      `filter.response.${metrics.scopeName}.dynamicAttempts`,
+      `${scopePrefix}.dynamicConditionAttemptCount`,
       metrics.dynamicConditionAttemptCount,
-      {
-        scopeName: metrics.scopeName,
-      }
+      meta
     );
   }
   if (metrics.customFunctionAttemptCount > 0) {
-    DouYinPerformance.increment(
-      `filter.response.${metrics.scopeName}.customFunctionAttempts`,
-      metrics.customFunctionAttemptCount,
-      {
-        scopeName: metrics.scopeName,
-      }
-    );
+    DouYinPerformance.increment(`${scopePrefix}.customFunctionAttemptCount`, metrics.customFunctionAttemptCount, meta);
   }
   if (metrics.itemAwaitCount > 0) {
-    DouYinPerformance.increment(`filter.response.${metrics.scopeName}.itemAwaitCount`, metrics.itemAwaitCount, {
-      scopeName: metrics.scopeName,
-      ruleCount: metrics.ruleCount,
-    });
+    DouYinPerformance.increment(`${scopePrefix}.itemAwaitCount`, metrics.itemAwaitCount, meta);
   }
   if (metrics.customFunctionAwaitCount > 0) {
-    DouYinPerformance.increment(
-      `filter.response.${metrics.scopeName}.customFunctionAwaitCount`,
-      metrics.customFunctionAwaitCount,
+    DouYinPerformance.increment(`${scopePrefix}.customFunctionAwaitCount`, metrics.customFunctionAwaitCount, meta);
+  }
+  if (metrics.awaitCount > 0) {
+    DouYinPerformance.increment(`${scopePrefix}.awaitCount`, metrics.awaitCount, meta);
+  }
+  if (metrics.ruleCpuMs > 0) {
+    DouYinPerformance.record(`${scopePrefix}.ruleCpuMs`, Math.round(metrics.ruleCpuMs * 100) / 100, meta);
+  }
+  if (metrics.sliceCount > 0) {
+    DouYinPerformance.recordAggregate(
+      `${scopePrefix}.ruleCpuSlice`,
       {
-        scopeName: metrics.scopeName,
-        ruleCount: metrics.ruleCount,
-      }
+        count: metrics.sliceCount,
+        totalMs: Math.round(metrics.ruleCpuMs * 100) / 100,
+        maxMs: Math.round(metrics.maxRuleSliceMs * 100) / 100,
+        slowCount: metrics.slowRuleSliceCount,
+      },
+      meta
     );
   }
-  DouYinPerformance.increment(`filter.response.${metrics.scopeName}.awaitCount`, metrics.awaitCount, {
-    scopeName: metrics.scopeName,
-    ruleCount: metrics.ruleCount,
-    itemAwaitCount: metrics.itemAwaitCount,
-    customFunctionAwaitCount: metrics.customFunctionAwaitCount,
-  });
 };
 
 const recordRuleCpuSlice = (metrics: FilterBatchPerfMetrics, sliceStartedAt: number) => {
-  const elapsedMs = performance.now() - sliceStartedAt;
+  const durationMs = performance.now() - sliceStartedAt;
+  metrics.ruleCpuMs += durationMs;
   metrics.sliceCount++;
-  metrics.ruleCpuMs += elapsedMs;
-  metrics.lastRuleSliceMs = elapsedMs;
-  if (elapsedMs > metrics.maxRuleSliceMs) {
-    metrics.maxRuleSliceMs = elapsedMs;
+  if (durationMs > metrics.maxRuleSliceMs) {
+    metrics.maxRuleSliceMs = durationMs;
   }
-  if (elapsedMs >= FILTER_RULE_SLOW_THRESHOLD_MS) {
+  if (durationMs >= FILTER_RULE_SLOW_THRESHOLD_MS) {
     metrics.slowRuleSliceCount++;
   }
 };
 
 type FilterRuleHandlerData = {
   ruleKey: string;
-  transformAwemeInfo: DouYinVideoConversionInfo;
-  awemeInfo: any;
+  transformAwemeInfo: DouYinVideoConversionInfo | FilterProjection;
+  awemeInfo: DouYinVideoAwemeInfoWithDOM | DouYinVideoAwemeInfoWithNetWork;
+  signal: AbortSignal;
 };
 
-type FilterRuleHandler = (data: FilterRuleHandlerData) => unknown | Promise<unknown>;
+type FilterRuleHandler = (data: FilterRuleHandlerData) => unknown;
 
-type FilterRuleNumberComparatorOperator = ">" | ">=" | "<" | "<=" | "=";
+type FilterRuleNumberComparatorOperator = ">=" | ">" | "<=" | "<" | "=";
 
 type FilterRuleNumberComparator = {
   operator: FilterRuleNumberComparatorOperator;
@@ -278,8 +347,9 @@ type FilterRuleNumberComparator = {
 
 type PreparedFilterRuleOption = {
   option: DouYinVideoFilterRuleDynamicOption;
-  fields: (keyof DouYinVideoConversionInfo)[];
+  fields: FilterField[];
   isFunctionHandler: boolean;
+  declaredRequiredFields?: readonly FilterField[];
   rawRuleValue: RegExp | string | undefined | null;
   stringMatcher: CompiledStringMatcher | null;
   numberComparator: FilterRuleNumberComparator | null;
@@ -288,35 +358,36 @@ type PreparedFilterRuleOption = {
 
 type PreparedFilterRule = {
   rule: DouYinVideoFilterRule;
+  kind: "sync" | "async";
   mainOption: PreparedFilterRuleOption;
   dynamicOptions: PreparedFilterRuleOption[];
   hasAsyncHandler: boolean;
+  requiresFullProjection: boolean;
 };
 
-export type PreparedRulePlan = {
+type PreparedRulePlan = {
+  fingerprint: string;
   rules: PreparedFilterRule[];
   hasAsyncHandler: boolean;
-  requiredFields: ReadonlySet<keyof DouYinVideoConversionInfo>;
+  requiredFields: ReadonlySet<FilterField>;
   requiresFullProjection: boolean;
 };
 
 type EvaluatedOptionMatch = {
   matched: boolean;
-  matchedField?: keyof DouYinVideoConversionInfo;
+  matchedField?: FilterField;
   matchedValue?: unknown;
 };
 
 type MatchedDynamicDetail = {
   preparedOption: PreparedFilterRuleOption;
-  field: keyof DouYinVideoConversionInfo;
+  field: FilterField;
   value: unknown;
 };
 
 const NUMBER_COMPARATOR_REGEXP = /^\s*(>=|>|<=|<|=)\s*(-?\d+(?:\.\d+)?)\s*$/;
 
-const normalizeRuleNameList = (
-  ruleName: DouYinVideoFilterRuleDynamicOption["ruleName"]
-): (keyof DouYinVideoConversionInfo)[] => {
+const normalizeRuleNameList = (ruleName: DouYinVideoFilterRuleDynamicOption["ruleName"]): FilterField[] => {
   if (Array.isArray(ruleName)) {
     return ruleName;
   }
@@ -337,9 +408,12 @@ const parseNumberComparator = (ruleValue: string): FilterRuleNumberComparator | 
 };
 
 export const validateDeclarativeRulePattern = (
-  option: Pick<DouYinVideoFilterRuleDynamicOption, "isFunctionHandler" | "ruleValue">
+  option: Pick<DouYinVideoFilterRuleDynamicOption, "isFunctionHandler" | "ruleValue" | "matchMode">
 ): Error | null => {
   if (option.isFunctionHandler) {
+    return null;
+  }
+  if (option.matchMode === "includes" || option.matchMode === "equals") {
     return null;
   }
   if (typeof option.ruleValue !== "string") {
@@ -355,7 +429,8 @@ export const validateDeclarativeRulePattern = (
 
 const compileStringMatcher = (
   ruleValue: RegExp | string | undefined | null,
-  isFunctionHandler: boolean | undefined
+  isFunctionHandler: boolean | undefined,
+  matchMode: FilterRuleStringMatchMode | undefined
 ): CompiledStringMatcher | null => {
   if (isFunctionHandler || ruleValue == null) {
     return null;
@@ -364,6 +439,18 @@ const compileStringMatcher = (
     return {
       kind: "regexp",
       regexp: ruleValue,
+    };
+  }
+  if (matchMode === "includes") {
+    return {
+      kind: "includes",
+      text: String(ruleValue),
+    };
+  }
+  if (matchMode === "equals") {
+    return {
+      kind: "equals",
+      text: String(ruleValue),
     };
   }
   try {
@@ -379,18 +466,64 @@ const compileStringMatcher = (
   }
 };
 
+const testStringWithMatcher = (
+  value: string,
+  matcher: Exclude<CompiledStringMatcher, { kind: "invalid" }>
+): boolean => {
+  if (matcher.kind === "regexp") {
+    if (matcher.regexp.global || matcher.regexp.sticky) {
+      matcher.regexp.lastIndex = 0;
+    }
+    return matcher.regexp.test(value);
+  }
+  if (matcher.kind === "equals") {
+    return value === matcher.text;
+  }
+  return value.includes(matcher.text);
+};
+
 const prepareFilterRuleOption = (option: DouYinVideoFilterRuleDynamicOption): PreparedFilterRuleOption => {
   const isFunctionHandler = Boolean(option.isFunctionHandler) && typeof option.ruleValue === "string";
   const ruleValue = option.ruleValue;
+  const declaredRequiredFields =
+    isFunctionHandler && Array.isArray(option.requiredFields) && option.requiredFields.length > 0
+      ? option.requiredFields
+      : undefined;
   return {
     option,
     fields: normalizeRuleNameList(option.ruleName),
     isFunctionHandler,
+    declaredRequiredFields,
     rawRuleValue: ruleValue,
-    stringMatcher: compileStringMatcher(ruleValue, isFunctionHandler),
+    stringMatcher: compileStringMatcher(ruleValue, isFunctionHandler, option.matchMode),
     numberComparator: !isFunctionHandler && typeof ruleValue === "string" ? parseNumberComparator(ruleValue) : null,
     booleanRuleValue: !isFunctionHandler && typeof ruleValue === "string" ? ruleValue.trim() : undefined,
   };
+};
+
+const serializeOptionFingerprint = (option: DouYinVideoFilterRuleDynamicOption) => [
+  Array.isArray(option.ruleName) ? option.ruleName : [option.ruleName ?? ""],
+  Boolean(option.isFunctionHandler),
+  option.matchMode ?? "regexp",
+  Array.isArray(option.requiredFields) ? option.requiredFields : null,
+  (option.ruleValue as unknown) instanceof RegExp
+    ? ["RegExp", (option.ruleValue as unknown as RegExp).source, (option.ruleValue as unknown as RegExp).flags]
+    : [typeof option.ruleValue, option.ruleValue ?? null],
+];
+
+const computeRulePlanFingerprint = (rules: readonly DouYinVideoFilterRule[]): string => {
+  const payload = new Array(rules.length);
+  for (let index = 0; index < rules.length; index++) {
+    const rule = rules[index];
+    payload[index] = [
+      rule.uuid,
+      rule.name,
+      Boolean(rule.enable),
+      serializeOptionFingerprint(rule.data),
+      Array.isArray(rule.dynamicData) ? rule.dynamicData.map(serializeOptionFingerprint) : null,
+    ];
+  }
+  return JSON.stringify(payload);
 };
 
 const compareNumberValue = (videoInfoValue: number, comparator: FilterRuleNumberComparator) => {
@@ -413,9 +546,11 @@ export class FilterRuleEngine {
   private readonly diagnosticsStore: FilterDiagnosticsStore;
   private readonly networkCustomFunctionTimeoutMs: number;
   private readonly domCustomFunctionTimeoutMs: number;
+  private readonly maxConsecutiveTimeouts: number;
   private readonly handlerFunctionMap = new Map<string, FilterRuleHandler>();
-  private readonly preparedRulePlanMap = new Map<DouYinVideoFilterRule[], PreparedRulePlan>();
+  private readonly preparedRulePlanByFingerprint = new Map<string, PreparedRulePlan>();
   private readonly reportedInvalidRegexKeys = new Set<string>();
+  private readonly circuitBrokenRuleUuids = new Set<string>();
 
   constructor(
     transformer = new AwemeInfoTransformer(),
@@ -427,6 +562,7 @@ export class FilterRuleEngine {
     this.networkCustomFunctionTimeoutMs =
       options.customFunctionTimeoutMs?.network ?? DEFAULT_NETWORK_CUSTOM_FUNCTION_TIMEOUT_MS;
     this.domCustomFunctionTimeoutMs = options.customFunctionTimeoutMs?.dom ?? DEFAULT_DOM_CUSTOM_FUNCTION_TIMEOUT_MS;
+    this.maxConsecutiveTimeouts = Math.max(1, options.maxConsecutiveTimeouts ?? DEFAULT_MAX_CONSECUTIVE_TIMEOUTS);
   }
 
   invalidateRule(ruleUuid?: string) {
@@ -434,7 +570,8 @@ export class FilterRuleEngine {
       this.invalidateAll();
       return;
     }
-    this.preparedRulePlanMap.clear();
+    this.preparedRulePlanByFingerprint.clear();
+    this.circuitBrokenRuleUuids.delete(ruleUuid);
     const keyPrefix = ruleUuid + ":";
     Array.from(this.handlerFunctionMap.keys()).forEach((key) => {
       if (key.startsWith(keyPrefix)) {
@@ -451,64 +588,103 @@ export class FilterRuleEngine {
 
   invalidateAll() {
     this.handlerFunctionMap.clear();
-    this.preparedRulePlanMap.clear();
+    this.preparedRulePlanByFingerprint.clear();
     this.reportedInvalidRegexKeys.clear();
+    this.circuitBrokenRuleUuids.clear();
     this.diagnosticsStore.clearAll();
   }
 
   clearDiagnostics() {
     this.diagnosticsStore.clearAll();
     this.reportedInvalidRegexKeys.clear();
+    this.circuitBrokenRuleUuids.clear();
+  }
+
+  isRuleDisabled(ruleUuid: string): boolean {
+    return this.circuitBrokenRuleUuids.has(ruleUuid);
   }
 
   private prepareRulePlan(rules: DouYinVideoFilterRule[]): PreparedRulePlan {
-    const cachedPlan = this.preparedRulePlanMap.get(rules);
+    const fingerprint = computeRulePlanFingerprint(rules);
+    const cachedPlan = this.preparedRulePlanByFingerprint.get(fingerprint);
     if (cachedPlan) {
+      this.preparedRulePlanByFingerprint.delete(fingerprint);
+      this.preparedRulePlanByFingerprint.set(fingerprint, cachedPlan);
       return cachedPlan;
     }
+
     let hasAsyncHandler = false;
-    const requiredFields = new Set<keyof DouYinVideoConversionInfo>();
+    let planRequiresFullProjection = false;
+    const requiredFields = new Set<FilterField>();
+
+    const collectOptionFields = (preparedOption: PreparedFilterRuleOption) => {
+      for (let index = 0; index < preparedOption.fields.length; index++) {
+        requiredFields.add(preparedOption.fields[index]);
+      }
+      if (preparedOption.declaredRequiredFields) {
+        for (let index = 0; index < preparedOption.declaredRequiredFields.length; index++) {
+          requiredFields.add(preparedOption.declaredRequiredFields[index]);
+        }
+      }
+    };
+
     const preparedRules: PreparedFilterRule[] = rules.map((rule) => {
       const mainOption = prepareFilterRuleOption(rule.data);
       const dynamicOptions = Array.isArray(rule.dynamicData)
         ? rule.dynamicData.map((option) => prepareFilterRuleOption(option))
         : [];
-      for (let index = 0; index < mainOption.fields.length; index++) {
-        requiredFields.add(mainOption.fields[index]);
-      }
+      collectOptionFields(mainOption);
       for (let dynIndex = 0; dynIndex < dynamicOptions.length; dynIndex++) {
-        const dynFields = dynamicOptions[dynIndex].fields;
-        for (let fieldIndex = 0; fieldIndex < dynFields.length; fieldIndex++) {
-          requiredFields.add(dynFields[fieldIndex]);
-        }
+        collectOptionFields(dynamicOptions[dynIndex]);
       }
       const ruleHasAsyncHandler =
         mainOption.isFunctionHandler || dynamicOptions.some((dynamicOption) => dynamicOption.isFunctionHandler);
+      const ruleRequiresFullProjection =
+        (mainOption.isFunctionHandler && !mainOption.declaredRequiredFields) ||
+        dynamicOptions.some(
+          (dynamicOption) => dynamicOption.isFunctionHandler && !dynamicOption.declaredRequiredFields
+        );
       if (ruleHasAsyncHandler) {
         hasAsyncHandler = true;
       }
+      if (ruleRequiresFullProjection) {
+        planRequiresFullProjection = true;
+      }
       return {
         rule,
+        kind: ruleHasAsyncHandler ? "async" : "sync",
         mainOption,
         dynamicOptions,
         hasAsyncHandler: ruleHasAsyncHandler,
+        requiresFullProjection: ruleRequiresFullProjection,
       };
     });
+
     const plan: PreparedRulePlan = {
+      fingerprint,
       rules: preparedRules,
       hasAsyncHandler,
       requiredFields,
-      requiresFullProjection: hasAsyncHandler,
+      requiresFullProjection: planRequiresFullProjection,
     };
-    this.preparedRulePlanMap.set(rules, plan);
+
+    this.preparedRulePlanByFingerprint.set(fingerprint, plan);
+    while (this.preparedRulePlanByFingerprint.size > MAX_PREPARED_RULE_PLAN_CACHE) {
+      const oldestKey = this.preparedRulePlanByFingerprint.keys().next();
+      if (oldestKey.done) {
+        break;
+      }
+      this.preparedRulePlanByFingerprint.delete(oldestKey.value);
+    }
     return plan;
   }
 
   inspectRulePlan(
     rules: DouYinVideoFilterRule[]
-  ): Pick<PreparedRulePlan, "hasAsyncHandler" | "requiredFields" | "requiresFullProjection"> {
+  ): Pick<PreparedRulePlan, "hasAsyncHandler" | "requiredFields" | "requiresFullProjection" | "fingerprint"> {
     const plan = this.prepareRulePlan(rules);
     return {
+      fingerprint: plan.fingerprint,
       hasAsyncHandler: plan.hasAsyncHandler,
       requiredFields: plan.requiredFields,
       requiresFullProjection: plan.requiresFullProjection,
@@ -540,14 +716,18 @@ export class FilterRuleEngine {
     this.diagnosticsStore.recordError(
       config.rule,
       {
-        scope: config.scopeName,
-        awemeId: config.transformAwemeInfo.awemeId,
+        scope: config.scopeName ?? "unknown",
+        awemeId: config.transformAwemeInfo?.awemeId,
       },
       error
     );
     log.error("视频过滤器规则: 自定义函数执行失败", {
-      config,
-      ruleDynamicOption,
+      ruleUuid: config.rule.uuid,
+      ruleName: config.rule.name,
+      ruleKey: config.ruleKey,
+      scope: config.scopeName ?? "unknown",
+      awemeId: config.transformAwemeInfo?.awemeId,
+      ruleValue: ruleDynamicOption.ruleValue,
       error,
       ...extraLogData,
     });
@@ -557,9 +737,10 @@ export class FilterRuleEngine {
     rule: DouYinVideoFilterRule,
     scopeName: string,
     awemeId: string | undefined,
-    ruleValue: RegExp | string | undefined | null,
+    ruleValue: unknown,
     error: Error
   ) {
+    const reportKey = `${rule.uuid}:${String(ruleValue)}`;
     this.diagnosticsStore.recordError(
       rule,
       {
@@ -568,49 +749,47 @@ export class FilterRuleEngine {
       },
       error
     );
-    const dedupKey = `${rule.uuid}:${String(ruleValue ?? "")}`;
-    if (!this.reportedInvalidRegexKeys.has(dedupKey)) {
-      this.reportedInvalidRegexKeys.add(dedupKey);
-      log.error("视频过滤器规则: 正则表达式无效，已跳过该规则", {
-        ruleUuid: rule.uuid,
-        ruleName: rule.name,
-        ruleValue,
-        scopeName,
-        error,
-      });
+    if (this.reportedInvalidRegexKeys.has(reportKey)) {
+      return;
     }
+    this.reportedInvalidRegexKeys.add(reportKey);
+    log.error("视频过滤器规则: 非法正则表达式已跳过", {
+      ruleUuid: rule.uuid,
+      ruleName: rule.name,
+      scope: scopeName,
+      awemeId,
+      ruleValue,
+      error,
+    });
   }
 
   private buildRuleCheckConfig(
-    videoInfoKey: string,
-    videoInfoValue: unknown,
+    field: FilterField,
+    fieldValue: unknown,
     preparedOption: PreparedFilterRuleOption,
     awemeInfo: DouYinVideoAwemeInfoWithDOM | DouYinVideoAwemeInfoWithNetWork,
-    transformAwemeInfo: DouYinVideoConversionInfo,
-    rule: DouYinVideoFilterRule,
+    transformAwemeInfo: DouYinVideoConversionInfo | FilterProjection,
+    filterRule: DouYinVideoFilterRule,
     scopeName: string
   ): FilterRuleCheckConfig {
     return {
-      videoInfoKey,
-      videoInfoValue,
-      ruleKey: videoInfoKey,
+      videoInfoKey: field,
+      videoInfoValue: fieldValue,
+      ruleKey: field,
       ruleValue: preparedOption.rawRuleValue,
-      stringRuleValue:
-        preparedOption.stringMatcher?.kind === "regexp"
-          ? preparedOption.stringMatcher.regexp
-          : preparedOption.rawRuleValue,
+      stringRuleValue: preparedOption.rawRuleValue,
       stringMatcher: preparedOption.stringMatcher,
       numberComparator: preparedOption.numberComparator,
       booleanRuleValue: preparedOption.booleanRuleValue,
       awemeInfo,
       transformAwemeInfo,
-      rule,
+      rule: filterRule,
       scopeName,
     };
   }
 
   /**
-   * 纯同步声明式规则匹配（字符串/数组/数字/布尔），避免热路径 Promise 与对象分配。
+   * 同步声明式规则匹配（正则/包含/完全等于、数值比较、布尔、字符串数组）。
    */
   private checkDeclarativeRule(
     videoInfoValue: unknown,
@@ -619,12 +798,10 @@ export class FilterRuleEngine {
     onInvalidMatcher?: (error: Error) => void
   ): boolean {
     if (videoInfoValue == null) {
-      // awemeInfo的值为空
       return false;
     }
     const rawRuleValue = prepared.rawRuleValue;
     if (rawRuleValue == null) {
-      // 自定义规则的值为空
       return false;
     }
     if (typeof videoInfoValue === "string") {
@@ -636,10 +813,7 @@ export class FilterRuleEngine {
         onInvalidMatcher?.(matcher.error);
         return false;
       }
-      if (matcher.kind === "regexp") {
-        return matcher.regexp.test(videoInfoValue);
-      }
-      return videoInfoValue.includes(matcher.text);
+      return testStringWithMatcher(videoInfoValue, matcher);
     }
     if (typeof videoInfoValue === "object") {
       if (Array.isArray(videoInfoValue)) {
@@ -651,27 +825,14 @@ export class FilterRuleEngine {
           onInvalidMatcher?.(matcher.error);
           return false;
         }
-        if (matcher.kind === "regexp") {
-          for (let index = 0; index < videoInfoValue.length; index++) {
-            const awemeInfoDictValue = videoInfoValue[index];
-            if (
-              typeof awemeInfoDictValue === "string" &&
-              awemeInfoDictValue.length > 0 &&
-              matcher.regexp.test(awemeInfoDictValue)
-            ) {
-              return true;
-            }
-          }
-        } else {
-          for (let index = 0; index < videoInfoValue.length; index++) {
-            const awemeInfoDictValue = videoInfoValue[index];
-            if (
-              typeof awemeInfoDictValue === "string" &&
-              awemeInfoDictValue.length > 0 &&
-              awemeInfoDictValue.includes(matcher.text)
-            ) {
-              return true;
-            }
+        for (let index = 0; index < videoInfoValue.length; index++) {
+          const awemeInfoDictValue = videoInfoValue[index];
+          if (
+            typeof awemeInfoDictValue === "string" &&
+            awemeInfoDictValue.length > 0 &&
+            testStringWithMatcher(awemeInfoDictValue, matcher)
+          ) {
+            return true;
           }
         }
       }
@@ -715,13 +876,16 @@ export class FilterRuleEngine {
   }
 
   /**
-   * 异步自定义函数规则匹配。
+   * 异步自定义函数规则匹配（带 AbortSignal、严格超时与连续超时熔断）。
    */
   private async checkFunctionRule(
     config: FilterRuleCheckConfig,
     ruleDynamicOption: DouYinVideoFilterRuleDynamicOption,
     metrics?: FilterBatchPerfMetrics
   ): Promise<boolean> {
+    if (this.circuitBrokenRuleUuids.has(config.rule.uuid)) {
+      return false;
+    }
     if (config.videoInfoValue == null || config.ruleValue == null) {
       return false;
     }
@@ -730,14 +894,20 @@ export class FilterRuleEngine {
       metrics.customFunctionAwaitCount++;
       metrics.awaitCount++;
     }
-    const data = {
+    const controller = new AbortController();
+    const data: FilterRuleHandlerData = {
       ruleKey: config.ruleKey,
       transformAwemeInfo: config.transformAwemeInfo,
       awemeInfo: config.awemeInfo,
+      signal: controller.signal,
     };
     const functionCacheKey = `${config.rule.uuid}:${ruleDynamicOption.ruleValue}`;
     const timeoutMs =
       config.scopeName === "dom" ? this.domCustomFunctionTimeoutMs : this.networkCustomFunctionTimeoutMs;
+    const diagnosticContext = {
+      scope: config.scopeName ?? "unknown",
+      awemeId: config.transformAwemeInfo?.awemeId,
+    };
     let handlerFunction: FilterRuleHandler;
     let handlerResult: unknown;
     try {
@@ -756,13 +926,17 @@ export class FilterRuleEngine {
         }) as FilterRuleHandler;
         this.handlerFunctionMap.set(functionCacheKey, handlerFunction);
       }
-      handlerResult = await DouYinPerformance.measure(
+      const outcome = await DouYinPerformance.measure(
         "filter.rule.customFunction",
         () =>
-          runWithTimeout(
-            Promise.resolve(handlerFunction(data)),
+          runWithAbortableTimeout(
+            Promise.resolve().then(() => handlerFunction(data)),
             timeoutMs,
-            `视频过滤器规则: 自定义函数执行超时 (${timeoutMs}ms)`
+            `视频过滤器规则: 自定义函数执行超时 (${timeoutMs}ms)`,
+            controller,
+            () => {
+              this.diagnosticsStore.recordAborted(config.rule, diagnosticContext);
+            }
           ),
         {
           scopeName: config.scopeName,
@@ -771,7 +945,35 @@ export class FilterRuleEngine {
           ruleKey: config.ruleKey,
         }
       );
+      if (outcome.status === "timeout") {
+        const consecutive = this.diagnosticsStore.recordTimeout(config.rule, diagnosticContext, outcome.error);
+        log.error("视频过滤器规则: 自定义函数执行超时", {
+          ruleUuid: config.rule.uuid,
+          ruleName: config.rule.name,
+          ruleKey: config.ruleKey,
+          scope: diagnosticContext.scope,
+          awemeId: diagnosticContext.awemeId,
+          timeoutMs,
+          consecutiveTimeouts: consecutive,
+        });
+        if (consecutive >= this.maxConsecutiveTimeouts) {
+          const reason = `连续超时 ${consecutive} 次，已在当前会话暂停执行`;
+          this.circuitBrokenRuleUuids.add(config.rule.uuid);
+          this.diagnosticsStore.recordDisabled(config.rule, reason);
+          log.warn("视频过滤器规则: 连续超时已熔断禁用", {
+            ruleUuid: config.rule.uuid,
+            ruleName: config.rule.name,
+            reason,
+          });
+        }
+        return false;
+      }
+      handlerResult = outcome.value;
+      this.diagnosticsStore.resetConsecutiveTimeouts(config.rule.uuid);
     } catch (error) {
+      if (controller.signal.aborted || isAbortError(error)) {
+        this.diagnosticsStore.recordAborted(config.rule, diagnosticContext);
+      }
       this.recordFunctionRuleError(config, ruleDynamicOption, error);
       return false;
     }
@@ -799,7 +1001,7 @@ export class FilterRuleEngine {
       if (config.videoInfoValue == null || config.ruleValue == null) {
         return false;
       }
-      if (Boolean(ruleDynamicOption.isFunctionHandler) && typeof config.ruleValue === "string") {
+      if (ruleDynamicOption.isFunctionHandler && typeof ruleDynamicOption.ruleValue === "string") {
         return await this.checkFunctionRule(config, ruleDynamicOption);
       }
       const preparedOption: PreparedFilterRuleOption = {
@@ -810,10 +1012,7 @@ export class FilterRuleEngine {
         stringMatcher:
           config.stringMatcher !== undefined
             ? config.stringMatcher
-            : compileStringMatcher(
-                config.stringRuleValue !== undefined ? config.stringRuleValue : config.ruleValue,
-                false
-              ),
+            : compileStringMatcher(config.stringRuleValue ?? config.ruleValue, false, ruleDynamicOption.matchMode),
         numberComparator:
           config.numberComparator !== undefined
             ? config.numberComparator
@@ -834,54 +1033,61 @@ export class FilterRuleEngine {
         (error) =>
           this.recordDeclarativeRuleError(
             config.rule,
-            config.scopeName,
-            config.transformAwemeInfo.awemeId,
-            preparedOption.rawRuleValue,
+            config.scopeName ?? "unknown",
+            config.transformAwemeInfo?.awemeId,
+            config.ruleValue,
             error
           )
       );
     } finally {
       if (matchStartedAt != null) {
-        DouYinPerformance.recordHot("filter.rule.match", performance.now() - matchStartedAt);
+        DouYinPerformance.record("filter.rule.match", performance.now() - matchStartedAt, {
+          scopeName: config.scopeName ?? "unknown",
+          ruleUuid: config.rule.uuid,
+          ruleKey: config.ruleKey,
+        });
       }
     }
   }
 
   private logMatchedRule(
     filterRule: DouYinVideoFilterRule,
-    tagKey: string,
-    tagValue: unknown,
+    mainField: FilterField,
+    mainValue: unknown,
     mainOption: PreparedFilterRuleOption,
     matchedDynamicDetails: MatchedDynamicDetail[],
     awemeInfo: DouYinVideoAwemeInfoWithDOM | DouYinVideoAwemeInfoWithNetWork,
-    transformAwemeInfo: DouYinVideoConversionInfo,
+    transformAwemeInfo: DouYinVideoConversionInfo | FilterProjection,
     scopeName: string
   ) {
-    const config = this.buildRuleCheckConfig(
-      tagKey,
-      tagValue,
-      mainOption,
-      awemeInfo,
-      transformAwemeInfo,
-      filterRule,
-      scopeName
-    );
     if (matchedDynamicDetails.length > 0) {
-      const dynamicConfigList = matchedDynamicDetails.map(({ preparedOption, field, value }) =>
-        this.buildRuleCheckConfig(field, value, preparedOption, awemeInfo, transformAwemeInfo, filterRule, scopeName)
-      );
-      log.success(`视频过滤器-多组 ==> ${filterRule.name}`, {
+      log.success(`触发视频过滤规则`, {
+        scopeName,
+        rule: {
+          ruleKey: mainField,
+          ruleValue: mainOption.rawRuleValue,
+          videoInfoKey: mainField,
+          videoInfoValue: mainValue,
+        },
+        dynamicRule: matchedDynamicDetails.map((detail) => ({
+          ruleKey: detail.field,
+          ruleValue: detail.preparedOption.rawRuleValue,
+          videoInfoKey: detail.field,
+          videoInfoValue: detail.value,
+        })),
         transformAwemeInfo,
-        config,
         awemeInfo,
         filterRule,
-        dynamicConfigList,
       });
       return;
     }
-    log.success(`视频过滤器 ==> ${filterRule.name}`, {
+    log.success(`触发视频过滤规则`, {
+      scopeName,
+      ruleKey: mainField,
+      ruleValue: mainOption.rawRuleValue,
+      videoInfoKey: mainField,
+      videoInfoValue: mainValue,
       transformAwemeInfo,
-      config,
       awemeInfo,
       filterRule,
     });
@@ -891,7 +1097,7 @@ export class FilterRuleEngine {
     preparedOption: PreparedFilterRuleOption,
     filterRule: DouYinVideoFilterRule,
     awemeInfo: DouYinVideoAwemeInfoWithDOM | DouYinVideoAwemeInfoWithNetWork,
-    transformAwemeInfo: DouYinVideoConversionInfo,
+    transformAwemeInfo: DouYinVideoConversionInfo | FilterProjection,
     scopeName: string,
     isDynamic: boolean,
     metrics?: FilterBatchPerfMetrics
@@ -942,19 +1148,26 @@ export class FilterRuleEngine {
     return { matched: false };
   }
 
-  private async evaluateOptionAsync(
+  private async evaluateFunctionOptionAsync(
     preparedOption: PreparedFilterRuleOption,
     filterRule: DouYinVideoFilterRule,
     awemeInfo: DouYinVideoAwemeInfoWithDOM | DouYinVideoAwemeInfoWithNetWork,
-    transformAwemeInfo: DouYinVideoConversionInfo,
+    getProjectionForOption: (option: PreparedFilterRuleOption) => DouYinVideoConversionInfo | FilterProjection,
     scopeName: string,
     isDynamic: boolean,
     flushSyncSlice: () => void,
     resumeSyncSlice: () => void,
     metrics?: FilterBatchPerfMetrics
   ): Promise<EvaluatedOptionMatch> {
+    if (this.circuitBrokenRuleUuids.has(filterRule.uuid)) {
+      return { matched: false };
+    }
+    const transformAwemeInfo = getProjectionForOption(preparedOption);
     const fields = preparedOption.fields;
     for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex++) {
+      if (this.circuitBrokenRuleUuids.has(filterRule.uuid)) {
+        return { matched: false };
+      }
       const field = fields[fieldIndex];
       if (!Reflect.has(transformAwemeInfo, field)) {
         continue;
@@ -966,44 +1179,18 @@ export class FilterRuleEngine {
           metrics.dynamicConditionAttemptCount++;
         }
       }
-      let matched: boolean;
-      if (preparedOption.isFunctionHandler) {
-        const config = this.buildRuleCheckConfig(
-          field,
-          fieldValue,
-          preparedOption,
-          awemeInfo,
-          transformAwemeInfo,
-          filterRule,
-          scopeName
-        );
-        flushSyncSlice();
-        matched = await this.checkFunctionRule(config, preparedOption.option, metrics);
-        resumeSyncSlice();
-      } else {
-        matched = this.checkDeclarativeRule(
-          fieldValue,
-          preparedOption,
-          () =>
-            this.buildRuleCheckConfig(
-              field,
-              fieldValue,
-              preparedOption,
-              awemeInfo,
-              transformAwemeInfo,
-              filterRule,
-              scopeName
-            ),
-          (error) =>
-            this.recordDeclarativeRuleError(
-              filterRule,
-              scopeName,
-              transformAwemeInfo.awemeId,
-              preparedOption.rawRuleValue,
-              error
-            )
-        );
-      }
+      const config = this.buildRuleCheckConfig(
+        field,
+        fieldValue,
+        preparedOption,
+        awemeInfo,
+        transformAwemeInfo,
+        filterRule,
+        scopeName
+      );
+      flushSyncSlice();
+      const matched = await this.checkFunctionRule(config, preparedOption.option, metrics);
+      resumeSyncSlice();
       if (matched) {
         return {
           matched: true,
@@ -1015,23 +1202,69 @@ export class FilterRuleEngine {
     return { matched: false };
   }
 
+  private evaluateSyncRule(
+    preparedRule: PreparedFilterRule,
+    filterRule: DouYinVideoFilterRule,
+    awemeInfo: DouYinVideoAwemeInfoWithDOM | DouYinVideoAwemeInfoWithNetWork,
+    transformAwemeInfo: DouYinVideoConversionInfo | FilterProjection,
+    scopeName: string,
+    metrics?: FilterBatchPerfMetrics
+  ): { matched: boolean; mainMatch: EvaluatedOptionMatch; matchedDynamicDetails: MatchedDynamicDetail[] } {
+    const mainOption = preparedRule.mainOption;
+    const dynamicOptions = preparedRule.dynamicOptions;
+    const mainMatch = this.evaluateDeclarativeOptionSync(
+      mainOption,
+      filterRule,
+      awemeInfo,
+      transformAwemeInfo,
+      scopeName,
+      false,
+      metrics
+    );
+    let ruleMatched = mainMatch.matched;
+    const matchedDynamicDetails: MatchedDynamicDetail[] = [];
+    if (ruleMatched && dynamicOptions.length > 0) {
+      for (let dynamicIndex = 0; dynamicIndex < dynamicOptions.length; dynamicIndex++) {
+        const dynamicPreparedOption = dynamicOptions[dynamicIndex];
+        const dynamicMatch = this.evaluateDeclarativeOptionSync(
+          dynamicPreparedOption,
+          filterRule,
+          awemeInfo,
+          transformAwemeInfo,
+          scopeName,
+          true,
+          metrics
+        );
+        if (!dynamicMatch.matched) {
+          ruleMatched = false;
+          break;
+        }
+        matchedDynamicDetails.push({
+          preparedOption: dynamicPreparedOption,
+          field: dynamicMatch.matchedField!,
+          value: dynamicMatch.matchedValue,
+        });
+      }
+    }
+    return { matched: ruleMatched, mainMatch, matchedDynamicDetails };
+  }
+
   private checkAwemeWithPlanSync<T extends boolean = false>(
     plan: PreparedRulePlan,
+    rules: readonly DouYinVideoFilterRule[],
     awemeInfo: DouYinVideoAwemeInfoWithDOM | DouYinVideoAwemeInfoWithNetWork,
     from: "dom" | "network",
     isQueryAllMatchedFilterRules: T | undefined,
     scopeName: string,
     metrics?: FilterBatchPerfMetrics
   ): FilterAwemeCheckResult<T> {
-    const projectionFields =
-      isQueryAllMatchedFilterRules || plan.requiresFullProjection ? undefined : plan.requiredFields;
     const transformAwemeInfo = DouYinPerformance.measure(
       `filter.transform.${from}`,
-      () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false, projectionFields),
+      () => this.transformer.parseFilterProjection(awemeInfo, from, plan.requiredFields, false),
       {
         scopeName,
-        projectedFieldCount: projectionFields ? projectionFields.size : 0,
-        fullProjection: projectionFields == null,
+        projectedFieldCount: plan.requiredFields.size,
+        fullProjection: false,
       }
     );
     let matchedFilterOption: DouYinVideoFilterRule | null = null;
@@ -1048,49 +1281,18 @@ export class FilterRuleEngine {
     try {
       for (let index = 0; index < preparedRules.length; index++) {
         const preparedRule = preparedRules[index];
-        const filterRule = preparedRule.rule;
-        const mainOption = preparedRule.mainOption;
-        const dynamicOptions = preparedRule.dynamicOptions;
-        const mainMatch = this.evaluateDeclarativeOptionSync(
-          mainOption,
-          filterRule,
-          awemeInfo,
-          transformAwemeInfo,
-          scopeName,
-          false,
-          metrics
-        );
-        let ruleMatched = mainMatch.matched;
-        const matchedDynamicDetails: MatchedDynamicDetail[] = [];
-        if (ruleMatched && dynamicOptions.length > 0) {
-          for (let dynamicIndex = 0; dynamicIndex < dynamicOptions.length; dynamicIndex++) {
-            const dynamicPreparedOption = dynamicOptions[dynamicIndex];
-            const dynamicMatch = this.evaluateDeclarativeOptionSync(
-              dynamicPreparedOption,
-              filterRule,
-              awemeInfo,
-              transformAwemeInfo,
-              scopeName,
-              true,
-              metrics
-            );
-            if (!dynamicMatch.matched) {
-              ruleMatched = false;
-              break;
-            }
-            matchedDynamicDetails.push({
-              preparedOption: dynamicPreparedOption,
-              field: dynamicMatch.matchedField!,
-              value: dynamicMatch.matchedValue,
-            });
-          }
-        }
+        const filterRule = rules[index] ?? preparedRule.rule;
+        const {
+          matched: ruleMatched,
+          mainMatch,
+          matchedDynamicDetails,
+        } = this.evaluateSyncRule(preparedRule, filterRule, awemeInfo, transformAwemeInfo, scopeName, metrics);
         if (ruleMatched) {
           this.logMatchedRule(
             filterRule,
             mainMatch.matchedField!,
             mainMatch.matchedValue,
-            mainOption,
+            preparedRule.mainOption,
             matchedDynamicDetails,
             awemeInfo,
             transformAwemeInfo,
@@ -1128,29 +1330,55 @@ export class FilterRuleEngine {
       matchedFilterRule: isQueryAllMatchedFilterRules ? (matchedFilterOptionList as any) : matchedFilterOption,
       notMatchedFilterRule: isQueryAllMatchedFilterRules ? (notMatchedFilterRule as any) : null,
       transformAwemeInfo,
+      isFullProjection: false,
       awemeInfo,
     };
   }
 
   private async checkAwemeWithPlanAsync<T extends boolean = false>(
     plan: PreparedRulePlan,
+    rules: readonly DouYinVideoFilterRule[],
     awemeInfo: DouYinVideoAwemeInfoWithDOM | DouYinVideoAwemeInfoWithNetWork,
     from: "dom" | "network",
     isQueryAllMatchedFilterRules: T | undefined,
     scopeName: string,
     metrics?: FilterBatchPerfMetrics
   ): Promise<FilterAwemeCheckResult<T>> {
-    const projectionFields =
-      isQueryAllMatchedFilterRules || plan.requiresFullProjection ? undefined : plan.requiredFields;
-    const transformAwemeInfo = DouYinPerformance.measure(
+    // Always start with cheap sparse projection; materialize full conversion lazily ONLY when
+    // an async custom function without explicit `requiredFields` actually executes.
+    const sparseProjection = DouYinPerformance.measure(
       `filter.transform.${from}`,
-      () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false, projectionFields),
+      () => this.transformer.parseFilterProjection(awemeInfo, from, plan.requiredFields, false),
       {
         scopeName,
-        projectedFieldCount: projectionFields ? projectionFields.size : 0,
-        fullProjection: projectionFields == null,
+        projectedFieldCount: plan.requiredFields.size,
+        fullProjection: false,
       }
     );
+    let fullProjection: DouYinVideoConversionInfo | undefined;
+    const getFullProjection = (): DouYinVideoConversionInfo => {
+      if (!fullProjection) {
+        fullProjection = DouYinPerformance.measure(
+          `filter.transform.${from}`,
+          () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false),
+          {
+            scopeName,
+            projectedFieldCount: 0,
+            fullProjection: true,
+          }
+        );
+      }
+      return fullProjection;
+    };
+    const getProjectionForFunctionOption = (
+      option: PreparedFilterRuleOption
+    ): DouYinVideoConversionInfo | FilterProjection => {
+      if (option.declaredRequiredFields) {
+        return fullProjection ?? sparseProjection;
+      }
+      return getFullProjection();
+    };
+
     let matchedFilterOption: DouYinVideoFilterRule | null = null;
     const matchedFilterOptionList: DouYinVideoFilterRule[] = [];
     const notMatchedFilterRule: DouYinVideoFilterRule[] = [];
@@ -1176,61 +1404,106 @@ export class FilterRuleEngine {
     try {
       for (let index = 0; index < preparedRules.length; index++) {
         const preparedRule = preparedRules[index];
-        const filterRule = preparedRule.rule;
-        const mainOption = preparedRule.mainOption;
-        const dynamicOptions = preparedRule.dynamicOptions;
-        const mainMatch = await this.evaluateOptionAsync(
-          mainOption,
-          filterRule,
-          awemeInfo,
-          transformAwemeInfo,
-          scopeName,
-          false,
-          flushSyncSlice,
-          resumeSyncSlice,
-          metrics
-        );
-        let ruleMatched = mainMatch.matched;
-        const matchedDynamicDetails: MatchedDynamicDetail[] = [];
-        if (ruleMatched && dynamicOptions.length > 0) {
-          for (let dynamicIndex = 0; dynamicIndex < dynamicOptions.length; dynamicIndex++) {
-            const dynamicPreparedOption = dynamicOptions[dynamicIndex];
-            const dynamicMatch = await this.evaluateOptionAsync(
-              dynamicPreparedOption,
-              filterRule,
-              awemeInfo,
-              transformAwemeInfo,
-              scopeName,
-              true,
-              flushSyncSlice,
-              resumeSyncSlice,
-              metrics
-            );
-            if (!dynamicMatch.matched) {
-              ruleMatched = false;
-              break;
+        const filterRule = rules[index] ?? preparedRule.rule;
+        let ruleMatched: boolean;
+        let mainMatch: EvaluatedOptionMatch;
+        let matchedDynamicDetails: MatchedDynamicDetail[];
+
+        if (preparedRule.kind === "sync") {
+          // Hybrid fast path: declarative rules run completely synchronously with zero awaits.
+          const syncEval = this.evaluateSyncRule(
+            preparedRule,
+            filterRule,
+            awemeInfo,
+            fullProjection ?? sparseProjection,
+            scopeName,
+            metrics
+          );
+          ruleMatched = syncEval.matched;
+          mainMatch = syncEval.mainMatch;
+          matchedDynamicDetails = syncEval.matchedDynamicDetails;
+        } else if (this.circuitBrokenRuleUuids.has(filterRule.uuid)) {
+          ruleMatched = false;
+          mainMatch = { matched: false };
+          matchedDynamicDetails = [];
+        } else {
+          const mainOption = preparedRule.mainOption;
+          const dynamicOptions = preparedRule.dynamicOptions;
+          mainMatch = mainOption.isFunctionHandler
+            ? await this.evaluateFunctionOptionAsync(
+                mainOption,
+                filterRule,
+                awemeInfo,
+                getProjectionForFunctionOption,
+                scopeName,
+                false,
+                flushSyncSlice,
+                resumeSyncSlice,
+                metrics
+              )
+            : this.evaluateDeclarativeOptionSync(
+                mainOption,
+                filterRule,
+                awemeInfo,
+                fullProjection ?? sparseProjection,
+                scopeName,
+                false,
+                metrics
+              );
+          ruleMatched = mainMatch.matched;
+          matchedDynamicDetails = [];
+          if (ruleMatched && dynamicOptions.length > 0) {
+            for (let dynamicIndex = 0; dynamicIndex < dynamicOptions.length; dynamicIndex++) {
+              const dynamicPreparedOption = dynamicOptions[dynamicIndex];
+              const dynamicMatch = dynamicPreparedOption.isFunctionHandler
+                ? await this.evaluateFunctionOptionAsync(
+                    dynamicPreparedOption,
+                    filterRule,
+                    awemeInfo,
+                    getProjectionForFunctionOption,
+                    scopeName,
+                    true,
+                    flushSyncSlice,
+                    resumeSyncSlice,
+                    metrics
+                  )
+                : this.evaluateDeclarativeOptionSync(
+                    dynamicPreparedOption,
+                    filterRule,
+                    awemeInfo,
+                    fullProjection ?? sparseProjection,
+                    scopeName,
+                    true,
+                    metrics
+                  );
+              if (!dynamicMatch.matched) {
+                ruleMatched = false;
+                break;
+              }
+              matchedDynamicDetails.push({
+                preparedOption: dynamicPreparedOption,
+                field: dynamicMatch.matchedField!,
+                value: dynamicMatch.matchedValue,
+              });
             }
-            matchedDynamicDetails.push({
-              preparedOption: dynamicPreparedOption,
-              field: dynamicMatch.matchedField!,
-              value: dynamicMatch.matchedValue,
-            });
           }
         }
+
         if (ruleMatched) {
+          const effectiveTransform = fullProjection ?? sparseProjection;
           this.logMatchedRule(
             filterRule,
             mainMatch.matchedField!,
             mainMatch.matchedValue,
-            mainOption,
+            preparedRule.mainOption,
             matchedDynamicDetails,
             awemeInfo,
-            transformAwemeInfo,
+            effectiveTransform,
             scopeName
           );
           this.diagnosticsStore.recordMatch(filterRule, {
             scope: scopeName,
-            awemeId: transformAwemeInfo.awemeId,
+            awemeId: effectiveTransform.awemeId,
             durationMs: sliceStartedAt != null ? performance.now() - sliceStartedAt : undefined,
           });
           if (isQueryAllMatchedFilterRules) {
@@ -1257,7 +1530,8 @@ export class FilterRuleEngine {
       isFilter: isQueryAllMatchedFilterRules ? matchedFilterOptionList.length > 0 : matchedFilterOption !== null,
       matchedFilterRule: isQueryAllMatchedFilterRules ? (matchedFilterOptionList as any) : matchedFilterOption,
       notMatchedFilterRule: isQueryAllMatchedFilterRules ? (notMatchedFilterRule as any) : null,
-      transformAwemeInfo,
+      transformAwemeInfo: fullProjection ?? sparseProjection,
+      isFullProjection: fullProjection != null,
       awemeInfo,
     };
   }
@@ -1282,6 +1556,7 @@ export class FilterRuleEngine {
       (DouYinPerformance.isEnabled() ? createFilterBatchPerfMetrics(scopeName, rules.length, 1) : undefined);
     const result = this.checkAwemeWithPlanSync(
       plan,
+      rules,
       awemeInfo,
       from,
       isQueryAllMatchedFilterRules,
@@ -1314,8 +1589,24 @@ export class FilterRuleEngine {
       batchMetrics ??
       (DouYinPerformance.isEnabled() ? createFilterBatchPerfMetrics(scopeName, rules.length, 1) : undefined);
     const result = plan.hasAsyncHandler
-      ? await this.checkAwemeWithPlanAsync(plan, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, localMetrics)
-      : this.checkAwemeWithPlanSync(plan, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, localMetrics);
+      ? await this.checkAwemeWithPlanAsync(
+          plan,
+          rules,
+          awemeInfo,
+          from,
+          isQueryAllMatchedFilterRules,
+          scopeName,
+          localMetrics
+        )
+      : this.checkAwemeWithPlanSync(
+          plan,
+          rules,
+          awemeInfo,
+          from,
+          isQueryAllMatchedFilterRules,
+          scopeName,
+          localMetrics
+        );
     if (!batchMetrics && localMetrics) {
       commitRuleMatchAggregate(localMetrics);
     }
