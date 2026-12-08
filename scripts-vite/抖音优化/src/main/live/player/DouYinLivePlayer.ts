@@ -1,4 +1,5 @@
 import { $, DOMUtils, log, MenuRegister, pops, utils } from "@/env";
+import { DouYinUtils } from "@/utils/DouYinUtils";
 import Qmsg from "qmsg";
 import { DouYinLivePlayerBlock } from "./DouYinLivePlayerBlock";
 
@@ -79,52 +80,68 @@ export const DouYinLivePlayer = {
     return react?.reactFiber?.return?.memoizedProps?.playerInstance || Reflect.get(react, "_player")?.proxy;
   },
   /**
+   * 构建直播解析信息弹窗 HTML（对外部字段与推流链接做 HTML 转义和协议白名单校验）
+   */
+  buildParseDialogHTML(playerInstance?: DouYinLivePlayerInstance | null): string {
+    const instance = playerInstance === undefined ? this.$data.playerInstance : playerInstance;
+    const esc = DouYinUtils.escapeHtml;
+    const safeUrl = DouYinUtils.sanitizeHttpUrl;
+    const currentPlayerSrc = safeUrl(instance?.src);
+    const urlList = instance?.baseConfig?.abr?.urls ?? {};
+    const currentBitrate = instance?.baseConfig?.abr?.bitrate;
+    return /*html*/ `
+      <div class="live-dy-parse-container">
+          <div class="live-dy-parse-item">
+              <div class="live-dy-parse-item-name">播放器版本：</div>
+              <div class="live-dy-parse-item-value">${esc(instance?.version ?? "")}</div>
+          </div>
+          <div class="live-dy-parse-item">
+              <div class="live-dy-parse-item-name">BitRate：</div>
+              <div class="live-dy-parse-item-value">${esc(currentBitrate ?? "")}</div>
+          </div>
+          <div class="live-dy-parse-item">
+              <div class="live-dy-parse-item-name">当前播放的源：</div>
+              ${
+                currentPlayerSrc
+                  ? `<a class="live-dy-parse-item-value" href="${esc(currentPlayerSrc)}" target="_blank" rel="noopener noreferrer">${esc(currentPlayerSrc)}</a>`
+                  : `<span class="live-dy-parse-item-value">无有效推流地址</span>`
+              }
+          </div>
+          ${Object.keys(urlList)
+            .sort((a, b) => Number(a) - Number(b))
+            .map((bitRate) => {
+              const src = safeUrl(urlList[bitRate]);
+              let qualityName = String(bitRate);
+              if (currentBitrate != null && bitRate === currentBitrate.toString()) {
+                qualityName = "原画";
+              }
+              return /*html*/ `
+              <div class="live-dy-parse-item">
+                  <div class="live-dy-parse-item-name">${esc(qualityName)}：</div>
+                  ${
+                    src
+                      ? `<a class="live-dy-parse-item-value" href="${esc(src)}" target="_blank" rel="noopener noreferrer">${esc(src)}</a>`
+                      : `<span class="live-dy-parse-item-value">无效地址</span>`
+                  }
+              </div>
+              `;
+            })
+            .join("\n")}
+      </div>
+      `;
+  },
+  /**
    * 显示解析的信息弹窗
    */
   showParseDialog() {
     log.info("playerInstance：", this.$data.playerInstance);
-    /** 当前播放的推流地址 */
-    const currentPlayerSrc = this.$data.playerInstance?.src;
-    const urlList = this.$data.playerInstance?.baseConfig?.abr?.urls ?? {};
     pops.alert({
       title: {
         text: "解析信息",
         position: "center",
       },
       content: {
-        text: /*html*/ `
-        <div class="live-dy-parse-container">
-            <div class="live-dy-parse-item">
-                <div class="live-dy-parse-item-name">播放器版本：</div>
-                <div class="live-dy-parse-item-value">${this.$data.playerInstance?.version}</div>
-            </div>
-            <div class="live-dy-parse-item">
-                <div class="live-dy-parse-item-name">BitRate：</div>
-                <div class="live-dy-parse-item-value">${this.$data.playerInstance?.baseConfig?.abr?.bitrate}</div>
-            </div>
-            <div class="live-dy-parse-item">
-                <div class="live-dy-parse-item-name">当前播放的源：</div>
-                <a class="live-dy-parse-item-value" href="${currentPlayerSrc}" target="_blank">${currentPlayerSrc}</a>
-            </div>
-            ${Object.keys(urlList)
-              .sort((a, b) => Number(a) - Number(b))
-              .map((bitRate) => {
-                const src = urlList[bitRate];
-                let qualityName = String(bitRate);
-                if (bitRate === this.$data.playerInstance?.baseConfig?.abr?.bitrate?.toString()) {
-                  qualityName = "原画";
-                }
-                return /*html*/ `
-                <div class="live-dy-parse-item">
-                    <div class="live-dy-parse-item-name">${qualityName}：</div>
-                    <a class="live-dy-parse-item-value" href="${src}" target="_blank">${src}</a>
-                </div>
-                `;
-              })
-              .filter((it) => it != null)
-              .join("\n")}
-        </div>
-        `,
+        text: this.buildParseDialogHTML(this.$data.playerInstance),
         html: true,
       },
       mask: {
@@ -137,7 +154,7 @@ export const DouYinLivePlayer = {
           enable: false,
         },
       },
-      width: window.innerWidth > 550 ? "550px" : "88wv",
+      width: window.innerWidth > 550 ? "550px" : "88vw",
       height: window.innerHeight > 550 ? "550px" : "70vh",
       style: /*css*/ `
       .live-dy-parse-container{

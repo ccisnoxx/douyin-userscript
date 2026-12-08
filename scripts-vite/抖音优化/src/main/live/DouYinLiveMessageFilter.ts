@@ -6,6 +6,7 @@ export const DouYinLiveMessageFilter = {
   key: "douyin-live-danmu-rule",
   $data: {
     rule: <RegExp[]>[],
+    invalidRules: <{ pattern: string; error: string }[]>[],
     /** 【屏蔽】送礼信息 */
     block_gift: false,
     /** 【屏蔽】福袋口令 */
@@ -63,13 +64,23 @@ export const DouYinLiveMessageFilter = {
    */
   initRule() {
     this.$data.rule.length = 0;
+    this.$data.invalidRules.length = 0;
     const localRule = this.get().trim();
+    if (!localRule) {
+      return;
+    }
     const localRuleSplit = localRule.split("\n");
-    localRuleSplit.forEach((item: string) => {
-      if (item.trim() == "") return;
-      item = item.trim();
-      const itemRegExp = new RegExp(item.trim());
-      this.$data.rule.push(itemRegExp);
+    localRuleSplit.forEach((rawItem: string) => {
+      const pattern = rawItem.trim();
+      if (pattern === "") return;
+      try {
+        const itemRegExp = new RegExp(pattern);
+        this.$data.rule.push(itemRegExp);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        this.$data.invalidRules.push({ pattern, error: reason });
+        log.warn(`[DouYinLiveMessageFilter] 忽略非法弹幕正则规则: ${pattern}`, reason);
+      }
     });
   },
   /**
@@ -111,6 +122,9 @@ export const DouYinLiveMessageFilter = {
         }
         // DOMUtils.hide($danmu, false);
         DOMUtils.remove($danmu);
+      } else {
+        // Mark allowed items as checked so subsequent DOM batches skip redundant Fiber & regex scans.
+        $danmu.setAttribute("data-is-filter", "checked");
       }
     }
   },
@@ -209,13 +223,15 @@ export const DouYinLiveMessageFilter = {
       // 自定义消息过滤器
       flag =
         typeof message === "string" &&
-        this.$data.rule.some((ruleText) => {
-          if (message.match(ruleText)) {
+        this.$data.rule.some((ruleRegExp) => {
+          ruleRegExp.lastIndex = 0;
+          if (ruleRegExp.test(message)) {
             if (import.meta.env.DEV) {
               log.info("自定义规则成功过滤消息: " + message);
             }
             return true;
           }
+          return false;
         });
     }
 

@@ -1,10 +1,17 @@
 import { DOMUtils, MenuRegister, addStyle, cookieManager, log, utils } from "@/env";
 import { DouYinHook } from "@/hook/DouYinHook";
-import { DouYinLifecycle } from "@/lifecycle/DouYinLifecycle";
 import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
+import {
+  defineActionFeature,
+  defineMenuFeature,
+  douYinFeatureRuntime,
+  isDouYinActiveLiveRoute,
+  onDomReady,
+} from "@/runtime/FeatureRuntime";
 import { DouYinUtils } from "@/utils/DouYinUtils";
+import { PatchScope } from "@/utils/PatchScope";
 import { Panel } from "@components/setting/panel";
 import { ReactUtils } from "@components/utils/ReactUtils";
 import Qmsg from "qmsg";
@@ -65,169 +72,238 @@ export const VideoQualityMap: {
  */
 export const DouYinLive = {
   init() {
-    DouYinLiveBlock.init();
-    Panel.onceExec("dy-live-short-cut", () => {
-      DouYinLiveShortCut.init();
-    });
-    DouYinLiveDanmaku.init();
-    DouYinLivePlayer.init();
-    // Panel.execMenu("live-unlockImageQuality", () => {
-    // 	this.unlockImageQuality();
-    // });
-    DouYinLifecycle.register("dy-live-parse-player-menu", "route", () => {
-      DouYinLivePlayer.registerMenu();
-      return () => {
-        MenuRegister.delete("live-parsePlayerInstance");
-        DouYinLivePlayer.$el.$player = null;
-        DouYinLivePlayer.$data.playerInstance = null;
-      };
-    });
-    Panel.execMenuOnce(
-      "live-pauseVideo",
-      () => {
-        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
-          return;
-        }
-        return this.disableVideoAutoPlay();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      ["live-bgColor-enable", "live-changeBackgroundColor"],
-      () => {
-        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
-          return;
-        }
-        return this.changeBackgroundColor();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce("live-prevent-wheel-switchLiveRoom", (option) => {
-      log.info(`禁用鼠标滚轮切换直播间`);
-      const switchLiveRoom = Panel.getDynamicValue(option.key[0]);
-      const result = DOMUtils.on(
-        document,
-        ["wheel", "mousewheel"],
-        (evt) => {
-          if (!switchLiveRoom.value) {
-            return;
-          }
-          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
-            return;
-          }
-          DOMUtils.preventEvent(evt, true);
-        },
-        {
-          capture: true,
-          overrideTarget: false,
-        }
-      );
-      return [result.off, switchLiveRoom.destory];
-    });
-    Panel.execMenu("dy-live-quickGift", () => {
-      return this.disableQuickGift();
-    });
-    Panel.execMenuOnce(
-      ["dy-live-doubleClickAction", "dy-live-oneClickAction"],
-      (option) => {
-        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
-          return;
-        }
-        const doubleClickActionValue = option.value[0];
-        const oneClickActionValue = option.value[1];
-        // 都是空
-        if (doubleClickActionValue == "" && oneClickActionValue == "") {
-          return;
-        }
-        return this.oneClickOrDoubleClickAction(doubleClickActionValue, oneClickActionValue);
-      },
-      void 0,
-      true
-    );
-    DOMUtils.onReady(() => {
-      Panel.execMenuOnce(
-        "live-danmu-shield-rule-enable",
-        () => {
-          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
-            return;
-          }
-          return DouYinHook.hookLiveMessageDecoder();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "live-waitToRemovePauseDialog",
-        () => {
-          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
-            return;
-          }
-          return this.waitToRemovePauseDialog();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "dy-live-showLiveRoomAudienceCount",
-        () => {
-          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
-            return;
-          }
-          return this.showRoomUserCount();
-        },
-        void 0,
-        true
-      );
-      if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
-        return;
-      }
-      Panel.execMenu("live-chooseQuality", (option) => {
-        if (option.value === "auto") {
-          return;
-        }
-        this.chooseQuality(option.value);
-      });
-      Panel.execMenu("live-autoEnterElementFullScreen", () => {
-        this.autoEnterElementFullScreen();
-      });
-      Panel.execMenu("dy-live-autoCloseChatRoom", () => {
-        this.autoCloseChatRoom();
-      });
-      Panel.execMenu("dy-live-quickGift", () => {
-        return this.disableQuickGift();
-      });
+    douYinFeatureRuntime.batch(() => {
+      DouYinLiveBlock.init();
+      DouYinLiveDanmaku.init();
+      DouYinLivePlayer.init();
+      douYinFeatureRuntime.registerMany([
+        defineActionFeature({
+          id: "dy-live-short-cut",
+          scope: "global",
+          order: 60,
+          mount: () => DouYinLiveShortCut.init(),
+        }),
+        defineActionFeature({
+          id: "dy-live-parse-player-menu",
+          scope: "route",
+          matchRoute: isDouYinActiveLiveRoute,
+          mount: () => {
+            DouYinLivePlayer.registerMenu();
+            return () => {
+              MenuRegister.delete("live-parsePlayerInstance");
+              DouYinLivePlayer.$el.$player = null;
+              DouYinLivePlayer.$data.playerInstance = null;
+            };
+          },
+        }),
+        defineMenuFeature({
+          id: "dy-live-pause-video",
+          scope: "route",
+          keys: "live-pauseVideo",
+          matchRoute: isDouYinActiveLiveRoute,
+          remountOnRouteChange: true,
+          trackValues: false,
+          mount: () => this.disableVideoAutoPlay(),
+        }),
+        defineMenuFeature({
+          id: "dy-live-background-color",
+          scope: "route",
+          keys: ["live-bgColor-enable", "live-changeBackgroundColor"],
+          matchRoute: isDouYinActiveLiveRoute,
+          mount: () => this.changeBackgroundColor(),
+        }),
+        defineMenuFeature({
+          id: "dy-live-prevent-wheel-switch",
+          scope: "route",
+          keys: "live-prevent-wheel-switchLiveRoom",
+          matchRoute: isDouYinActiveLiveRoute,
+          trackValues: false,
+          mount: () => {
+            log.info(`禁用鼠标滚轮切换直播间`);
+            const result = DOMUtils.on(
+              document,
+              ["wheel", "mousewheel"],
+              (evt) => {
+                if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+                  return;
+                }
+                DOMUtils.preventEvent(evt, true);
+              },
+              {
+                capture: true,
+                overrideTarget: false,
+              }
+            );
+            return result.off;
+          },
+        }),
+        defineMenuFeature({
+          id: "dy-live-quick-gift",
+          scope: "route",
+          keys: "dy-live-quickGift",
+          matchRoute: isDouYinActiveLiveRoute,
+          remountOnRouteChange: true,
+          trackValues: false,
+          mount: ({ signal }) => {
+            const cleanups: (() => void)[] = [this.disableQuickGift()];
+            if (typeof document !== "undefined" && document.readyState === "loading") {
+              cleanups.push(
+                onDomReady(() => {
+                  if (!signal.aborted && DouYinRouter.isLive() && !DouYinRouter.isLiveUCenter()) {
+                    window.localStorage.setItem("disable_shortcut_key_v2", "false");
+                  }
+                }, signal)
+              );
+            }
+            return cleanups;
+          },
+        }),
+        defineMenuFeature<["website-fullscreen" | "fullscreen" | "", "switch-video-play-state" | ""]>({
+          id: "dy-live-click-actions",
+          scope: "route",
+          keys: ["dy-live-doubleClickAction", "dy-live-oneClickAction"],
+          mode: "or",
+          matchRoute: isDouYinActiveLiveRoute,
+          mount: ({ value }) => {
+            const [doubleClickActionValue, oneClickActionValue] = value;
+            if (doubleClickActionValue === "" && oneClickActionValue === "") {
+              return;
+            }
+            return this.oneClickOrDoubleClickAction(doubleClickActionValue, oneClickActionValue);
+          },
+        }),
+        defineMenuFeature({
+          id: "dy-live-danmu-shield-rule",
+          scope: "route",
+          keys: "live-danmu-shield-rule-enable",
+          matchRoute: isDouYinActiveLiveRoute,
+          waitDomReady: true,
+          trackValues: false,
+          mount: () => DouYinHook.hookLiveMessageDecoder(),
+        }),
+        defineMenuFeature({
+          id: "dy-live-wait-remove-pause-dialog",
+          scope: "route",
+          keys: "live-waitToRemovePauseDialog",
+          matchRoute: isDouYinActiveLiveRoute,
+          waitDomReady: true,
+          trackValues: false,
+          mount: () => this.waitToRemovePauseDialog(),
+        }),
+        defineMenuFeature({
+          id: "dy-live-show-audience-count",
+          scope: "route",
+          keys: "dy-live-showLiveRoomAudienceCount",
+          matchRoute: isDouYinActiveLiveRoute,
+          remountOnRouteChange: true,
+          waitDomReady: true,
+          trackValues: false,
+          mount: () => this.showRoomUserCount(),
+        }),
+        defineMenuFeature<string>({
+          id: "dy-live-choose-quality",
+          scope: "route",
+          keys: "live-chooseQuality",
+          matchRoute: isDouYinActiveLiveRoute,
+          remountOnRouteChange: true,
+          waitDomReady: true,
+          isEnabled: ({ settings }) => {
+            if (settings.isDisabled("live-chooseQuality")) {
+              return false;
+            }
+            const value = settings.get<string>("live-chooseQuality");
+            return Boolean(value) && value !== "auto";
+          },
+          mount: ({ value, signal }) => {
+            this.chooseQuality(value, signal);
+          },
+        }),
+        defineMenuFeature({
+          id: "dy-live-auto-enter-fullscreen",
+          scope: "route",
+          keys: "live-autoEnterElementFullScreen",
+          matchRoute: isDouYinActiveLiveRoute,
+          remountOnRouteChange: true,
+          waitDomReady: true,
+          trackValues: false,
+          mount: ({ signal }) => {
+            this.autoEnterElementFullScreen(signal);
+          },
+        }),
+        defineMenuFeature({
+          id: "dy-live-auto-close-chatroom",
+          scope: "route",
+          keys: "dy-live-autoCloseChatRoom",
+          matchRoute: isDouYinActiveLiveRoute,
+          remountOnRouteChange: true,
+          waitDomReady: true,
+          trackValues: false,
+          mount: ({ signal }) => {
+            this.autoCloseChatRoom(signal);
+          },
+        }),
+      ]);
     });
   },
   /**
    * 自动进入网页全屏
    */
-  autoEnterElementFullScreen() {
-    ReactUtils.waitReactPropsToSet("xg-icon.xgplayer-fullscreen + xg-icon  div:has(>svg)", "reactFiber", {
-      check(reactInstance) {
-        return typeof reactInstance?.memoizedProps?.onClick === "function";
+  autoEnterElementFullScreen(signal?: AbortSignal) {
+    ReactUtils.waitReactPropsToSet(
+      "xg-icon.xgplayer-fullscreen + xg-icon  div:has(>svg)",
+      "reactFiber",
+      {
+        check(reactInstance) {
+          return typeof reactInstance?.memoizedProps?.onClick === "function";
+        },
+        set(reactInstance, $target) {
+          if (signal?.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+            return;
+          }
+          const $xgIcon = $target.closest<HTMLElement>("xg-icon");
+          if ($xgIcon && DOMUtils.text($xgIcon).includes("退出网页全屏")) {
+            log.warn("抖音已自动进入网页全屏，不执行脚本的操作");
+            return;
+          }
+          reactInstance.memoizedProps.onClick();
+          log.success("成功自动进入网页全屏");
+        },
       },
-      set(reactInstance, $target) {
-        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
-          return;
-        }
-        const $xgIcon = $target.closest<HTMLElement>("xg-icon");
-        if ($xgIcon && DOMUtils.text($xgIcon).includes("退出网页全屏")) {
-          log.warn("抖音已自动进入网页全屏，不执行脚本的操作");
-          return;
-        }
-        reactInstance.memoizedProps.onClick();
-        log.success("成功自动进入网页全屏");
-      },
-    });
+      { signal }
+    );
   },
   /**
    * 选择画质
    * @param quality 选择的画质，默认原画
    */
-  chooseQuality(quality = "origin") {
+  chooseQuality(quality = "origin", signal?: AbortSignal) {
+    const hasOwnQuality = (key: string): boolean => Object.prototype.hasOwnProperty.call(VideoQualityMap, key);
+    if (!hasOwnQuality(quality)) {
+      log.error("未知的直播画质配置：【" + quality + "】");
+      return;
+    }
     const chooseQualityName = VideoQualityMap[quality].label;
+    const selectAvailableQuality = (currentQualityList: unknown, targetQuality: string): string | undefined => {
+      if (!Array.isArray(currentQualityList) || currentQualityList.length === 0) {
+        return undefined;
+      }
+      if (currentQualityList.includes(targetQuality)) {
+        return targetQuality;
+      }
+      Qmsg.warning("当前直播没有【" + targetQuality + "】画质，自动选择最高画质");
+      const knownQualities = currentQualityList.filter((item): item is string => {
+        if (typeof item !== "string" || !hasOwnQuality(item)) {
+          log.error("画质【" + String(item) + "】不存在");
+          return false;
+        }
+        return true;
+      });
+      if (knownQualities.length === 0) {
+        return undefined;
+      }
+      const sortedQualityList = [...knownQualities].sort((a, b) => VideoQualityMap[a].sign - VideoQualityMap[b].sign);
+      return sortedQualityList[sortedQualityList.length - 1];
+    };
     window.localStorage.setItem("webcast_local_quality", quality);
     cookieManager.update({
       name: "webcast_local_quality",
@@ -250,31 +326,21 @@ export const DouYinLive = {
           );
         },
         set(reactInstance) {
-          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+          if (signal?.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
             return;
           }
           const qualityHandler = reactInstance.children.props.children.props.qualityHandler;
           // 当前直播可选的画质
           const currentQualityList: string[] = qualityHandler.getCurrentQualityList();
-          if (!currentQualityList.includes(quality)) {
-            Qmsg.warning("当前直播没有【" + quality + "】画质，自动选择最高画质");
-            currentQualityList.sort((a, b) => {
-              if (!VideoQualityMap[a]) {
-                log.error("画质【" + a + "】不存在");
-                return 0;
-              }
-              if (!VideoQualityMap[b]) {
-                log.error("画质【" + b + "】不存在");
-                return 0;
-              }
-              return VideoQualityMap[a].sign - VideoQualityMap[b].sign;
-            });
-            quality = currentQualityList[currentQualityList.length - 1];
+          const selectedQuality = selectAvailableQuality(currentQualityList, quality);
+          if (!selectedQuality) {
+            return;
           }
-          qualityHandler.setCurrentQuality(quality);
-          log.success("成功设置画质为【" + quality + "】");
+          qualityHandler.setCurrentQuality(selectedQuality);
+          log.success("成功设置画质为【" + selectedQuality + "】");
         },
-      }
+      },
+      { signal }
     );
     ReactUtils.waitReactPropsToSet(
       "#PlayerLayout .douyin-player-controls .QualitySwitchNewPlugin > div",
@@ -287,118 +353,39 @@ export const DouYinLive = {
           );
         },
         set(reactPropInst) {
-          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+          if (signal?.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
             return;
           }
           const qualityHandler = reactPropInst.return.memoizedProps.qualityHandler;
           // 当前直播可选的画质
           const currentQualityList: string[] = reactPropInst?.return?.memoizedProps?.qualityList;
-          if (!currentQualityList.includes(quality)) {
-            Qmsg.warning("当前直播没有【" + quality + "】画质，自动选择最高画质");
-            currentQualityList.sort((a, b) => {
-              if (!VideoQualityMap[a]) {
-                log.error("画质【" + a + "】不存在");
-                return 0;
-              }
-              if (!VideoQualityMap[b]) {
-                log.error("画质【" + b + "】不存在");
-                return 0;
-              }
-              return VideoQualityMap[a].sign - VideoQualityMap[b].sign;
-            });
-            quality = currentQualityList[currentQualityList.length - 1];
+          const selectedQuality = selectAvailableQuality(currentQualityList, quality);
+          if (!selectedQuality) {
+            return;
           }
-          qualityHandler.setCurrentQuality(quality);
-          log.success("成功设置画质为【" + quality + "】");
+          qualityHandler.setCurrentQuality(selectedQuality);
+          log.success("成功设置画质为【" + selectedQuality + "】");
         },
-      }
+      },
+      { signal }
     );
-    const switchSelector = chooseQualityName.includes("自动")
-      ? `#PlayerLayout .douyin-player-controls .QualitySwitchNewPlugin > div [data-e2e="quality-selector"] > div:contains("${chooseQualityName}")`
-      : `#PlayerLayout .douyin-player-controls .QualitySwitchNewPlugin > div [data-e2e="quality-selector"] > div:contains("${chooseQualityName}")`;
-    ReactUtils.waitReactPropsToSet(switchSelector, "reactProps", {
-      check(reactPropInst) {
-        return typeof reactPropInst?.onClick === "function";
-      },
-      set(reactPropInst, $el) {
-        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
-          return;
-        }
-        log.success(`调用onClick切换至画质【${DOMUtils.text($el)}】`);
-        reactPropInst.onClick();
-      },
-    });
-  },
-  /**
-   * 解锁画质选择
-   *
-   * 未登录情况下最高选择【高清】画质
-   */
-  unlockImageQuality() {
-    log.info("解锁画质选择");
-    DOMUtils.on(
-      document,
-      "click",
-      'div[data-e2e="quality-selector"] > div',
-      function (event, clickNode) {
-        DOMUtils.preventEvent(event);
-        try {
-          const reactInst = utils.getReactInstance(clickNode);
-          const $QualitySwitchNewPlugin = clickNode.closest<HTMLElement>(".QualitySwitchNewPlugin");
-          const parent =
-            clickNode.closest<HTMLElement>(".QualitySwitchNewPlugin > div") ||
-            clickNode.closest<HTMLElement>("div[data-index]");
-          const parentReactInst = utils.getReactInstance(parent as HTMLDivElement);
-          let qualityHandler = {
-            getCurrentQuality(): string {
-              return reactInst?.reactFiber?.["key"];
-            },
-            getCurrentQualityList(): string[] {
-              return (
-                parentReactInst?.reactFiber?.return?.memoizedProps?.qualityList ||
-                parentReactInst?.reactProps?.["children"]?.["ref"]?.["current"]
-              );
-            },
-            setCurrentQuality(quality: string) {
-              const setCurrentQuality =
-                parentReactInst?.reactFiber?.return?.memoizedProps?.qualityHandler?.setCurrentQuality ||
-                parentReactInst?.reactFiber?.child?.memoizedProps?.qualityHandler?.setCurrentQuality ||
-                parentReactInst?.reactFiber?.return?.memoizedProps?.qualityHandler?.setCurrentQuality ||
-                parentReactInst?.reactProps?.["children"]?.["ref"]?.["current"]?.setCurrentQuality;
-              if (typeof setCurrentQuality === "function") {
-                setCurrentQuality(quality);
-              } else {
-                throw new Error("not find function：setCurrentQuality ");
-              }
-            },
-          };
-
-          if ($QualitySwitchNewPlugin) {
-            const QualitySwitchNewPluginReactInst = utils.getReactInstance($QualitySwitchNewPlugin);
-            const current = QualitySwitchNewPluginReactInst?.reactFiber?.child?.ref?.current;
-            if (
-              typeof current === "object" &&
-              current != null &&
-              typeof current?.getCurrentQuality === "function" &&
-              typeof current?.getCurrentQualityList === "function" &&
-              typeof current?.setCurrentQuality === "function"
-            ) {
-              qualityHandler = current;
-            }
-          }
-          const currentQuality = qualityHandler.getCurrentQuality();
-          log.info("当前选择的画质: " + currentQuality);
-          log.info("所有的画质: ", qualityHandler.getCurrentQualityList());
-          qualityHandler.setCurrentQuality(currentQuality);
-        } catch (error) {
-          log.error(error);
-          Qmsg.error("切换画质失败");
-        }
-      },
+    const switchSelector = `#PlayerLayout .douyin-player-controls .QualitySwitchNewPlugin > div [data-e2e="quality-selector"] > div:contains("${chooseQualityName}")`;
+    ReactUtils.waitReactPropsToSet(
+      switchSelector,
+      "reactProps",
       {
-        capture: true,
-        overrideTarget: false,
-      }
+        check(reactPropInst) {
+          return typeof reactPropInst?.onClick === "function";
+        },
+        set(reactPropInst, $el) {
+          if (signal?.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+            return;
+          }
+          log.success(`调用onClick切换至画质【${DOMUtils.text($el)}】`);
+          reactPropInst.onClick();
+        },
+      },
+      { signal }
     );
   },
   /**
@@ -475,7 +462,6 @@ export const DouYinLive = {
       }
       return false;
     };
-    const waitToRemovePauseDialog = Panel.getDynamicValue("live-waitToRemovePauseDialog");
     const observerTarget = document.body || document.documentElement;
     const scanLivePauseDialog = (batch: DouYinMutationBatch) => {
       let elementTimingCount = 0;
@@ -485,7 +471,7 @@ export const DouYinLive = {
       DouYinPerformance.measure(
         "live.pauseDialog.scan",
         () => {
-          if (!waitToRemovePauseDialog.value || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
             return;
           }
           const elementTimingList = DouYinMutationScheduler.collectElements<HTMLDivElement>(
@@ -522,7 +508,7 @@ export const DouYinLive = {
         },
         () => ({
           pathname: window.location.pathname,
-          enabled: Boolean(waitToRemovePauseDialog.value),
+          enabled: true,
           elementTimingCount,
           bodyDialogCount,
           tipsLayoutCount,
@@ -553,7 +539,6 @@ export const DouYinLive = {
       () => {
         stopObserver();
       },
-      waitToRemovePauseDialog.destory,
     ];
   },
   /**
@@ -733,7 +718,6 @@ export const DouYinLive = {
         },
         {
           capture: true,
-          once: true,
         }
       );
       timeId = setTimeout(() => {
@@ -773,27 +757,60 @@ export const DouYinLive = {
   },
   /**
    * 自动关闭聊天室
+   *
+   * 兼容旧版 `.chatroom_close` 与当前新版构建关闭按钮 `.KH9DQgyz`（不匹配展开入口 `.chat_room_fold`），
+   * 并在点击前确认 `#chatroom` 处于展开可见态，避免已收起时重复触发。
    */
-  autoCloseChatRoom() {
-    ReactUtils.waitReactPropsToSet("#chatroom .chatroom_close", "reactFiber", {
-      check(reactPropInst) {
-        return typeof reactPropInst?.memoizedProps?.onClick === "function";
+  autoCloseChatRoom(signal?: AbortSignal) {
+    ReactUtils.waitReactPropsToSet(
+      "#chatroom .chatroom_close, #chatroom .KH9DQgyz",
+      "reactFiber",
+      {
+        check(reactPropInst) {
+          return typeof reactPropInst?.memoizedProps?.onClick === "function";
+        },
+        set(_reactPropInst, $el) {
+          if (signal?.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+            return;
+          }
+          const $chatroom = $el.closest<HTMLElement>("#chatroom");
+          if ($chatroom) {
+            const computedDisplay =
+              typeof window.getComputedStyle === "function" ? window.getComputedStyle($chatroom)?.display : undefined;
+            const rectWidth =
+              typeof $chatroom.getBoundingClientRect === "function"
+                ? $chatroom.getBoundingClientRect().width
+                : undefined;
+            if (
+              $chatroom.style?.display === "none" ||
+              computedDisplay === "none" ||
+              (typeof rectWidth === "number" && rectWidth <= 0)
+            ) {
+              return;
+            }
+          }
+          log.info(`自动关闭聊天室-点击关闭聊天室按钮`);
+          $el.click();
+        },
       },
-      set(reactPropInst, $el) {
-        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
-          return;
-        }
-        log.info(`自动关闭聊天室-点击关闭聊天室按钮`);
-        $el.click();
-      },
-    });
+      { signal }
+    );
   },
   /**
    * 禁用快捷键送礼
    */
   disableQuickGift() {
     log.info(`禁用快捷键送礼 - localStorage处理`);
-    window.localStorage.setItem("disable_shortcut_key_v2", "false");
+    const storageScope = new PatchScope({
+      owner: "live-disable-quick-gift",
+      onError: (error) => {
+        log.error("禁用快捷键送礼 Storage 还原失败", error);
+      },
+    });
+    storageScope.patchStorage(window.localStorage, "disable_shortcut_key_v2", "false");
+    return () => {
+      storageScope.restore();
+    };
   },
 
   /**
@@ -802,11 +819,11 @@ export const DouYinLive = {
    * @param oneClickAction 单击动作
    */
   oneClickOrDoubleClickAction(
-    doubleClickAction: "website-fullscreen" | "fullscreen",
-    oneClickAction: "switch-video-play-state"
+    doubleClickAction: "website-fullscreen" | "fullscreen" | "",
+    oneClickAction: "switch-video-play-state" | ""
   ) {
     const isWebSiteFullScreen = doubleClickAction === "website-fullscreen";
-    log.info("双击video动作：" + doubleClickAction);
+    log.info(`直播点击动作：double=${doubleClickAction || "none"}, single=${oneClickAction || "none"}`);
     const listener = DOMUtils.onOneOrDouble(
       document,
       '[id^="living_player_container"] .douyin-player',
@@ -833,6 +850,9 @@ export const DouYinLive = {
           }
         }
         if (options.isDouble) {
+          if (!doubleClickAction) {
+            return;
+          }
           DOMUtils.preventEvent(evt);
           DouYinVideoPlayer.autoEnterElementFullScreen(true, isWebSiteFullScreen);
         } else {
@@ -893,7 +913,7 @@ export const DouYinLive = {
       const observerTarget = document.body || document.documentElement;
       let currentAudience: HTMLElement | null = $audience;
       let currentReact: typeof react | undefined = react;
-      const updateRoomUserCount = async (batch: DouYinMutationBatch) => {
+      const updateRoomUserCount = (batch: DouYinMutationBatch) => {
         if (cleaned || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
           return;
         }
@@ -942,7 +962,6 @@ export const DouYinLive = {
           if (currentAudience.textContent !== displayText) {
             DOMUtils.text(currentAudience, displayText);
             log.info(`更新人数：${displayText}`);
-            await utils.sleep(500);
           }
         }
       };
@@ -954,9 +973,9 @@ export const DouYinLive = {
           subtree: true,
           childList: true,
         },
-        mutationSelectors: ['[data-e2e="live-room-audience"]', '[data-e2e="living-container"]'],
+        mutationSelectors: ['[data-e2e="live-room-audience"]', "#HeaderLayout", '[id*="living_room_player_container"]'],
         immediate: true,
-        minIntervalMs: 200,
+        minIntervalMs: 500,
         priority: "idle",
         run: updateRoomUserCount,
         meta: () => ({

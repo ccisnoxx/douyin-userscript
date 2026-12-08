@@ -1,45 +1,40 @@
 import { log } from "@/env";
+import {
+  defineMenuFeature,
+  douYinFeatureRuntime,
+  isDouYinActiveLiveRoute,
+  type FeatureSyncCleanupResult,
+} from "@/runtime/FeatureRuntime";
 import { addBlockCSS } from "@components/env.base";
-import { Panel } from "@components/setting/panel";
 
 export const DouYinLivePlayerBlock = {
   init() {
-    Panel.execMenuOnce("dy-live-player-block", () => {
-      return this.block();
-    });
-    Panel.execMenuOnce("dy-live-player-block-play", () => {
-      return this.blockPlay();
-    });
-    Panel.execMenuOnce("dy-live-player-block-refresh", () => {
-      return this.blockRefresh();
-    });
-    Panel.execMenuOnce("dy-live-player-block-playclarity", () => {
-      return this.blockPlayclarity();
-    });
-    Panel.execMenuOnce("dy-live-player-block-threeScreen", () => {
-      return this.blockThreeScreen();
-    });
-    Panel.execMenuOnce("dy-live-player-block-rotate", () => {
-      return this.blockScreenRotate();
-    });
-    Panel.execMenuOnce("dy-live-player-block-danmukuSwitch", () => {
-      return this.blockDanmakuSwitch();
-    });
-    Panel.execMenuOnce("dy-live-player-block-giftSetting", () => {
-      return this.blockGiftSetting();
-    });
-    Panel.execMenuOnce("dy-live-player-block-volume", () => {
-      return this.blockVolume();
-    });
-    Panel.execMenuOnce("dy-live-player-block-miniMode", () => {
-      return this.blockMiniMode();
-    });
-    Panel.execMenuOnce("dy-live-player-block-pageFullScreen", () => {
-      return this.blockPageFullScreen();
-    });
-    Panel.execMenuOnce("dy-live-player-block-fullScreen", () => {
-      return this.blockFullScreen();
-    });
+    const bindings: [string, () => FeatureSyncCleanupResult][] = [
+      ["dy-live-player-block", () => this.block()],
+      ["dy-live-player-block-play", () => this.blockPlay()],
+      ["dy-live-player-block-refresh", () => this.blockRefresh()],
+      ["dy-live-player-block-playclarity", () => this.blockPlayclarity()],
+      ["dy-live-player-block-threeScreen", () => this.blockThreeScreen()],
+      ["dy-live-player-block-rotate", () => this.blockScreenRotate()],
+      ["dy-live-player-block-danmukuSwitch", () => this.blockDanmakuSwitch()],
+      ["dy-live-player-block-giftSetting", () => this.blockGiftSetting()],
+      ["dy-live-player-block-volume", () => this.blockVolume()],
+      ["dy-live-player-block-miniMode", () => this.blockMiniMode()],
+      ["dy-live-player-block-pageFullScreen", () => this.blockPageFullScreen()],
+      ["dy-live-player-block-fullScreen", () => this.blockFullScreen()],
+    ];
+    douYinFeatureRuntime.registerMany(
+      bindings.map(([key, mountFn]) =>
+        defineMenuFeature({
+          id: `dy-live-player-block:${key}`,
+          scope: "route",
+          keys: key,
+          matchRoute: isDouYinActiveLiveRoute,
+          trackValues: false,
+          mount: mountFn,
+        })
+      )
+    );
   },
   /**
    * 【屏蔽】播放器组件

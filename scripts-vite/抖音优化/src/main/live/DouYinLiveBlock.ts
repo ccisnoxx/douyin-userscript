@@ -1,83 +1,150 @@
-import { addStyle, DOMUtils, log } from "@/env";
+import { $$, addStyle, DOMUtils, log } from "@/env";
+import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinRouter } from "@/router/DouYinRouter";
+import {
+  defineMenuFeature,
+  douYinFeatureRuntime,
+  isDouYinActiveLiveRoute,
+  type FeatureSyncCleanupResult,
+} from "@/runtime/FeatureRuntime";
 import { addBlockCSS } from "@components/env.base";
-import { Panel } from "@components/setting/panel";
 
-const isLiveBlockActive = () => DouYinRouter.isLive() && !DouYinRouter.isLiveUCenter();
+type LiveChatBadgeKind = "level" | "vip" | "fans";
+
+const LIVE_CHAT_BADGE_ATTR: Record<LiveChatBadgeKind, string> = {
+  level: "data-dy-chat-badge-level",
+  vip: "data-dy-chat-badge-vip",
+  fans: "data-dy-chat-badge-fans",
+};
+
+const activeLiveChatBadgeCounts = new Map<LiveChatBadgeKind, number>();
+let stopLiveChatBadgeObserver: (() => void) | undefined;
+
+const markLiveChatItemBadges = ($item: Element) => {
+  const wantLevel = (activeLiveChatBadgeCounts.get("level") ?? 0) > 0;
+  const wantVip = (activeLiveChatBadgeCounts.get("vip") ?? 0) > 0;
+  const wantFans = (activeLiveChatBadgeCounts.get("fans") ?? 0) > 0;
+  if (!wantLevel && !wantVip && !wantFans) {
+    return;
+  }
+  const imgs = $item.querySelectorAll<HTMLImageElement>("img[src]");
+  for (let index = 0; index < imgs.length; index++) {
+    const $img = imgs[index];
+    const src = $img.getAttribute("src") ?? "";
+    const $parent = $img.parentElement;
+    if (!$parent || $parent === $item) {
+      continue;
+    }
+    if (wantLevel && (src.includes("level") || src.includes("aweme_grade_buff") || src.includes("league"))) {
+      if (!$parent.hasAttribute(LIVE_CHAT_BADGE_ATTR.level)) {
+        $parent.setAttribute(LIVE_CHAT_BADGE_ATTR.level, "true");
+      }
+    }
+    if (wantVip && src.includes("subscribe")) {
+      if (!$parent.hasAttribute(LIVE_CHAT_BADGE_ATTR.vip)) {
+        $parent.setAttribute(LIVE_CHAT_BADGE_ATTR.vip, "true");
+      }
+    }
+    if (wantFans && src.includes("fansclub")) {
+      if (!$parent.hasAttribute(LIVE_CHAT_BADGE_ATTR.fans)) {
+        $parent.setAttribute(LIVE_CHAT_BADGE_ATTR.fans, "true");
+      }
+    }
+  }
+  if (wantFans) {
+    const fansDivs = $item.querySelectorAll<HTMLElement>('span > div[style*="fansclub"]');
+    for (let index = 0; index < fansDivs.length; index++) {
+      const $span = fansDivs[index].parentElement;
+      if ($span && $span.tagName === "SPAN" && !$span.hasAttribute(LIVE_CHAT_BADGE_ATTR.fans)) {
+        $span.setAttribute(LIVE_CHAT_BADGE_ATTR.fans, "true");
+      }
+    }
+  }
+};
+
+const scanLiveChatBadges = (batch?: DouYinMutationBatch) => {
+  if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+    return;
+  }
+  const items =
+    batch && !batch.isFullScan
+      ? DouYinMutationScheduler.collectElements<HTMLElement>(batch, "#chatroom .webcast-chatroom___item")
+      : Array.from($$<HTMLElement>("#chatroom .webcast-chatroom___item"));
+  for (let index = 0; index < items.length; index++) {
+    markLiveChatItemBadges(items[index]);
+  }
+};
+
+const acquireLiveChatBadgeSync = (kind: LiveChatBadgeKind): (() => void) => {
+  const prevCount = activeLiveChatBadgeCounts.get(kind) ?? 0;
+  activeLiveChatBadgeCounts.set(kind, prevCount + 1);
+  if (!stopLiveChatBadgeObserver) {
+    stopLiveChatBadgeObserver = DouYinMutationScheduler.register({
+      id: "live.block.chatBadges",
+      scope: "live",
+      target: document,
+      config: {
+        childList: true,
+        subtree: true,
+      },
+      mutationSelectors: [".webcast-chatroom___list", ".webcast-chatroom___item"],
+      immediate: true,
+      minIntervalMs: 50,
+      priority: "frame",
+      run: scanLiveChatBadges,
+      meta: () => ({
+        pathname: window.location.pathname,
+      }),
+    });
+  } else if (prevCount === 0) {
+    // New badge kind enabled while scheduler is already active: scan existing chat items once.
+    scanLiveChatBadges();
+  }
+  let released = false;
+  return () => {
+    if (released) {
+      return;
+    }
+    released = true;
+    const nextCount = (activeLiveChatBadgeCounts.get(kind) ?? 1) - 1;
+    if (nextCount <= 0) {
+      activeLiveChatBadgeCounts.delete(kind);
+      $$<HTMLElement>(`[${LIVE_CHAT_BADGE_ATTR[kind]}]`).forEach(($el) => {
+        $el.removeAttribute(LIVE_CHAT_BADGE_ATTR[kind]);
+      });
+    } else {
+      activeLiveChatBadgeCounts.set(kind, nextCount);
+    }
+    if (activeLiveChatBadgeCounts.size === 0 && stopLiveChatBadgeObserver) {
+      stopLiveChatBadgeObserver();
+      stopLiveChatBadgeObserver = undefined;
+    }
+  };
+};
 
 export const DouYinLiveBlock_ChatRoom = {
   init() {
-    Panel.execMenuOnce(
-      "live-shieldChatRoom",
-      () => {
-        if (!isLiveBlockActive()) return;
-        return this.shieldChatRoom();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "live-shielChatRoomVipSeats",
-      () => {
-        if (!isLiveBlockActive()) return;
-        return this.shielChatRoomVipSeats();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "live-shieldDoubleScreen",
-      () => {
-        if (!isLiveBlockActive()) return;
-        return this.shieldDoubleScreen();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "dy-live-shieldUserLevelIcon",
-      () => {
-        if (!isLiveBlockActive()) return;
-        return this.shieldUserLevelIcon();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "dy-live-shieldUserVIPIcon",
-      () => {
-        if (!isLiveBlockActive()) return;
-        return this.shieldUserVIPIcon();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "dy-live-shieldUserFansIcon",
-      () => {
-        if (!isLiveBlockActive()) return;
-        return this.shieldUserFansIcon();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "dy-live-shieldMessage",
-      () => {
-        if (!isLiveBlockActive()) return;
-        return this.shieldMessage();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "dy-live-blockBottomArea",
-      () => {
-        if (!isLiveBlockActive()) return;
-        return this.blockBottomArea();
-      },
-      void 0,
-      true
+    const bindings: [string, () => FeatureSyncCleanupResult][] = [
+      ["live-shieldChatRoom", () => this.shieldChatRoom()],
+      ["live-shielChatRoomVipSeats", () => this.shielChatRoomVipSeats()],
+      ["live-shieldDoubleScreen", () => this.shieldDoubleScreen()],
+      ["dy-live-shieldUserLevelIcon", () => this.shieldUserLevelIcon()],
+      ["dy-live-shieldUserVIPIcon", () => this.shieldUserVIPIcon()],
+      ["dy-live-shieldUserFansIcon", () => this.shieldUserFansIcon()],
+      ["dy-live-shieldMessage", () => this.shieldMessage()],
+      ["dy-live-blockBottomArea", () => this.blockBottomArea()],
+    ];
+    douYinFeatureRuntime.registerMany(
+      bindings.map(([key, mountFn]) =>
+        defineMenuFeature({
+          id: `dy-live-block-chatroom:${key}`,
+          scope: "route",
+          keys: key,
+          matchRoute: isDouYinActiveLiveRoute,
+          trackValues: false,
+          mount: mountFn,
+        })
+      )
     );
   },
   /**
@@ -125,9 +192,13 @@ export const DouYinLiveBlock_ChatRoom = {
   shieldUserLevelIcon() {
     log.info("【屏蔽】用户等级图标");
     return [
-      addBlockCSS('#chatroom .webcast-chatroom___item *:has(>img[src*="level"])'),
-      addBlockCSS('#chatroom .webcast-chatroom___item *:has(>img[src*="aweme_grade_buff"])'),
-      addBlockCSS('#chatroom .webcast-chatroom___item *:has(>img[src*="league"])'),
+      acquireLiveChatBadgeSync("level"),
+      addBlockCSS(
+        '#chatroom .webcast-chatroom___item img[src*="level"]',
+        '#chatroom .webcast-chatroom___item img[src*="aweme_grade_buff"]',
+        '#chatroom .webcast-chatroom___item img[src*="league"]',
+        `#chatroom .webcast-chatroom___item [${LIVE_CHAT_BADGE_ATTR.level}="true"]`
+      ),
     ];
   },
   /**
@@ -135,7 +206,13 @@ export const DouYinLiveBlock_ChatRoom = {
    */
   shieldUserVIPIcon() {
     log.info("【屏蔽】VIP图标");
-    return [addBlockCSS('#chatroom .webcast-chatroom___item *:has(>img[src*="subscribe"])')];
+    return [
+      acquireLiveChatBadgeSync("vip"),
+      addBlockCSS(
+        '#chatroom .webcast-chatroom___item img[src*="subscribe"]',
+        `#chatroom .webcast-chatroom___item [${LIVE_CHAT_BADGE_ATTR.vip}="true"]`
+      ),
+    ];
   },
   /**
    * 【屏蔽】粉丝牌
@@ -143,9 +220,11 @@ export const DouYinLiveBlock_ChatRoom = {
   shieldUserFansIcon() {
     log.info("【屏蔽】粉丝牌");
     return [
+      acquireLiveChatBadgeSync("fans"),
       addBlockCSS(
-        '#chatroom .webcast-chatroom___item span:has(>div[style*="fansclub"])',
-        '#chatroom .webcast-chatroom___item *:has(>img[src*="fansclub"])'
+        '#chatroom .webcast-chatroom___item span > div[style*="fansclub"]',
+        '#chatroom .webcast-chatroom___item img[src*="fansclub"]',
+        `#chatroom .webcast-chatroom___item [${LIVE_CHAT_BADGE_ATTR.fans}="true"]`
       ),
     ];
   },
@@ -179,14 +258,15 @@ export const DouYinLiveBlock_ChatRoom = {
 
 export const DouYinLiveBlock_VideoAreaRightMenu = {
   init() {
-    Panel.execMenuOnce(
-      "dy-live-blockVideoRightMenu-downloadClient",
-      () => {
-        if (!isLiveBlockActive()) return;
-        return this.blockDownloadClient();
-      },
-      void 0,
-      true
+    douYinFeatureRuntime.register(
+      defineMenuFeature({
+        id: "dy-live-block-video-right-menu:downloadClient",
+        scope: "route",
+        keys: "dy-live-blockVideoRightMenu-downloadClient",
+        matchRoute: isDouYinActiveLiveRoute,
+        trackValues: false,
+        mount: () => this.blockDownloadClient(),
+      })
     );
   },
   /**
@@ -208,76 +288,44 @@ export const DouYinLiveBlock_VideoAreaRightMenu = {
  */
 export const DouYinLiveBlock = {
   init() {
-    Panel.execMenuOnce(
-      "live-shieldGiftColumn",
-      () => {
-        if (!isLiveBlockActive()) return;
-        return this.shieldGiftColumn();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "live-shieldTopToolBarInfo",
-      () => {
-        if (!isLiveBlockActive()) return;
-        return this.shieldTopToolBarInfo();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "live-shieldGiftEffects",
-      () => {
-        if (!isLiveBlockActive()) return;
-        return this.shieldGiftEffects();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "live-shieldLucky",
-      () => {
-        if (!isLiveBlockActive()) return;
-        return this.shieldLucky();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "live-shielYellowCar",
-      () => {
-        if (!isLiveBlockActive()) return;
-        return this.shieldYellowCar();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "live-shieldDanmuku",
-      () => {
-        if (!isLiveBlockActive()) return;
-        return this.shieldDanmu();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "live-block-exhibition-banner-dylive-tooltip",
-      () => {
-        if (!isLiveBlockActive()) return;
-        return this.block_exhibition_banner_dylive_tooltip();
-      },
-      void 0,
-      true
-    );
-    DouYinLiveBlock_ChatRoom.init();
-    DouYinLiveBlock_VideoAreaRightMenu.init();
+    const bindings: [string, () => FeatureSyncCleanupResult][] = [
+      ["live-shieldTopToolBarInfo", () => this.shieldTopToolBarInfo()],
+      ["live-shieldGiftEffects", () => this.shieldGiftEffects()],
+      ["live-shieldLucky", () => this.shieldLucky()],
+      ["live-shielYellowCar", () => this.shieldYellowCar()],
+      ["live-shieldDanmuku", () => this.shieldDanmu()],
+      ["live-block-exhibition-banner-dylive-tooltip", () => this.block_exhibition_banner_dylive_tooltip()],
+    ];
+    douYinFeatureRuntime.batch(() => {
+      douYinFeatureRuntime.registerMany([
+        defineMenuFeature({
+          id: "dy-live-block:live-shieldGiftColumn",
+          scope: "route",
+          keys: "live-shieldGiftColumn",
+          matchRoute: isDouYinActiveLiveRoute,
+          remountOnRouteChange: true,
+          trackValues: false,
+          mount: ({ signal }) => this.shieldGiftColumn(signal),
+        }),
+        ...bindings.map(([key, mountFn]) =>
+          defineMenuFeature({
+            id: `dy-live-block:${key}`,
+            scope: "route",
+            keys: key,
+            matchRoute: isDouYinActiveLiveRoute,
+            trackValues: false,
+            mount: mountFn,
+          })
+        ),
+      ]);
+      DouYinLiveBlock_ChatRoom.init();
+      DouYinLiveBlock_VideoAreaRightMenu.init();
+    });
   },
   /**
    * 【屏蔽】底部的礼物栏
    */
-  shieldGiftColumn() {
+  shieldGiftColumn(signal?: AbortSignal) {
     log.info("【屏蔽】底部的礼物栏");
     const result = [
       addBlockCSS(
@@ -303,10 +351,12 @@ export const DouYinLiveBlock = {
 
     let cleaned = false;
     let $multiCameraStyle: HTMLStyleElement | undefined;
+    let $markedBottomLayout: HTMLElement | undefined;
     // 兼容 多机位
-    DOMUtils.waitNode("#BottomLayout:contains('多机位')", 10000).then(($el) => {
-      if (cleaned || !$el) return;
+    DOMUtils.waitNode<HTMLElement>("#BottomLayout:contains('多机位')", 10000).then(($el) => {
+      if (cleaned || signal?.aborted || !$el || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
       DOMUtils.attr($el, "data-multi-camera", "true");
+      $markedBottomLayout = $el;
       $multiCameraStyle = addBlockCSS("#BottomLayout[data-multi-camera] .gitBarOptimizeEnabled");
     });
 
@@ -316,6 +366,11 @@ export const DouYinLiveBlock = {
         cleaned = true;
         $multiCameraStyle?.remove();
         $multiCameraStyle = undefined;
+        $markedBottomLayout?.removeAttribute("data-multi-camera");
+        $markedBottomLayout = undefined;
+        $$<HTMLElement>("#BottomLayout[data-multi-camera]").forEach(($el) => {
+          $el.removeAttribute("data-multi-camera");
+        });
       },
     ];
   },

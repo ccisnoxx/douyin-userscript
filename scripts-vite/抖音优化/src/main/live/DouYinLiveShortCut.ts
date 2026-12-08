@@ -13,7 +13,7 @@ export const DouYinLiveShortCut = {
     blockChatRoom: false,
   },
   init() {
-    this.shortCut.initGlobalKeyboardListener(this.getShortCutOptions(), {
+    return this.shortCut.initGlobalKeyboardListener(this.getShortCutOptions(), {
       capture: true,
       beforeCallBack() {
         if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter() || DouYinUtils.isIgnoreKeyboardTarget()) {
