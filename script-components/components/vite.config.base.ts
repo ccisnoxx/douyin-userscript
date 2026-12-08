@@ -941,8 +941,9 @@ const GenerateUserConfig = async (option: {
             }
           }
         }
-        const localMainFilePath = `${options.dir}\\${SCRIPT_NAME}.user.js`;
-        const localMainFileRequire = `// @require${inserRequireSpace}file:///${localMainFilePath}`;
+        const localMainFilePath = path.join(options.dir!, defaultMonkeyOption.build!.fileName ?? FILE_NAME);
+        const localMainFileUrl = `file:///${localMainFilePath.replace(/\\/g, "/").replace(/^\/+/, "")}`;
+        const localMainFileRequire = `// @require${inserRequireSpace}${localMainFileUrl}`;
         splitContent.splice(insertIndex + 1, 0, localMainFileRequire);
 
         // 本地meta文件名
@@ -967,7 +968,7 @@ const GenerateUserConfig = async (option: {
         } else if (typeof defaultSuperMonkeyOption.build.metaLocalFileName === "function") {
           localMetaFileName = defaultSuperMonkeyOption.build.metaLocalFileName(localMetaFileName);
         }
-        const metaLocalFilePath = `${options.dir}\\${localMetaFileName}`;
+        const metaLocalFilePath = path.join(options.dir!, localMetaFileName);
         fs.writeFileSync(metaLocalFilePath, metaLocalContentSplitList.join("\n"));
 
         const metaLocalFileSize = fs.statSync(metaLocalFilePath).size;
