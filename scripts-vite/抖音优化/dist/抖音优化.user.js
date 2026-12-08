@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         抖音优化
 // @namespace    https://github.com/ccisnoxx/douyin-userscript
-// @version      2026.12.8
+// @version      2026.12.8.17
 // @author       WhiteSevs
 // @description  视频过滤，包括广告、直播或自定义规则，屏蔽登录弹窗、自定义视频清晰度、禁止自动播放、自动进入全屏、双击进入全屏、屏蔽弹幕和礼物特效、手机模式、自定义视频和评论区背景色等
 // @license      GPL-3.0-only
@@ -21273,12 +21273,68 @@
     },
     async emitUrlChangeWithExecMenuOnceEvent(config) {
       const callbacks = Array.from(this.$data.urlChangeReloadMenuExecOnce.values());
-      for (const callback of callbacks)
-        try {
-          await callback(config);
-        } catch (error) {
-          log.error("[Panel] urlChange callback failed", error);
+      if (callbacks.length === 0) return;
+      const signal = config?.signal;
+      if (signal?.aborted) return;
+      const timeoutMs = config?.callbackTimeoutMs ?? 1e3;
+      const runCallback = async (callback) => {
+        const callbackController = new AbortController();
+        let timerId;
+        let onOuterAbort;
+        if (signal) {
+          if (signal.aborted) {
+            callbackController.abort(signal.reason);
+            return;
+          }
+          onOuterAbort = () => {
+            if (!callbackController.signal.aborted) callbackController.abort(signal.reason);
+          };
+          signal.addEventListener("abort", onOuterAbort, { once: true });
         }
+        const callbackConfig = config
+          ? {
+              ...config,
+              signal: callbackController.signal,
+            }
+          : void 0;
+        try {
+          const racers = [
+            Promise.resolve()
+              .then(() => {
+                if (callbackController.signal.aborted) return;
+                return callback(callbackConfig);
+              })
+              .catch((error) => {
+                log.error("[Panel] urlChange callback failed", error);
+              }),
+          ];
+          if (Number.isFinite(timeoutMs) && timeoutMs > 0)
+            racers.push(
+              new Promise((resolve) => {
+                timerId = setTimeout(() => {
+                  log.warn(`[Panel] urlChange callback timed out after ${timeoutMs}ms`);
+                  if (!callbackController.signal.aborted)
+                    callbackController.abort(new Error(`[Panel] urlChange callback timed out after ${timeoutMs}ms`));
+                  resolve();
+                }, timeoutMs);
+              })
+            );
+          racers.push(
+            new Promise((resolve) => {
+              if (callbackController.signal.aborted) {
+                resolve();
+                return;
+              }
+              callbackController.signal.addEventListener("abort", () => resolve(), { once: true });
+            })
+          );
+          await Promise.race(racers);
+        } finally {
+          if (timerId !== void 0) clearTimeout(timerId);
+          if (signal && onOuterAbort) signal.removeEventListener("abort", onOuterAbort);
+        }
+      };
+      await Promise.allSettled(callbacks.map((callback) => runCallback(callback)));
     },
     showPanel(
       content,
@@ -21889,22 +21945,16 @@
       return data;
     }
   );
-  var OriginPrototype = {
-    Object: {
-      defineProperty: _unsafeWindow.Object.defineProperty,
-      keys: _unsafeWindow.Object.keys,
-      values: _unsafeWindow.Object.values,
-    },
-    Function: {
-      apply: _unsafeWindow.Function.prototype.apply,
-      call: _unsafeWindow.Function.prototype.call,
-    },
-    Element: { appendChild: _unsafeWindow.Element.prototype.appendChild },
-    setTimeout: _unsafeWindow.setTimeout.bind(_unsafeWindow),
-    clearTimeout: _unsafeWindow.clearTimeout.bind(_unsafeWindow),
-    setInterval: _unsafeWindow.setInterval.bind(_unsafeWindow),
-    clearInterval: _unsafeWindow.clearInterval.bind(_unsafeWindow),
-  };
+  (_unsafeWindow.Object.defineProperty,
+    _unsafeWindow.Object.keys,
+    _unsafeWindow.Object.values,
+    _unsafeWindow.Function.prototype.apply,
+    _unsafeWindow.Function.prototype.call,
+    _unsafeWindow.Element.prototype.appendChild,
+    _unsafeWindow.setTimeout.bind(_unsafeWindow),
+    _unsafeWindow.clearTimeout.bind(_unsafeWindow),
+    _unsafeWindow.setInterval.bind(_unsafeWindow),
+    _unsafeWindow.clearInterval.bind(_unsafeWindow));
   var addStyle = domUtils.addStyle.bind(domUtils);
   var addBlockCSS = CommonUtil.addBlockCSS.bind(CommonUtil);
   CommonUtil.addBlockCSSWithEnd.bind(CommonUtil);
@@ -21973,6 +22023,10 @@
           union: true,
         },
       });
+      if (!response?.status || !response?.data) {
+        log.error("ttwid 注册请求失败", response);
+        return;
+      }
       const ttwidMatcher = /ttwid=([^;\r\n]+)/i.exec(response.data.responseHeaders || "");
       if (!ttwidMatcher) {
         log.error("ttwid 注册失败");
@@ -22158,578 +22212,6 @@
     DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key,
     DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
   ];
-  var PatchScope = class {
-    cleanups = [];
-    restored = false;
-    onError;
-    constructor(options) {
-      this.onError = options?.onError;
-    }
-    get isRestored() {
-      return this.restored;
-    }
-    addCleanup(cleanup) {
-      if (this.restored) {
-        this.runCleanupSafely(cleanup);
-        return;
-      }
-      this.cleanups.push(cleanup);
-    }
-    patchMethod(target, key, createWrapper) {
-      if (this.restored || target == null) return false;
-      const original = target[key];
-      if (typeof original !== "function") return false;
-      const hadOwn = Object.prototype.hasOwnProperty.call(target, key);
-      const originalDescriptor = Object.getOwnPropertyDescriptor(target, key);
-      if (hadOwn && originalDescriptor && !originalDescriptor.configurable && !originalDescriptor.writable)
-        return false;
-      const wrapped = createWrapper(original);
-      try {
-        if (!hadOwn || !originalDescriptor?.writable)
-          Object.defineProperty(target, key, {
-            value: wrapped,
-            writable: true,
-            enumerable: originalDescriptor?.enumerable ?? true,
-            configurable: true,
-          });
-        else target[key] = wrapped;
-      } catch (error) {
-        this.onError?.(error);
-        return false;
-      }
-      this.cleanups.push(() => {
-        if (hadOwn && originalDescriptor) {
-          try {
-            Object.defineProperty(target, key, originalDescriptor);
-            return;
-          } catch {}
-          target[key] = original;
-          return;
-        }
-        Reflect.deleteProperty(target, key);
-      });
-      return true;
-    }
-    patchDescriptor(target, key, descriptor) {
-      if (this.restored || target == null) return false;
-      const hadOwn = Object.prototype.hasOwnProperty.call(target, key);
-      const originalDescriptor = Object.getOwnPropertyDescriptor(target, key);
-      Object.defineProperty(target, key, {
-        configurable: true,
-        ...descriptor,
-      });
-      this.cleanups.push(() => {
-        if (hadOwn && originalDescriptor) {
-          Object.defineProperty(target, key, originalDescriptor);
-          return;
-        }
-        Reflect.deleteProperty(target, key);
-      });
-      return true;
-    }
-    patchStorage(storage, key, newValue) {
-      if (this.restored || storage == null) return false;
-      const previousValue = storage.getItem(key);
-      storage.setItem(key, newValue);
-      this.cleanups.push(() => {
-        if (previousValue === null) storage.removeItem(key);
-        else storage.setItem(key, previousValue);
-      });
-      return true;
-    }
-    restore() {
-      if (this.restored) return;
-      this.restored = true;
-      const pending = this.cleanups;
-      this.cleanups = [];
-      for (let index = pending.length - 1; index >= 0; index--) this.runCleanupSafely(pending[index]);
-    }
-    runCleanupSafely(cleanup) {
-      try {
-        cleanup();
-      } catch (error) {
-        this.onError?.(error);
-      }
-    }
-  };
-  var WEBGL_VENDOR = 7936;
-  var WEBGL_RENDERER = 7937;
-  var WEBGL_UNMASKED_VENDOR = 37445;
-  var WEBGL_UNMASKED_RENDERER = 37446;
-  var resolveVideoQualityHookMode = (value) => {
-    if (value === "menu-only" || value === "full" || value === "off") return value;
-    return value ? "full" : "off";
-  };
-  var findLocalStorageKey = (storage, prefix) => {
-    if (!storage) return;
-    const ownKey = Object.keys(storage).find((key) => key.startsWith(prefix));
-    if (ownKey) return ownKey;
-    if (typeof storage.length === "number" && typeof storage.key === "function")
-      for (let index = 0; index < storage.length; index++) {
-        const key = storage.key(index);
-        if (typeof key === "string" && key.startsWith(prefix)) return key;
-      }
-  };
-  var DouYinNetWorkHook = {
-    __ajaxHooker: null,
-    __videoQualityPatchScope: null,
-    get ajaxHooker() {
-      if (this.__ajaxHooker == null) this.__ajaxHooker = utils.ajaxHooker();
-      return this.__ajaxHooker;
-    },
-    init() {
-      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.hookHigherQuality.key, (option) => {
-        const mode = resolveVideoQualityHookMode(option.value);
-        if (mode === "off") return;
-        return this.hookVideoQuality({ mode });
-      });
-      Panel.execMenuOnce("dy-hook-recommend-no-user-profile", () => {
-        return this.hookRecommendNoUserProfile();
-      });
-      Panel.execMenuOnce("dy-video-disableReportPlayRecord", () => {
-        return this.disableReportPlayRecord();
-      });
-    },
-    hookUserNoLoginResponse() {
-      this.ajaxHooker.hook((request) => {
-        const originResponse = request.response;
-        request.response = (response) => {
-          originResponse && originResponse(response);
-          const data = utils.toJSON(response.responseText);
-          if (typeof data["status_code"] === "number" && data["status_code"] !== 0) {
-            data["status_code"] = 0;
-            if (typeof data["status_msg"] === "string") data["status_msg"] = "";
-          }
-          if (
-            typeof data?.["user_collect_count"]?.["status_code"] === "number" &&
-            data?.["user_collect_count"]?.["status_code"] !== 0
-          ) {
-            data["user_collect_count"]["status_code"] = 0;
-            if (typeof data?.["user_collect_count"]?.["status_msg"] === "string")
-              data["user_collect_count"]["status_msg"] = "";
-          }
-          response.responseText = JSON.stringify(data);
-        };
-      });
-    },
-    hookVideoQuality(options) {
-      const mode = options?.mode ?? "full";
-      this.__videoQualityPatchScope?.restore();
-      this.__videoQualityPatchScope = null;
-      if (mode === "off") return () => {};
-      log.info(`篡改显示视频清晰度（模式：${mode}），让其显示最高清晰度`);
-      const win = options?.targetWindow ?? _unsafeWindow;
-      const ajaxHooker = options?.ajaxHooker ?? this.ajaxHooker;
-      const scope = new PatchScope({
-        onError: (error) => {
-          log.error("高画质 Hook 还原失败", error);
-        },
-      });
-      this.__videoQualityPatchScope = scope;
-      const patchMethodSafely = (label, target, key, createWrapper) => {
-        try {
-          scope.patchMethod(target, key, createWrapper);
-        } catch (e) {
-          log.error(`${label} 伪装失败`, e.message);
-        }
-      };
-      try {
-        if (mode === "full") {
-          const FAKE_RENDERER = "NVIDIA GeForce RTX 4080/PCIe/SSE2";
-          const FAKE_VENDOR = "NVIDIA Corporation";
-          patchMethodSafely(
-            "MediaCapabilities.decodingInfo",
-            win.MediaCapabilities?.prototype,
-            "decodingInfo",
-            (orig) => {
-              return function (cfg) {
-                if (cfg && cfg.video)
-                  return Promise.resolve({
-                    supported: true,
-                    smooth: true,
-                    powerEfficient: true,
-                  });
-                return orig.call(this, cfg);
-              };
-            }
-          );
-          try {
-            scope.patchDescriptor(win.navigator, "hardwareConcurrency", {
-              get() {
-                return 16;
-              },
-            });
-          } catch (e) {
-            log.error("hardwareConcurrency 伪装失败", e.message);
-          }
-          try {
-            scope.patchDescriptor(win.navigator, "deviceMemory", {
-              get() {
-                return 64;
-              },
-            });
-          } catch (e) {
-            log.error("deviceMemory 伪装失败", e.message);
-          }
-          const wrapGetParameter = (label, proto) => {
-            patchMethodSafely(label, proto, "getParameter", (orig) => {
-              return function (pname) {
-                if (pname === WEBGL_RENDERER || pname === WEBGL_UNMASKED_RENDERER) return FAKE_RENDERER;
-                if (pname === WEBGL_VENDOR || pname === WEBGL_UNMASKED_VENDOR) return FAKE_VENDOR;
-                return orig.call(this, pname);
-              };
-            });
-          };
-          wrapGetParameter("WebGLRenderingContext.getParameter", win.WebGLRenderingContext?.prototype);
-          wrapGetParameter("WebGL2RenderingContext.getParameter", win.WebGL2RenderingContext?.prototype);
-          patchMethodSafely("HTMLMediaElement.canPlayType", win.HTMLMediaElement?.prototype, "canPlayType", (orig) => {
-            return function (type) {
-              if (/hev|hvc|av0|av1|vp0|mp4/i.test(type)) return "probably";
-              return orig.call(this, type);
-            };
-          });
-          patchMethodSafely("MediaSource.isTypeSupported", win.MediaSource, "isTypeSupported", (orig) => {
-            return function (type) {
-              if (/hev|hvc|av0|av1|vp0|mp4/i.test(type)) return true;
-              return orig.call(this, type);
-            };
-          });
-        }
-        try {
-          const localAbTestKey = findLocalStorageKey(win.localStorage, "__tea_sdk_ab_version_");
-          if (localAbTestKey && win.localStorage) {
-            const abTestDataStr = win.localStorage.getItem(localAbTestKey);
-            const abTestData = utils.toJSON(abTestDataStr);
-            if (abTestData["data"]) {
-              abTestData["data"]["exposure_defination"] = {
-                val: 1,
-                vid: "",
-              };
-              abTestData["data"]["has_2k"] = {
-                val: 1,
-                vid: "",
-              };
-              abTestData["data"]["has_hdr"] = {
-                val: 1,
-                vid: "",
-              };
-              scope.patchStorage(win.localStorage, localAbTestKey, JSON.stringify(abTestData));
-            }
-          }
-        } catch (e) {
-          log.error("localStorage AB 配置伪装失败", e.message);
-        }
-        const { remove } = ajaxHooker.hook((request) => {
-          let urlInst;
-          try {
-            urlInst = new URL(CommonUtil.fixUrl(request.url));
-          } catch {
-            return;
-          }
-          if (urlInst.pathname.startsWith("/service/2/abtest_config/"))
-            request.response = (response) => {
-              const data = utils.toJSON(response.responseText);
-              if (data["data"]) {
-                data["data"]["has_2k"] = {
-                  val: 1,
-                  vid: "",
-                };
-                data["data"]["has_hdr"] = {
-                  val: 1,
-                  vid: "",
-                };
-              }
-              response.responseText = JSON.stringify(data);
-            };
-        });
-        scope.addCleanup(() => {
-          remove();
-        });
-      } catch (error) {
-        scope.restore();
-        if (this.__videoQualityPatchScope === scope) this.__videoQualityPatchScope = null;
-        throw error;
-      }
-      return () => {
-        scope.restore();
-        if (this.__videoQualityPatchScope === scope) this.__videoQualityPatchScope = null;
-      };
-    },
-    hookRecommendNoUserProfile() {
-      log.info(`劫持拉取的推荐视频请求`);
-      let ttwid = void 0;
-      const refreshTtwidCount = 5;
-      let currentRequestCount = 5;
-      const { remove } = this.ajaxHooker.hook(async (request) => {
-        const url = CommonUtil.fixUrl(request.url);
-        if (new URL(url).pathname.startsWith("/aweme/v1/web/tab/feed")) {
-          if (currentRequestCount >= refreshTtwidCount) {
-            ttwid = await ApiConfig.getTtwid();
-            currentRequestCount = 0;
-            log.success("new ttwid: " + ttwid);
-          }
-          if (!ttwid) return;
-          currentRequestCount++;
-          const recommendResponsePromise = httpx.get(url, {
-            anonymous: true,
-            headers: {
-              "User-Agent": utils.getRandomPCUA(),
-              Referer: "https://www.douyin.com/?recommend=1",
-              Accept: "*/*",
-              Cookie: "ttwid=" + ttwid,
-            },
-          });
-          const originResponse = request.response;
-          request.response = async (response) => {
-            const recommendResponse = await recommendResponsePromise;
-            if (recommendResponse.status) {
-              const dataText = recommendResponse.data.responseText || "";
-              if (utils.isNull(dataText)) log.error("ttwid 返回空 body（被风控）");
-              else {
-                const data = utils.toJSON(dataText);
-                if (data.status_code === 0 && data.aweme_list) response.responseText = dataText;
-              }
-            }
-            if (typeof originResponse === "function") await originResponse(response);
-          };
-        }
-      });
-      return () => {
-        remove();
-      };
-    },
-    disableReportPlayRecord() {
-      log.info(`[beta] 禁止上报观看记录`);
-      const RULES = [
-        {
-          id: "history_write",
-          label: "观看历史写入",
-          re: /\/aweme\/v1\/web\/history\/write\//,
-          fake: '{"status_code":0,"BaseResp":{"StatusCode":0}}',
-        },
-        {
-          id: "play_progress",
-          label: "播放进度上报",
-          re: /\/aweme\/v1\/web\/play\/progress\//,
-          fake: '{"status_code":0}',
-        },
-        {
-          id: "aweme_stats",
-          label: "播放统计上报",
-          re: /\/aweme\/v2\/web\/aweme\/stats\//,
-          fake: '{"status_code":0}',
-        },
-        {
-          id: "mcs_events",
-          label: "MCS 行为埋点",
-          re: /^https?:\/\/mcs\.zijieapi\.com\/list/,
-          fake: '{"e":0,"sc":1,"tc":1}',
-        },
-        {
-          id: "monitor_browser",
-          label: "前端监控上报",
-          re: /^https?:\/\/mon\.zijieapi\.com\/monitor_browser\/collect\//,
-          fake: "",
-        },
-        {
-          id: "page_turn",
-          label: "翻页行为上报",
-          re: /\/aweme\/v1\/web\/page\/turn\/offline/,
-          fake: '{"status_code":0}',
-        },
-      ];
-      const matchRule = function (url) {
-        if (!url) return;
-        const urlFixed = typeof url == "string" ? CommonUtil.fixUrl(url) : url.toString();
-        for (const item of RULES) {
-          if (!item.re.test(urlFixed)) continue;
-          return item;
-        }
-      };
-      const { remove } = this.ajaxHooker.hook((request) => {
-        const ret = matchRule(request.url);
-        if (ret) {
-          request.abort = true;
-          request.response = (response) => {
-            response.responseText = ret.fake;
-            response.text = ret.fake;
-          };
-        }
-      });
-      const nav = _unsafeWindow.navigator;
-      const origBeacon = nav.sendBeacon;
-      if (typeof origBeacon === "function")
-        nav.sendBeacon = function (url) {
-          try {
-            if (matchRule(url)) return true;
-          } catch {}
-          return origBeacon.apply(nav, arguments);
-        };
-      return () => {
-        remove();
-        nav.sendBeacon = origBeacon;
-      };
-    },
-  };
-  var FALLBACK_BASE_URL = "https://www.douyin.com/";
-  var resolveCurrentHref = () => {
-    return globalThis.location?.href || FALLBACK_BASE_URL;
-  };
-  var parseRouteUrl = (href) => {
-    try {
-      return new URL(href);
-    } catch {
-      return new URL(href, resolveCurrentHref());
-    }
-  };
-  var buildRouteSnapshot = (href) => {
-    const url = parseRouteUrl(href);
-    const { hostname, pathname, searchParams } = url;
-    const isIndex = hostname === "www.douyin.com" || hostname === "douyin.com";
-    const isFollow = isIndex && pathname.startsWith("/follow");
-    const isFollowLive = isIndex && pathname.startsWith("/follow/live/");
-    const isRootLive = isIndex && pathname.startsWith("/root/live/");
-    const isLive = hostname === "live.douyin.com" || isFollowLive || isRootLive;
-    const isLiveUCenter = isLive && pathname.startsWith("/ucenter/");
-    const isCreator = hostname === "creator.douyin.com";
-    const isRecommend = isIndex && pathname === "/" && searchParams.has("recommend");
-    const isRootSearch = isIndex && pathname.startsWith("/root/search/");
-    const isUser = isIndex && pathname.startsWith("/user/");
-    const isUserSearch = isUser && pathname.includes("/search/");
-    const isSearch = isIndex && (isRootSearch || pathname.startsWith("/search/") || isUserSearch);
-    const isChannel = isIndex && pathname.startsWith("/channel/");
-    const isDiscover = isIndex && pathname.startsWith("/discover/");
-    const isVideo = isIndex && pathname.startsWith("/video/");
-    const isNote = isIndex && pathname.startsWith("/note/");
-    const isJingXuan = isIndex && pathname.startsWith("/jingxuan");
-    const isFriend = isIndex && pathname.startsWith("/friend");
-    const isChat = isIndex && pathname.startsWith("/chat");
-    const isAISearch = isIndex && pathname.startsWith("/aisearch");
-    const isHot = isIndex && pathname.startsWith("/hot");
-    let kind = "other";
-    if (isLive) kind = "live";
-    else if (isCreator) kind = "creator";
-    else if (isRecommend) kind = "recommend";
-    else if (isSearch) kind = "search";
-    else if (isUser) kind = "user";
-    else if (isVideo) kind = "video";
-    else if (isNote) kind = "note";
-    else if (isChannel) kind = "channel";
-    else if (isDiscover) kind = "discover";
-    else if (isFollow) kind = "follow";
-    else if (isJingXuan) kind = "jingxuan";
-    else if (isFriend) kind = "friend";
-    else if (isChat) kind = "chat";
-    else if (isAISearch) kind = "aisearch";
-    else if (isHot) kind = "hot";
-    return Object.freeze({
-      href: url.href,
-      url,
-      kind,
-      isIndex,
-      isLive,
-      isLiveUCenter,
-      isCreator,
-      isFollow,
-      isFollowLive,
-      isRootLive,
-      isRecommend,
-      isSearch,
-      isRootSearch,
-      isChannel,
-      isDiscover,
-      isUser,
-      isUserSearch,
-      isVideo,
-      isNote,
-      isJingXuan,
-      isFriend,
-      isChat,
-      isAISearch,
-      isHot,
-    });
-  };
-  var cachedCurrentSnapshot = null;
-  var DouYinRouter = {
-    getSnapshot(href) {
-      if (typeof href === "string" && href !== "") {
-        const normalizedHref = parseRouteUrl(href).href;
-        if (cachedCurrentSnapshot && cachedCurrentSnapshot.href === normalizedHref) return cachedCurrentSnapshot;
-        return buildRouteSnapshot(normalizedHref);
-      }
-      const currentHref = resolveCurrentHref();
-      if (cachedCurrentSnapshot && cachedCurrentSnapshot.href === currentHref) return cachedCurrentSnapshot;
-      cachedCurrentSnapshot = buildRouteSnapshot(currentHref);
-      return cachedCurrentSnapshot;
-    },
-    refreshSnapshot(href) {
-      cachedCurrentSnapshot = buildRouteSnapshot(typeof href === "string" && href !== "" ? href : resolveCurrentHref());
-      return cachedCurrentSnapshot;
-    },
-    isIndex(href) {
-      return this.getSnapshot(href).isIndex;
-    },
-    isLive(href) {
-      return this.getSnapshot(href).isLive;
-    },
-    isLiveUCenter(href) {
-      return this.getSnapshot(href).isLiveUCenter;
-    },
-    isCreator(href) {
-      return this.getSnapshot(href).isCreator;
-    },
-    isFollow(href) {
-      return this.getSnapshot(href).isFollow;
-    },
-    isFollowLive(href) {
-      return this.getSnapshot(href).isFollowLive;
-    },
-    isRootLive(href) {
-      return this.getSnapshot(href).isRootLive;
-    },
-    isRecommend(href) {
-      return this.getSnapshot(href).isRecommend;
-    },
-    isSearch(href) {
-      return this.getSnapshot(href).isSearch;
-    },
-    isRootSearch(href) {
-      return this.getSnapshot(href).isRootSearch;
-    },
-    isChannel(href) {
-      return this.getSnapshot(href).isChannel;
-    },
-    isDiscover(href) {
-      return this.getSnapshot(href).isDiscover;
-    },
-    isUser(href) {
-      return this.getSnapshot(href).isUser;
-    },
-    isUserSearch(href) {
-      return this.getSnapshot(href).isUserSearch;
-    },
-    isVideo(href) {
-      return this.getSnapshot(href).isVideo;
-    },
-    isNote(href) {
-      return this.getSnapshot(href).isNote;
-    },
-    isJingXuan(href) {
-      return this.getSnapshot(href).isJingXuan;
-    },
-    isFriend(href) {
-      return this.getSnapshot(href).isFriend;
-    },
-    isChat(href) {
-      return this.getSnapshot(href).isChat;
-    },
-    isAISearch(href) {
-      return this.getSnapshot(href).isAISearch;
-    },
-    isHot(href) {
-      return this.getSnapshot(href).isHot;
-    },
-  };
   var SLOW_THRESHOLD_MS = 16;
   var MAX_RECENT_SLOW_CALLS = 30;
   var MAX_LONG_TASKS = 30;
@@ -22893,7 +22375,7 @@
     maxMs: roundMs(entry.maxMs),
     lastMs: roundMs(entry.lastMs),
   });
-  var isThenable$3 = (value) => {
+  var isThenable$4 = (value) => {
     return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
   };
   var pushPerfEvent = (kind, key, meta, durationMs, timestamp) => {
@@ -23159,7 +22641,7 @@
       const startedAt = performance.now();
       try {
         const result = fn();
-        if (isThenable$3(result))
+        if (isThenable$4(result))
           return result.then(
             (value) => {
               this.record(key, performance.now() - startedAt, meta);
@@ -23299,191 +22781,1635 @@
     },
   };
   Reflect.set(_unsafeWindow, "__DY_PERF__", DouYinPerformance);
-  var entryMap = new Map();
-  var getEntryKey = (id, scope) => `${scope}:${id}`;
-  var isThenable$2 = (value) => {
+  var FALLBACK_BASE_URL = "https://www.douyin.com/";
+  var resolveCurrentHref = () => {
+    return globalThis.location?.href || FALLBACK_BASE_URL;
+  };
+  var parseRouteUrl = (href) => {
+    try {
+      return new URL(href);
+    } catch {
+      return new URL(href, resolveCurrentHref());
+    }
+  };
+  var buildRouteSnapshot = (href) => {
+    const url = parseRouteUrl(href);
+    const { hostname, pathname, searchParams } = url;
+    const isIndex = hostname === "www.douyin.com" || hostname === "douyin.com";
+    const isFollow = isIndex && pathname.startsWith("/follow");
+    const isFollowLive = isIndex && pathname.startsWith("/follow/live/");
+    const isRootLive = isIndex && pathname.startsWith("/root/live/");
+    const isLive = hostname === "live.douyin.com" || isFollowLive || isRootLive;
+    const isLiveUCenter = isLive && pathname.startsWith("/ucenter/");
+    const isCreator = hostname === "creator.douyin.com";
+    const isRecommend = isIndex && pathname === "/" && searchParams.has("recommend");
+    const isRootSearch = isIndex && pathname.startsWith("/root/search/");
+    const isUser = isIndex && pathname.startsWith("/user/");
+    const isUserSearch = isUser && pathname.includes("/search/");
+    const isSearch = isIndex && (isRootSearch || pathname.startsWith("/search/") || isUserSearch);
+    const isChannel = isIndex && pathname.startsWith("/channel/");
+    const isDiscover = isIndex && pathname.startsWith("/discover/");
+    const isVideo = isIndex && pathname.startsWith("/video/");
+    const isNote = isIndex && pathname.startsWith("/note/");
+    const isJingXuan = isIndex && pathname.startsWith("/jingxuan");
+    const isFriend = isIndex && pathname.startsWith("/friend");
+    const isChat = isIndex && pathname.startsWith("/chat");
+    const isAISearch = isIndex && pathname.startsWith("/aisearch");
+    const isHot = isIndex && pathname.startsWith("/hot");
+    let kind = "other";
+    if (isLive) kind = "live";
+    else if (isCreator) kind = "creator";
+    else if (isRecommend) kind = "recommend";
+    else if (isSearch) kind = "search";
+    else if (isUser) kind = "user";
+    else if (isVideo) kind = "video";
+    else if (isNote) kind = "note";
+    else if (isChannel) kind = "channel";
+    else if (isDiscover) kind = "discover";
+    else if (isFollow) kind = "follow";
+    else if (isJingXuan) kind = "jingxuan";
+    else if (isFriend) kind = "friend";
+    else if (isChat) kind = "chat";
+    else if (isAISearch) kind = "aisearch";
+    else if (isHot) kind = "hot";
+    return Object.freeze({
+      href: url.href,
+      url,
+      kind,
+      isIndex,
+      isLive,
+      isLiveUCenter,
+      isCreator,
+      isFollow,
+      isFollowLive,
+      isRootLive,
+      isRecommend,
+      isSearch,
+      isRootSearch,
+      isChannel,
+      isDiscover,
+      isUser,
+      isUserSearch,
+      isVideo,
+      isNote,
+      isJingXuan,
+      isFriend,
+      isChat,
+      isAISearch,
+      isHot,
+    });
+  };
+  var cachedCurrentSnapshot = null;
+  var DouYinRouter = {
+    getSnapshot(href) {
+      if (typeof href === "string" && href !== "") {
+        const normalizedHref = parseRouteUrl(href).href;
+        if (cachedCurrentSnapshot && cachedCurrentSnapshot.href === normalizedHref) return cachedCurrentSnapshot;
+        return buildRouteSnapshot(normalizedHref);
+      }
+      const currentHref = resolveCurrentHref();
+      if (cachedCurrentSnapshot && cachedCurrentSnapshot.href === currentHref) return cachedCurrentSnapshot;
+      cachedCurrentSnapshot = buildRouteSnapshot(currentHref);
+      return cachedCurrentSnapshot;
+    },
+    refreshSnapshot(href) {
+      cachedCurrentSnapshot = buildRouteSnapshot(typeof href === "string" && href !== "" ? href : resolveCurrentHref());
+      return cachedCurrentSnapshot;
+    },
+    isIndex(href) {
+      return this.getSnapshot(href).isIndex;
+    },
+    isLive(href) {
+      return this.getSnapshot(href).isLive;
+    },
+    isLiveUCenter(href) {
+      return this.getSnapshot(href).isLiveUCenter;
+    },
+    isCreator(href) {
+      return this.getSnapshot(href).isCreator;
+    },
+    isFollow(href) {
+      return this.getSnapshot(href).isFollow;
+    },
+    isFollowLive(href) {
+      return this.getSnapshot(href).isFollowLive;
+    },
+    isRootLive(href) {
+      return this.getSnapshot(href).isRootLive;
+    },
+    isRecommend(href) {
+      return this.getSnapshot(href).isRecommend;
+    },
+    isSearch(href) {
+      return this.getSnapshot(href).isSearch;
+    },
+    isRootSearch(href) {
+      return this.getSnapshot(href).isRootSearch;
+    },
+    isChannel(href) {
+      return this.getSnapshot(href).isChannel;
+    },
+    isDiscover(href) {
+      return this.getSnapshot(href).isDiscover;
+    },
+    isUser(href) {
+      return this.getSnapshot(href).isUser;
+    },
+    isUserSearch(href) {
+      return this.getSnapshot(href).isUserSearch;
+    },
+    isVideo(href) {
+      return this.getSnapshot(href).isVideo;
+    },
+    isNote(href) {
+      return this.getSnapshot(href).isNote;
+    },
+    isJingXuan(href) {
+      return this.getSnapshot(href).isJingXuan;
+    },
+    isFriend(href) {
+      return this.getSnapshot(href).isFriend;
+    },
+    isChat(href) {
+      return this.getSnapshot(href).isChat;
+    },
+    isAISearch(href) {
+      return this.getSnapshot(href).isAISearch;
+    },
+    isHot(href) {
+      return this.getSnapshot(href).isHot;
+    },
+  };
+  var onDomReady = (callback, signal) => {
+    if (signal?.aborted) return () => {};
+    if (typeof document === "undefined" || document.readyState !== "loading") {
+      callback();
+      return () => {};
+    }
+    let finished = false;
+    const cleanup = () => {
+      if (finished) return;
+      finished = true;
+      document.removeEventListener("DOMContentLoaded", onReady);
+      signal?.removeEventListener("abort", cleanup);
+    };
+    const onReady = () => {
+      if (finished || signal?.aborted) {
+        cleanup();
+        return;
+      }
+      cleanup();
+      callback();
+    };
+    document.addEventListener("DOMContentLoaded", onReady, { once: true });
+    signal?.addEventListener("abort", cleanup, { once: true });
+    return cleanup;
+  };
+  var serializeFeatureStateKey = (value) => {
+    if (value === null) return "null";
+    if (value === void 0) return "undefined";
+    if (typeof value === "string") return JSON.stringify(value);
+    if (typeof value === "number" || typeof value === "boolean") return String(value);
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return String(value);
+    }
+  };
+  var isThenable$3 = (value) => {
     return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
   };
-  var toCleanupList = (result) => {
-    const cleanupList = [];
+  var toCleanupList$1 = (result) => {
+    const cleanups = [];
     const append = (value) => {
       if (value == null) return;
       if (typeof value === "function") {
-        cleanupList.push(value);
+        cleanups.push(value);
         return;
       }
       if (typeof Element !== "undefined" && value instanceof Element) {
-        cleanupList.push(() => {
+        cleanups.push(() => {
           value.remove();
         });
         return;
       }
-      if (Array.isArray(value)) value.forEach((item) => append(item));
+      if (typeof value === "object" && "remove" in value && typeof value.remove === "function") {
+        cleanups.push(() => {
+          value.remove();
+        });
+        return;
+      }
+      if (Array.isArray(value)) for (let index = 0; index < value.length; index++) append(value[index]);
     };
     append(result);
-    return cleanupList;
+    return cleanups;
   };
-  var runCleanupList = (entry, cleanups) => {
-    for (let index = cleanups.length - 1; index >= 0; index--) {
-      const cleanup = cleanups[index];
+  var createDefaultPanelSettingsAdapter = () => {
+    return {
+      getValue(key, defaultValue) {
+        return Panel.getValue(key, defaultValue);
+      },
+      getDefaultValue(key) {
+        return Panel.getDefaultValue(key);
+      },
+      isDisabled(key) {
+        const disabledKeys = Panel.$data?.contentConfigInitDisabledKeys;
+        return Array.isArray(disabledKeys) ? disabledKeys.includes(key) : false;
+      },
+      addValueChangeListener(key, callback) {
+        return Panel.addValueChangeListener(key, callback);
+      },
+      removeValueChangeListener(listenerId) {
+        Panel.removeValueChangeListener(listenerId);
+      },
+    };
+  };
+  var createSettingSnapshot = (adapter) => {
+    return {
+      get(key, defaultValue) {
+        return adapter.getValue(key, defaultValue);
+      },
+      getDefault(key) {
+        return adapter.getDefaultValue(key);
+      },
+      isDisabled(key) {
+        return adapter.isDisabled ? adapter.isDisabled(key) : false;
+      },
+      isEnabled(key, reverse = false) {
+        let enabled = Boolean(adapter.getValue(key));
+        if (adapter.isDisabled?.(key)) enabled = false;
+        return reverse ? !enabled : enabled;
+      },
+    };
+  };
+  var normalizeResolvedStateKey = (raw) => {
+    if (raw === false || raw === null || raw === void 0) return null;
+    if (raw === true) return "enabled";
+    return raw;
+  };
+  var compareEntriesAsc = (a, b) => {
+    const orderA = a.definition.order ?? 0;
+    const orderB = b.definition.order ?? 0;
+    if (orderA !== orderB) return orderA - orderB;
+    return a.seq - b.seq;
+  };
+  var createFeatureRuntime = (options = {}) => {
+    const runtimeName = options.name ?? "douyin";
+    const adapter = options.settingsAdapter ?? createDefaultPanelSettingsAdapter();
+    const settingsSnapshot = createSettingSnapshot(adapter);
+    const autoStart = options.autoStart ?? true;
+    const customWaitDomReady = options.waitDomReady;
+    const entries = new Map();
+    const keySubscribers = new Map();
+    const keyListenerIds = new Map();
+    let nextSeq = 0;
+    let started = false;
+    let batchDepth = 0;
+    let reconcilingDepth = 0;
+    let activeRouteOverride = null;
+    let deferredRouteOverride = null;
+    let currentBeforeUrl = null;
+    const flushDeferredRouteOverride = () => {
+      if (batchDepth === 0 && reconcilingDepth === 0 && deferredRouteOverride != null) {
+        activeRouteOverride = deferredRouteOverride.previous;
+        deferredRouteOverride = null;
+      }
+    };
+    const dirtyIds = new Set();
+    const getCurrentRoute = () => {
+      if (activeRouteOverride) return activeRouteOverride;
+      if (options.getRouteSnapshot) return options.getRouteSnapshot();
+      return DouYinRouter.getSnapshot();
+    };
+    const runCleanups = (entry, cleanups) => {
+      for (let index = cleanups.length - 1; index >= 0; index--)
+        try {
+          cleanups[index]();
+        } catch (error) {
+          entry.lastError = error;
+          log.error(`[FeatureRuntime:${runtimeName}] cleanup failed`, {
+            id: entry.id,
+            scope: entry.definition.scope,
+            error,
+          });
+        }
+    };
+    const unmountEntry = (entry) => {
+      if (!entry.active && !entry.waitingDomReady && entry.cleanups.length === 0 && !entry.abortController) return;
+      const wasActive = entry.active;
+      entry.active = false;
+      entry.waitingDomReady = false;
+      entry.stateKey = null;
+      entry.generation++;
+      if (wasActive) entry.unmountCount++;
+      const pendingCleanups = entry.cleanups;
+      entry.cleanups = [];
+      const controller = entry.abortController;
+      entry.abortController = null;
+      if (controller && !controller.signal.aborted)
+        try {
+          controller.abort();
+        } catch (error) {
+          entry.lastError = error;
+          log.error(`[FeatureRuntime:${runtimeName}] abort failed`, {
+            id: entry.id,
+            scope: entry.definition.scope,
+            error,
+          });
+        }
+      if (pendingCleanups.length > 0)
+        DouYinPerformance.measure(
+          `douyin.feature.unmount.${entry.definition.scope}`,
+          () => {
+            runCleanups(entry, pendingCleanups);
+          },
+          {
+            id: entry.id,
+            scope: entry.definition.scope,
+            cleanupCount: pendingCleanups.length,
+          }
+        );
+    };
+    const evaluateDesiredStateKey = (entry, route, beforeUrl) => {
+      try {
+        if (entry.definition.matchRoute && !entry.definition.matchRoute(route)) return null;
+        return normalizeResolvedStateKey(
+          entry.definition.resolveStateKey({
+            route,
+            beforeUrl,
+            settings: settingsSnapshot,
+          })
+        );
+      } catch (error) {
+        entry.lastError = error;
+        log.error(`[FeatureRuntime:${runtimeName}] resolveStateKey failed`, {
+          id: entry.id,
+          scope: entry.definition.scope,
+          error,
+        });
+        return null;
+      }
+    };
+    const mountEntry = (entry, desiredStateKey, route, beforeUrl) => {
+      const controller = new AbortController();
+      const currentGeneration = ++entry.generation;
+      entry.active = true;
+      entry.waitingDomReady = false;
+      entry.stateKey = desiredStateKey;
+      entry.abortController = controller;
+      entry.cleanups = [];
+      entry.lastError = void 0;
+      entry.mountCount++;
+      const executeMount = () => {
+        if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) return;
+        entry.waitingDomReady = false;
+        const context = {
+          id: entry.id,
+          scope: entry.definition.scope,
+          route,
+          beforeUrl,
+          generation: currentGeneration,
+          signal: controller.signal,
+          settings: settingsSnapshot,
+          onCleanup(fn) {
+            if (typeof fn !== "function") return;
+            if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
+              runCleanups(entry, [fn]);
+              return;
+            }
+            entry.cleanups.push(fn);
+          },
+          adopt(resource) {
+            const list = toCleanupList$1(resource);
+            if (!list.length) return;
+            if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
+              runCleanups(entry, list);
+              return;
+            }
+            entry.cleanups.push(...list);
+          },
+        };
+        try {
+          const rawResult = DouYinPerformance.measure(
+            `douyin.feature.mount.${entry.definition.scope}`,
+            () => entry.definition.mount(context),
+            () => ({
+              id: entry.id,
+              scope: entry.definition.scope,
+              activeCleanupCount: entry.cleanups.length,
+            })
+          );
+          if (isThenable$3(rawResult))
+            Promise.resolve(rawResult).then(
+              (resolvedResult) => {
+                const resolvedCleanups = toCleanupList$1(resolvedResult);
+                if (!resolvedCleanups.length) return;
+                if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
+                  runCleanups(entry, resolvedCleanups);
+                  return;
+                }
+                entry.cleanups.push(...resolvedCleanups);
+              },
+              (error) => {
+                if (entry.generation === currentGeneration) {
+                  entry.lastError = error;
+                  const registeredCleanups = entry.cleanups;
+                  entry.cleanups = [];
+                  entry.active = false;
+                  entry.waitingDomReady = false;
+                  entry.stateKey = null;
+                  entry.abortController = null;
+                  if (!controller.signal.aborted) controller.abort();
+                  if (registeredCleanups.length > 0) runCleanups(entry, registeredCleanups);
+                }
+                log.error(`[FeatureRuntime:${runtimeName}] async mount failed`, {
+                  id: entry.id,
+                  scope: entry.definition.scope,
+                  error,
+                });
+              }
+            );
+          else {
+            const syncCleanups = toCleanupList$1(rawResult);
+            if (!syncCleanups.length) return;
+            if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted)
+              runCleanups(entry, syncCleanups);
+            else entry.cleanups.push(...syncCleanups);
+          }
+        } catch (error) {
+          entry.lastError = error;
+          const registeredCleanups = entry.cleanups;
+          entry.cleanups = [];
+          entry.active = false;
+          entry.waitingDomReady = false;
+          entry.stateKey = null;
+          entry.abortController = null;
+          if (!controller.signal.aborted) controller.abort();
+          if (registeredCleanups.length > 0) runCleanups(entry, registeredCleanups);
+          log.error(`[FeatureRuntime:${runtimeName}] mount failed`, {
+            id: entry.id,
+            scope: entry.definition.scope,
+            error,
+          });
+        }
+      };
+      if (!entry.definition.waitDomReady) {
+        executeMount();
+        return;
+      }
+      if (customWaitDomReady) {
+        let ranSync = false;
+        entry.waitingDomReady = true;
+        const cancelWait = customWaitDomReady(controller.signal, () => {
+          ranSync = true;
+          executeMount();
+        });
+        if (
+          typeof cancelWait === "function" &&
+          !ranSync &&
+          entry.waitingDomReady &&
+          entry.generation === currentGeneration
+        )
+          entry.cleanups.push(cancelWait);
+        return;
+      }
+      if (typeof document === "undefined" || document.readyState !== "loading") {
+        executeMount();
+        return;
+      }
+      entry.waitingDomReady = true;
+      const cancelReady = onDomReady(executeMount, controller.signal);
+      if (entry.waitingDomReady && entry.generation === currentGeneration) entry.cleanups.push(cancelReady);
+    };
+    const reconcileEntrySet = (targetEntries, route, beforeUrl) => {
+      if (targetEntries.length === 0) return;
+      const sortedAsc = [...targetEntries].sort(compareEntriesAsc);
+      const desiredMap = new Map();
+      for (let index = 0; index < sortedAsc.length; index++) {
+        const entry = sortedAsc[index];
+        desiredMap.set(entry, evaluateDesiredStateKey(entry, route, beforeUrl));
+      }
+      for (let index = sortedAsc.length - 1; index >= 0; index--) {
+        const entry = sortedAsc[index];
+        const desired = desiredMap.get(entry) ?? null;
+        if (entry.active && (desired === null || desired !== entry.stateKey)) unmountEntry(entry);
+      }
+      for (let index = 0; index < sortedAsc.length; index++) {
+        const entry = sortedAsc[index];
+        if (entries.get(entry.id) !== entry) continue;
+        const desired = desiredMap.get(entry) ?? null;
+        if (desired !== null && (!entry.active || entry.stateKey !== desired))
+          mountEntry(entry, desired, route, beforeUrl);
+      }
+    };
+    const drainDirtyQueue = () => {
+      if (batchDepth > 0 || !started) return;
+      if (reconcilingDepth > 0) return;
+      reconcilingDepth++;
+      try {
+        let guard = 0;
+        while (dirtyIds.size > 0) {
+          if (++guard > 32) {
+            log.error(`[FeatureRuntime:${runtimeName}] reconciliation loop limit exceeded`, {
+              pendingIds: Array.from(dirtyIds),
+            });
+            dirtyIds.clear();
+            break;
+          }
+          const batchIds = Array.from(dirtyIds);
+          dirtyIds.clear();
+          const targetEntries = [];
+          for (let index = 0; index < batchIds.length; index++) {
+            const entry = entries.get(batchIds[index]);
+            if (entry) targetEntries.push(entry);
+          }
+          if (targetEntries.length > 0) reconcileEntrySet(targetEntries, getCurrentRoute(), currentBeforeUrl);
+        }
+      } finally {
+        reconcilingDepth--;
+        flushDeferredRouteOverride();
+      }
+    };
+    const markDirty = (ids) => {
+      for (const id of ids) if (entries.has(id)) dirtyIds.add(id);
+      drainDirtyQueue();
+    };
+    const subscribeKeyForEntry = (entry, key) => {
+      entry.subscribedKeys.add(key);
+      let subscribers = keySubscribers.get(key);
+      if (!subscribers) {
+        subscribers = new Set();
+        keySubscribers.set(key, subscribers);
+        const listenerId = adapter.addValueChangeListener(key, () => {
+          const currentSubscribers = keySubscribers.get(key);
+          if (!currentSubscribers || currentSubscribers.size === 0) return;
+          markDirty(currentSubscribers);
+        });
+        keyListenerIds.set(key, listenerId);
+      }
+      subscribers.add(entry.id);
+    };
+    const unsubscribeAllKeysForEntry = (entry) => {
+      entry.subscribedKeys.forEach((key) => {
+        const subscribers = keySubscribers.get(key);
+        if (!subscribers) return;
+        subscribers.delete(entry.id);
+        if (subscribers.size === 0) {
+          keySubscribers.delete(key);
+          const listenerId = keyListenerIds.get(key);
+          keyListenerIds.delete(key);
+          if (listenerId !== void 0) adapter.removeValueChangeListener(listenerId);
+        }
+      });
+      entry.subscribedKeys.clear();
+    };
+    const syncEntrySubscriptions = (entry, nextKeys) => {
+      const desiredKeys = new Set(nextKeys ?? []);
+      entry.subscribedKeys.forEach((key) => {
+        if (!desiredKeys.has(key)) {
+          const subscribers = keySubscribers.get(key);
+          if (subscribers) {
+            subscribers.delete(entry.id);
+            if (subscribers.size === 0) {
+              keySubscribers.delete(key);
+              const listenerId = keyListenerIds.get(key);
+              keyListenerIds.delete(key);
+              if (listenerId !== void 0) adapter.removeValueChangeListener(listenerId);
+            }
+          }
+          entry.subscribedKeys.delete(key);
+        }
+      });
+      desiredKeys.forEach((key) => {
+        if (!entry.subscribedKeys.has(key)) subscribeKeyForEntry(entry, key);
+      });
+    };
+    const isRouteAffectedEntry = (entry) => {
+      return (
+        entry.definition.scope === "route" ||
+        Boolean(entry.definition.matchRoute) ||
+        Boolean(entry.definition.reconcileOnRouteChange)
+      );
+    };
+    const runtime = {
+      register(definition, registerOptions = {}) {
+        const existing = entries.get(definition.id);
+        if (existing) {
+          if (registerOptions.replace) {
+            unmountEntry(existing);
+            existing.definition = definition;
+            syncEntrySubscriptions(existing, definition.settings);
+          } else if (!existing.active) {
+            existing.definition = definition;
+            syncEntrySubscriptions(existing, definition.settings);
+          }
+          if (!started && autoStart) started = true;
+          if (started) markDirty([existing.id]);
+          return () => {
+            runtime.unregister(definition.id);
+          };
+        }
+        const entry = {
+          id: definition.id,
+          seq: ++nextSeq,
+          definition,
+          subscribedKeys: new Set(),
+          active: false,
+          waitingDomReady: false,
+          stateKey: null,
+          generation: 0,
+          abortController: null,
+          cleanups: [],
+          mountCount: 0,
+          unmountCount: 0,
+        };
+        entries.set(definition.id, entry);
+        syncEntrySubscriptions(entry, definition.settings);
+        if (!started && autoStart) started = true;
+        if (started) markDirty([entry.id]);
+        return () => {
+          runtime.unregister(definition.id);
+        };
+      },
+      registerMany(definitions, registerOptions = {}) {
+        const unregisters = [];
+        runtime.batch(() => {
+          for (let index = 0; index < definitions.length; index++)
+            unregisters.push(runtime.register(definitions[index], registerOptions));
+        });
+        return () => {
+          for (let index = unregisters.length - 1; index >= 0; index--) unregisters[index]();
+        };
+      },
+      has(id) {
+        return entries.has(id);
+      },
+      unregister(id) {
+        const entry = entries.get(id);
+        if (!entry) return;
+        dirtyIds.delete(id);
+        unmountEntry(entry);
+        unsubscribeAllKeysForEntry(entry);
+        entries.delete(id);
+      },
+      start(startOptions = {}) {
+        if (startOptions.beforeUrl !== void 0) currentBeforeUrl = startOptions.beforeUrl;
+        started = true;
+        const previousOverride = activeRouteOverride;
+        if (startOptions.route) activeRouteOverride = startOptions.route;
+        try {
+          markDirty(entries.keys());
+        } finally {
+          if (batchDepth === 0) {
+            activeRouteOverride = previousOverride;
+            flushDeferredRouteOverride();
+          } else if (startOptions.route) deferredRouteOverride ??= { previous: previousOverride };
+        }
+      },
+      prepareRouteTransition(nextRoute, beforeUrl = null) {
+        currentBeforeUrl = beforeUrl;
+        started = true;
+        const routeAffected = Array.from(entries.values())
+          .filter((entry) => entry.active && isRouteAffectedEntry(entry))
+          .sort(compareEntriesAsc);
+        for (let index = routeAffected.length - 1; index >= 0; index--) {
+          const entry = routeAffected[index];
+          if (entry.definition.scope === "route" && Boolean(entry.definition.remountOnRouteChange)) {
+            unmountEntry(entry);
+            continue;
+          }
+          const desired = evaluateDesiredStateKey(entry, nextRoute, beforeUrl);
+          if (desired === null || desired !== entry.stateKey) unmountEntry(entry);
+        }
+      },
+      commitRouteTransition(nextRoute, beforeUrl = null) {
+        currentBeforeUrl = beforeUrl;
+        started = true;
+        const affectedIds = [];
+        entries.forEach((entry) => {
+          if (isRouteAffectedEntry(entry)) affectedIds.push(entry.id);
+        });
+        const previousOverride = activeRouteOverride;
+        activeRouteOverride = nextRoute;
+        try {
+          markDirty(affectedIds);
+        } finally {
+          if (batchDepth === 0) {
+            activeRouteOverride = previousOverride;
+            flushDeferredRouteOverride();
+          } else deferredRouteOverride ??= { previous: previousOverride };
+        }
+      },
+      reconcileRoute(nextRoute, beforeUrl = null) {
+        runtime.prepareRouteTransition(nextRoute, beforeUrl);
+        runtime.commitRouteTransition(nextRoute, beforeUrl);
+      },
+      reconcileFeature(id) {
+        if (!started) started = true;
+        markDirty([id]);
+      },
+      reconcileAll() {
+        if (!started) started = true;
+        markDirty(entries.keys());
+      },
+      batch(fn) {
+        batchDepth++;
+        try {
+          return fn();
+        } finally {
+          batchDepth--;
+          if (batchDepth === 0)
+            try {
+              drainDirtyQueue();
+            } finally {
+              flushDeferredRouteOverride();
+            }
+        }
+      },
+      cleanupScope(scope) {
+        const scopedEntries = Array.from(entries.values())
+          .filter((entry) => entry.definition.scope === scope)
+          .sort(compareEntriesAsc);
+        for (let index = scopedEntries.length - 1; index >= 0; index--) {
+          dirtyIds.delete(scopedEntries[index].id);
+          unmountEntry(scopedEntries[index]);
+        }
+      },
+      dispose() {
+        dirtyIds.clear();
+        const allEntries = Array.from(entries.values()).sort(compareEntriesAsc);
+        for (let index = allEntries.length - 1; index >= 0; index--) {
+          const entry = allEntries[index];
+          unmountEntry(entry);
+          unsubscribeAllKeysForEntry(entry);
+        }
+        entries.clear();
+        keySubscribers.clear();
+        keyListenerIds.forEach((listenerId) => {
+          adapter.removeValueChangeListener(listenerId);
+        });
+        keyListenerIds.clear();
+        activeRouteOverride = null;
+        deferredRouteOverride = null;
+        currentBeforeUrl = null;
+        started = false;
+      },
+      getDiagnostics() {
+        return Array.from(entries.values())
+          .sort(compareEntriesAsc)
+          .map((entry) => ({
+            id: entry.id,
+            scope: entry.definition.scope,
+            order: entry.definition.order ?? 0,
+            active: entry.active,
+            waitingDomReady: entry.waitingDomReady,
+            stateKey: entry.stateKey,
+            generation: entry.generation,
+            mountCount: entry.mountCount,
+            unmountCount: entry.unmountCount,
+            activeCleanupCount: entry.cleanups.length,
+            lastError: entry.lastError,
+          }));
+      },
+      getActiveIds() {
+        return Array.from(entries.values())
+          .filter((entry) => entry.active)
+          .sort(compareEntriesAsc)
+          .map((entry) => entry.id);
+      },
+      isStarted() {
+        return started;
+      },
+      getCurrentRoute,
+    };
+    return runtime;
+  };
+  var defineMenuFeature = (options) => {
+    const isArrayKey = Array.isArray(options.keys);
+    const keyList = isArrayKey ? [...options.keys] : [options.keys];
+    const mode = options.mode ?? "and";
+    const reverse = options.reverse ?? false;
+    const trackValues = options.trackValues ?? true;
+    const readValues = (settings) => {
+      return keyList.map((key) => settings.get(key));
+    };
+    return {
+      id: options.id,
+      scope: options.scope ?? "route",
+      order: options.order,
+      settings: keyList,
+      matchRoute: options.matchRoute,
+      remountOnRouteChange: options.remountOnRouteChange,
+      reconcileOnRouteChange: options.reconcileOnRouteChange,
+      waitDomReady: options.waitDomReady,
+      resolveStateKey(input) {
+        const values = readValues(input.settings);
+        let enabled;
+        if (options.isEnabled)
+          enabled = options.isEnabled({
+            ...input,
+            values,
+          });
+        else if (mode === "or") enabled = keyList.some((key) => input.settings.isEnabled(key, reverse));
+        else enabled = keyList.every((key) => input.settings.isEnabled(key, reverse));
+        if (!enabled) return null;
+        if (!trackValues) return "enabled";
+        return serializeFeatureStateKey(isArrayKey ? values : values[0]);
+      },
+      mount(ctx) {
+        const values = readValues(ctx.settings);
+        const value = isArrayKey ? values : values[0];
+        return options.mount({
+          ...ctx,
+          keys: keyList,
+          value,
+          values,
+        });
+      },
+    };
+  };
+  var defineActionFeature = (options) => {
+    return {
+      id: options.id,
+      scope: options.scope ?? "route",
+      order: options.order,
+      matchRoute: options.matchRoute,
+      remountOnRouteChange: options.remountOnRouteChange,
+      reconcileOnRouteChange: options.reconcileOnRouteChange,
+      waitDomReady: options.waitDomReady,
+      resolveStateKey() {
+        return "active";
+      },
+      mount: options.mount,
+    };
+  };
+  var isDouYinNonLiveIndexRoute = (route) => route.isIndex && !route.isLive;
+  var isDouYinActiveLiveRoute = (route) => route.isLive && !route.isLiveUCenter;
+  var getDouYinVideoSubRouteVariant = (route) => {
+    if (route.isSearch || route.isDiscover) return "search-discover";
+    if (route.isUser) return "user";
+    if (route.isVideo) return "video";
+    if (route.isNote) return "note";
+    if (route.isJingXuan || route.isHot) return "jingxuan-hot";
+    return "default";
+  };
+  var douYinFeatureRuntime = createFeatureRuntime({
+    name: "douyin",
+    autoStart: true,
+  });
+  var mDouYinFeatureRuntime = createFeatureRuntime({
+    name: "m-douyin",
+    autoStart: true,
+  });
+  var methodStacksByTarget = new WeakMap();
+  var descriptorStacksByTarget = new WeakMap();
+  var writePropertyValue = (target, key, value, hadOwn, originalDescriptor) => {
+    if (!hadOwn || !originalDescriptor?.writable)
+      Object.defineProperty(target, key, {
+        value,
+        writable: true,
+        enumerable: originalDescriptor?.enumerable ?? true,
+        configurable: true,
+      });
+    else Reflect.set(target, key, value);
+  };
+  var restoreOriginalProperty = (target, key, hadOwn, originalDescriptor, fallbackValue) => {
+    if (hadOwn && originalDescriptor) {
+      try {
+        Object.defineProperty(target, key, originalDescriptor);
+        return;
+      } catch {}
+      if (fallbackValue !== void 0) Reflect.set(target, key, fallbackValue);
+      return;
+    }
+    Reflect.deleteProperty(target, key);
+  };
+  var descriptorsMatch = (current, expected) => {
+    if (!current || !expected) return current === expected;
+    return (
+      current.value === expected.value &&
+      current.get === expected.get &&
+      current.set === expected.set &&
+      current.writable === expected.writable &&
+      current.enumerable === expected.enumerable &&
+      current.configurable === expected.configurable
+    );
+  };
+  var rebuildMethodSlot = (slot) => {
+    const { target, key, hadOwn, originalDescriptor, originalFn, entries } = slot;
+    if (entries.length === 0) {
+      if (Reflect.get(target, key) === slot.installedFn)
+        restoreOriginalProperty(target, key, hadOwn, originalDescriptor, originalFn);
+      const targetMap = methodStacksByTarget.get(target);
+      if (targetMap?.get(key) === slot) {
+        targetMap.delete(key);
+        if (targetMap.size === 0) methodStacksByTarget.delete(target);
+      }
+      return true;
+    }
+    let composed = originalFn;
+    for (let index = 0; index < entries.length; index++) composed = entries[index].factory(composed);
+    writePropertyValue(target, key, composed, hadOwn, originalDescriptor);
+    slot.installedFn = composed;
+    return true;
+  };
+  var rebuildDescriptorSlot = (slot) => {
+    const { target, key, hadOwn, originalDescriptor, entries } = slot;
+    const stillOwnsProperty = descriptorsMatch(Object.getOwnPropertyDescriptor(target, key), slot.installedDescriptor);
+    if (entries.length === 0) {
+      if (stillOwnsProperty) restoreOriginalProperty(target, key, hadOwn, originalDescriptor);
+      const targetMap = descriptorStacksByTarget.get(target);
+      if (targetMap?.get(key) === slot) {
+        targetMap.delete(key);
+        if (targetMap.size === 0) descriptorStacksByTarget.delete(target);
+      }
+      return true;
+    }
+    if (!stillOwnsProperty) return false;
+    const nextDescriptor = {
+      configurable: true,
+      ...entries[entries.length - 1].descriptor,
+    };
+    Object.defineProperty(target, key, nextDescriptor);
+    slot.installedDescriptor = Object.getOwnPropertyDescriptor(target, key) ?? nextDescriptor;
+    return true;
+  };
+  var safeSerialize = (value) => {
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return;
+    }
+  };
+  var safeClone = (value) => {
+    const serialized = safeSerialize(value);
+    if (serialized === void 0) return value;
+    return JSON.parse(serialized);
+  };
+  var resolveContainerObject = (root, path) => {
+    let cursor = root;
+    for (let index = 0; index < path.length; index++) {
+      if (typeof cursor !== "object" || cursor == null || Array.isArray(cursor)) return null;
+      cursor = cursor[path[index]];
+    }
+    if (typeof cursor !== "object" || cursor == null || Array.isArray(cursor)) return null;
+    return cursor;
+  };
+  var PatchManager = {
+    patchMethod(options) {
+      const { target, key, owner = "anonymous", factory, onError } = options;
+      if (target == null) return null;
+      let targetMap = methodStacksByTarget.get(target);
+      let slot = targetMap?.get(key);
+      const currentValue = Reflect.get(target, key);
+      if (slot && currentValue !== slot.installedFn) slot = void 0;
+      if (!slot) {
+        if (typeof currentValue !== "function") return null;
+        const hadOwn = Object.prototype.hasOwnProperty.call(target, key);
+        const originalDescriptor = Object.getOwnPropertyDescriptor(target, key);
+        if (hadOwn && originalDescriptor && !originalDescriptor.configurable && !originalDescriptor.writable)
+          return null;
+        slot = {
+          target,
+          key,
+          hadOwn,
+          originalDescriptor,
+          originalFn: currentValue,
+          entries: [],
+          installedFn: currentValue,
+        };
+        if (!targetMap) {
+          targetMap = new Map();
+          methodStacksByTarget.set(target, targetMap);
+        }
+        targetMap.set(key, slot);
+      }
+      const entry = {
+        id: Symbol(owner),
+        owner,
+        factory,
+      };
+      slot.entries.push(entry);
+      try {
+        rebuildMethodSlot(slot);
+      } catch (error) {
+        const idx = slot.entries.indexOf(entry);
+        if (idx >= 0) slot.entries.splice(idx, 1);
+        if (slot.entries.length === 0) {
+          targetMap?.delete(key);
+          if (targetMap?.size === 0) methodStacksByTarget.delete(target);
+        }
+        onError?.(error);
+        return null;
+      }
+      const activeSlot = slot;
+      let unpatched = false;
+      return () => {
+        if (unpatched) return;
+        unpatched = true;
+        const entryIndex = activeSlot.entries.findIndex((item) => item.id === entry.id);
+        if (entryIndex === -1) return;
+        const current = Reflect.get(target, key);
+        activeSlot.entries.splice(entryIndex, 1);
+        if (current !== activeSlot.installedFn) {
+          if (activeSlot.entries.length === 0) {
+            const map = methodStacksByTarget.get(target);
+            if (map?.get(key) === activeSlot) {
+              map.delete(key);
+              if (map.size === 0) methodStacksByTarget.delete(target);
+            }
+          }
+          return;
+        }
+        try {
+          rebuildMethodSlot(activeSlot);
+        } catch (error) {
+          onError?.(error);
+        }
+      };
+    },
+    patchDescriptor(options) {
+      const { target, key, owner = "anonymous", descriptor, onError } = options;
+      if (target == null) return null;
+      let targetMap = descriptorStacksByTarget.get(target);
+      let slot = targetMap?.get(key);
+      const currentDescriptor = Object.getOwnPropertyDescriptor(target, key);
+      if (slot && !descriptorsMatch(currentDescriptor, slot.installedDescriptor)) slot = void 0;
+      const nextDescriptor = {
+        configurable: true,
+        ...descriptor,
+      };
+      if (!slot) {
+        const hadOwn = Object.prototype.hasOwnProperty.call(target, key);
+        Object.defineProperty(target, key, nextDescriptor);
+        slot = {
+          target,
+          key,
+          hadOwn,
+          originalDescriptor: currentDescriptor,
+          entries: [],
+          installedDescriptor: Object.getOwnPropertyDescriptor(target, key) ?? nextDescriptor,
+        };
+        if (!targetMap) {
+          targetMap = new Map();
+          descriptorStacksByTarget.set(target, targetMap);
+        }
+        targetMap.set(key, slot);
+      } else {
+        Object.defineProperty(target, key, nextDescriptor);
+        slot.installedDescriptor = Object.getOwnPropertyDescriptor(target, key) ?? nextDescriptor;
+      }
+      const entry = {
+        id: Symbol(owner),
+        owner,
+        descriptor,
+      };
+      slot.entries.push(entry);
+      const activeSlot = slot;
+      let unpatched = false;
+      return () => {
+        if (unpatched) return;
+        unpatched = true;
+        const entryIndex = activeSlot.entries.findIndex((item) => item.id === entry.id);
+        if (entryIndex === -1) return;
+        activeSlot.entries.splice(entryIndex, 1);
+        try {
+          rebuildDescriptorSlot(activeSlot);
+        } catch (error) {
+          onError?.(error);
+        }
+      };
+    },
+    patchStorage(options) {
+      const { storage, key, newValue } = options;
+      if (storage == null) return null;
+      const previousValue = storage.getItem(key);
+      if (newValue === null) storage.removeItem(key);
+      else storage.setItem(key, newValue);
+      let unpatched = false;
+      return () => {
+        if (unpatched) return;
+        unpatched = true;
+        if (storage.getItem(key) !== newValue) return;
+        if (previousValue === null) storage.removeItem(key);
+        else storage.setItem(key, previousValue);
+      };
+    },
+    patchJsonStorageFields(options) {
+      const { storage, key, containerPath, fields } = options;
+      if (storage == null) return null;
+      const raw = storage.getItem(key);
+      if (typeof raw !== "string" || raw.trim() === "") return null;
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return null;
+      }
+      const container = resolveContainerObject(parsed, containerPath);
+      if (!container) return null;
+      const savedRecords = [];
+      for (const [fieldKey, nextValue] of Object.entries(fields)) {
+        const existed = Object.prototype.hasOwnProperty.call(container, fieldKey);
+        const previousValue = existed ? safeClone(container[fieldKey]) : void 0;
+        const clonedNext = safeClone(nextValue);
+        container[fieldKey] = clonedNext;
+        savedRecords.push({
+          fieldKey,
+          existed,
+          previousValue,
+          writtenSerialized: safeSerialize(clonedNext),
+        });
+      }
+      storage.setItem(key, JSON.stringify(parsed));
+      let unpatched = false;
+      return () => {
+        if (unpatched) return;
+        unpatched = true;
+        const currentRaw = storage.getItem(key);
+        if (typeof currentRaw !== "string" || currentRaw.trim() === "") return;
+        let currentParsed;
+        try {
+          currentParsed = JSON.parse(currentRaw);
+        } catch {
+          return;
+        }
+        const currentContainer = resolveContainerObject(currentParsed, containerPath);
+        if (!currentContainer) return;
+        let mutated = false;
+        for (let index = savedRecords.length - 1; index >= 0; index--) {
+          const record = savedRecords[index];
+          if (!Object.prototype.hasOwnProperty.call(currentContainer, record.fieldKey)) continue;
+          if (safeSerialize(currentContainer[record.fieldKey]) !== record.writtenSerialized) continue;
+          if (record.existed) currentContainer[record.fieldKey] = safeClone(record.previousValue);
+          else delete currentContainer[record.fieldKey];
+          mutated = true;
+        }
+        if (mutated) storage.setItem(key, JSON.stringify(currentParsed));
+      };
+    },
+  };
+  var PatchScope = class {
+    cleanups = [];
+    restored = false;
+    owner;
+    onError;
+    constructor(options) {
+      this.owner = options?.owner ?? "patch-scope";
+      this.onError = options?.onError;
+    }
+    get isRestored() {
+      return this.restored;
+    }
+    addCleanup(cleanup) {
+      if (this.restored) {
+        this.runCleanupSafely(cleanup);
+        return;
+      }
+      this.cleanups.push(cleanup);
+    }
+    patchMethod(target, key, createWrapper) {
+      if (this.restored || target == null) return false;
+      const unpatch = PatchManager.patchMethod({
+        target,
+        key,
+        owner: this.owner,
+        factory: createWrapper,
+        onError: this.onError,
+      });
+      if (!unpatch) return false;
+      this.cleanups.push(unpatch);
+      return true;
+    }
+    patchDescriptor(target, key, descriptor) {
+      if (this.restored || target == null) return false;
+      const unpatch = PatchManager.patchDescriptor({
+        target,
+        key,
+        owner: this.owner,
+        descriptor,
+        onError: this.onError,
+      });
+      if (!unpatch) return false;
+      this.cleanups.push(unpatch);
+      return true;
+    }
+    patchStorage(storage, key, newValue) {
+      if (this.restored || storage == null) return false;
+      const unpatch = PatchManager.patchStorage({
+        storage,
+        key,
+        newValue,
+      });
+      if (!unpatch) return false;
+      this.cleanups.push(unpatch);
+      return true;
+    }
+    patchJsonStorageFields(storage, key, containerPath, fields) {
+      if (this.restored || storage == null) return false;
+      const unpatch = PatchManager.patchJsonStorageFields({
+        storage,
+        key,
+        containerPath,
+        fields,
+      });
+      if (!unpatch) return false;
+      this.cleanups.push(unpatch);
+      return true;
+    }
+    restore() {
+      if (this.restored) return;
+      this.restored = true;
+      const pending = this.cleanups;
+      this.cleanups = [];
+      for (let index = pending.length - 1; index >= 0; index--) this.runCleanupSafely(pending[index]);
+    }
+    runCleanupSafely(cleanup) {
       try {
         cleanup();
       } catch (error) {
-        entry.lastError = error;
-        log.error("[DouYinLifecycle] cleanup failed", {
-          id: entry.id,
-          scope: entry.scope,
-          error,
-        });
+        this.onError?.(error);
       }
     }
   };
-  var cleanupEntry = (entry) => {
-    if (!entry.active) return;
-    entry.active = false;
-    entry.generation++;
-    entry.cleanupCount++;
-    const pendingCleanups = entry.cleanups;
-    entry.cleanups = [];
-    const controller = entry.abortController;
-    entry.abortController = null;
-    if (controller && !controller.signal.aborted)
-      try {
-        controller.abort();
-      } catch (error) {
-        entry.lastError = error;
-        log.error("[DouYinLifecycle] abort failed", {
-          id: entry.id,
-          scope: entry.scope,
-          error,
-        });
-      }
-    DouYinPerformance.measure(
-      `douyin.lifecycle.cleanup.${entry.scope}`,
-      () => {
-        runCleanupList(entry, pendingCleanups);
-      },
-      {
-        id: entry.id,
-        scope: entry.scope,
-        cleanupCount: pendingCleanups.length,
-      }
-    );
+  var WEBGL_VENDOR = 7936;
+  var WEBGL_RENDERER = 7937;
+  var WEBGL_UNMASKED_VENDOR = 37445;
+  var WEBGL_UNMASKED_RENDERER = 37446;
+  var resolveVideoQualityHookMode = (value) => {
+    if (value === "menu-only" || value === "full" || value === "off") return value;
+    return value ? "full" : "off";
   };
-  var DouYinLifecycle = {
-    register(id, scope, run, option = {}) {
-      const key = getEntryKey(id, scope);
-      let entry = entryMap.get(key);
-      if (!entry) {
-        entry = {
-          id,
-          scope,
-          cleanups: [],
-          abortController: null,
-          generation: 0,
-          registerCount: 0,
-          cleanupCount: 0,
-          active: false,
-        };
-        entryMap.set(key, entry);
+  var findLocalStorageKey = (storage, prefix) => {
+    if (!storage) return;
+    const ownKey = Object.keys(storage).find((key) => key.startsWith(prefix));
+    if (ownKey) return ownKey;
+    if (typeof storage.length === "number" && typeof storage.key === "function")
+      for (let index = 0; index < storage.length; index++) {
+        const key = storage.key(index);
+        if (typeof key === "string" && key.startsWith(prefix)) return key;
       }
-      entry.registerCount++;
-      if (entry.active && option.singleton) return entry;
-      if (entry.active) cleanupEntry(entry);
-      const abortController = new AbortController();
-      const currentGeneration = ++entry.generation;
-      const context = {
-        signal: abortController.signal,
-        route: DouYinRouter.getSnapshot(),
-        generation: currentGeneration,
+  };
+  var DouYinNetWorkHook = {
+    __ajaxHooker: null,
+    __videoQualityPatchScope: null,
+    get ajaxHooker() {
+      if (this.__ajaxHooker == null) this.__ajaxHooker = utils.ajaxHooker();
+      return this.__ajaxHooker;
+    },
+    init() {
+      douYinFeatureRuntime.registerMany([
+        {
+          id: "dy-network-hook-higher-quality",
+          scope: "global",
+          order: -80,
+          settings: [DouYinVideoPlayerSettingRegistry.hookHigherQuality.key],
+          resolveStateKey: ({ settings }) => {
+            const key = DouYinVideoPlayerSettingRegistry.hookHigherQuality.key;
+            if (settings.isDisabled(key)) return null;
+            const mode = resolveVideoQualityHookMode(
+              settings.get(key, DouYinVideoPlayerSettingRegistry.hookHigherQuality.defaultValue)
+            );
+            return mode === "off" ? null : mode;
+          },
+          mount: ({ settings }) => {
+            const mode = resolveVideoQualityHookMode(
+              settings.get(
+                DouYinVideoPlayerSettingRegistry.hookHigherQuality.key,
+                DouYinVideoPlayerSettingRegistry.hookHigherQuality.defaultValue
+              )
+            );
+            if (mode === "off") return;
+            return this.hookVideoQuality({ mode });
+          },
+        },
+        defineMenuFeature({
+          id: "dy-network-hook-recommend-no-user-profile",
+          scope: "global",
+          order: -80,
+          keys: "dy-hook-recommend-no-user-profile",
+          trackValues: false,
+          mount: () => this.hookRecommendNoUserProfile(),
+        }),
+        defineMenuFeature({
+          id: "dy-network-hook-disable-report-play-record",
+          scope: "global",
+          order: -80,
+          keys: "dy-video-disableReportPlayRecord",
+          trackValues: false,
+          mount: () => this.disableReportPlayRecord(),
+        }),
+      ]);
+    },
+    hookVideoQuality(options) {
+      const mode = options?.mode ?? "full";
+      this.__videoQualityPatchScope?.restore();
+      this.__videoQualityPatchScope = null;
+      if (mode === "off") return () => {};
+      log.info(`篡改显示视频清晰度（模式：${mode}），让其显示最高清晰度`);
+      const win = options?.targetWindow ?? _unsafeWindow;
+      const ajaxHooker = options?.ajaxHooker ?? this.ajaxHooker;
+      const scope = new PatchScope({
+        owner: "higher-quality",
+        onError: (error) => {
+          log.error("高画质 Hook 还原失败", error);
+        },
+      });
+      this.__videoQualityPatchScope = scope;
+      const patchMethodSafely = (label, target, key, createWrapper) => {
+        try {
+          scope.patchMethod(target, key, createWrapper);
+        } catch (e) {
+          log.error(`${label} 伪装失败`, e.message);
+        }
       };
-      entry.abortController = abortController;
-      entry.cleanups = [];
-      entry.active = true;
-      entry.lastError = void 0;
       try {
-        const rawResult = DouYinPerformance.measure(
-          `douyin.lifecycle.register.${scope}`,
-          () => run(context),
-          () => ({
-            id,
-            scope,
-            activeCleanupCount: entry.cleanups.length,
-          })
-        );
-        if (isThenable$2(rawResult))
-          Promise.resolve(rawResult).then(
-            (resolvedResult) => {
-              const resolvedCleanups = toCleanupList(resolvedResult);
-              if (!resolvedCleanups.length) return;
-              if (!entry.active || entry.generation !== currentGeneration || abortController.signal.aborted) {
-                runCleanupList(entry, resolvedCleanups);
-                return;
-              }
-              entry.cleanups.push(...resolvedCleanups);
-            },
-            (error) => {
-              if (entry.generation === currentGeneration) {
-                entry.lastError = error;
-                entry.active = false;
-                entry.abortController = null;
-                if (!abortController.signal.aborted) abortController.abort();
-              }
-              log.error("[DouYinLifecycle] async register failed", {
-                id,
-                scope,
-                error,
-              });
+        if (mode === "full") {
+          const FAKE_RENDERER = "NVIDIA GeForce RTX 4080/PCIe/SSE2";
+          const FAKE_VENDOR = "NVIDIA Corporation";
+          patchMethodSafely(
+            "MediaCapabilities.decodingInfo",
+            win.MediaCapabilities?.prototype,
+            "decodingInfo",
+            (orig) => {
+              return function (cfg) {
+                if (cfg && cfg.video)
+                  return Promise.resolve({
+                    supported: true,
+                    smooth: true,
+                    powerEfficient: true,
+                  });
+                return orig.call(this, cfg);
+              };
             }
           );
-        else {
-          const syncCleanups = toCleanupList(rawResult);
-          if (!entry.active || entry.generation !== currentGeneration || abortController.signal.aborted)
-            runCleanupList(entry, syncCleanups);
-          else entry.cleanups.push(...syncCleanups);
+          try {
+            scope.patchDescriptor(win.navigator, "hardwareConcurrency", {
+              get() {
+                return 16;
+              },
+            });
+          } catch (e) {
+            log.error("hardwareConcurrency 伪装失败", e.message);
+          }
+          try {
+            scope.patchDescriptor(win.navigator, "deviceMemory", {
+              get() {
+                return 64;
+              },
+            });
+          } catch (e) {
+            log.error("deviceMemory 伪装失败", e.message);
+          }
+          const wrapGetParameter = (label, proto) => {
+            patchMethodSafely(label, proto, "getParameter", (orig) => {
+              return function (pname) {
+                if (pname === WEBGL_RENDERER || pname === WEBGL_UNMASKED_RENDERER) return FAKE_RENDERER;
+                if (pname === WEBGL_VENDOR || pname === WEBGL_UNMASKED_VENDOR) return FAKE_VENDOR;
+                return orig.call(this, pname);
+              };
+            });
+          };
+          wrapGetParameter("WebGLRenderingContext.getParameter", win.WebGLRenderingContext?.prototype);
+          wrapGetParameter("WebGL2RenderingContext.getParameter", win.WebGL2RenderingContext?.prototype);
+          patchMethodSafely("HTMLMediaElement.canPlayType", win.HTMLMediaElement?.prototype, "canPlayType", (orig) => {
+            return function (type) {
+              if (/hev|hvc|av0|av1|vp0|mp4/i.test(type)) return "probably";
+              return orig.call(this, type);
+            };
+          });
+          patchMethodSafely("MediaSource.isTypeSupported", win.MediaSource, "isTypeSupported", (orig) => {
+            return function (type) {
+              if (/hev|hvc|av0|av1|vp0|mp4/i.test(type)) return true;
+              return orig.call(this, type);
+            };
+          });
         }
-      } catch (error) {
-        entry.lastError = error;
-        entry.cleanups = [];
-        entry.active = false;
-        entry.abortController = null;
-        if (!abortController.signal.aborted) abortController.abort();
-        log.error("[DouYinLifecycle] register failed", {
-          id,
-          scope,
-          error,
+        try {
+          const localAbTestKey = findLocalStorageKey(win.localStorage, "__tea_sdk_ab_version_");
+          if (localAbTestKey && win.localStorage)
+            scope.patchJsonStorageFields(win.localStorage, localAbTestKey, ["data"], {
+              exposure_defination: {
+                val: 1,
+                vid: "",
+              },
+              has_2k: {
+                val: 1,
+                vid: "",
+              },
+              has_hdr: {
+                val: 1,
+                vid: "",
+              },
+            });
+        } catch (e) {
+          log.error("localStorage AB 配置伪装失败", e.message);
+        }
+        const { remove } = ajaxHooker.hook((request) => {
+          let urlInst;
+          try {
+            urlInst = new URL(CommonUtil.fixUrl(request.url));
+          } catch {
+            return;
+          }
+          if (urlInst.pathname.startsWith("/service/2/abtest_config/")) {
+            const originResponse = request.response;
+            request.response = (response) => {
+              const rewriteAbResponse = () => {
+                const data = utils.toJSON(response.responseText);
+                if (data && typeof data === "object" && data["data"] && typeof data["data"] === "object") {
+                  data["data"]["has_2k"] = {
+                    val: 1,
+                    vid: "",
+                  };
+                  data["data"]["has_hdr"] = {
+                    val: 1,
+                    vid: "",
+                  };
+                  response.responseText = JSON.stringify(data);
+                }
+              };
+              if (typeof originResponse === "function") {
+                const originResult = originResponse(response);
+                if (
+                  typeof originResult === "object" &&
+                  originResult != null &&
+                  typeof Reflect.get(originResult, "then") === "function"
+                )
+                  return originResult.then(() => rewriteAbResponse());
+              }
+              rewriteAbResponse();
+            };
+          }
         });
+        scope.addCleanup(() => {
+          remove();
+        });
+      } catch (error) {
+        scope.restore();
+        if (this.__videoQualityPatchScope === scope) this.__videoQualityPatchScope = null;
         throw error;
       }
-      return entry;
+      return () => {
+        scope.restore();
+        if (this.__videoQualityPatchScope === scope) this.__videoQualityPatchScope = null;
+      };
     },
-    getActiveSignal(id, scope) {
-      const entry = entryMap.get(getEntryKey(id, scope));
-      return entry?.active ? entry.abortController?.signal : void 0;
-    },
-    cleanup(id, scope) {
-      (scope
-        ? [entryMap.get(getEntryKey(id, scope))]
-        : Array.from(entryMap.values()).filter((entry) => entry.id === id)
-      ).forEach((entry) => {
-        if (entry) cleanupEntry(entry);
+    hookRecommendNoUserProfile() {
+      log.info(`劫持拉取的推荐视频请求`);
+      let ttwid = void 0;
+      let pendingTtwidPromise = null;
+      const refreshTtwidCount = 5;
+      let currentRequestCount = 5;
+      const ensureTtwid = async () => {
+        if (currentRequestCount < refreshTtwidCount && ttwid) return ttwid;
+        if (!pendingTtwidPromise)
+          pendingTtwidPromise = Promise.resolve()
+            .then(() => ApiConfig.getTtwid())
+            .then((nextTtwid) => {
+              if (nextTtwid) {
+                ttwid = nextTtwid;
+                currentRequestCount = 0;
+                log.success("new ttwid: " + ttwid);
+              }
+              return nextTtwid;
+            })
+            .catch((error) => {
+              log.error("获取 ttwid 失败", error);
+            })
+            .finally(() => {
+              pendingTtwidPromise = null;
+            });
+        return pendingTtwidPromise;
+      };
+      const { remove } = this.ajaxHooker.hook(async (request) => {
+        const url = CommonUtil.fixUrl(request.url);
+        let urlInst;
+        try {
+          urlInst = new URL(url);
+        } catch {
+          return;
+        }
+        if (urlInst.pathname.startsWith("/aweme/v1/web/tab/feed")) {
+          const activeTtwid = await ensureTtwid();
+          if (!activeTtwid) return;
+          currentRequestCount++;
+          const recommendResponsePromise = httpx
+            .get(url, {
+              anonymous: true,
+              headers: {
+                "User-Agent": utils.getRandomPCUA(),
+                Referer: "https://www.douyin.com/?recommend=1",
+                Accept: "*/*",
+                Cookie: "ttwid=" + activeTtwid,
+              },
+            })
+            .catch((error) => {
+              log.error("无画像推荐请求异常，回退原始响应", error);
+              return null;
+            });
+          const originResponse = request.response;
+          request.response = async (response) => {
+            try {
+              const recommendResponse = await recommendResponsePromise;
+              if (recommendResponse?.status && recommendResponse?.data) {
+                const dataText = recommendResponse.data.responseText || "";
+                if (utils.isNull(dataText)) log.error("ttwid 返回空 body（被风控）");
+                else {
+                  const data = utils.toJSON(dataText);
+                  if (data?.status_code === 0 && data?.aweme_list) response.responseText = dataText;
+                }
+              }
+            } catch (error) {
+              log.error("无画像推荐响应解析异常，回退原始响应", error);
+            } finally {
+              if (typeof originResponse === "function") await originResponse(response);
+            }
+          };
+        }
       });
+      return () => {
+        remove();
+      };
     },
-    cleanupScope(scope) {
-      entryMap.forEach((entry) => {
-        if (entry.scope === scope) cleanupEntry(entry);
+    disableReportPlayRecord() {
+      log.info(`[beta] 禁止上报观看记录`);
+      const RULES = [
+        {
+          id: "history_write",
+          label: "观看历史写入",
+          re: /\/aweme\/v1\/web\/history\/write\//,
+          fake: '{"status_code":0,"BaseResp":{"StatusCode":0}}',
+        },
+        {
+          id: "play_progress",
+          label: "播放进度上报",
+          re: /\/aweme\/v1\/web\/play\/progress\//,
+          fake: '{"status_code":0}',
+        },
+        {
+          id: "aweme_stats",
+          label: "播放统计上报",
+          re: /\/aweme\/v2\/web\/aweme\/stats\//,
+          fake: '{"status_code":0}',
+        },
+        {
+          id: "mcs_events",
+          label: "MCS 行为埋点",
+          re: /^https?:\/\/mcs\.zijieapi\.com\/list/,
+          fake: '{"e":0,"sc":1,"tc":1}',
+        },
+        {
+          id: "monitor_browser",
+          label: "前端监控上报",
+          re: /^https?:\/\/mon\.zijieapi\.com\/monitor_browser\/collect\//,
+          fake: "",
+        },
+        {
+          id: "page_turn",
+          label: "翻页行为上报",
+          re: /\/aweme\/v1\/web\/page\/turn\/offline/,
+          fake: '{"status_code":0}',
+        },
+      ];
+      const matchRule = function (url) {
+        if (!url) return;
+        const urlFixed = typeof url == "string" ? CommonUtil.fixUrl(url) : url.toString();
+        for (const item of RULES) {
+          if (!item.re.test(urlFixed)) continue;
+          return item;
+        }
+      };
+      const { remove } = this.ajaxHooker.hook((request) => {
+        const ret = matchRule(request.url);
+        if (ret) {
+          request.abort = true;
+          request.response = (response) => {
+            response.responseText = ret.fake;
+            response.text = ret.fake;
+          };
+        }
       });
-    },
-    getDiagnostics() {
-      return Array.from(entryMap.values()).map((entry) => ({
-        id: entry.id,
-        scope: entry.scope,
-        registerCount: entry.registerCount,
-        cleanupCount: entry.cleanupCount,
-        active: entry.active,
-        activeCleanupCount: entry.cleanups.length,
-        lastError: entry.lastError,
-      }));
+      const scope = new PatchScope({
+        owner: "disable-report-play-record",
+        onError: (error) => {
+          log.error("禁止上报观看记录 Hook 还原失败", error);
+        },
+      });
+      scope.addCleanup(() => {
+        remove();
+      });
+      scope.patchMethod(_unsafeWindow.navigator, "sendBeacon", (origBeacon) => {
+        return function (url, data) {
+          try {
+            if (matchRule(url)) return true;
+          } catch {}
+          return origBeacon.call(this, url, data);
+        };
+      });
+      return () => {
+        scope.restore();
+      };
     },
   };
   var DEFAULT_MIN_INTERVAL_MS = 100;
@@ -23514,7 +24440,7 @@
     const fn = globalThis.cancelIdleCallback;
     return typeof fn === "function" ? fn : void 0;
   };
-  var isThenable$1 = (value) => {
+  var isThenable$2 = (value) => {
     return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
   };
   var isElement = (node) => {
@@ -23810,10 +24736,17 @@
       const targetElement = isElement(record.target) ? record.target : record.target.parentElement;
       const addedContainers = [];
       const addedNodes = record.addedNodes;
-      for (let nodeIndex = 0; nodeIndex < addedNodes.length; nodeIndex++) {
-        const node = addedNodes[nodeIndex];
-        if (isElement(node) || isDocumentFragment(node)) addedContainers.push(node);
-      }
+      if (addedNodes)
+        for (let nodeIndex = 0; nodeIndex < addedNodes.length; nodeIndex++) {
+          const node = addedNodes[nodeIndex];
+          if (isElement(node) || isDocumentFragment(node)) addedContainers.push(node);
+        }
+      const removedNodes = record.removedNodes;
+      if (removedNodes)
+        for (let nodeIndex = 0; nodeIndex < removedNodes.length; nodeIndex++) {
+          const node = removedNodes[nodeIndex];
+          if (isElement(node) || isDocumentFragment(node)) addedContainers.push(node);
+        }
       entries[recordIndex] = {
         record,
         targetElement,
@@ -23955,7 +24888,7 @@
         () => task.run(batch),
         () => getTaskRunMeta(task, pendingTaskCount, batch)
       );
-      if (isThenable$1(result)) {
+      if (isThenable$2(result)) {
         result.then(
           () => {
             finishTaskRun(task);
@@ -23999,15 +24932,19 @@
     const sliceStartedAt = performance.now();
     const sliceBudgetMs = priority === "idle" ? IDLE_SLICE_BUDGET_MS : FRAME_SLICE_BUDGET_MS;
     const tasksSnapshot = Array.from(group.tasks.values());
+    const taskCount = tasksSnapshot.length;
     let pendingTaskCount = 0;
-    for (let index = 0; index < tasksSnapshot.length; index++) {
+    for (let index = 0; index < taskCount; index++) {
       const task = tasksSnapshot[index];
       if (task.priority === priority && task.pending && !task.cleaned && !task.running) pendingTaskCount++;
     }
     if (pendingTaskCount === 0) return;
+    const startCursor = (priority === "idle" ? group.idleCursor : group.frameCursor) % taskCount;
+    let nextCursor = startCursor;
     let executedCount = 0;
     let yielded = false;
-    for (let index = 0; index < tasksSnapshot.length; index++) {
+    for (let offset = 0; offset < taskCount; offset++) {
+      const index = (startCursor + offset) % taskCount;
       const task = tasksSnapshot[index];
       if (task.priority !== priority || !task.pending || task.cleaned || task.running) continue;
       const now = performance.now();
@@ -24023,6 +24960,7 @@
       }
       if (executedCount > 0 && shouldYieldSlice(sliceStartedAt, sliceBudgetMs, deadline)) {
         yielded = true;
+        nextCursor = index;
         DouYinPerformance.increment(`observer.scheduler.${task.scope}.yielded`, 1, {
           taskId: task.id,
           priority,
@@ -24031,8 +24969,11 @@
         break;
       }
       executedCount++;
+      nextCursor = (index + 1) % taskCount;
       executeTask(task, pendingTaskCount);
     }
+    if (priority === "idle") group.idleCursor = nextCursor;
+    else group.frameCursor = nextCursor;
     rescheduleQueueAfterFlush(group, priority, yielded);
   };
   var handleMutationRecords = (group, mutations) => {
@@ -24231,6 +25172,8 @@
       cachedCallbackKey: "observer.scheduler.common.callback",
       cachedSingleScope: "common",
       gateCursor: 0,
+      frameCursor: 0,
+      idleCursor: 0,
       frameFlush: {},
       idleFlush: {},
     };
@@ -24290,9 +25233,10 @@
     }
     return scheduledTask.cleanup;
   };
-  var isWithinRoot = (element, root) => {
+  var isWithinRoot = (element, root, includeRoot = true) => {
     if (typeof document !== "undefined" && root === document) return true;
-    return element === root || root.contains(element);
+    if (element === root) return includeRoot;
+    return root.contains(element);
   };
   var normalizeCombinedSelector = (selectors) => {
     if (typeof selectors === "string") return selectors.trim();
@@ -24303,13 +25247,13 @@
     }
     return parts.join(", ");
   };
-  var pruneNestedElements = (elements, root) => {
+  var pruneNestedElements$1 = (elements, root, includeRoot = true) => {
     if (elements.length === 0) return [];
-    if (elements.length === 1) return isWithinRoot(elements[0], root) ? [elements[0]] : [];
+    if (elements.length === 1) return isWithinRoot(elements[0], root, includeRoot) ? [elements[0]] : [];
     const elementSet = new Set();
     for (let index = 0; index < elements.length; index++) {
       const element = elements[index];
-      if (isWithinRoot(element, root)) elementSet.add(element);
+      if (isWithinRoot(element, root, includeRoot)) elementSet.add(element);
     }
     if (elementSet.size <= 1) return Array.from(elementSet);
     const topLevel = [];
@@ -24329,12 +25273,17 @@
     if (!combinedSelector) return [];
     const root = options.root ?? (typeof document !== "undefined" ? document : void 0);
     if (!root) return [];
-    if (batch.isFullScan) return Array.from(root.querySelectorAll(combinedSelector));
+    const includeRoot = options.includeRoot !== false;
+    if (batch.isFullScan) {
+      const descendants = Array.from(root.querySelectorAll(combinedSelector));
+      if (includeRoot && isElement(root) && root.matches(combinedSelector)) return [root, ...descendants];
+      return descendants;
+    }
     const matched = new Set();
-    const topLevelAdded = pruneNestedElements(batch.addedElements, root);
+    const topLevelAdded = pruneNestedElements$1(batch.addedElements, root, true);
     for (let index = 0; index < topLevelAdded.length; index++) {
       const element = topLevelAdded[index];
-      if (element.matches(combinedSelector)) matched.add(element);
+      if ((includeRoot || element !== root) && element.matches(combinedSelector)) matched.add(element);
       const descendants = element.querySelectorAll(combinedSelector);
       for (let childIndex = 0; childIndex < descendants.length; childIndex++) matched.add(descendants[childIndex]);
     }
@@ -24342,9 +25291,9 @@
       const targets = batch.mutationTargets;
       for (let index = 0; index < targets.length; index++) {
         const target = targets[index];
-        if (!isWithinRoot(target, root)) continue;
+        if (!isWithinRoot(target, root, true)) continue;
         const match = target.matches(combinedSelector) ? target : target.closest(combinedSelector);
-        if (match && isWithinRoot(match, root)) matched.add(match);
+        if (match && isWithinRoot(match, root, includeRoot)) matched.add(match);
       }
     }
     return Array.from(matched);
@@ -24352,6 +25301,412 @@
   var DouYinMutationScheduler = {
     register,
     collectElements,
+  };
+  var createRouteTransitionCoordinator = (options) => {
+    const callbackTimeoutMs = options.callbackTimeoutMs ?? 1e3;
+    let currentGeneration = 0;
+    let activeController = null;
+    const transition = (beforeUrl, url) => {
+      const generation = ++currentGeneration;
+      if (activeController && !activeController.signal.aborted) activeController.abort();
+      const controller = new AbortController();
+      activeController = controller;
+      const context = {
+        beforeUrl,
+        url,
+        generation,
+        signal: controller.signal,
+      };
+      try {
+        options.cleanupRoute(context);
+      } catch (error) {
+        options.onError?.(context, error);
+      }
+      return (async () => {
+        const emitController = new AbortController();
+        let timerId;
+        let onRouteAbort;
+        const abortEmit = (reason) => {
+          if (!emitController.signal.aborted) emitController.abort(reason);
+        };
+        if (controller.signal.aborted) abortEmit(controller.signal.reason);
+        else {
+          onRouteAbort = () => abortEmit(controller.signal.reason);
+          controller.signal.addEventListener("abort", onRouteAbort, { once: true });
+        }
+        try {
+          const racers = [
+            Promise.resolve()
+              .then(() => {
+                if (generation !== currentGeneration || controller.signal.aborted || emitController.signal.aborted)
+                  return;
+                return options.emitUrlChange({
+                  ...context,
+                  signal: emitController.signal,
+                  callbackTimeoutMs,
+                });
+              })
+              .catch((error) => {
+                options.onError?.(context, error);
+              }),
+          ];
+          if (Number.isFinite(callbackTimeoutMs) && callbackTimeoutMs > 0)
+            racers.push(
+              new Promise((resolve) => {
+                timerId = setTimeout(() => {
+                  abortEmit(new Error(`[DouYinRouteCoordinator] emitUrlChange timed out after ${callbackTimeoutMs}ms`));
+                  resolve();
+                }, callbackTimeoutMs);
+              })
+            );
+          racers.push(
+            new Promise((resolve) => {
+              if (emitController.signal.aborted) {
+                resolve();
+                return;
+              }
+              emitController.signal.addEventListener("abort", () => resolve(), { once: true });
+            })
+          );
+          await Promise.race(racers);
+        } finally {
+          if (timerId !== void 0) clearTimeout(timerId);
+          if (onRouteAbort) controller.signal.removeEventListener("abort", onRouteAbort);
+        }
+        if (generation !== currentGeneration || controller.signal.aborted) return false;
+        try {
+          options.cleanupRoute(context);
+          if (generation !== currentGeneration || controller.signal.aborted) return false;
+          options.initRoute(context);
+          return true;
+        } catch (error) {
+          options.onError?.(context, error);
+          return false;
+        }
+      })();
+    };
+    const dispose = () => {
+      currentGeneration++;
+      if (activeController && !activeController.signal.aborted) activeController.abort();
+      activeController = null;
+    };
+    return {
+      transition,
+      dispose,
+      getGeneration: () => currentGeneration,
+    };
+  };
+  var entryMap = new Map();
+  var getEntryKey = (id, scope) => `${scope}:${id}`;
+  var isThenable$1 = (value) => {
+    return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
+  };
+  var toCleanupList = (result) => {
+    const cleanupList = [];
+    const append = (value) => {
+      if (value == null) return;
+      if (typeof value === "function") {
+        cleanupList.push(value);
+        return;
+      }
+      if (typeof Element !== "undefined" && value instanceof Element) {
+        cleanupList.push(() => {
+          value.remove();
+        });
+        return;
+      }
+      if (Array.isArray(value)) value.forEach((item) => append(item));
+    };
+    append(result);
+    return cleanupList;
+  };
+  var runCleanupList = (entry, cleanups) => {
+    for (let index = cleanups.length - 1; index >= 0; index--) {
+      const cleanup = cleanups[index];
+      try {
+        cleanup();
+      } catch (error) {
+        entry.lastError = error;
+        log.error("[DouYinLifecycle] cleanup failed", {
+          id: entry.id,
+          scope: entry.scope,
+          error,
+        });
+      }
+    }
+  };
+  var cleanupEntry = (entry) => {
+    if (!entry.active) return;
+    entry.active = false;
+    entry.generation++;
+    entry.cleanupCount++;
+    const pendingCleanups = entry.cleanups;
+    entry.cleanups = [];
+    const controller = entry.abortController;
+    entry.abortController = null;
+    if (controller && !controller.signal.aborted)
+      try {
+        controller.abort();
+      } catch (error) {
+        entry.lastError = error;
+        log.error("[DouYinLifecycle] abort failed", {
+          id: entry.id,
+          scope: entry.scope,
+          error,
+        });
+      }
+    DouYinPerformance.measure(
+      `douyin.lifecycle.cleanup.${entry.scope}`,
+      () => {
+        runCleanupList(entry, pendingCleanups);
+      },
+      {
+        id: entry.id,
+        scope: entry.scope,
+        cleanupCount: pendingCleanups.length,
+      }
+    );
+  };
+  var DouYinLifecycle = {
+    register(id, scope, run, option = {}) {
+      const key = getEntryKey(id, scope);
+      let entry = entryMap.get(key);
+      if (!entry) {
+        entry = {
+          id,
+          scope,
+          cleanups: [],
+          abortController: null,
+          generation: 0,
+          registerCount: 0,
+          cleanupCount: 0,
+          active: false,
+        };
+        entryMap.set(key, entry);
+      }
+      entry.registerCount++;
+      if (entry.active && option.singleton) return entry;
+      if (entry.active) cleanupEntry(entry);
+      const abortController = new AbortController();
+      const currentGeneration = ++entry.generation;
+      const context = {
+        signal: abortController.signal,
+        route: DouYinRouter.getSnapshot(),
+        generation: currentGeneration,
+      };
+      entry.abortController = abortController;
+      entry.cleanups = [];
+      entry.active = true;
+      entry.lastError = void 0;
+      try {
+        const rawResult = DouYinPerformance.measure(
+          `douyin.lifecycle.register.${scope}`,
+          () => run(context),
+          () => ({
+            id,
+            scope,
+            activeCleanupCount: entry.cleanups.length,
+          })
+        );
+        if (isThenable$1(rawResult))
+          Promise.resolve(rawResult).then(
+            (resolvedResult) => {
+              const resolvedCleanups = toCleanupList(resolvedResult);
+              if (!resolvedCleanups.length) return;
+              if (!entry.active || entry.generation !== currentGeneration || abortController.signal.aborted) {
+                runCleanupList(entry, resolvedCleanups);
+                return;
+              }
+              entry.cleanups.push(...resolvedCleanups);
+            },
+            (error) => {
+              if (entry.generation === currentGeneration) {
+                entry.lastError = error;
+                entry.active = false;
+                entry.abortController = null;
+                if (!abortController.signal.aborted) abortController.abort();
+              }
+              log.error("[DouYinLifecycle] async register failed", {
+                id,
+                scope,
+                error,
+              });
+            }
+          );
+        else {
+          const syncCleanups = toCleanupList(rawResult);
+          if (!entry.active || entry.generation !== currentGeneration || abortController.signal.aborted)
+            runCleanupList(entry, syncCleanups);
+          else entry.cleanups.push(...syncCleanups);
+        }
+      } catch (error) {
+        entry.lastError = error;
+        entry.cleanups = [];
+        entry.active = false;
+        entry.abortController = null;
+        if (!abortController.signal.aborted) abortController.abort();
+        log.error("[DouYinLifecycle] register failed", {
+          id,
+          scope,
+          error,
+        });
+        throw error;
+      }
+      return entry;
+    },
+    getActiveSignal(id, scope) {
+      const entry = entryMap.get(getEntryKey(id, scope));
+      return entry?.active ? entry.abortController?.signal : void 0;
+    },
+    cleanup(id, scope) {
+      (scope
+        ? [entryMap.get(getEntryKey(id, scope))]
+        : Array.from(entryMap.values()).filter((entry) => entry.id === id)
+      ).forEach((entry) => {
+        if (entry) cleanupEntry(entry);
+      });
+    },
+    cleanupScope(scope) {
+      entryMap.forEach((entry) => {
+        if (entry.scope === scope) cleanupEntry(entry);
+      });
+    },
+    getDiagnostics() {
+      return Array.from(entryMap.values()).map((entry) => ({
+        id: entry.id,
+        scope: entry.scope,
+        registerCount: entry.registerCount,
+        cleanupCount: entry.cleanupCount,
+        active: entry.active,
+        activeCleanupCount: entry.cleanups.length,
+        lastError: entry.lastError,
+      }));
+    },
+  };
+  var MANAGED_VIEWPORT_META_ATTR = "data-dy-managed-viewport";
+  var MANAGED_VIEWPORT_CONTENT = "width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover";
+  var activeLeases = new Set();
+  var leaseSequence = 0;
+  var managedMeta = null;
+  var savedHostViewportContents = null;
+  var cancelPendingDomReady;
+  var installInFlight = false;
+  var installGeneration = 0;
+  var applyManagedViewportToHead = () => {
+    if (activeLeases.size === 0 || !document.head) return;
+    if (managedMeta?.isConnected) return;
+    const hostMetas = Array.from($$('meta[name="viewport"]')).filter(
+      ($meta) => !$meta.hasAttribute(MANAGED_VIEWPORT_META_ATTR)
+    );
+    if (savedHostViewportContents === null)
+      savedHostViewportContents = hostMetas.map(($meta) => $meta.getAttribute("content") ?? "");
+    hostMetas.forEach(($meta) => $meta.remove());
+    const $meta = domUtils.createElement(
+      "meta",
+      {},
+      {
+        name: "viewport",
+        content: MANAGED_VIEWPORT_CONTENT,
+        [MANAGED_VIEWPORT_META_ATTR]: "true",
+      }
+    );
+    document.head.appendChild($meta);
+    managedMeta = $meta;
+  };
+  var installManagedViewport = async () => {
+    if (activeLeases.size === 0 || managedMeta?.isConnected) return;
+    if (typeof document !== "undefined" && document.readyState !== "loading" && document.head) {
+      applyManagedViewportToHead();
+      return;
+    }
+    if (installInFlight) return;
+    const myGeneration = ++installGeneration;
+    installInFlight = true;
+    try {
+      await new Promise((resolve) => {
+        if (activeLeases.size === 0 || myGeneration !== installGeneration) {
+          resolve();
+          return;
+        }
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          cancelPendingDomReady = void 0;
+          resolve();
+        };
+        const unsubscribeDomReady = onDomReady(done);
+        cancelPendingDomReady = () => {
+          unsubscribeDomReady();
+          done();
+        };
+      });
+      if (myGeneration !== installGeneration || activeLeases.size === 0) return;
+      if (!document.head) await domUtils.waitNode("head", 5e3);
+      if (myGeneration !== installGeneration || activeLeases.size === 0) return;
+      applyManagedViewportToHead();
+    } finally {
+      if (myGeneration === installGeneration) installInFlight = false;
+      if (!installInFlight && activeLeases.size > 0 && !managedMeta?.isConnected) installManagedViewport();
+    }
+  };
+  var teardownIfUnused = () => {
+    if (activeLeases.size > 0) return;
+    installGeneration++;
+    installInFlight = false;
+    cancelPendingDomReady?.();
+    cancelPendingDomReady = void 0;
+    if (managedMeta) {
+      managedMeta.remove();
+      managedMeta = null;
+    }
+    $$(`meta[${MANAGED_VIEWPORT_META_ATTR}]`).forEach(($meta) => {
+      $meta.remove();
+    });
+    if (
+      !($$('meta[name="viewport"]').length > 0) &&
+      savedHostViewportContents &&
+      savedHostViewportContents.length > 0 &&
+      document.head
+    )
+      savedHostViewportContents.forEach((content) => {
+        const $restored = domUtils.createElement(
+          "meta",
+          {},
+          {
+            name: "viewport",
+            content,
+          }
+        );
+        document.head.appendChild($restored);
+      });
+    savedHostViewportContents = null;
+  };
+  var ViewportMetaManager = {
+    acquire(owner, signal) {
+      if (signal?.aborted) return () => {};
+      const leaseId = `${owner}#${++leaseSequence}`;
+      activeLeases.add(leaseId);
+      if (activeLeases.size === 1) log.info(`设置<meta>的viewport固定缩放倍率为1（owner=${owner}）`);
+      installManagedViewport();
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        signal?.removeEventListener("abort", release);
+        activeLeases.delete(leaseId);
+        teardownIfUnused();
+      };
+      signal?.addEventListener("abort", release, { once: true });
+      return release;
+    },
+    getActiveOwnerCount() {
+      return activeLeases.size;
+    },
+    resetForTest() {
+      activeLeases.clear();
+      teardownIfUnused();
+    },
   };
   var DouYinUtils = {
     isIgnoreKeyboardTarget($target) {
@@ -24373,8 +25728,35 @@
       if ($active.closest('[contenteditable]:not([contenteditable="false"])')) return true;
       return false;
     },
+    escapeHtml(value) {
+      if (value == null) return "";
+      return String(value)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#39;")
+        .replaceAll("`", "&#96;");
+    },
+    sanitizeHttpUrl(url) {
+      if (typeof url !== "string") return "";
+      const trimmed = url.trim();
+      if (trimmed === "") return "";
+      try {
+        const candidate = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
+        const parsed = new URL(candidate);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") return parsed.href;
+        if (parsed.protocol === "blob:" && parsed.origin !== "null" && /^blob:https?:\/\//i.test(parsed.href))
+          return parsed.href;
+        return "";
+      } catch {
+        return "";
+      }
+    },
     isVerticalScreen() {
-      return !globalThis.screen.orientation.type.includes("landscape");
+      const orientationType = globalThis.screen?.orientation?.type;
+      if (typeof orientationType === "string" && orientationType !== "") return !orientationType.includes("landscape");
+      return window.innerHeight >= window.innerWidth;
     },
     parseDuration(duration) {
       if (typeof duration !== "number") duration = parseInt(duration);
@@ -24501,39 +25883,39 @@
       let $os = null;
       let cleaned = false;
       let stopObserver;
-      domUtils.onReady(() => {
+      const feedListSelector = '#slidelist, #search-content-area ul[data-e2e="scroll-list"]';
+      const cancelDomReady = onDomReady(() => {
         if (cleaned) return;
-        domUtils.waitAnyNode(["#slidelist", '#search-content-area ul[data-e2e="scroll-list"]']).then(($ele) => {
-          if (cleaned || !$ele) return;
-          log.info(`启用观察器观察加载的视频`);
-          stopObserver = DouYinMutationScheduler.register({
-            id: "account.feedVideoList",
-            scope: "account",
-            target: document,
-            config: {
-              childList: true,
-              subtree: true,
-            },
-            mutationSelectors: ["#slidelist", '#search-content-area ul[data-e2e="scroll-list"]'],
-            immediate: true,
-            minIntervalMs: 100,
-            priority: "frame",
-            run: () => {
-              if (!$os?.isConnected) $os = this.selectorRootOSNode();
-              if (!$os) {
-                log.error("watchVideDataListChange：获取osElement失败");
-                return;
-              }
-              callback($os);
-            },
-            meta: () => {
-              return { pathname: window.location.pathname };
-            },
-          });
+        log.info(`启用观察器观察加载的视频`);
+        stopObserver = DouYinMutationScheduler.register({
+          id: "account.feedVideoList",
+          scope: "account",
+          target: document,
+          config: {
+            childList: true,
+            subtree: true,
+          },
+          mutationSelectors: ["#slidelist", '#search-content-area ul[data-e2e="scroll-list"]'],
+          immediate: true,
+          minIntervalMs: 150,
+          priority: "idle",
+          run: () => {
+            if (cleaned || !$(feedListSelector)) return;
+            if (!$os?.isConnected) $os = this.selectorRootOSNode();
+            if (!$os) {
+              log.error("watchFeedVideoListChange：获取osElement失败");
+              return;
+            }
+            callback($os);
+          },
+          meta: () => {
+            return { pathname: window.location.pathname };
+          },
         });
       });
       return () => {
         cleaned = true;
+        cancelDomReady();
         stopObserver?.();
         stopObserver = void 0;
       };
@@ -24736,7 +26118,15 @@
           }
         });
       };
-      result.push(DouYinElementUtil.watchFeedVideoListChange(setLogin));
+      if (
+        DouYinRouter.isSearch() ||
+        (!DouYinRouter.isLive() &&
+          !DouYinRouter.isUser() &&
+          !DouYinRouter.isVideo() &&
+          !DouYinRouter.isNote() &&
+          !DouYinRouter.isChat())
+      )
+        result.push(DouYinElementUtil.watchFeedVideoListChange(setLogin));
       {
         let cleaned = false;
         let stopObserver;
@@ -24754,8 +26144,8 @@
               },
               mutationSelectors: ["#root div[class*='-os']", "#douyin-right-container"],
               immediate: true,
-              minIntervalMs: 100,
-              priority: "frame",
+              minIntervalMs: 250,
+              priority: "idle",
               run: () => {
                 const $os = DouYinElementUtil.selectorRootOSNode();
                 if (!$os) return;
@@ -24831,8 +26221,8 @@
             },
             mutationSelectors: ["#root > div"],
             immediate: true,
-            minIntervalMs: 100,
-            priority: "frame",
+            minIntervalMs: 250,
+            priority: "idle",
             run: () => {
               if (!$currentRootDiv?.isConnected) $currentRootDiv = $("#root > div");
               if (!$currentRootDiv) return;
@@ -24846,24 +26236,32 @@
           stopObserver?.();
         });
       }
-      if (!Panel.getValue("watchLoginDialogToClose")) result = result.concat(this.watchLoginDialogToClose());
       result = result.concat(this.watchCommentDialogToClose());
-      window.localStorage.removeItem("UNLOGIN_CLARITY_NEW");
-      window.localStorage.setItem("HasUserLogin", "1");
-      window.localStorage.setItem(
+      const storageScope = new PatchScope({
+        owner: "account-disguise-login",
+        onError: (error) => {
+          log.error("伪装登录 Storage 还原失败", error);
+        },
+      });
+      const now = Date.now();
+      storageScope.patchStorage(window.localStorage, "UNLOGIN_CLARITY_NEW", null);
+      storageScope.patchStorage(window.localStorage, "HasUserLogin", "1");
+      storageScope.patchStorage(
+        window.localStorage,
         "has_login_show",
         JSON.stringify({
           count: 1,
-          lastTime: Date.now() - 1e3 * 60 * 60 * 12,
-          firstTime: Date.now() - 1e3 * 60 * 60 * 12,
+          lastTime: now - 1e3 * 60 * 60 * 12,
+          firstTime: now - 1e3 * 60 * 60 * 12,
         })
       );
+      result.push(() => {
+        storageScope.restore();
+      });
       return result;
     },
     watchLoginDialogToClose() {
       log.info("监听登录弹窗并关闭");
-      const watchLoginDialogToClose = Panel.getDynamicValue("watchLoginDialogToClose");
-      const disguiseLogin = Panel.getDynamicValue("disguiseLogin");
       const otherDialogKeyword = "为保障更好的访问体验，请在登录后继续使用抖音";
       const closeLoginPanel = ($loginDialog) => {
         if (!$loginDialog.children.length) return;
@@ -24893,7 +26291,6 @@
         else log.error("监听到【为保障更好的访问体验，请在登录后继续使用抖音】但是关闭失败，原因：未获取到onClick函数");
       };
       const scanLoginDialogs = (batch) => {
-        if (!watchLoginDialogToClose.value && !disguiseLogin.value) return;
         if (batch.isFullScan) {
           domUtils.remove(".douyin_login_iframe:has(iframe)");
           const $loginDialog = $('div[id^="login-full-panel-"]');
@@ -24956,8 +26353,6 @@
         () => {
           stopObserver();
         },
-        watchLoginDialogToClose.destory,
-        disguiseLogin.destory,
       ];
     },
     watchCommentDialogToClose() {
@@ -25004,6 +26399,7 @@
     key: "douyin-live-danmu-rule",
     $data: {
       rule: [],
+      invalidRules: [],
       block_gift: false,
       block_lucky_bag: false,
       block_emoji: false,
@@ -25052,15 +26448,24 @@
     },
     initRule() {
       this.$data.rule.length = 0;
-      this.get()
-        .trim()
-        .split("\n")
-        .forEach((item) => {
-          if (item.trim() == "") return;
-          item = item.trim();
-          const itemRegExp = new RegExp(item.trim());
+      this.$data.invalidRules.length = 0;
+      const localRule = this.get().trim();
+      if (!localRule) return;
+      localRule.split("\n").forEach((rawItem) => {
+        const pattern = rawItem.trim();
+        if (pattern === "") return;
+        try {
+          const itemRegExp = new RegExp(pattern);
           this.$data.rule.push(itemRegExp);
-        });
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          this.$data.invalidRules.push({
+            pattern,
+            error: reason,
+          });
+          log.warn(`[DouYinLiveMessageFilter] 忽略非法弹幕正则规则: ${pattern}`, reason);
+        }
+      });
     },
     change(messageQueue) {
       const targetNodes =
@@ -25080,7 +26485,7 @@
         if (this.checkMessageFilter(messageIns)) {
           $danmu.setAttribute("data-is-filter", "true");
           domUtils.remove($danmu);
-        }
+        } else $danmu.setAttribute("data-is-filter", "checked");
       }
     },
     checkMessageFilter(messageInst, method) {
@@ -25122,8 +26527,10 @@
       if (!flag)
         flag =
           typeof message === "string" &&
-          this.$data.rule.some((ruleText) => {
-            if (message.match(ruleText)) return true;
+          this.$data.rule.some((ruleRegExp) => {
+            ruleRegExp.lastIndex = 0;
+            if (ruleRegExp.test(message)) return true;
+            return false;
           });
       return flag;
     },
@@ -25178,309 +26585,29 @@
       return DouYinLiveMessageFilter.checkMessageFilter(messageInst, method);
     },
   };
-  var Hook = {
-    $data: {
-      document_addEventListener: [],
-      element_addEventListener: [],
-      setTimeout: [],
-      setInterval: [],
-      function_apply: [],
-      function_call: [],
-      defineProperty: [],
-    },
-    document_addEventListener(handler) {
-      this.$data.document_addEventListener.push(handler);
-      log.info("document.addEventListener hook新增劫持判断回调");
-      if (this.$data.document_addEventListener.length > 1) return;
-      const that = this;
-      const weakMap = new WeakMap();
-      const originAddEventListener = _unsafeWindow.document.addEventListener;
-      const originRemoveEventListener = _unsafeWindow.document.removeEventListener;
-      _unsafeWindow.document.addEventListener = function (...args) {
-        const target = this;
-        const eventName = args[0];
-        const listener = args[1];
-        const options = args[2];
-        for (let index = 0; index < that.$data.document_addEventListener.length; index++) {
-          const callback = that.$data.document_addEventListener[index];
-          const result = Reflect.apply(callback, this, [target, eventName, listener, options]);
-          if (typeof result === "function") {
-            args[1] = result;
-            weakMap.set(listener, {
-              eventName,
-              fn: result,
-              options,
-            });
-            break;
-          } else if (typeof result === "boolean" && !result) return;
-        }
-        return Reflect.apply(originAddEventListener, this, args);
-      };
-      _unsafeWindow.document.removeEventListener = function (...args) {
-        const eventName = args[0];
-        const listener = args[1];
-        const options = args[2];
-        if (weakMap.has(listener)) {
-          const { eventName: __eventName__, fn: __listener__, options: __options__ } = weakMap.get(listener);
-          let flag = false;
-          if (eventName === __eventName__) {
-            if (typeof options === "boolean" && options === __options__) flag = true;
-            else if (
-              typeof options === "object" &&
-              typeof __options__ === "object" &&
-              options["capture"] === __options__["capture"]
-            )
-              flag = true;
-            else if (options == options) flag = true;
-          }
-          if (flag) args[1] = __listener__;
-        }
-        return Reflect.apply(originRemoveEventListener, this, args);
-      };
-    },
-    element_addEventListener(handler) {
-      this.$data.element_addEventListener.push(handler);
-      log.info("Element.prototype.addEventListener hook新增劫持判断回调");
-      if (this.$data.element_addEventListener.length > 1) return;
-      const that = this;
-      const weakMap = new WeakMap();
-      const originAddEventListener = _unsafeWindow.Element.prototype.addEventListener;
-      const originRemoveEventListener = _unsafeWindow.Element.prototype.removeEventListener;
-      _unsafeWindow.Element.prototype.addEventListener = function (...args) {
-        const target = this;
-        const eventName = args[0];
-        const listener = args[1];
-        const options = args[2];
-        for (let index = 0; index < that.$data.element_addEventListener.length; index++) {
-          const callback = that.$data.element_addEventListener[index];
-          const result = Reflect.apply(callback, this, [target, eventName, listener, options]);
-          if (typeof result === "function") {
-            args[1] = result;
-            weakMap.set(listener, {
-              eventName,
-              fn: result,
-              options,
-            });
-            break;
-          } else if (typeof result === "boolean" && !result) return;
-        }
-        return Reflect.apply(originAddEventListener, this, args);
-      };
-      _unsafeWindow.Element.prototype.removeEventListener = function (...args) {
-        const eventName = args[0];
-        const listener = args[1];
-        const options = args[2];
-        if (weakMap.has(listener)) {
-          const { eventName: __eventName__, fn: __listener__, options: __options__ } = weakMap.get(listener);
-          let flag = false;
-          if (__eventName__ === eventName) {
-            if (typeof options === "boolean" && options === __options__) flag = true;
-            else if (
-              typeof options === "object" &&
-              typeof __options__ === "object" &&
-              options["capture"] === __options__["capture"]
-            )
-              flag = true;
-            else if (options == __options__) flag = true;
-          }
-          if (flag) args[1] = __listener__;
-        }
-        return Reflect.apply(originRemoveEventListener, this, args);
-      };
-    },
-    setTimeout(handler) {
-      this.$data.setTimeout.push(handler);
-      log.info("window.setTimeout hook新增劫持");
-      if (this.$data.setTimeout.length > 1) return;
-      const that = this;
-      const originSetTimeout = _unsafeWindow.setTimeout;
-      _unsafeWindow.setTimeout = function (...args) {
-        const fn = args[0];
-        const timeout = args[1];
-        for (let index = 0; index < that.$data.setTimeout.length; index++) {
-          const item = that.$data.setTimeout[index];
-          const result = item(fn, timeout);
-          if (typeof result === "boolean" && !result) return;
-          if (typeof result === "function") {
-            args[0] = result;
-            break;
-          }
-        }
-        return Reflect.apply(originSetTimeout, this, args);
-      };
-    },
-    setInterval(handler) {
-      this.$data.setInterval.push(handler);
-      log.info("window.setInterval hook新增劫持");
-      if (this.$data.setInterval.length > 1) return;
-      const that = this;
-      const originSetInterval = _unsafeWindow.setInterval;
-      _unsafeWindow.setInterval = function (...args) {
-        const fn = args[0];
-        const timeout = args[1];
-        for (let index = 0; index < that.$data.setInterval.length; index++) {
-          const item = that.$data.setInterval[index];
-          const result = item(fn, timeout);
-          if (typeof result === "boolean" && !result) return;
-          if (typeof result === "function") {
-            args[0] = result;
-            break;
-          }
-        }
-        return Reflect.apply(originSetInterval, this, args);
-      };
-    },
-    function_apply(handler) {
-      this.$data.function_apply.push(handler);
-      log.info("Function.prototype.apply hook新增劫持");
-      if (this.$data.function_apply.length > 1) return;
-      const that = this;
-      const originApply = _unsafeWindow.Function.prototype.apply;
-      _unsafeWindow.Function.prototype.apply = function (...args) {
-        const thisArg = args[0];
-        const argArray = args[1];
-        let fn = this;
-        for (let index = 0; index < that.$data.function_apply.length; index++) {
-          const item = that.$data.function_apply[index];
-          if (typeof item.paramsHandler === "function") {
-            const handlerResult = item.paramsHandler(fn, thisArg, argArray, args);
-            if (handlerResult != null) {
-              if (handlerResult.args) {
-                if ("thisArg" in handlerResult.args) args[0] = handlerResult.args.thisArg;
-                if ("argArray" in handlerResult.args) args[1] = handlerResult.args.argArray;
-                if (typeof handlerResult.args.fn === "function") fn = handlerResult.args.fn;
-              }
-              if (handlerResult.preventDefault) {
-                if ("result" in handlerResult) return handlerResult.result;
-                return;
-              }
-              break;
-            }
-          }
-        }
-        let result = originApply.call(fn, ...args);
-        for (let index = 0; index < that.$data.function_apply.length; index++) {
-          const item = that.$data.function_apply[index];
-          if (typeof item.returnsHandler === "function") {
-            let handlerResult = item.returnsHandler(fn, args[0], args[1], result, args);
-            if (handlerResult != null && "result" in handlerResult) result = handlerResult.result;
-          }
-        }
-        return result;
-      };
-    },
-    function_call(handler) {
-      this.$data.function_call.push(handler);
-      log.info("Function.prototype.call hook新增劫持");
-      if (this.$data.function_call.length > 1) return;
-      const that = this;
-      const originCall = _unsafeWindow.Function.prototype.call;
-      _unsafeWindow.Function.prototype.call = function (...args) {
-        const thisArg = args[0];
-        const argArray = args.slice(1);
-        let fn = this;
-        for (let index = 0; index < that.$data.function_call.length; index++) {
-          const item = that.$data.function_call[index];
-          if (typeof item.paramsHandler === "function") {
-            const handlerResult = item.paramsHandler(fn, thisArg, argArray, args);
-            if (handlerResult != null) {
-              if (handlerResult.args) {
-                if ("thisArg" in handlerResult.args) args[0] = handlerResult.args.thisArg;
-                if ("argArray" in handlerResult.args) args.splice(1, argArray.length, ...handlerResult.args.argArray);
-                if (typeof handlerResult.args.fn === "function") fn = handlerResult.args.fn;
-              }
-              if (handlerResult.preventDefault) {
-                if ("result" in handlerResult) return handlerResult.result;
-                return;
-              }
-              break;
-            }
-          }
-        }
-        let result = originCall.apply(fn, args);
-        for (let index = 0; index < that.$data.function_call.length; index++) {
-          const item = that.$data.function_call[index];
-          if (typeof item.returnsHandler === "function") {
-            const handlerResult = item.returnsHandler(fn, args[0], args[1], result, args);
-            if (handlerResult != null && "result" in handlerResult) result = handlerResult.result;
-          }
-        }
-        return result;
-      };
-    },
-    defineProperty(handler) {
-      this.$data.defineProperty.push(handler);
-      log.info("Object.defineProperty hook新增劫持");
-      if (this.$data.defineProperty.length > 1) return;
-      const that = this;
-      const originDefineProperty = _unsafeWindow.Object.defineProperty;
-      _unsafeWindow.Object.defineProperty = function (...args) {
-        const target = args[0];
-        const key = args[1];
-        const attributes = args[2];
-        for (let index = 0; index < that.$data.defineProperty.length; index++) {
-          const item = that.$data.defineProperty[index];
-          const result = item(target, key, attributes);
-          if (result != null) {
-            args[0] = result.target;
-            args[1] = result.key;
-            args[2] = result.attributes;
-            break;
-          }
-        }
-        return Reflect.apply(originDefineProperty, this, args);
-      };
-    },
-    window_webpack(webpackName = "webpackJsonp", mainCoreData, handler) {
-      let webpackList = void 0;
-      OriginPrototype.Object.defineProperty(_unsafeWindow, webpackName, {
-        get() {
-          return webpackList;
-        },
-        set(value) {
-          webpackList = value;
-          const originPush = value.push;
-          value.push = function (...args) {
-            const __mainCoreData = args[0][0];
-            let isCoreIdMatched = false;
-            if (typeof mainCoreData === "function") {
-              const ret = mainCoreData(__mainCoreData);
-              if (typeof ret === "boolean") isCoreIdMatched = ret;
-            } else {
-              isCoreIdMatched = mainCoreData == __mainCoreData;
-              if (!isCoreIdMatched) {
-                if (Array.isArray(mainCoreData) && Array.isArray(__mainCoreData))
-                  isCoreIdMatched = JSON.stringify(mainCoreData) === JSON.stringify(__mainCoreData);
-              }
-            }
-            if (isCoreIdMatched) {
-              const exportObj = args[0][1];
-              OriginPrototype.Object.keys(exportObj).forEach((keyName) => {
-                const fn = exportObj[keyName];
-                if (typeof fn === "function")
-                  args[0][1][keyName] = function (...args2) {
-                    const result = fn.call(this, ...args2);
-                    const exports = args2[0];
-                    args2[0] = handler(exports);
-                    return result;
-                  };
-              });
-            }
-            return originPush.call(this, ...args);
-          };
-        },
-      });
-    },
-  };
   var DouYinHook = {
-    $data: { hookElementAddEventListener: [] },
+    $data: {},
     init() {
-      Panel.execMenuOnce("hookKeyboard", () => {
-        return DouYinHook.hookKeyboard();
-      });
-      Panel.execMenu("dy-cookie-remove__ac__", () => {
-        this.removeCookie();
-      });
+      douYinFeatureRuntime.registerMany([
+        defineMenuFeature({
+          id: "dy-hook-keyboard",
+          scope: "global",
+          order: 1e3,
+          keys: "hookKeyboard",
+          trackValues: false,
+          mount: () => DouYinHook.hookKeyboard(),
+        }),
+        defineMenuFeature({
+          id: "dy-cookie-remove-ac",
+          scope: "global",
+          order: -90,
+          keys: "dy-cookie-remove__ac__",
+          trackValues: false,
+          mount: () => {
+            this.removeCookie();
+          },
+        }),
+      ]);
     },
     removeCookie() {
       ["__ac_signature", "__ac_referer", "__ac_nonce"].forEach((cookieName) => {
@@ -25753,58 +26880,6 @@
         listener.off();
       };
     },
-    liveMessage() {
-      log.info(`对直播消息过滤的劫持`);
-      Hook.window_webpack(
-        "webpackChunkdouyin_live_v2",
-        () => {
-          return true;
-        },
-        (webpackExports) => {
-          if (webpackExports == null || typeof webpackExports?.exports !== "object" || webpackExports?.exports == null)
-            return webpackExports;
-          if (webpackExports.loaded) return webpackExports;
-          OriginPrototype.Object.values(webpackExports?.exports).forEach((value) => {
-            if (typeof value !== "function") return;
-            if (
-              typeof value.prototype?.start === "function" &&
-              typeof value.prototype?.pause === "function" &&
-              typeof value.prototype?.stop === "function" &&
-              typeof value.prototype?.registerPublisher === "function" &&
-              typeof value.prototype?.unregisterPublisher === "function" &&
-              typeof value.prototype?.destroy === "function" &&
-              typeof value.prototype?.getPlugin === "function" &&
-              typeof value.prototype?.registerPlugin === "function" &&
-              typeof value.prototype?.unregisterPlugin === "function"
-            ) {
-              log.success(`success hook live webpack：${webpackExports.id}`);
-              const version = value?.VERSION;
-              log.success(`version：${version}`);
-              const start = value.prototype.start;
-              value.prototype.start = function (...args) {
-                const decoder = this?.decoder;
-                if (typeof decoder?.decode === "function") {
-                  log.success(`hook live message decode success`);
-                  const decode = decoder?.decode;
-                  this.decoder.decode = async function (...args2) {
-                    const [, method] = args2;
-                    const payload = await Reflect.apply(decode, this, args2);
-                    const flag = await DouYinLiveMessage.execFilter({ payload }, method);
-                    if (typeof flag === "boolean" && flag) {
-                      log.success(`过滤：`, payload);
-                      return;
-                    }
-                    return payload;
-                  };
-                }
-                if (typeof start === "function") return Reflect.apply(start, this, args);
-              };
-            }
-          });
-          return webpackExports;
-        }
-      );
-    },
     hookLiveMessageDecoder() {
       let cleaned = false;
       const cleanupFilter = DouYinLiveMessageFilter.init();
@@ -25813,42 +26888,73 @@
         for (let index = innerCleanups.length - 1; index >= 0; index--) innerCleanups[index]();
         innerCleanups.length = 0;
       };
-      domUtils
-        .wait(() => {
-          const decoder = unsafeWindow["__MESSAGE_INSTANCE__"]?.decoder;
-          return {
-            data: decoder,
-            success: typeof decoder?.decode === "function",
-          };
-        }, 5e3)
-        .then((decoder) => {
-          if (cleaned || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-          if (!decoder) {
-            log.warn("can't find live message decoder");
-            DouYinLiveMessage.filterMessage().forEach((item) => {
-              if (typeof item === "function") innerCleanups.push(item);
-              else if (item instanceof Element)
-                innerCleanups.push(() => {
-                  item.remove();
-                });
+      const mountFallbackDomFilter = () => {
+        DouYinLiveMessage.filterMessage().forEach((item) => {
+          if (typeof item === "function") innerCleanups.push(item);
+          else if (item instanceof Element)
+            innerCleanups.push(() => {
+              item.remove();
             });
-            return;
-          }
-          log.success("hook live message decode success");
-          const decode = decoder?.decode;
-          decoder.decode = async function (...args2) {
-            const [_, method] = args2;
-            const payload = await Reflect.apply(decode, this, args2);
-            const flag = await DouYinLiveMessage.execFilter({ payload }, method);
-            if (typeof flag === "boolean" && flag) return {};
-            return payload;
-          };
-          innerCleanups.push(() => {
-            decoder.decode = decode;
-          });
         });
+      };
+      const attachDecoder = (decoder) => {
+        if (cleaned || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+        if (!decoder || typeof decoder.decode !== "function") {
+          log.warn("can't find live message decoder");
+          mountFallbackDomFilter();
+          return;
+        }
+        const decoderPatchScope = new PatchScope({
+          owner: "live-message-decoder",
+          onError(error) {
+            log.warn("[DouYinHook] patch live message decoder failed", error);
+          },
+        });
+        if (
+          !decoderPatchScope.patchMethod(decoder, "decode", (originalDecode) => {
+            return async function (...args2) {
+              const [, method] = args2;
+              const payload = await Reflect.apply(originalDecode, this, args2);
+              try {
+                const flag = await DouYinLiveMessage.execFilter({ payload }, method);
+                if (typeof flag === "boolean" && flag) return {};
+              } catch (error) {
+                log.error("[DouYinHook] live message filter threw, falling back to original payload", error);
+              }
+              return payload;
+            };
+          })
+        ) {
+          decoderPatchScope.restore();
+          log.warn("[DouYinHook] live message decoder is non-patchable, falling back to DOM message filter");
+          mountFallbackDomFilter();
+          return;
+        }
+        log.success("hook live message decode success");
+        innerCleanups.push(() => {
+          decoderPatchScope.restore();
+        });
+      };
+      const readDecoder = () => {
+        return Reflect.get(_unsafeWindow, "__MESSAGE_INSTANCE__")?.decoder;
+      };
+      const immediateDecoder = readDecoder();
+      if (typeof immediateDecoder?.decode === "function") attachDecoder(immediateDecoder);
+      else
+        domUtils
+          .wait(() => {
+            const decoder = readDecoder();
+            return {
+              data: decoder,
+              success: typeof decoder?.decode === "function",
+            };
+          }, 5e3)
+          .then((decoder) => {
+            attachDecoder(decoder ?? void 0);
+          });
       return [
         () => {
+          if (cleaned) return;
           cleaned = true;
           runInnerCleanups();
           cleanupFilter();
@@ -25858,72 +26964,52 @@
   };
   var BlockLeftNavigator = {
     init() {
-      Panel.exec(
-        ["shieldLeftNavigator", "search-shieldLeftNavigator"],
-        () => {
-          return this.shieldLeftNavigator();
-        },
-        (keyList) => {
-          const [mainKey, childKey] = keyList;
-          const mainValue = Panel.getValue(mainKey);
-          const childValue = Panel.getValue(childKey);
-          if (DouYinRouter.isSearch()) {
-            if (childValue == 1) return true;
-            else if (childValue == 0) return false;
-          }
-          return mainValue;
-        }
-      ).then((result) => {
-        if (result)
-          Panel.addUrlChangeWithExecMenuOnceListener(result.keyList, () => {
-            return result.reload();
-          });
-      });
-      Panel.execMenuOnce("shieldLeftNavigator-tab-home", () => {
-        return this.block_tab_home();
-      });
-      Panel.execMenuOnce("shieldLeftNavigator-tab-recommend", () => {
-        return this.block_tab_recommend();
-      });
-      Panel.execMenuOnce("shieldLeftNavigator-tab-follow", () => {
-        return this.block_tab_follow();
-      });
-      Panel.execMenuOnce("shieldLeftNavigator-tab-friend", () => {
-        return this.block_tab_friend();
-      });
-      Panel.execMenuOnce("shieldLeftNavigator-tab-user_self", () => {
-        return this.block_tab_user_self();
-      });
-      Panel.execMenuOnce("shieldLeftNavigator-tab-live", () => {
-        return this.block_tab_live();
-      });
-      Panel.execMenuOnce("shieldLeftNavigator-tab-vs", () => {
-        return this.block_tab_vs();
-      });
-      Panel.execMenuOnce("shieldLeftNavigator-tab-series", () => {
-        return this.block_tab_series();
-      });
-      Panel.execMenuOnce("shieldLeftNavigator-tab-microgame", () => {
-        return this.block_tab_microgame();
-      });
-      Panel.execMenuOnce("shieldLeftNavigator-tab-ai-search", () => {
-        return this.block_tab_ai_search();
-      });
-      Panel.execMenuOnce("shieldLeftNavigator-tab-activity", () => {
-        return this.block_tab_activity();
-      });
-      Panel.execMenuOnce("shieldLeftNavigator-panel-menu-setting", () => {
-        return this.block_panel_menu_setting();
-      });
-      Panel.execMenuOnce("shieldLeftNavigator-panel-menu-about", () => {
-        return this.block_panel_menu_about();
-      });
-      Panel.execMenuOnce("shieldLeftNavigator-panel-menu-q_a", () => {
-        return this.block_panel_menu_q_a();
-      });
-      Panel.execMenuOnce("shieldLeftNavigator-panel-menu-survey", () => {
-        return this.block_panel_menu_survey();
-      });
+      douYinFeatureRuntime.registerMany([
+        defineMenuFeature({
+          id: "dy-block-left-navigator",
+          scope: "global",
+          order: -50,
+          keys: ["shieldLeftNavigator", "search-shieldLeftNavigator"],
+          reconcileOnRouteChange: true,
+          trackValues: false,
+          isEnabled: ({ route, settings }) => {
+            const mainValue = settings.isEnabled("shieldLeftNavigator");
+            const childValue = settings.get("search-shieldLeftNavigator");
+            if (route.isSearch) {
+              if (childValue == 1) return true;
+              if (childValue == 0) return false;
+            }
+            return mainValue;
+          },
+          mount: () => this.shieldLeftNavigator(),
+        }),
+        ...[
+          ["shieldLeftNavigator-tab-home", () => this.block_tab_home()],
+          ["shieldLeftNavigator-tab-recommend", () => this.block_tab_recommend()],
+          ["shieldLeftNavigator-tab-follow", () => this.block_tab_follow()],
+          ["shieldLeftNavigator-tab-friend", () => this.block_tab_friend()],
+          ["shieldLeftNavigator-tab-user_self", () => this.block_tab_user_self()],
+          ["shieldLeftNavigator-tab-live", () => this.block_tab_live()],
+          ["shieldLeftNavigator-tab-vs", () => this.block_tab_vs()],
+          ["shieldLeftNavigator-tab-series", () => this.block_tab_series()],
+          ["shieldLeftNavigator-tab-microgame", () => this.block_tab_microgame()],
+          ["shieldLeftNavigator-tab-ai-search", () => this.block_tab_ai_search()],
+          ["shieldLeftNavigator-tab-activity", () => this.block_tab_activity()],
+          ["shieldLeftNavigator-panel-menu-setting", () => this.block_panel_menu_setting()],
+          ["shieldLeftNavigator-panel-menu-about", () => this.block_panel_menu_about()],
+          ["shieldLeftNavigator-panel-menu-q_a", () => this.block_panel_menu_q_a()],
+          ["shieldLeftNavigator-panel-menu-survey", () => this.block_panel_menu_survey()],
+        ].map(([key, mountFn]) =>
+          defineMenuFeature({
+            id: `dy-block-left-nav:${key}`,
+            scope: "global",
+            order: -50,
+            keys: key,
+            trackValues: false,
+            mount: mountFn,
+          })
+        ),
+      ]);
     },
     shieldLeftNavigator() {
       log.info("【屏蔽】左侧导航栏");
@@ -26007,9 +27093,16 @@
   };
   var blockLeftNavigatorOther = {
     init() {
-      Panel.execMenuOnce("shieldLeftNavigator-tab-follow-red-dot", () => {
-        return this.tabFollowRedHot();
-      });
+      douYinFeatureRuntime.register(
+        defineMenuFeature({
+          id: "dy-block-left-nav:shieldLeftNavigator-tab-follow-red-dot",
+          scope: "global",
+          order: -50,
+          keys: "shieldLeftNavigator-tab-follow-red-dot",
+          trackValues: false,
+          mount: () => this.tabFollowRedHot(),
+        })
+      );
     },
     tabFollowRedHot() {
       log.info(`【屏蔽】左侧导航栏关注右边的小红点`);
@@ -26021,24 +27114,25 @@
   };
   var BlockSearchFrame = {
     init() {
-      Panel.execMenuOnce("shieldSearch", () => {
-        return this.shieldSearch();
-      });
-      Panel.execMenuOnce("blockSearchButton", () => {
-        return this.blockSearchButton();
-      });
-      Panel.execMenuOnce("blockSearchSuggestion", () => {
-        return this.blockSearchSuggestion();
-      });
-      Panel.execMenuOnce("shieldSearchPlaceholder", () => {
-        return this.shieldSearchPlaceholder();
-      });
-      Panel.execMenuOnce("shieldSearchGuessYouWantToSearch", () => {
-        return this.shieldSearchGuessYouWantToSearch();
-      });
-      Panel.execMenuOnce("shieldSearchTiktokHotspot", () => {
-        return this.shieldSearchTiktokHotspot();
-      });
+      douYinFeatureRuntime.registerMany(
+        [
+          ["shieldSearch", () => this.shieldSearch()],
+          ["blockSearchButton", () => this.blockSearchButton()],
+          ["blockSearchSuggestion", () => this.blockSearchSuggestion()],
+          ["shieldSearchPlaceholder", () => this.shieldSearchPlaceholder()],
+          ["shieldSearchGuessYouWantToSearch", () => this.shieldSearchGuessYouWantToSearch()],
+          ["shieldSearchTiktokHotspot", () => this.shieldSearchTiktokHotspot()],
+        ].map(([key, mountFn]) =>
+          defineMenuFeature({
+            id: `dy-block-search-frame:${key}`,
+            scope: "global",
+            order: -50,
+            keys: key,
+            trackValues: false,
+            mount: mountFn,
+          })
+        )
+      );
     },
     shieldSearch() {
       log.info("【屏蔽】搜索框");
@@ -26048,7 +27142,10 @@
     },
     blockSearchButton() {
       log.info(`【屏蔽】搜索按钮`);
-      return addBlockCSS('div:empty:has(+button[data-e2e="searchbar-button"])', 'button[data-e2e="searchbar-button"]');
+      return addBlockCSS(
+        '#douyin-header div:empty:has(+button[data-e2e="searchbar-button"])',
+        'button[data-e2e="searchbar-button"]'
+      );
     },
     blockSearchSuggestion() {
       log.info(`【屏蔽】搜索建议`);
@@ -26087,82 +27184,45 @@
   };
   var BlockTopNavigator = {
     init() {
-      Panel.execMenuOnce(
-        "shieldClientTip",
-        () => {
-          return this.shieldClientTip();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldFillingBricksAndStones",
-        () => {
-          return this.shieldFillingBricksAndStones();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldClient",
-        () => {
-          return this.shieldClient();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldQuickAccess",
-        () => {
-          return this.shieldQuickAccess();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldNotifitation",
-        () => {
-          return this.shieldNotifitation();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldPrivateMessage",
-        () => {
-          return this.shieldPrivateMessage();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldSubmission",
-        () => {
-          return this.shieldSubmission();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldWallpaper",
-        () => {
-          return this.shieldWallpaper();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce("shield-topNav-rightMenu", () => {
-        return this.shieldRightMenu();
-      });
-      Panel.execMenuOnce("shield-topNav-rightMenu-more", () => {
-        return this.shieldRightMenuMore();
-      });
-      Panel.execMenuOnce("shield-topNav-rightMenu-loginAvatar", () => {
-        return this.shieldRightMenuLoginAvatar();
-      });
-      Panel.execMenuOnce("shield-topNav-ai-search", () => {
-        return this.shieldAISearch();
-      });
+      const routeVariantBindings = [
+        ["shieldClientTip", () => this.shieldClientTip()],
+        ["shieldFillingBricksAndStones", () => this.shieldFillingBricksAndStones()],
+        ["shieldClient", () => this.shieldClient()],
+        ["shieldQuickAccess", () => this.shieldQuickAccess()],
+        ["shieldNotifitation", () => this.shieldNotifitation()],
+        ["shieldPrivateMessage", () => this.shieldPrivateMessage()],
+        ["shieldSubmission", () => this.shieldSubmission()],
+        ["shieldWallpaper", () => this.shieldWallpaper()],
+      ];
+      const staticBindings = [
+        ["shield-topNav-rightMenu", () => this.shieldRightMenu()],
+        ["shield-topNav-rightMenu-more", () => this.shieldRightMenuMore()],
+        ["shield-topNav-rightMenu-loginAvatar", () => this.shieldRightMenuLoginAvatar()],
+        ["shield-topNav-ai-search", () => this.shieldAISearch()],
+      ];
+      douYinFeatureRuntime.registerMany([
+        ...routeVariantBindings.map(([key, mountFn]) => ({
+          id: `dy-block-top-nav:${key}`,
+          scope: "route",
+          order: -50,
+          settings: [key],
+          resolveStateKey: ({ route, settings }) => {
+            if (!settings.isEnabled(key)) return null;
+            return route.isSearch ? "search" : route.isLive ? "live" : "index";
+          },
+          mount: mountFn,
+        })),
+        ...staticBindings.map(([key, mountFn]) =>
+          defineMenuFeature({
+            id: `dy-block-top-nav:${key}`,
+            scope: "global",
+            order: -50,
+            keys: key,
+            trackValues: false,
+            mount: mountFn,
+          })
+        ),
+      ]);
     },
     shieldTopNavigator() {
       log.info("【屏蔽】顶部导航栏");
@@ -26247,7 +27307,7 @@
       if (DouYinRouter.isSearch())
         result.push(
           addBlockCSS(
-            'div:has(> div[data-e2e="something-button"] path[d="M18.404 19.018h-12v-1.5h12v1.5zM11.654 13.457v-8.19h1.5v8.19l3.22-3.22 1.06 1.061-4.5 4.5a.75.75 0 01-1.06 0l-4.5-4.5 1.06-1.06 3.22 3.22z"])',
+            'header div:has(> div[data-e2e="something-button"] path[d="M18.404 19.018h-12v-1.5h12v1.5zM11.654 13.457v-8.19h1.5v8.19l3.22-3.22 1.06 1.061-4.5 4.5a.75.75 0 01-1.06 0l-4.5-4.5 1.06-1.06 3.22 3.22z"])',
             'div[id^="douyin-header-menu"] >  div > div > div:has(a[download^="douyin-downloader"])'
           )
         );
@@ -26272,7 +27332,7 @@
       );
       if (DouYinRouter.isSearch()) {
         let cleaned = false;
-        result.push(addBlockCSS("div:has(>div>div>.quick-access-nav-icon)"), () => {
+        result.push(addBlockCSS("header div:has(>div>div>.quick-access-nav-icon)"), () => {
           cleaned = true;
         });
         domUtils.waitNode('li.semi-dropdown-item[role="menuitem"]:contains("快捷访问")', 1e4).then(($semi) => {
@@ -26422,13 +27482,22 @@
   var DouYinBlockAdaptation = { init() {} };
   var DouYinBlock = {
     init() {
-      BlockLeftNavigator.init();
-      blockLeftNavigatorOther.init();
-      BlockTopNavigator.init();
-      BlockSearchFrame.init();
-      DouYinBlockAdaptation.init();
-      Panel.execMenuOnce("block-continue-watching-phone-watching-live", () => {
-        return this.continueWatchingPhoneWatchingLive();
+      douYinFeatureRuntime.batch(() => {
+        BlockLeftNavigator.init();
+        blockLeftNavigatorOther.init();
+        BlockTopNavigator.init();
+        BlockSearchFrame.init();
+        DouYinBlockAdaptation.init();
+        douYinFeatureRuntime.register(
+          defineMenuFeature({
+            id: "dy-block-continue-watching-phone-live",
+            scope: "global",
+            order: -50,
+            keys: "block-continue-watching-phone-watching-live",
+            trackValues: false,
+            mount: () => this.continueWatchingPhoneWatchingLive(),
+          })
+        );
       });
     },
     continueWatchingPhoneWatchingLive() {
@@ -26440,7 +27509,7 @@
   };
   var DouYinChannel = { init() {} };
   var block_default$8 =
-    '/* 从顶部往下弹出的下载抖音电脑版的drawer提示 */\n#douyin-web-download-guide-container\n/* 视频信息区域的 及时接收作品更新提醒 下载电脑客户端 */\n/* 但是这个CSS又会屏蔽右键菜单 */\n/*.basePlayerContainer xg-bar.xg-right-bar + div:not(:has(>svg))*/ ,\n/* 下载客户端，使用壁纸 */\ndiv:has(+#wallpaper-modal),\n/* 下载客户端，实时接收消息通知 */\n/* 下载客户端，实时接收好友消息 */\ndiv:has(> a[download*="douyin-downloade"]):has(+.popShadowAnimation),\ndiv:has(> a[download*="douyin-downloade"]):has(+div>[data-e2e="listDlgTest-container"]),\n/* 客户端登录访问更便捷 */\ndiv:has(> a[download*="douyin-downloade"]):has(+.userMenuPanelShadowAnimation),\n/* 前往电脑客户端，即享下载视频 */\n[data-e2e="video-share-container"] div:has(>div>div> a[download*="douyin-downloader"]):first-child,\n/* so.douyin.com的广告item */\n.card-item:has(.h5-ad-video-card),\n.card-item:has([data-is-ad="true"]),\n/* 左侧导航栏的下面的下载抖音精选 */\n[data-e2e="douyin-navigation"] div:has(>div:first-child>img[src*="douyin-pc-web"]),\n/* 左上角顶部的 抖音精选 */\n#douyin-navigation > a[href*="/jingxuan"]:empty,\n/* 直播页面 左侧导航栏的下面的下载抖音精选 */\n[data-e2e="douyin-navigation"] div:has(>div:only-child>img[src*="/webcast/douyin_live/media/"]),\n[data-e2e="douyin-navigation"] div:only-child:has(>img[src*="/webcast/douyin_live/media/"]) {\n  display: none !important;\n}\n';
+    '/* 从顶部往下弹出的下载抖音电脑版的drawer提示 */\n#douyin-web-download-guide-container,\n/* 由 DouYin.removeAds() 增量门控打标：壁纸引导 / 消息通知下载客户端 / 客户端登录引导（避免全站裸 div:has 与双重 :has():has()） */\n[data-dy-block-global-banner="true"],\n/* 前往电脑客户端，即享下载视频 */\n[data-e2e="video-share-container"] div:has(>div>div> a[download*="douyin-downloader"]):first-child,\n/* so.douyin.com的广告item */\n.card-item:has(.h5-ad-video-card),\n.card-item:has([data-is-ad="true"]),\n/* 左侧导航栏的下面的下载抖音精选 */\n[data-e2e="douyin-navigation"] div:has(>div:first-child>img[src*="douyin-pc-web"]),\n/* 左上角顶部的 抖音精选 */\n#douyin-navigation > a[href*="/jingxuan"]:empty,\n/* 直播页面 左侧导航栏的下面的下载抖音精选 */\n[data-e2e="douyin-navigation"] div:has(>div:only-child>img[src*="/webcast/douyin_live/media/"]),\n[data-e2e="douyin-navigation"] div:only-child:has(>img[src*="/webcast/douyin_live/media/"]) {\n  display: none !important;\n}\n';
   var DouYinGestureBackHashConfig = { videoCommentDrawer: "videoCommentDrawer" };
   var DouYinGestureBackClearHash = () => {
     const findValue = Object.values(DouYinGestureBackHashConfig).find((hash) => {
@@ -26453,9 +27522,19 @@
   };
   var DouYinRedirect = {
     init() {
-      Panel.execMenu("douyin-redirect-url-home-to-root", () => {
-        this.redirectUrlHomeToRoot();
-      });
+      douYinFeatureRuntime.register(
+        defineMenuFeature({
+          id: "douyin-redirect-url-home-to-root",
+          scope: "route",
+          order: -95,
+          keys: "douyin-redirect-url-home-to-root",
+          remountOnRouteChange: true,
+          trackValues: false,
+          mount: () => {
+            this.redirectUrlHomeToRoot();
+          },
+        })
+      );
     },
     redirectUrlHomeToRoot() {
       if (window.location.pathname === "/home") {
@@ -26466,9 +27545,16 @@
   };
   var DouYinFollowBlock = {
     init() {
-      Panel.execMenuOnce("dy-follow-blockUserLiveFlashingAvatar", () => {
-        return this.blockUserLiveFlashingAvatar();
-      });
+      douYinFeatureRuntime.register(
+        defineMenuFeature({
+          id: "dy-follow-block-live-flashing-avatar",
+          scope: "route",
+          keys: "dy-follow-blockUserLiveFlashingAvatar",
+          matchRoute: (route) => route.isFollow && !route.isLive,
+          trackValues: false,
+          mount: () => this.blockUserLiveFlashingAvatar(),
+        })
+      );
     },
     blockUserLiveFlashingAvatar() {
       log.info(`【屏蔽】用户直播时闪烁的头像`);
@@ -26492,9 +27578,16 @@
   };
   var DouYinHotBlock = {
     init() {
-      Panel.execMenuOnce("dy-hot-blockRightHotList", () => {
-        return this.blockRightHotList();
-      });
+      douYinFeatureRuntime.register(
+        defineMenuFeature({
+          id: "dy-hot-block-right-hot-list",
+          scope: "route",
+          keys: "dy-hot-blockRightHotList",
+          matchRoute: (route) => route.isHot,
+          trackValues: false,
+          mount: () => this.blockRightHotList(),
+        })
+      );
     },
     blockRightHotList() {
       log.info(`【屏蔽】右侧抖音热榜`);
@@ -26516,10 +27609,23 @@
     return new Promise((resolve) => {
       let settled = false;
       let timeoutId;
+      let rafId;
+      let fallbackTimerId;
       let observer = null;
+      const cancelScheduledCheck = () => {
+        if (rafId !== void 0 && typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(rafId);
+          rafId = void 0;
+        }
+        if (fallbackTimerId !== void 0) {
+          clearTimeout(fallbackTimerId);
+          fallbackTimerId = void 0;
+        }
+      };
       const finish = (value) => {
         if (settled) return;
         settled = true;
+        cancelScheduledCheck();
         if (timeoutId !== void 0) {
           clearTimeout(timeoutId);
           timeoutId = void 0;
@@ -26541,8 +27647,36 @@
         const found = domUtils.selector(selector);
         if (found) finish(found);
       };
+      const scheduleCheck = () => {
+        if (settled || rafId !== void 0 || fallbackTimerId !== void 0) return;
+        if (
+          typeof requestAnimationFrame === "function" &&
+          (typeof document === "undefined" || document.hidden !== true)
+        ) {
+          rafId = requestAnimationFrame(() => {
+            rafId = void 0;
+            if (fallbackTimerId !== void 0) {
+              clearTimeout(fallbackTimerId);
+              fallbackTimerId = void 0;
+            }
+            checkSelector();
+          });
+          fallbackTimerId = setTimeout(() => {
+            fallbackTimerId = void 0;
+            if (rafId !== void 0 && typeof cancelAnimationFrame === "function") {
+              cancelAnimationFrame(rafId);
+              rafId = void 0;
+            }
+            checkSelector();
+          }, 100);
+        } else
+          fallbackTimerId = setTimeout(() => {
+            fallbackTimerId = void 0;
+            checkSelector();
+          }, 16);
+      };
       signal?.addEventListener("abort", onAbort, { once: true });
-      observer = new MutationObserver(checkSelector);
+      observer = new MutationObserver(scheduleCheck);
       try {
         observer.observe(observeRoot, {
           childList: true,
@@ -26756,15 +27890,87 @@
     },
   };
   var DouYinVideoElementAutoHideInjectAttr = "data-is-inject-mouse-hide";
+  var DouYinVideoElementAutoHideRoleAttr = "data-dy-autohide-role";
+  var sharedHoverHosts = new WeakMap();
+  var releaseHoverHostSlotIfEmpty = (host, attr, attrMap, slot) => {
+    if (slot.members.size > 0) return;
+    slot.detachHostListeners();
+    attrMap.delete(attr);
+    if (host.hasAttribute(attr)) host.removeAttribute(attr);
+    if (attrMap.size === 0) sharedHoverHosts.delete(host);
+  };
+  var addHoverHostMember = (host, attr, member) => {
+    let attrMap = sharedHoverHosts.get(host);
+    if (!attrMap) {
+      attrMap = new Map();
+      sharedHoverHosts.set(host, attrMap);
+    }
+    let slot = attrMap.get(attr);
+    if (!slot) {
+      const members = new Set();
+      const onHostMouseLeave = () => {
+        members.clear();
+        const currentAttrMap = sharedHoverHosts.get(host);
+        const currentSlot = currentAttrMap?.get(attr);
+        if (currentAttrMap && currentSlot) releaseHoverHostSlotIfEmpty(host, attr, currentAttrMap, currentSlot);
+      };
+      const onHostMouseOver = () => {
+        let changed = false;
+        members.forEach((tracked) => {
+          if (!tracked.isConnected || (typeof host.contains === "function" && !host.contains(tracked))) {
+            members.delete(tracked);
+            changed = true;
+          }
+        });
+        if (changed) {
+          const currentAttrMap = sharedHoverHosts.get(host);
+          const currentSlot = currentAttrMap?.get(attr);
+          if (currentAttrMap && currentSlot) releaseHoverHostSlotIfEmpty(host, attr, currentAttrMap, currentSlot);
+        }
+      };
+      host.addEventListener("mouseleave", onHostMouseLeave);
+      host.addEventListener("mouseover", onHostMouseOver);
+      slot = {
+        members,
+        detachHostListeners() {
+          host.removeEventListener("mouseleave", onHostMouseLeave);
+          host.removeEventListener("mouseover", onHostMouseOver);
+        },
+      };
+      attrMap.set(attr, slot);
+    }
+    slot.members.add(member);
+    if (host.getAttribute(attr) !== "true") host.setAttribute(attr, "true");
+  };
+  var removeHoverHostMember = (host, attr, member) => {
+    if (!host) return;
+    const attrMap = sharedHoverHosts.get(host);
+    const slot = attrMap?.get(attr);
+    if (!attrMap || !slot) return;
+    slot.members.delete(member);
+    releaseHoverHostSlotIfEmpty(host, attr, attrMap, slot);
+  };
   var createElementAutoHideTaskId = (delayTimeKey, selectors) => {
     const text = `${delayTimeKey}:${selectors.join("|")}`;
     let hash = 0;
     for (let index = 0; index < text.length; index++) hash = (hash * 31 + text.charCodeAt(index)) | 0;
     return `player.elementAutoHide.${delayTimeKey}.${Math.abs(hash).toString(36)}`;
   };
-  var DouYinVideoElementAutoHide = (delayTimeKey, selectors, opacityIsImportant = true, candidateScan) => {
+  var DouYinVideoElementAutoHide = (
+    delayTimeKey,
+    selectors,
+    opacityIsImportant = true,
+    candidateScan,
+    extraOptions
+  ) => {
     const opacityShowAttrName = "data-opacity-show";
     const opacityHideAttrName = "data-opacity-hide";
+    const roleValue = extraOptions?.role;
+    const delayedCssSelectors =
+      extraOptions?.delayedCssSelectors && extraOptions.delayedCssSelectors.length > 0
+        ? extraOptions.delayedCssSelectors
+        : selectors;
+    const hoverGroup = extraOptions?.hoverGroup;
     const result = [];
     const delayTime = Panel.getDynamicValue(delayTimeKey, Panel.getDefaultValue(delayTimeKey));
     result.push(delayTime.destory);
@@ -26787,7 +27993,7 @@
             `;
       else
         return `
-            ${selectors.join(",")}{
+            ${delayedCssSelectors.join(",")}{
                 transition: opacity .3s linear !important;
 
                 &[${opacityHideAttrName}]{
@@ -26804,13 +28010,18 @@
     };
     const $style = addStyle(hideCSSText());
     result.push($style);
-    const listenerId = Panel.addValueChangeListener(delayTimeKey, (key, newValue) => {
-      domUtils.html($style, hideCSSText(newValue));
+    const elementStates = new Map();
+    const listenerId = Panel.addValueChangeListener(delayTimeKey, (_key, newValue) => {
+      const normalizedDelay =
+        typeof newValue === "number" && Number.isFinite(newValue) ? Math.max(0, newValue) : (delayTime.value ?? 0);
+      domUtils.html($style, hideCSSText(normalizedDelay));
+      [...elementStates.values()].forEach((state) => {
+        state.reschedule(normalizedDelay);
+      });
     });
     result.push(() => {
       Panel.removeValueChangeListener(listenerId);
     });
-    const elementStates = new Map();
     const observerTarget = document.body || document.documentElement;
     const uninjectedSelectors = selectors.map(
       (selector) => `${selector.trim()}:not([${DouYinVideoElementAutoHideInjectAttr}])`
@@ -26830,9 +28041,12 @@
               }
               if (!target.hasAttribute("data-is-inject-mouse-hide") && target.matches(uninjectedSelector)) {
                 target.setAttribute(DouYinVideoElementAutoHideInjectAttr, "");
+                if (roleValue && target.getAttribute("data-dy-autohide-role") !== roleValue)
+                  target.setAttribute(DouYinVideoElementAutoHideRoleAttr, roleValue);
                 state.show();
                 state.hide(true);
-              }
+              } else if (roleValue && target.getAttribute("data-dy-autohide-role") !== roleValue)
+                target.setAttribute(DouYinVideoElementAutoHideRoleAttr, roleValue);
             }
           })
         : null;
@@ -26841,8 +28055,12 @@
         DouYinPerformance.measure("player.observer.elementAutoHide.intersection", () => {
           for (let index = 0; index < entries.length; index++) {
             const entry = entries[index];
-            if (!entry.isIntersecting) continue;
-            const state = elementStates.get(entry.target);
+            const target = entry.target;
+            if (!entry.isIntersecting) {
+              if (!target.isConnected) elementStates.get(target)?.cleanup();
+              continue;
+            }
+            const state = elementStates.get(target);
             if (!state) continue;
             state.show();
             state.hide(true);
@@ -26902,6 +28120,8 @@
             const existingState = elementStates.get($el);
             if (existingState) {
               $el.setAttribute(DouYinVideoElementAutoHideInjectAttr, "");
+              if (roleValue && $el.getAttribute("data-dy-autohide-role") !== roleValue)
+                $el.setAttribute(DouYinVideoElementAutoHideRoleAttr, roleValue);
               existingState.show();
               existingState.hide(true);
               return;
@@ -26909,34 +28129,89 @@
             if ($el.querySelector(`[data-is-inject-mouse-hide]`)) return;
             if ($el.closest(`[data-is-inject-mouse-hide]`)) return;
             $el.setAttribute(DouYinVideoElementAutoHideInjectAttr, "");
+            if (roleValue && $el.getAttribute("data-dy-autohide-role") !== roleValue)
+              $el.setAttribute(DouYinVideoElementAutoHideRoleAttr, roleValue);
+            let activeHoverHost = null;
+            let onMouseEnter;
+            let onMouseLeave;
+            if (hoverGroup) {
+              onMouseEnter = () => {
+                if (!$el.isConnected) return;
+                const nextHost = hoverGroup.resolveHost($el);
+                if (activeHoverHost && activeHoverHost !== nextHost)
+                  removeHoverHostMember(activeHoverHost, hoverGroup.attr, $el);
+                activeHoverHost = nextHost;
+                if (nextHost) addHoverHostMember(nextHost, hoverGroup.attr, $el);
+              };
+              onMouseLeave = () => {
+                if (activeHoverHost) {
+                  removeHoverHostMember(activeHoverHost, hoverGroup.attr, $el);
+                  activeHoverHost = null;
+                }
+              };
+              $el.addEventListener("mouseenter", onMouseEnter);
+              $el.addEventListener("mouseleave", onMouseLeave);
+            }
             const state = {
               timerId: void 0,
+              pendingHide: false,
               show() {
                 clearTimeout(state.timerId);
+                state.timerId = void 0;
+                state.pendingHide = false;
                 if (delayTime.value === 0) $el.setAttribute(opacityShowAttrName, "");
                 else {
                   $el.removeAttribute(opacityHideAttrName);
                   $el.setAttribute(opacityShowAttrName, "");
                 }
               },
-              hide(isEnableDelayTime = false) {
+              hide(isEnableDelayTime = false, overrideDelayTime) {
                 clearTimeout(state.timerId);
-                if (isEnableDelayTime) {
+                state.timerId = void 0;
+                const effectiveDelay = overrideDelayTime ?? delayTime.value ?? 0;
+                if (isEnableDelayTime && effectiveDelay > 0) {
+                  state.pendingHide = true;
                   state.timerId = setTimeout(() => {
-                    state.hide(!isEnableDelayTime);
-                  }, delayTime.value);
+                    state.timerId = void 0;
+                    state.pendingHide = false;
+                    state.hide(false, delayTime.value ?? 0);
+                  }, effectiveDelay);
                   return;
                 }
-                if (delayTime.value === 0) $el.removeAttribute(opacityShowAttrName);
-                else {
+                state.pendingHide = false;
+                if (effectiveDelay <= 0) {
+                  $el.removeAttribute(opacityShowAttrName);
+                  $el.removeAttribute(opacityHideAttrName);
+                } else {
                   $el.setAttribute(opacityHideAttrName, "");
                   $el.removeAttribute(opacityShowAttrName);
                 }
               },
+              reschedule(nextDelayTime) {
+                if (!$el.isConnected) {
+                  state.cleanup();
+                  return;
+                }
+                if (state.pendingHide) state.hide(nextDelayTime > 0, nextDelayTime);
+                else if (!$el.hasAttribute(opacityShowAttrName))
+                  if (nextDelayTime <= 0) $el.removeAttribute(opacityHideAttrName);
+                  else $el.setAttribute(opacityHideAttrName, "");
+              },
               cleanup() {
                 clearTimeout(state.timerId);
+                state.timerId = void 0;
+                state.pendingHide = false;
+                if (hoverGroup) {
+                  if (onMouseEnter) $el.removeEventListener("mouseenter", onMouseEnter);
+                  if (onMouseLeave) $el.removeEventListener("mouseleave", onMouseLeave);
+                  if (activeHoverHost) {
+                    removeHoverHostMember(activeHoverHost, hoverGroup.attr, $el);
+                    activeHoverHost = null;
+                  }
+                }
                 sharedInterObserver.unobserve($el);
                 $el.removeAttribute(DouYinVideoElementAutoHideInjectAttr);
+                if (roleValue) $el.removeAttribute(DouYinVideoElementAutoHideRoleAttr);
                 $el.removeAttribute(opacityShowAttrName);
                 $el.removeAttribute(opacityHideAttrName);
                 elementStates.delete($el);
@@ -26946,7 +28221,9 @@
             sharedInterObserver.observe($el);
             attrRestoreObserver?.observe($el, {
               attributes: true,
-              attributeFilter: [DouYinVideoElementAutoHideInjectAttr],
+              attributeFilter: roleValue
+                ? [DouYinVideoElementAutoHideInjectAttr, DouYinVideoElementAutoHideRoleAttr]
+                : [DouYinVideoElementAutoHideInjectAttr],
             });
           });
         },
@@ -26987,6 +28264,438 @@
     });
     return result;
   };
+  var PLAYER_BLOCK_ATTR = {
+    "comment-reply": "data-dy-block-comment-reply",
+    "comment-share": "data-dy-block-comment-share",
+    "comment-like": "data-dy-block-comment-like",
+    "comment-dislike": "data-dy-block-comment-dislike",
+    "right-author-avatar": "data-dy-block-right-author-avatar",
+    "right-like": "data-dy-block-right-like",
+    "right-comment": "data-dy-block-right-comment",
+    "right-collect": "data-dy-block-right-collect",
+    "right-share": "data-dy-block-right-share",
+    "right-more": "data-dy-block-right-more",
+    "right-listen": "data-dy-block-right-listen",
+    "right-related": "data-dy-block-right-related",
+    "right-ai-douyin": "data-dy-block-right-ai-douyin",
+    "right-live-avatar-badge": "data-dy-block-right-live-avatar-badge",
+    "video-info-wrap-host": "data-dy-block-video-info-host",
+    "video-info-wrap-island-host": "data-dy-block-video-info-island-host",
+    "title-top-tag": "data-dy-block-title-top-tag",
+    "video-tag": "data-dy-block-video-tag",
+    "ai-screen": "data-dy-block-ai-screen",
+    "safety-bar": "data-dy-block-safety-bar",
+  };
+  var SVG_PATH_COMMENT_REPLY =
+    "M6 17.617C6 11.561 11.578 7 18 7s12 4.561 12 10.617c0 3.036-1.51 5.529-3.749 7.728-.187.184-.381.364-.58.54-1.925 2.082-3.911 3.417-5.847 3.973-.77.221-1.702.242-2.454-.381-.68-.564-.837-1.361-.878-1.823a3.848 3.848 0 0 1-.01-.136C10.898 26.91 6 23.264 6 17.617zM18 10c-5.177 0-9 3.602-9 7.617 0 3.867 3.794 6.992 9.152 6.992h1.5v1.717l-.06.206c0-.001-.03.104-.06.259 1.155-.46 2.515-1.394 3.984-2.996l.056-.06.063-.055c.182-.16.353-.318.514-.475C26.075 21.312 27 19.543 27 17.617 27 13.602 23.177 10 18 10z";
+  var SVG_PATH_COMMENT_SHARE =
+    "M12.066 5.295l-.553.578.553-.578zM10.281 7.3v.8h.8v-.8h-.8zm-.213.002l-.022.8h.035l-.013-.8zM4.823 9.35l.585.545-.585-.545zm-1.821 4.688l.8.024v-.049l-.8.025zm.632.765l-.703-.383.703.383zm6.647-2.056h.8v-.67l-.658-.118-.142.787zm1.754 1.965l.53.6-.53-.6zm4.275-3.776l.53.599-.53-.6zm.03-1.554l.553-.578-.553.578zm-5.259-3.326c0-.224.27-.34.432-.184l1.106-1.156c-1.18-1.13-3.138-.293-3.138 1.34h1.6zm0 1.244V6.057h-1.6v1.244h1.6zm-1 .801l.2-.001V6.5c-.076 0-.152 0-.228.002l.028 1.6zM5.408 9.896c1.605-1.72 3.93-1.813 4.638-1.794l.043-1.6c-.813-.021-3.754.054-5.851 2.303l1.17 1.091zm-1.607 4.118c-.014-.44.096-1.169.373-1.963.275-.79.69-1.572 1.234-2.155l-1.17-1.09c-.738.79-1.25 1.788-1.575 2.718-.322.924-.483 1.853-.461 2.54l1.6-.05zm-.87.407a.463.463 0 0 1 .234-.208.558.558 0 0 1 .485.034c.158.09.187.207.178.177a1.205 1.205 0 0 1-.027-.36l-1.6-.049c-.01.335.02.639.104.9.084.26.247.546.55.72.318.183.66.165.921.056.246-.101.442-.286.56-.504l-1.405-.766zm7.35-1.673l.141-.788h-.002l-.005-.001-.014-.003a3.758 3.758 0 0 0-.232-.034 11.84 11.84 0 0 0-2.684-.053c-1.532.15-3.549.708-4.554 2.552l1.405.766c.61-1.12 1.916-1.59 3.305-1.726a10.234 10.234 0 0 1 2.492.073h.007v.001l.141-.787zm.8 1.174v-1.175h-1.6v1.175h1.6zm.425.192a.255.255 0 0 1-.425-.192h-1.6c0 1.599 1.886 2.449 3.084 1.39l-1.06-1.198zm4.274-3.777l-4.274 3.777 1.059 1.199 4.274-3.777-1.059-1.199zm.007-.376a.255.255 0 0 1-.007.376l1.06 1.199c.813-.72.838-1.98.053-2.731L15.787 9.96zm-4.274-4.088l4.274 4.088 1.106-1.156-4.274-4.088-1.106 1.156z";
+  var SVG_PATH_COMMENT_LIKE =
+    "M7.646 4.168c-2.238 0-4.035 1.919-4.035 4.152l.002.13a.834.834 0 0 0-.001.073c.006.3.075.66.15.962.074.294.178.622.294.86.467 1.004 1.284 1.979 2.071 2.78a23.69 23.69 0 0 0 2.646 2.323l.015.012.012.01c.174.175.543.54 1.2.54h.019c.186 0 .63 0 1.028-.387l.033-.027c.033-.029.08-.067.14-.117l.003-.003c.436-.359 1.456-1.2 2.462-2.214.644-.646 1.312-1.396 1.822-2.17a7.94 7.94 0 0 0 .2-.318.84.84 0 0 0 .063-.13.956.956 0 0 1 .11-.214.835.835 0 0 0 .074-.144c.029-.073.05-.121.066-.154l.003-.007a.832.832 0 0 0 .147-.29c.125-.444.21-.835.219-1.316a.82.82 0 0 0-.002-.067 5.39 5.39 0 0 0 .002-.16c-.015-2.22-1.807-4.124-4.035-4.124-.845 0-1.667.262-2.316.789a4.029 4.029 0 0 0-2.392-.789zm7.076 4.153V8.424l-.002.07c0 .008 0 .022.002.039a3.065 3.065 0 0 1-.121.721 1.9 1.9 0 0 0-.078.144 3.297 3.297 0 0 0-.089.2c-.083.135-.137.24-.193.38a6.64 6.64 0 0 1-.124.195v.001c-.425.644-1.007 1.305-1.613 1.912l-.002.001a31.607 31.607 0 0 1-2.342 2.106l-.032.026-.12.1-.048-.046c-.05-.05-.119-.105-.152-.131l-.006-.005A22.003 22.003 0 0 1 7.32 11.96l-.003-.003c-.747-.76-1.408-1.577-1.753-2.323a3.149 3.149 0 0 1-.185-.555 3.468 3.468 0 0 1-.1-.553.964.964 0 0 0 0-.104V8.42a3.56 3.56 0 0 1-.001-.099c0-1.373 1.11-2.485 2.368-2.485.662 0 1.288.269 1.848.85a.833.833 0 0 0 1.282-.099c.33-.47.892-.751 1.578-.751 1.258 0 2.368 1.113 2.368 2.485z";
+  var SVG_PATH_COMMENT_DISLIKE =
+    "M15.58 8.58c0 .1 0 .21-.01.31v.13l-.01.06c-.04.44-.13.8-.27 1.22-.02.08-.06.15-.12.21h.01c-.04.07-.07.13-.1.19a.37.37 0 0 1-.05.11c-.07.11-.09.14-.13.23-.01.04-.03.07-.05.1-.67 1.09-1.71 2.14-2.56 2.91-.43.39-.83.72-1.12.97-.13.1-.25.19-.33.26l-.03.03-.11.08h-.01l-.01.02h-.01c-.1.11-.33.33-.67.41h-.01c-.09.04-.19.07-.29.08-.58.08-.95-.23-1.11-.37l-.03-.03c-.64-.45-1.27-.93-1.87-1.43-.98-.83-2.16-1.95-2.84-3.13-.14-.24-.26-.5-.36-.77-.11-.29-.2-.59-.25-.89h-.01v-.06l-.02-.14c-.29-2.05.92-4.16 2.92-4.45.15-.02.29-.03.43-.03.88 0 1.7.36 2.41.99.14.13.23.31.23.5l.02 1.29 1.3.96c.14.1.23.26.26.44.03.17-.01.35-.12.5l-.94 1.32.63 1.34c.07.17.08.35.02.51a.69.69 0 0 1-.35.38c-.16.08-.34.09-.51.03a.67.67 0 0 1-.38-.34l-.81-1.7a.702.702 0 0 1-.06-.35c.01-.12.05-.23.12-.33l.79-1.11-1.02-.76a.55.55 0 0 1-.2-.23.641.641 0 0 1-.08-.3l-.02-1.31c-.43-.32-.86-.47-1.28-.47-.08 0-.17 0-.25.02-1.07.15-1.98 1.39-1.77 2.92l.02.1v.02s.01.05.01.08c.03.14.09.36.18.59.09.26.19.46.24.55h.01c.57.98 1.6 1.98 2.55 2.79.54.45 1.09.87 1.66 1.28l.03.02c.07.06.16.12.2.15.03.03.06.05.09.07.03-.01.07-.02.11-.03l.09-.09c.05-.04.13-.11.2-.16l.02-.02.03-.03.32-.26c.36-.29.72-.6 1.07-.91.81-.74 1.72-1.67 2.29-2.58.06-.13.11-.23.19-.36.03-.06.06-.13.09-.19.02-.04.05-.09.09-.14.09-.31.14-.53.17-.78v-.2c.12-1.49-.85-2.63-1.89-2.7h-.12c-.57 0-1.19.26-1.49.68-.05.07-.11.14-.19.18a.55.55 0 0 1-.25.1c-.09.02-.18.02-.27 0a.545.545 0 0 1-.24-.12.54.54 0 0 1-.18-.19.825.825 0 0 1-.1-.26.576.576 0 0 1 .02-.26c.02-.09.06-.17.11-.24.6-.84 1.67-1.25 2.59-1.25.08 0 .15 0 .22.01 1.87.12 3.16 1.92 3.16 3.83z";
+  var SVG_PATH_LISTEN_DOUYIN =
+    "M9.68718 12.4801C8.612 14.3927 8.1197 16.7374 8.05821 19.0767C8.23942 18.9661 8.4351 18.8725 8.64383 18.7988L9.16952 18.6132C10.7699 18.0482 12.5315 18.8701 13.1042 20.4491L15.3865 26.7417C15.9591 28.3206 15.126 30.0586 13.5257 30.6236L13 30.8092C11.4155 31.3686 9.85676 30.6485 8.86663 29.2939C8.83318 29.2583 8.80192 29.22 8.7732 29.1788C7.33136 27.1149 6.42117 24.618 6.13186 21.9841C5.75876 18.5873 6.12658 14.6403 7.8929 11.4983C9.70099 8.28189 12.9317 6 17.9885 6C23.0436 6 26.2778 8.27305 28.092 11.4819C29.8643 14.6168 30.2393 18.557 29.8725 21.9536C29.5881 24.5883 28.6825 27.0875 27.2445 29.155C27.2194 29.1911 27.1924 29.2251 27.1636 29.2569C26.1749 30.6354 24.6023 31.3737 23.0035 30.8092L22.4778 30.6236C20.8774 30.0586 20.0443 28.3206 20.617 26.7417L22.8993 20.4491C23.472 18.8701 25.2335 18.0482 26.8339 18.6132L27.3596 18.7988C27.5669 18.8719 27.7613 18.9648 27.9415 19.0744C27.8783 16.7301 27.382 14.3817 26.3001 12.468C24.846 9.89593 22.2949 8.02429 17.9885 8.02428C13.684 8.02428 11.1369 9.90129 9.68718 12.4801Z";
+  var SVG_PATHS_RELATED = new Set([
+    "M14 8a8 8 0 00-8 8v4a8 8 0 008 8h8a8 8 0 008-8v-4a8 8 0 00-8-8h-8zm8.5 10.866a1 1 0 000-1.732l-6-3.464a1 1 0 00-1.5.866v6.928a1 1 0 001.5.866l6-3.464z",
+    "M14 8a8 8 0 0 0-8 8v4a8 8 0 0 0 8 8h8a8 8 0 0 0 8-8v-4a8 8 0 0 0-8-8h-8zm8.5 10.866a1 1 0 0 0 0-1.732l-6-3.464a1 1 0 0 0-1.5.866v6.928a1 1 0 0 0 1.5.866l6-3.464z",
+    " M-4,-10 C-4,-10 4,-10 4,-10 C8.418000221252441,-10 12,-6.418000221252441 12,-2 C12,-2 12,2 12,2 C12,6.418000221252441 8.418000221252441,10 4,10 C4,10 -4,10 -4,10 C-8.418000221252441,10 -12,6.418000221252441 -12,2 C-12,2 -12,-2 -12,-2 C-12,-6.418000221252441 -8.418000221252441,-10 -4,-10z M4.5,0.8659999966621399 C5.166999816894531,0.48100000619888306 5.166999816894531,-0.48100000619888306 4.5,-0.8659999966621399 C4.5,-0.8659999966621399 -1.5,-4.329999923706055 -1.5,-4.329999923706055 C-2.1670000553131104,-4.715000152587891 -3,-4.234000205993652 -3,-3.4639999866485596 C-3,-3.4639999866485596 -3,3.4639999866485596 -3,3.4639999866485596 C-3,4.234000205993652 -2.1670000553131104,4.715000152587891 -1.5,4.329999923706055 C-1.5,4.329999923706055 4.5,0.8659999966621399 4.5,0.8659999966621399z",
+  ]);
+  var SVG_PATH_LIVE_MORE =
+    "M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z";
+  var SVG_PATH_AI_DOUYIN_MAIN =
+    "M8.175 4.88C8.318 2.458 10.38.548 12.815.665l.12.008a4.428 4.428 0 0 1 3.08 1.586 4.354 4.354 0 0 1 1.014 2.948l-.005.108c-.016.282-.06.556-.129.82l-.113.444 1.927-.499.111-.027c2.335-.543 4.733.81 5.362 3.105l.05.182a4.351 4.351 0 0 1-.524 3.23l-.06.096a4.409 4.409 0 0 1-2.514 1.87l-.105.028h-.001a4.336 4.336 0 0 1-.827.133l-.458.03 1.075 1.67.06.096c1.221 2.003.705 4.63-1.222 5.957l-.095.063a4.44 4.44 0 0 1-3.424.605l-.11-.027a4.41 4.41 0 0 1-2.568-1.795l-.06-.09-.056-.09a4.355 4.355 0 0 1-.326-.65l-.17-.421-1.263 1.528c-1.53 1.85-4.265 2.207-6.162.774l-.09-.07a4.376 4.376 0 0 1-1.636-3.044l-.008-.112a4.361 4.361 0 0 1 .994-3.061 4.64 4.64 0 0 1 .592-.59l.352-.293-1.856-.722c-2.28-.886-3.468-3.423-2.606-5.68v-.001A4.407 4.407 0 0 1 3.68 6.245a4.448 4.448 0 0 1 3.991.37l.386.24.118-1.975zm4.57-2.218a2.413 2.413 0 0 0-2.547 2.165v.01l-.463 7.542a.046.046 0 0 1-.053.041l-.011-.003-.163-.064h-.001l-2.109-.821c.165-.28.28-.606.31-.978l.006-.09A2.422 2.422 0 0 0 6.475 8.23l-.081-.043-.104-.049a2.42 2.42 0 0 0-1.479-.153l-.102.024a2.403 2.403 0 0 0-1.652 1.446 2.396 2.396 0 0 0 1.285 3.076l.01.004 7.082 2.769a.044.044 0 0 1 .02.068l-.112.134v.001l-1.44 1.74a2.312 2.312 0 0 0-.775-.568l-.067-.03-.086-.033c-.856-.319-1.842-.147-2.517.48l-.066.064a2.38 2.38 0 0 0-.692 1.538c-.047.744.252 1.5.876 2.01a2.428 2.428 0 0 0 3.339-.265l.003-.004.003-.004 4.84-5.833a.046.046 0 0 1 .04-.016c.012 0 .022.005.03.012l.007.009.092.146.001.001 1.22 1.893c-.28.122-.547.302-.78.555l-.049.054v.001c-.64.74-.793 1.807-.337 2.682.282.545.737.927 1.257 1.13a2.418 2.418 0 0 0 2.19-.206 2.393 2.393 0 0 0 .78-3.24l-.002-.004-.003-.004-4.09-6.373-.001-.001-.005-.009a.043.043 0 0 1 .032-.055l.17-.044 2.195-.569c.032.325.133.654.328.974a2.445 2.445 0 0 0 2.462 1.146l.112-.022a2.405 2.405 0 0 0 1.358-.818l.29-.442a2.375 2.375 0 0 0 .206-1.621l-.018-.073a2.415 2.415 0 0 0-2.858-1.737l-.009.002-7.369 1.894h-.002a.043.043 0 0 1-.039-.009.043.043 0 0 1-.016-.037l.013-.204v-.002l.132-2.212c.32.07.67.077 1.034-.009.955-.225 1.708-.997 1.859-1.972a2.371 2.371 0 0 0-.296-1.56l-.055-.09a2.41 2.41 0 0 0-1.82-1.106l-.075-.005z";
+  var SVG_PATH_AI_DOUYIN_SEARCH =
+    "M22.94 21.309l.58 1.364a45.819 45.819 0 0 0 2.125 4.34l.528.947-.108.056-1.077.543-.102.052-.054-.102-.576-1.087a44.077 44.077 0 0 1-.22-.423 7.704 7.704 0 0 0-3.902.001c-.087.169-.154.3-.219.422l-.576 1.087-.054.102-.102-.052-1.077-.543-.108-.056.059-.106.468-.841a45.902 45.902 0 0 0 2.125-4.34l.58-1.364.038-.086.091.017c.482.086.97.086 1.451 0l.093-.017.037.086zm6.011-.019a3.731 3.731 0 0 0-.173.9c-.022.342-.034.69-.034 1.035v3.067c0 .345.012.694.034 1.035l.022.227c.029.226.08.452.151.673l.05.153h-1.92l.049-.153c.095-.295.153-.597.173-.9.022-.345.033-.694.033-1.035v-3.067c0-.34-.01-.689-.033-1.034a3.753 3.753 0 0 0-.173-.9l-.05-.154h1.921l-.05.153zM17.161 5.395l.123.008a4.527 4.527 0 0 1 3.14 1.602 4.367 4.367 0 0 1 1.033 2.978l-.005.109c-.015.284-.063.56-.13.828l-.117.447 1.964-.504.113-.027c2.38-.549 4.824.818 5.465 3.136l.05.184a4.368 4.368 0 0 1-.534 3.265l-.06.097a4.495 4.495 0 0 1-1.965 1.674c-3.71 1.444-5.893-1.51-6.663-3.187l.134-.034 2.236-.575c.033.329.136.661.333.984a2.5 2.5 0 0 0 2.51 1.157l.113-.021a2.456 2.456 0 0 0 1.384-.825l.297-.448a2.37 2.37 0 0 0 .209-1.637l-.018-.075c-.334-1.268-1.63-2.035-2.914-1.753h-.01l-7.51 1.916h-.022a.056.056 0 0 1-.02-.01.048.048 0 0 1-.017-.037l.014-.205.136-2.238c.327.071.682.079 1.054-.008.973-.227 1.74-1.006 1.894-1.992a2.371 2.371 0 0 0-.303-1.578l-.055-.09a2.46 2.46 0 0 0-1.855-1.118l-.076-.006c-1.323-.076-2.469.897-2.596 2.188v.009l-.47 7.62a.047.047 0 0 1-.053.04l-.013-.002-.166-.065-2.15-.83c.169-.284.285-.612.316-.987l.007-.092a2.443 2.443 0 0 0-1.263-2.256l-.084-.043-.105-.048a2.482 2.482 0 0 0-1.508-.155l-.104.024a2.443 2.443 0 0 0-1.683 1.46c-.487 1.219.104 2.59 1.31 3.109l.008.003 7.22 2.797c.03.012.036.048.02.068l-.114.136-1.467 1.759a2.335 2.335 0 0 0-.79-.573l-.068-.03-.086-.034c-.873-.321-1.878-.147-2.566.484l-.069.065a2.407 2.407 0 0 0 .188 3.584 2.49 2.49 0 0 0 3.404-.268l.006-.006 3.485-4.165v3.166l-.5.607v-.004l-1.29 1.543c-1.559 1.868-4.346 2.229-6.28.782l-.092-.07a4.41 4.41 0 0 1-1.668-3.076l-.009-.113a4.384 4.384 0 0 1 1.619-3.688l.357-.297-1.892-.729c-2.323-.895-3.535-3.457-2.656-5.739a4.475 4.475 0 0 1 2.565-2.555 4.577 4.577 0 0 1 4.068.373l.393.244.12-1.995h-.001c.146-2.447 2.248-4.375 4.728-4.258zm4.679 17.909a45.987 45.987 0 0 1-.964 2.191 9.16 9.16 0 0 1 2.417 0 45.878 45.878 0 0 1-.963-2.191l-.245-.6-.245.6z";
+  var SVG_PATH_AI_SCREEN =
+    "M5.352 3.497A2.66 2.66 0 0 1 8.12 1.003l.073.004a2.65 2.65 0 0 1 1.838.938c.399.474.629 1.086.605 1.744l-.003.064a2.506 2.506 0 0 1-.076.485l-.068.262 1.15-.295.066-.016c1.393-.322 2.825.479 3.2 1.836l.03.108a2.557 2.557 0 0 1-.314 1.911l-.035.057c-.336.52-.857.925-1.5 1.107l-.063.017a2.617 2.617 0 0 1-.493.079l-.274.017.642.988.037.056c.728 1.185.42 2.739-.73 3.524l-.057.038a2.668 2.668 0 0 1-2.043.357l-.066-.015a2.63 2.63 0 0 1-1.533-1.063l-.035-.053-.034-.053a2.635 2.635 0 0 1-.194-.384l-.101-.25-.755.904c-.913 1.094-2.545 1.306-3.677.458l-.054-.041a2.582 2.582 0 0 1-.976-1.801l-.006-.066a2.566 2.566 0 0 1 .947-2.16l.21-.173-1.108-.427C1.363 8.636.653 7.135 1.168 5.8A2.62 2.62 0 0 1 2.67 4.302a2.68 2.68 0 0 1 2.382.218l.23.143.07-1.168zm2.726-1.313a1.437 1.437 0 0 0-1.52 1.281v.005l-.275 4.462a.027.027 0 0 1-.031.024l-.007-.002-.098-.037-1.259-.486c.1-.167.168-.359.186-.578l.003-.054a1.43 1.43 0 0 0-.739-1.321l-.049-.025-.062-.03a1.453 1.453 0 0 0-.883-.09l-.06.014a1.43 1.43 0 0 0-.986.856 1.414 1.414 0 0 0 .767 1.82l.005.002 4.227 1.637c.018.007.022.029.012.04l-.066.08-.86 1.03a1.366 1.366 0 0 0-.462-.336l-.04-.017-.05-.02a1.477 1.477 0 0 0-1.503.284l-.04.037a1.409 1.409 0 0 0 .11 2.098 1.458 1.458 0 0 0 1.993-.156l.002-.002.001-.001 2.889-3.45a.03.03 0 0 1 .023-.01c.008 0 .014.002.018.006l.004.006.055.086.728 1.121c-.167.072-.326.18-.465.329l-.03.031a1.419 1.419 0 0 0-.2 1.587 1.456 1.456 0 0 0 2.058.546 1.409 1.409 0 0 0 .465-1.916v-.003l-.002-.002-2.442-3.77-.003-.006a.025.025 0 0 1 .02-.032l.1-.026 1.31-.337c.02.193.08.387.195.576.305.493.887.772 1.469.678l.067-.013c.333-.069.611-.246.81-.483l.174-.262c.149-.286.2-.622.122-.959l-.01-.043a1.441 1.441 0 0 0-1.706-1.027h-.006L7.64 6.447h-.001c-.008.003-.017 0-.024-.005a.027.027 0 0 1-.01-.022l.008-.12.08-1.31A1.444 1.444 0 0 0 9.42 3.819a1.387 1.387 0 0 0-.178-.924l-.033-.053a1.44 1.44 0 0 0-1.086-.654l-.045-.004z";
+  var PLAYER_BLOCK_VIDEO_INFO_SLIDER_HOST_ATTR = "data-dy-block-video-info-slider-host";
+  var PLAYER_CONTAINER_SELECTOR = ".playerContainer, .basePlayerContainer, .xgplayer, .douyin-player, #sliderVideo";
+  var activeRoleCounts = new Map();
+  var stopScheduler;
+  var isRoleActive = (role) => (activeRoleCounts.get(role) ?? 0) > 0;
+  var hasAncestorMatching = ($el, selector) => {
+    return Boolean($el?.parentElement?.closest(selector));
+  };
+  var markElement = ($el, role) => {
+    if (!$el) return;
+    const attr = PLAYER_BLOCK_ATTR[role];
+    if (!$el.hasAttribute(attr)) $el.setAttribute(attr, "true");
+  };
+  var unmarkElement = ($el, role) => {
+    if (!$el) return;
+    const attr = PLAYER_BLOCK_ATTR[role];
+    if ($el.hasAttribute(attr)) $el.removeAttribute(attr);
+  };
+  var markRightButtonWrappers = ($anchor, role, includeAriaDescribedBy) => {
+    const $tip = $anchor.closest("div.dy-tip-container");
+    if ($tip) markElement($tip, role);
+    if (includeAriaDescribedBy && hasAncestorMatching($anchor, ".basePlayerContainer")) {
+      const $described = $anchor.closest("div[aria-describedby]");
+      if ($described && hasAncestorMatching($described, ".basePlayerContainer")) markElement($described, role);
+    }
+  };
+  var pruneNestedElements = (elements) => {
+    const elementSet = new Set(elements);
+    if (elementSet.size <= 1) return Array.from(elementSet);
+    const topLevel = [];
+    elementSet.forEach((element) => {
+      let parent = element.parentElement;
+      while (parent) {
+        if (elementSet.has(parent)) return;
+        parent = parent.parentElement;
+      }
+      topLevel.push(element);
+    });
+    return topLevel;
+  };
+  var collectScopeNodes = (batch, selector) => {
+    if (batch && !batch.isFullScan) return DouYinMutationScheduler.collectElements(batch, selector);
+    return Array.from($$(selector));
+  };
+  var collectSvgScanRoots = (batch, containerSelector) => {
+    if (!batch || batch.isFullScan) return pruneNestedElements($$(containerSelector));
+    const candidates = [];
+    for (let index = 0; index < batch.addedElements.length; index++) {
+      const $el = batch.addedElements[index];
+      if ($el.closest(containerSelector) || $el.querySelector(containerSelector)) candidates.push($el);
+    }
+    return pruneNestedElements(candidates);
+  };
+  var queryMatchesWithinRoot = (root, selector) => {
+    const results = [];
+    if (root.matches(selector)) results.push(root);
+    const descendants = root.querySelectorAll(selector);
+    for (let index = 0; index < descendants.length; index++) results.push(descendants[index]);
+    return results;
+  };
+  var syncCommentActionRoles = (batch) => {
+    const wantReply = isRoleActive("comment-reply");
+    const wantShare = isRoleActive("comment-share");
+    const wantLike = isRoleActive("comment-like");
+    const wantDislike = isRoleActive("comment-dislike");
+    if (!wantReply && !wantShare && !wantLike && !wantDislike) return;
+    const containers = collectScopeNodes(batch, "#videoSideCard .comment-item-stats-container");
+    for (let index = 0; index < containers.length; index++) {
+      const paths = containers[index].querySelectorAll("path[d]");
+      for (let pIndex = 0; pIndex < paths.length; pIndex++) {
+        const $path = paths[pIndex];
+        const d = $path.getAttribute("d");
+        if (!d) continue;
+        if (wantReply && d === SVG_PATH_COMMENT_REPLY)
+          markElement($path.closest(".comment-item-stats-container > div"), "comment-reply");
+        else if (wantShare && d === SVG_PATH_COMMENT_SHARE)
+          markElement($path.closest(".comment-item-stats-container > div"), "comment-share");
+        else if (wantLike && d === SVG_PATH_COMMENT_LIKE)
+          markElement($path.closest(".comment-item-stats-container > div > p"), "comment-like");
+        else if (wantDislike && d === SVG_PATH_COMMENT_DISLIKE)
+          markElement($path.closest(".comment-item-stats-container > div > p"), "comment-dislike");
+      }
+    }
+  };
+  var syncRightToolbarRoles = (batch) => {
+    if (isRoleActive("right-author-avatar"))
+      collectScopeNodes(batch, '[data-e2e="video-avatar"]').forEach(($el) => {
+        markRightButtonWrappers($el, "right-author-avatar", true);
+      });
+    if (isRoleActive("right-like"))
+      collectScopeNodes(batch, '[data-e2e="video-player-digg"]').forEach(($el) => {
+        markRightButtonWrappers($el, "right-like", true);
+      });
+    if (isRoleActive("right-comment"))
+      collectScopeNodes(batch, '[data-e2e="feed-comment-icon"]').forEach(($el) => {
+        markRightButtonWrappers($el, "right-comment", true);
+      });
+    if (isRoleActive("right-collect"))
+      collectScopeNodes(batch, '[data-e2e="video-player-collect"]').forEach(($el) => {
+        markRightButtonWrappers($el, "right-collect", false);
+      });
+    if (isRoleActive("right-share"))
+      collectScopeNodes(batch, '[data-e2e="video-player-share"]').forEach(($el) => {
+        markRightButtonWrappers($el, "right-share", false);
+        const $parent = $el.parentElement;
+        if ($parent && $parent.tagName === "DIV" && hasAncestorMatching($parent, ".basePlayerContainer"))
+          markElement($parent, "right-share");
+      });
+    if (isRoleActive("right-more")) {
+      collectScopeNodes(batch, '[data-e2e="video-play-more"]').forEach(($el) => {
+        markRightButtonWrappers($el, "right-more", false);
+      });
+      const liveScanRoots = collectSvgScanRoots(batch, '[data-e2e="feed-live"]');
+      for (let index = 0; index < liveScanRoots.length; index++) {
+        const paths = queryMatchesWithinRoot(liveScanRoots[index], "svg path[d]");
+        for (let pIndex = 0; pIndex < paths.length; pIndex++) {
+          if (paths[pIndex].getAttribute("d") !== SVG_PATH_LIVE_MORE) continue;
+          const $live = paths[pIndex].closest('[data-e2e="feed-live"]');
+          if (!$live) continue;
+          const $svg = paths[pIndex].closest("svg");
+          const $basicChild = paths[pIndex].closest('[data-e2e="basicPlayer"] > div');
+          if ($basicChild && $live.contains($basicChild)) markElement($basicChild, "right-more");
+          const $svgParent = $svg?.parentElement;
+          if (
+            $svgParent &&
+            $svgParent.tagName === "DIV" &&
+            $live.contains($svgParent) &&
+            hasAncestorMatching($svgParent, ".douyin-player")
+          )
+            markElement($svgParent, "right-more");
+        }
+      }
+    }
+    if (isRoleActive("right-listen") || isRoleActive("right-related")) {
+      const wantListen = isRoleActive("right-listen");
+      const wantRelated = isRoleActive("right-related");
+      const roots = collectSvgScanRoots(batch, ".basePlayerContainer, div.dy-tip-container");
+      for (let index = 0; index < roots.length; index++) {
+        const paths = queryMatchesWithinRoot(roots[index], "path[d]");
+        for (let pIndex = 0; pIndex < paths.length; pIndex++) {
+          const d = paths[pIndex].getAttribute("d");
+          if (!d) continue;
+          if (wantListen && d === SVG_PATH_LISTEN_DOUYIN) {
+            const $described = paths[pIndex].closest("div[aria-describedby]");
+            if ($described && hasAncestorMatching($described, ".basePlayerContainer"))
+              markElement($described, "right-listen");
+          } else if (wantRelated && SVG_PATHS_RELATED.has(d))
+            markRightButtonWrappers(paths[pIndex], "right-related", true);
+        }
+      }
+    }
+    if (isRoleActive("right-ai-douyin")) {
+      const interactionAreas = collectSvgScanRoots(
+        batch,
+        ".immersive-player-switch-on-hide-interaction-area, .xgplayer"
+      );
+      for (let index = 0; index < interactionAreas.length; index++) {
+        const $area = interactionAreas[index];
+        queryMatchesWithinRoot($area, "svg path[d]").forEach(($path) => {
+          const d = $path.getAttribute("d");
+          const $parent = $path.closest("svg")?.parentElement;
+          if (!$parent || $parent.tagName !== "DIV") return;
+          if (
+            d === SVG_PATH_AI_DOUYIN_MAIN &&
+            $parent.matches(".immersive-player-switch-on-hide-interaction-area > div")
+          )
+            markElement($parent, "right-ai-douyin");
+          else if (d === SVG_PATH_AI_DOUYIN_SEARCH && hasAncestorMatching($parent, ".xgplayer"))
+            markElement($parent, "right-ai-douyin");
+        });
+        queryMatchesWithinRoot($area, 'svg g[filter*="entryIcon_svg__filter"]').forEach(($g) => {
+          const $parent = $g.closest("svg")?.parentElement;
+          if (!$parent || $parent.tagName !== "DIV") return;
+          if (
+            $parent.matches(
+              ".immersive-player-switch-on-hide-interaction-area > div, .immersive-player-switch-on-hide-interaction-area > div > div"
+            )
+          )
+            markElement($parent, "right-ai-douyin");
+          const $grand = $parent.parentElement;
+          if ($grand && $grand.matches(".immersive-player-switch-on-hide-interaction-area > div > div"))
+            markElement($grand, "right-ai-douyin");
+        });
+        queryMatchesWithinRoot($area, 'svg > defs + g[clip-path*="__lottie_element_"]').forEach(($g) => {
+          const $svgParent = $g.closest("svg")?.parentElement;
+          const $outer = $svgParent?.parentElement;
+          if (
+            $svgParent?.tagName === "DIV" &&
+            $outer &&
+            $outer.matches(".immersive-player-switch-on-hide-interaction-area > div")
+          )
+            markElement($outer, "right-ai-douyin");
+        });
+      }
+    }
+    if (isRoleActive("right-live-avatar-badge"))
+      collectScopeNodes(
+        batch,
+        '.basePlayerContainer a[href*="live.douyin.com"] img[src*="douyin_web/media/avatar-live"]'
+      ).forEach(($img) => {
+        const $parent = $img.parentElement;
+        if ($parent && $parent.tagName === "DIV" && $parent.children.length === 1)
+          markElement($parent, "right-live-avatar-badge");
+      });
+  };
+  var syncBottomVideoInfoRoles = (batch) => {
+    const wantHost = isRoleActive("video-info-wrap-host");
+    const wantIslandHost = isRoleActive("video-info-wrap-island-host");
+    if (wantHost || wantIslandHost)
+      collectScopeNodes(batch, "#video-info-wrap").forEach(($wrap) => {
+        const $p1 = $wrap.parentElement;
+        if (wantHost && $p1 && $p1.tagName === "DIV") {
+          if ($p1.closest(PLAYER_CONTAINER_SELECTOR)) markElement($p1, "video-info-wrap-host");
+          const $p2 = $p1.parentElement;
+          if (
+            $p2 &&
+            $p2.tagName === "DIV" &&
+            hasAncestorMatching($p2, "#sliderVideo") &&
+            !$p2.hasAttribute("data-dy-block-video-info-slider-host")
+          )
+            $p2.setAttribute(PLAYER_BLOCK_VIDEO_INFO_SLIDER_HOST_ATTR, "true");
+        }
+        if (wantIslandHost && $p1 && $p1.tagName === "PACE-ISLAND") {
+          const $p2 = $p1.parentElement;
+          const $p3 = $p2?.parentElement;
+          if ($p2?.tagName === "DIV" && $p3?.tagName === "DIV" && $p3.closest(PLAYER_CONTAINER_SELECTOR))
+            markElement($p3, "video-info-wrap-island-host");
+        }
+      });
+    if (isRoleActive("title-top-tag")) {
+      const titleWraps = new Set(collectScopeNodes(batch, "#video-info-wrap"));
+      if (batch && !batch.isFullScan)
+        collectScopeNodes(batch, PLAYER_CONTAINER_SELECTOR).forEach(($player) => {
+          const $wrap = $player.querySelector("#video-info-wrap");
+          if ($wrap) titleWraps.add($wrap);
+        });
+      titleWraps.forEach(($wrap) => {
+        const $player = $wrap.closest(PLAYER_CONTAINER_SELECTOR);
+        if (!$player) return;
+        const syncSpan = ($candidate) => {
+          if (!$candidate) return;
+          if ($candidate.tagName === "SPAN" && Boolean($candidate.querySelector("img")))
+            markElement($candidate, "title-top-tag");
+          else unmarkElement($candidate, "title-top-tag");
+        };
+        syncSpan($wrap.previousElementSibling);
+        let cur = $wrap.parentElement;
+        while (cur && cur !== $player) {
+          if (cur.tagName === "DIV") syncSpan(cur.previousElementSibling);
+          cur = cur.parentElement;
+        }
+      });
+      collectScopeNodes(batch, ".player-position-box-bottom").forEach(($box) => {
+        const inPlayer = hasAncestorMatching($box, ".xgplayer") || hasAncestorMatching($box, ".basePlayerContainer");
+        const children = $box.children;
+        for (let index = 0; index < children.length; index++) {
+          const $child = children[index];
+          if (
+            index === 0 &&
+            $child.tagName === "DIV" &&
+            children.length > 1 &&
+            inPlayer &&
+            Boolean($child.querySelector('img[src*="game_center"]'))
+          )
+            markElement($child, "title-top-tag");
+          else unmarkElement($child, "title-top-tag");
+        }
+      });
+      collectScopeNodes(batch, ".douyin-player > div > div").forEach(($el) => {
+        if (Boolean($el.querySelector('img[src*="/game_center/"]')) && !$el.querySelector("#video-info-wrap"))
+          markElement($el, "title-top-tag");
+        else unmarkElement($el, "title-top-tag");
+      });
+    }
+    if (isRoleActive("video-tag"))
+      collectScopeNodes(batch, '[data-e2e="video-desc"] span > a[href*="douyin.com/search"]').forEach(($link) => {
+        const $span = $link.parentElement;
+        if ($span && $span.tagName === "SPAN") markElement($span, "video-tag");
+      });
+    if (isRoleActive("ai-screen")) {
+      const aiCandidates = new Set(
+        collectScopeNodes(
+          batch,
+          '.under-title-tag + div, [data-e2e="video-desc"] + div, .video-info-detail > div > div > div'
+        )
+      );
+      if (batch && !batch.isFullScan)
+        collectScopeNodes(batch, '.under-title-tag, [data-e2e="video-desc"]').forEach(($anchor) => {
+          const $next = $anchor.nextElementSibling;
+          if ($next && $next.tagName === "DIV") aiCandidates.add($next);
+        });
+      aiCandidates.forEach(($div) => {
+        const hasAiFilter = Boolean($div.querySelector('svg g[filter*="icon_ai_svg__filter"]'));
+        let shouldMark =
+          ($div.matches(".under-title-tag + div") && hasAiFilter) ||
+          ($div.matches('[data-e2e="video-desc"] + div') && hasAiFilter && !$div.querySelector(".under-title-tag"));
+        if (!shouldMark && $div.matches(".video-info-detail > div > div > div")) {
+          const paths = $div.querySelectorAll("path[d]");
+          for (let index = 0; index < paths.length; index++)
+            if (paths[index].getAttribute("d") === SVG_PATH_AI_SCREEN) {
+              shouldMark = true;
+              break;
+            }
+        }
+        if (shouldMark) markElement($div, "ai-screen");
+        else unmarkElement($div, "ai-screen");
+      });
+    }
+    if (isRoleActive("safety-bar"))
+      collectScopeNodes(batch, "a.safetyBar").forEach(($link) => {
+        const $parent = $link.parentElement;
+        if ($parent && $parent.tagName === "DIV") markElement($parent, "safety-bar");
+      });
+  };
+  var runPlayerBlockSync = (batch) => {
+    if (DouYinRouter.isLive()) return;
+    try {
+      syncCommentActionRoles(batch);
+      syncRightToolbarRoles(batch);
+      syncBottomVideoInfoRoles(batch);
+    } catch (error) {
+      log.error("[PlayerBlockAttributeSync] sync failed", error);
+    }
+  };
+  var acquirePlayerBlockRole = (role) => {
+    const prevCount = activeRoleCounts.get(role) ?? 0;
+    activeRoleCounts.set(role, prevCount + 1);
+    if (!stopScheduler)
+      stopScheduler = DouYinMutationScheduler.register({
+        id: "player.blockAttributeSync",
+        scope: "player",
+        target: document,
+        config: {
+          childList: true,
+          subtree: true,
+        },
+        mutationSelectors: [
+          ".basePlayerContainer",
+          ".positionBox",
+          ".playerContainer",
+          ".player-position-box-bottom",
+          ".douyin-player",
+          ".xgplayer",
+          "#sliderVideo",
+          "div.dy-tip-container",
+          '[data-e2e="feed-live"]',
+          ".immersive-player-switch-on-hide-interaction-area",
+          ".video-info-detail",
+          "#video-info-wrap",
+          "#videoSideCard",
+          ".comment-item-stats-container",
+          "a.safetyBar",
+        ],
+        immediate: true,
+        minIntervalMs: 50,
+        priority: "frame",
+        run: runPlayerBlockSync,
+        meta: () => ({ pathname: window.location.pathname }),
+      });
+    else if (prevCount === 0) runPlayerBlockSync();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const nextCount = (activeRoleCounts.get(role) ?? 1) - 1;
+      if (nextCount <= 0) {
+        activeRoleCounts.delete(role);
+        const attr = PLAYER_BLOCK_ATTR[role];
+        $$(`[${attr}]`).forEach(($el) => {
+          $el.removeAttribute(attr);
+        });
+        if (role === "video-info-wrap-host")
+          $$(`[${PLAYER_BLOCK_VIDEO_INFO_SLIDER_HOST_ATTR}]`).forEach(($el) => {
+            $el.removeAttribute(PLAYER_BLOCK_VIDEO_INFO_SLIDER_HOST_ATTR);
+          });
+      } else activeRoleCounts.set(role, nextCount);
+      if (activeRoleCounts.size === 0 && stopScheduler) {
+        stopScheduler();
+        stopScheduler = void 0;
+      }
+    };
+  };
+  var PLAYER_BOTTOM_HOVER_ATTR = "data-dy-bottom-hover";
+  var resolveBottomHoverHost = ($el) => {
+    if ($el.closest('[data-e2e="feed-live"]')) return $el.closest(".douyin-player") ?? $el.closest(".playerContainer");
+    return $el.closest(".playerContainer") ?? $el.closest(".basePlayerContainer") ?? $el.closest(".douyin-player");
+  };
   function changeBackgroundColor(color) {
     log.info("修改视频背景颜色");
     return addStyle(`
@@ -27015,12 +28724,19 @@
   function autoHideBottomControls(value) {
     log.info(`自动隐藏视频底部的控件`);
     const delayTimeKey = DouYinVideoPlayerSettingRegistry.autoHideBottomControlsDelayTime.key;
+    const bottomHoverGroup =
+      value === "info-controls"
+        ? {
+            attr: PLAYER_BOTTOM_HOVER_ATTR,
+            resolveHost: resolveBottomHoverHost,
+          }
+        : void 0;
     const hideConfig = {
       info: () =>
         DouYinVideoElementAutoHide(
           delayTimeKey,
           [
-            "div:has(>#video-info-wrap)",
+            ".playerContainer div:has(>#video-info-wrap)",
             ".player-position-box-bottom",
             '.douyin-player > div:has([aria-label*="直播"])',
           ],
@@ -27032,10 +28748,24 @@
               if ($anchor.matches(".player-position-box-bottom")) return [$anchor];
               return getPlayerChildContainers($anchor);
             },
+          },
+          {
+            role: "bottom-info",
+            delayedCssSelectors: [`[${DouYinVideoElementAutoHideRoleAttr}="bottom-info"]`],
+            hoverGroup: bottomHoverGroup,
           }
         ),
       controls: () =>
-        DouYinVideoElementAutoHide(delayTimeKey, ["xg-controls.xgplayer-controls", ".douyin-player-controls"]),
+        DouYinVideoElementAutoHide(
+          delayTimeKey,
+          ["xg-controls.xgplayer-controls", ".douyin-player-controls"],
+          true,
+          void 0,
+          {
+            role: "bottom-controls",
+            hoverGroup: bottomHoverGroup,
+          }
+        ),
     };
     if (value === "info") return hideConfig.info();
     else if (value === "controls") return hideConfig.controls();
@@ -27044,16 +28774,18 @@
         ...hideConfig.info(),
         ...hideConfig.controls(),
         addStyle(`
-        div:has(div[${DouYinVideoElementAutoHideInjectAttr}]:hover #video-info-wrap) xg-controls.xgplayer-controls,
-        div:has(xg-controls.xgplayer-controls:hover) div:has(>#video-info-wrap)[data-opacity-hide],
-        div:has(.player-position-box-bottom:hover) xg-controls.xgplayer-controls,
-        div:has(xg-controls.xgplayer-controls:hover) .player-position-box-bottom{
-            opacity: 1 !important;
-        }
+        .basePlayerContainer[${PLAYER_BOTTOM_HOVER_ATTR}="true"] xg-controls.xgplayer-controls,
+        .basePlayerContainer[${PLAYER_BOTTOM_HOVER_ATTR}="true"] .douyin-player-controls,
+        .basePlayerContainer[${PLAYER_BOTTOM_HOVER_ATTR}="true"] [${DouYinVideoElementAutoHideRoleAttr}="bottom-info"],
+        .basePlayerContainer[${PLAYER_BOTTOM_HOVER_ATTR}="true"] .player-position-box-bottom,
+        .playerContainer[${PLAYER_BOTTOM_HOVER_ATTR}="true"] xg-controls.xgplayer-controls,
+        .playerContainer[${PLAYER_BOTTOM_HOVER_ATTR}="true"] .douyin-player-controls,
+        .playerContainer[${PLAYER_BOTTOM_HOVER_ATTR}="true"] [${DouYinVideoElementAutoHideRoleAttr}="bottom-info"],
+        .playerContainer[${PLAYER_BOTTOM_HOVER_ATTR}="true"] .player-position-box-bottom,
         /* 直播 */
-        .douyin-player:has([${DouYinVideoElementAutoHideInjectAttr}]:hover [aria-label*="直播"]) .douyin-player-controls,
-        div:has(.douyin-player-controls:hover) .douyin-player > div:has([aria-label*="直播"]){
-          opacity: 1 !important;
+        .douyin-player[${PLAYER_BOTTOM_HOVER_ATTR}="true"] .douyin-player-controls,
+        .douyin-player[${PLAYER_BOTTOM_HOVER_ATTR}="true"] [${DouYinVideoElementAutoHideRoleAttr}="bottom-info"]{
+            opacity: 1 !important;
         }
       `),
       ];
@@ -27069,6 +28801,10 @@
       {
         selectors: [".positionBox", `[data-e2e="feed-live"] .douyin-player ${liveToolbarIconSelector}`],
         resolveTargets: ($anchor) => ($anchor.matches(".positionBox") ? [$anchor] : getPlayerChildContainers($anchor)),
+      },
+      {
+        role: "right-toolbar",
+        delayedCssSelectors: [`.positionBox`, `[${DouYinVideoElementAutoHideRoleAttr}="right-toolbar"]`],
       }
     );
     result.push(
@@ -27082,13 +28818,16 @@
   }
   function removeStyleBottom() {
     log.info(`移除video的bottom偏移`);
-    return addStyle(`
-			div:has( > div > pace-island > #video-info-wrap ),
+    return [
+      acquirePlayerBlockRole("video-info-wrap-island-host"),
+      addStyle(`
+			[${PLAYER_BLOCK_ATTR["video-info-wrap-island-host"]}="true"],
 			xg-video-container.xg-video-container,
       .douyin-player-video-container{
 				bottom: 0 !important;
 			}
-		`);
+		`),
+    ];
   }
   function disableRightToolbarTransform() {
     log.info(`禁用右侧工具栏的transform`);
@@ -27135,160 +28874,46 @@
   }
   var DouYinVideoBlock_BottomToolbar_PlayerComponents = {
     init() {
-      Panel.execMenuOnce(
-        "shieldBottomVideoToolBar",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.blockBottomVideoToolBar();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldBottomVideoToolBar-play",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.blockPlay();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldBottomVideoToolBar-refresh",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.blockRefresh();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldBottomVideoToolBar-time",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.blockTime();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldBottomVideoToolbar-blockChapterContainer",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.blockChapterContainer();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldBottomVideoToolbarDanmuContainer",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.blockBottomVideoToolbarDanmuContainer();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldBottomVideoToolbar-autoPlay",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.autoPlay();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldBottomVideoToolbar-aiNotes",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.aiNotes();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldBottomVideoToolbar-clearScreen",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.clearScreen();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldBottomVideoToolbar-playclarity",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.playclarity();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldBottomVideoToolbar-playback",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.playback();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldBottomVideoToolbar-watchLater",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.watchLater();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldBottomVideoToolbar-miniMode",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.miniMode();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldBottomVideoToolbar-volume",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.volume();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldBottomVideoToolbar-pageFullScreen",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.pageFullScreen();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldBottomVideoToolbar-fullScreen",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.fullScreen();
-        },
-        void 0,
-        true
+      douYinFeatureRuntime.registerMany(
+        [
+          ["shieldBottomVideoToolBar", () => this.blockBottomVideoToolBar()],
+          ["shieldBottomVideoToolBar-play", () => this.blockPlay()],
+          ["shieldBottomVideoToolBar-refresh", () => this.blockRefresh()],
+          ["shieldBottomVideoToolBar-time", () => this.blockTime()],
+          ["shieldBottomVideoToolbar-blockChapterContainer", () => this.blockChapterContainer()],
+          ["shieldBottomVideoToolbarDanmuContainer", () => this.blockBottomVideoToolbarDanmuContainer()],
+          ["shieldBottomVideoToolbar-autoPlay", () => this.autoPlay()],
+          ["shieldBottomVideoToolbar-aiNotes", () => this.aiNotes()],
+          ["shieldBottomVideoToolbar-clearScreen", () => this.clearScreen()],
+          ["shieldBottomVideoToolbar-playclarity", () => this.playclarity()],
+          ["shieldBottomVideoToolbar-playback", () => this.playback()],
+          ["shieldBottomVideoToolbar-watchLater", () => this.watchLater()],
+          ["shieldBottomVideoToolbar-miniMode", () => this.miniMode()],
+          ["shieldBottomVideoToolbar-volume", () => this.volume()],
+          ["shieldBottomVideoToolbar-pageFullScreen", () => this.pageFullScreen()],
+          ["shieldBottomVideoToolbar-fullScreen", () => this.fullScreen()],
+        ].map(([key, mountFn]) =>
+          defineMenuFeature({
+            id: `dy-video-block-bottom-player:${key}`,
+            scope: "route",
+            keys: key,
+            matchRoute: isDouYinNonLiveIndexRoute,
+            trackValues: false,
+            mount: mountFn,
+          })
+        )
       );
     },
     blockBottomVideoToolBar() {
       log.info("【屏蔽】播放器组件");
       return [
+        acquirePlayerBlockRole("video-info-wrap-host"),
         addBlockCSS("xg-controls.xgplayer-controls", ".douyin-player-controls"),
-        removeStyleBottom(),
+        ...removeStyleBottom(),
         addStyle(`
-        /* 视频信息往下移 */
-			  #sliderVideo[data-e2e="feed-active-video"] div:has( > div > #video-info-wrap),
-        div:has(> #video-info-wrap),
+        /* 视频信息往下移（通过 PlayerBlockAttributeSync 同步宿主属性，避免高频 :has(#video-info-wrap)） */
+			  [${PLAYER_BLOCK_ATTR["video-info-wrap-host"]}="true"],
+			  #sliderVideo[data-e2e="feed-active-video"] [${PLAYER_BLOCK_VIDEO_INFO_SLIDER_HOST_ATTR}="true"],
         /* 右侧的 点赞、评论、收藏、分享下移 */
         .positionBox,
         /* 直播间的信息往下移 */
@@ -27375,30 +29000,27 @@
   };
   var DouYinVideoBlock_BottomToolbar_videoInfo = {
     init() {
-      Panel.execMenuOnce("dy-video-bottom-shieldVideoInfoWrap", () => {
-        return this.blockVideoInfoWrap();
-      });
-      Panel.execMenuOnce("dy-video-blockClickRecommend", () => {
-        return this.blockClickRecommend();
-      });
-      Panel.execMenuOnce("dy-video-blockTitleTopTag", () => {
-        return this.blobkTitleTopTag();
-      });
-      Panel.execMenuOnce("dy-video-bottom-shieldVideoUnderTitleTag", () => {
-        return this.blockVideoUnderTitleTag();
-      });
-      Panel.execMenuOnce("dy-video-blockVideoTag", () => {
-        return this.blockVideoTag();
-      });
-      Panel.execMenuOnce("dy-video-blockAIIdentifyTheScreen", () => {
-        return this.blockAIIdentifyTheScreen();
-      });
-      Panel.execMenuOnce("dy-video-blockClickUpdateReminder", () => {
-        return this.blockClickUpdateReminder();
-      });
-      Panel.execMenuOnce("dy-video-blockAuthorDeclaration", () => {
-        return this.blockAuthorDeclaration();
-      });
+      douYinFeatureRuntime.registerMany(
+        [
+          ["dy-video-bottom-shieldVideoInfoWrap", () => this.blockVideoInfoWrap()],
+          ["dy-video-blockClickRecommend", () => this.blockClickRecommend()],
+          ["dy-video-blockTitleTopTag", () => this.blobkTitleTopTag()],
+          ["dy-video-bottom-shieldVideoUnderTitleTag", () => this.blockVideoUnderTitleTag()],
+          ["dy-video-blockVideoTag", () => this.blockVideoTag()],
+          ["dy-video-blockAIIdentifyTheScreen", () => this.blockAIIdentifyTheScreen()],
+          ["dy-video-blockClickUpdateReminder", () => this.blockClickUpdateReminder()],
+          ["dy-video-blockAuthorDeclaration", () => this.blockAuthorDeclaration()],
+        ].map(([key, mountFn]) =>
+          defineMenuFeature({
+            id: `dy-video-block-bottom-info:${key}`,
+            scope: "route",
+            keys: key,
+            matchRoute: isDouYinNonLiveIndexRoute,
+            trackValues: false,
+            mount: mountFn,
+          })
+        )
+      );
     },
     blockVideoInfoWrap() {
       log.info("【屏蔽】视频信息");
@@ -27409,7 +29031,7 @@
           '[data-e2e="feed-live"] .douyin-player > div:has(a[href])'
         ),
         this.blockClickRecommend(),
-        this.blobkTitleTopTag(),
+        ...this.blobkTitleTopTag(),
       ];
     },
     blockClickRecommend() {
@@ -27418,14 +29040,13 @@
     },
     blobkTitleTopTag() {
       log.info(`【屏蔽】视频标题上面的标签`);
-      return addBlockCSS(
-        "span:has(+#video-info-wrap):has(img)",
-        "span:has(+div #video-info-wrap):has(img)",
-        ".xgplayer .player-position-box-bottom:not(:has(>:only-child)) > div:nth-child(1):has(img[src*='game_center'])",
-        ".basePlayerContainer .player-position-box-bottom:not(:has(>:only-child)) > div:nth-child(1):has(img[src*='game_center'])",
-        ".player-position-box-bottom .xgplayer-shop-anchor",
-        '.douyin-player>div>div:has(img[src*="/game_center/"]):not(:has(#video-info-wrap))'
-      );
+      return [
+        acquirePlayerBlockRole("title-top-tag"),
+        addBlockCSS(
+          `[${PLAYER_BLOCK_ATTR["title-top-tag"]}="true"]`,
+          ".player-position-box-bottom .xgplayer-shop-anchor"
+        ),
+      ];
     },
     blockVideoUnderTitleTag() {
       log.info(`【屏蔽】视频标题下的标签`);
@@ -27433,17 +29054,17 @@
     },
     blockVideoTag() {
       log.info(`【屏蔽】视频标签`);
-      return addBlockCSS('[data-e2e="video-desc"] span:has(>a[href*="douyin.com/search"])');
+      return [
+        acquirePlayerBlockRole("video-tag"),
+        addBlockCSS(
+          '[data-e2e="video-desc"] span > a[href*="douyin.com/search"]',
+          `[data-e2e="video-desc"] span[${PLAYER_BLOCK_ATTR["video-tag"]}="true"]`
+        ),
+      ];
     },
     blockAIIdentifyTheScreen() {
       log.info(`【屏蔽】识别画面`);
-      return [
-        addBlockCSS(
-          '.under-title-tag + div:has(svg g[filter*="icon_ai_svg__filter"])',
-          '[data-e2e="video-desc"] + div:has(svg g[filter*="icon_ai_svg__filter"]):not(:has(.under-title-tag))',
-          '.video-info-detail > div > div > div:has(path[d="M5.352 3.497A2.66 2.66 0 0 1 8.12 1.003l.073.004a2.65 2.65 0 0 1 1.838.938c.399.474.629 1.086.605 1.744l-.003.064a2.506 2.506 0 0 1-.076.485l-.068.262 1.15-.295.066-.016c1.393-.322 2.825.479 3.2 1.836l.03.108a2.557 2.557 0 0 1-.314 1.911l-.035.057c-.336.52-.857.925-1.5 1.107l-.063.017a2.617 2.617 0 0 1-.493.079l-.274.017.642.988.037.056c.728 1.185.42 2.739-.73 3.524l-.057.038a2.668 2.668 0 0 1-2.043.357l-.066-.015a2.63 2.63 0 0 1-1.533-1.063l-.035-.053-.034-.053a2.635 2.635 0 0 1-.194-.384l-.101-.25-.755.904c-.913 1.094-2.545 1.306-3.677.458l-.054-.041a2.582 2.582 0 0 1-.976-1.801l-.006-.066a2.566 2.566 0 0 1 .947-2.16l.21-.173-1.108-.427C1.363 8.636.653 7.135 1.168 5.8A2.62 2.62 0 0 1 2.67 4.302a2.68 2.68 0 0 1 2.382.218l.23.143.07-1.168zm2.726-1.313a1.437 1.437 0 0 0-1.52 1.281v.005l-.275 4.462a.027.027 0 0 1-.031.024l-.007-.002-.098-.037-1.259-.486c.1-.167.168-.359.186-.578l.003-.054a1.43 1.43 0 0 0-.739-1.321l-.049-.025-.062-.03a1.453 1.453 0 0 0-.883-.09l-.06.014a1.43 1.43 0 0 0-.986.856 1.414 1.414 0 0 0 .767 1.82l.005.002 4.227 1.637c.018.007.022.029.012.04l-.066.08-.86 1.03a1.366 1.366 0 0 0-.462-.336l-.04-.017-.05-.02a1.477 1.477 0 0 0-1.503.284l-.04.037a1.409 1.409 0 0 0 .11 2.098 1.458 1.458 0 0 0 1.993-.156l.002-.002.001-.001 2.889-3.45a.03.03 0 0 1 .023-.01c.008 0 .014.002.018.006l.004.006.055.086.728 1.121c-.167.072-.326.18-.465.329l-.03.031a1.419 1.419 0 0 0-.2 1.587 1.456 1.456 0 0 0 2.058.546 1.409 1.409 0 0 0 .465-1.916v-.003l-.002-.002-2.442-3.77-.003-.006a.025.025 0 0 1 .02-.032l.1-.026 1.31-.337c.02.193.08.387.195.576.305.493.887.772 1.469.678l.067-.013c.333-.069.611-.246.81-.483l.174-.262c.149-.286.2-.622.122-.959l-.01-.043a1.441 1.441 0 0 0-1.706-1.027h-.006L7.64 6.447h-.001c-.008.003-.017 0-.024-.005a.027.027 0 0 1-.01-.022l.008-.12.08-1.31A1.444 1.444 0 0 0 9.42 3.819a1.387 1.387 0 0 0-.178-.924l-.033-.053a1.44 1.44 0 0 0-1.086-.654l-.045-.004z"])'
-        ),
-      ];
+      return [acquirePlayerBlockRole("ai-screen"), addBlockCSS(`[${PLAYER_BLOCK_ATTR["ai-screen"]}="true"]`)];
     },
     blockClickUpdateReminder() {
       const reminderKeyword = "及时接收作品更新提醒";
@@ -27508,69 +29129,64 @@
     },
     blockAuthorDeclaration() {
       log.info(`【屏蔽】作者声明`);
-      return [addBlockCSS("div:has(>a.safetyBar)")];
+      return [
+        acquirePlayerBlockRole("safety-bar"),
+        addBlockCSS("a.safetyBar", `[${PLAYER_BLOCK_ATTR["safety-bar"]}="true"]`),
+      ];
     },
   };
   var DouYinVideoBlock_Comment = {
     init() {
-      Panel.execMenuOnce("dy-video-shieldUserCommentToolBar", () => {
-        return this.shieldUserCommentToolBar();
-      });
-      Panel.execMenuOnce("dy-video-shieldUserCommentEveryOneAllSearch", () => {
-        return this.shieldUserCommentEveryOneAllSearch();
-      });
-      Panel.execMenuOnce("dy-video-comment-blockDetails", () => {
-        return this.blockDetails();
-      });
-      Panel.execMenuOnce("dy-video-comment-blockTAWork", () => {
-        return this.blockTAWork();
-      });
-      Panel.execMenuOnce("dy-video-comment-blockComment", () => {
-        return this.blockComment();
-      });
-      Panel.execMenuOnce("dy-video-comment-blockCollection", () => {
-        return this.blockCollection();
-      });
-      Panel.execMenuOnce("dy-video-comment-blockAskAI", () => {
-        return this.blockAskAI();
-      });
-      Panel.execMenuOnce("dy-video-comment-blockRelatedRecommend", () => {
-        return this.blockRelatedRecommend();
-      });
-      Panel.execMenuOnce("dy-video-comment-blockHotSpot", () => {
-        return this.blockHotSpot();
-      });
-      Panel.execMoreMenuOnce(
-        [
-          [
-            "dy-video-comment-blockReply",
-            () => {
-              return this.blockReply();
-            },
-          ],
-          [
-            "dy-video-comment-blockShare",
-            () => {
-              return this.blockShare();
-            },
-          ],
-          [
-            "dy-video-comment-blockLike",
-            () => {
-              return this.blockLike();
-            },
-          ],
-          [
-            "dy-video-comment-blockDislike",
-            () => {
-              return this.blockDislike();
-            },
-          ],
-        ],
-        () => {
-          return addBlockCSS("#videoSideCard .comment-item-stats-container");
-        }
-      );
+      const simpleBindings = [
+        ["dy-video-shieldUserCommentToolBar", () => this.shieldUserCommentToolBar()],
+        ["dy-video-shieldUserCommentEveryOneAllSearch", () => this.shieldUserCommentEveryOneAllSearch()],
+        ["dy-video-comment-blockDetails", () => this.blockDetails()],
+        ["dy-video-comment-blockTAWork", () => this.blockTAWork()],
+        ["dy-video-comment-blockComment", () => this.blockComment()],
+        ["dy-video-comment-blockCollection", () => this.blockCollection()],
+        ["dy-video-comment-blockAskAI", () => this.blockAskAI()],
+        ["dy-video-comment-blockRelatedRecommend", () => this.blockRelatedRecommend()],
+        ["dy-video-comment-blockHotSpot", () => this.blockHotSpot()],
+      ];
+      const statsKeys = [
+        "dy-video-comment-blockReply",
+        "dy-video-comment-blockShare",
+        "dy-video-comment-blockLike",
+        "dy-video-comment-blockDislike",
+      ];
+      douYinFeatureRuntime.registerMany([
+        ...simpleBindings.map(([key, mountFn]) =>
+          defineMenuFeature({
+            id: `dy-video-block-comment:${key}`,
+            scope: "route",
+            keys: key,
+            matchRoute: isDouYinNonLiveIndexRoute,
+            trackValues: false,
+            mount: mountFn,
+          })
+        ),
+        {
+          id: "dy-video-block-comment:stats-actions",
+          scope: "route",
+          settings: statsKeys,
+          matchRoute: isDouYinNonLiveIndexRoute,
+          resolveStateKey: ({ settings }) => {
+            const flags = statsKeys.map((key) => settings.isEnabled(key));
+            if (flags.every((flag) => !flag)) return null;
+            return flags.every(Boolean) ? "all" : flags.map((flag) => (flag ? "1" : "0")).join("");
+          },
+          mount: ({ settings }) => {
+            const [reply, share, like, dislike] = statsKeys.map((key) => settings.isEnabled(key));
+            if (reply && share && like && dislike) return addBlockCSS("#videoSideCard .comment-item-stats-container");
+            const results = [];
+            if (reply) results.push(this.blockReply());
+            if (share) results.push(this.blockShare());
+            if (like) results.push(this.blockLike());
+            if (dislike) results.push(this.blockDislike());
+            return results.flat();
+          },
+        },
+      ]);
     },
     shieldUserCommentToolBar() {
       log.info("【屏蔽】评论工具栏");
@@ -27623,39 +29239,48 @@
     },
     blockReply() {
       log.info("【屏蔽】回复");
-      return addBlockCSS(
-        '#videoSideCard .comment-item-stats-container > div:has([d="M6 17.617C6 11.561 11.578 7 18 7s12 4.561 12 10.617c0 3.036-1.51 5.529-3.749 7.728-.187.184-.381.364-.58.54-1.925 2.082-3.911 3.417-5.847 3.973-.77.221-1.702.242-2.454-.381-.68-.564-.837-1.361-.878-1.823a3.848 3.848 0 0 1-.01-.136C10.898 26.91 6 23.264 6 17.617zM18 10c-5.177 0-9 3.602-9 7.617 0 3.867 3.794 6.992 9.152 6.992h1.5v1.717l-.06.206c0-.001-.03.104-.06.259 1.155-.46 2.515-1.394 3.984-2.996l.056-.06.063-.055c.182-.16.353-.318.514-.475C26.075 21.312 27 19.543 27 17.617 27 13.602 23.177 10 18 10z"])'
-      );
+      return [
+        acquirePlayerBlockRole("comment-reply"),
+        addBlockCSS(`#videoSideCard .comment-item-stats-container > div[${PLAYER_BLOCK_ATTR["comment-reply"]}="true"]`),
+      ];
     },
     blockShare() {
       log.info("【屏蔽】分享");
-      return addBlockCSS(
-        '#videoSideCard .comment-item-stats-container > div:has([d="M12.066 5.295l-.553.578.553-.578zM10.281 7.3v.8h.8v-.8h-.8zm-.213.002l-.022.8h.035l-.013-.8zM4.823 9.35l.585.545-.585-.545zm-1.821 4.688l.8.024v-.049l-.8.025zm.632.765l-.703-.383.703.383zm6.647-2.056h.8v-.67l-.658-.118-.142.787zm1.754 1.965l.53.6-.53-.6zm4.275-3.776l.53.599-.53-.6zm.03-1.554l.553-.578-.553.578zm-5.259-3.326c0-.224.27-.34.432-.184l1.106-1.156c-1.18-1.13-3.138-.293-3.138 1.34h1.6zm0 1.244V6.057h-1.6v1.244h1.6zm-1 .801l.2-.001V6.5c-.076 0-.152 0-.228.002l.028 1.6zM5.408 9.896c1.605-1.72 3.93-1.813 4.638-1.794l.043-1.6c-.813-.021-3.754.054-5.851 2.303l1.17 1.091zm-1.607 4.118c-.014-.44.096-1.169.373-1.963.275-.79.69-1.572 1.234-2.155l-1.17-1.09c-.738.79-1.25 1.788-1.575 2.718-.322.924-.483 1.853-.461 2.54l1.6-.05zm-.87.407a.463.463 0 0 1 .234-.208.558.558 0 0 1 .485.034c.158.09.187.207.178.177a1.205 1.205 0 0 1-.027-.36l-1.6-.049c-.01.335.02.639.104.9.084.26.247.546.55.72.318.183.66.165.921.056.246-.101.442-.286.56-.504l-1.405-.766zm7.35-1.673l.141-.788h-.002l-.005-.001-.014-.003a3.758 3.758 0 0 0-.232-.034 11.84 11.84 0 0 0-2.684-.053c-1.532.15-3.549.708-4.554 2.552l1.405.766c.61-1.12 1.916-1.59 3.305-1.726a10.234 10.234 0 0 1 2.492.073h.007v.001l.141-.787zm.8 1.174v-1.175h-1.6v1.175h1.6zm.425.192a.255.255 0 0 1-.425-.192h-1.6c0 1.599 1.886 2.449 3.084 1.39l-1.06-1.198zm4.274-3.777l-4.274 3.777 1.059 1.199 4.274-3.777-1.059-1.199zm.007-.376a.255.255 0 0 1-.007.376l1.06 1.199c.813-.72.838-1.98.053-2.731L15.787 9.96zm-4.274-4.088l4.274 4.088 1.106-1.156-4.274-4.088-1.106 1.156z"])'
-      );
+      return [
+        acquirePlayerBlockRole("comment-share"),
+        addBlockCSS(`#videoSideCard .comment-item-stats-container > div[${PLAYER_BLOCK_ATTR["comment-share"]}="true"]`),
+      ];
     },
     blockLike() {
       log.info("【屏蔽】点赞");
-      return addBlockCSS(
-        '#videoSideCard .comment-item-stats-container > div>p:has([d="M7.646 4.168c-2.238 0-4.035 1.919-4.035 4.152l.002.13a.834.834 0 0 0-.001.073c.006.3.075.66.15.962.074.294.178.622.294.86.467 1.004 1.284 1.979 2.071 2.78a23.69 23.69 0 0 0 2.646 2.323l.015.012.012.01c.174.175.543.54 1.2.54h.019c.186 0 .63 0 1.028-.387l.033-.027c.033-.029.08-.067.14-.117l.003-.003c.436-.359 1.456-1.2 2.462-2.214.644-.646 1.312-1.396 1.822-2.17a7.94 7.94 0 0 0 .2-.318.84.84 0 0 0 .063-.13.956.956 0 0 1 .11-.214.835.835 0 0 0 .074-.144c.029-.073.05-.121.066-.154l.003-.007a.832.832 0 0 0 .147-.29c.125-.444.21-.835.219-1.316a.82.82 0 0 0-.002-.067 5.39 5.39 0 0 0 .002-.16c-.015-2.22-1.807-4.124-4.035-4.124-.845 0-1.667.262-2.316.789a4.029 4.029 0 0 0-2.392-.789zm7.076 4.153V8.424l-.002.07c0 .008 0 .022.002.039a3.065 3.065 0 0 1-.121.721 1.9 1.9 0 0 0-.078.144 3.297 3.297 0 0 0-.089.2c-.083.135-.137.24-.193.38a6.64 6.64 0 0 1-.124.195v.001c-.425.644-1.007 1.305-1.613 1.912l-.002.001a31.607 31.607 0 0 1-2.342 2.106l-.032.026-.12.1-.048-.046c-.05-.05-.119-.105-.152-.131l-.006-.005A22.003 22.003 0 0 1 7.32 11.96l-.003-.003c-.747-.76-1.408-1.577-1.753-2.323a3.149 3.149 0 0 1-.185-.555 3.468 3.468 0 0 1-.1-.553.964.964 0 0 0 0-.104V8.42a3.56 3.56 0 0 1-.001-.099c0-1.373 1.11-2.485 2.368-2.485.662 0 1.288.269 1.848.85a.833.833 0 0 0 1.282-.099c.33-.47.892-.751 1.578-.751 1.258 0 2.368 1.113 2.368 2.485z"])'
-      );
+      return [
+        acquirePlayerBlockRole("comment-like"),
+        addBlockCSS(
+          `#videoSideCard .comment-item-stats-container > div > p[${PLAYER_BLOCK_ATTR["comment-like"]}="true"]`
+        ),
+      ];
     },
     blockDislike() {
       log.info("【屏蔽】不喜欢");
-      return addBlockCSS(
-        '#videoSideCard .comment-item-stats-container > div>p:has([d="M15.58 8.58c0 .1 0 .21-.01.31v.13l-.01.06c-.04.44-.13.8-.27 1.22-.02.08-.06.15-.12.21h.01c-.04.07-.07.13-.1.19a.37.37 0 0 1-.05.11c-.07.11-.09.14-.13.23-.01.04-.03.07-.05.1-.67 1.09-1.71 2.14-2.56 2.91-.43.39-.83.72-1.12.97-.13.1-.25.19-.33.26l-.03.03-.11.08h-.01l-.01.02h-.01c-.1.11-.33.33-.67.41h-.01c-.09.04-.19.07-.29.08-.58.08-.95-.23-1.11-.37l-.03-.03c-.64-.45-1.27-.93-1.87-1.43-.98-.83-2.16-1.95-2.84-3.13-.14-.24-.26-.5-.36-.77-.11-.29-.2-.59-.25-.89h-.01v-.06l-.02-.14c-.29-2.05.92-4.16 2.92-4.45.15-.02.29-.03.43-.03.88 0 1.7.36 2.41.99.14.13.23.31.23.5l.02 1.29 1.3.96c.14.1.23.26.26.44.03.17-.01.35-.12.5l-.94 1.32.63 1.34c.07.17.08.35.02.51a.69.69 0 0 1-.35.38c-.16.08-.34.09-.51.03a.67.67 0 0 1-.38-.34l-.81-1.7a.702.702 0 0 1-.06-.35c.01-.12.05-.23.12-.33l.79-1.11-1.02-.76a.55.55 0 0 1-.2-.23.641.641 0 0 1-.08-.3l-.02-1.31c-.43-.32-.86-.47-1.28-.47-.08 0-.17 0-.25.02-1.07.15-1.98 1.39-1.77 2.92l.02.1v.02s.01.05.01.08c.03.14.09.36.18.59.09.26.19.46.24.55h.01c.57.98 1.6 1.98 2.55 2.79.54.45 1.09.87 1.66 1.28l.03.02c.07.06.16.12.2.15.03.03.06.05.09.07.03-.01.07-.02.11-.03l.09-.09c.05-.04.13-.11.2-.16l.02-.02.03-.03.32-.26c.36-.29.72-.6 1.07-.91.81-.74 1.72-1.67 2.29-2.58.06-.13.11-.23.19-.36.03-.06.06-.13.09-.19.02-.04.05-.09.09-.14.09-.31.14-.53.17-.78v-.2c.12-1.49-.85-2.63-1.89-2.7h-.12c-.57 0-1.19.26-1.49.68-.05.07-.11.14-.19.18a.55.55 0 0 1-.25.1c-.09.02-.18.02-.27 0a.545.545 0 0 1-.24-.12.54.54 0 0 1-.18-.19.825.825 0 0 1-.1-.26.576.576 0 0 1 .02-.26c.02-.09.06-.17.11-.24.6-.84 1.67-1.25 2.59-1.25.08 0 .15 0 .22.01 1.87.12 3.16 1.92 3.16 3.83z"])'
-      );
+      return [
+        acquirePlayerBlockRole("comment-dislike"),
+        addBlockCSS(
+          `#videoSideCard .comment-item-stats-container > div > p[${PLAYER_BLOCK_ATTR["comment-dislike"]}="true"]`
+        ),
+      ];
     },
   };
   var DouYinVideoBlock_Live_PlayerCompomemts = {
     init() {
-      Panel.execMenuOnce(
-        "dy-video-live-block-playComponents-refresh",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.blockRefresh();
-        },
-        void 0,
-        true
+      douYinFeatureRuntime.register(
+        defineMenuFeature({
+          id: "dy-video-block-live-player:refresh",
+          scope: "route",
+          keys: "dy-video-live-block-playComponents-refresh",
+          matchRoute: isDouYinNonLiveIndexRoute,
+          trackValues: false,
+          mount: () => this.blockRefresh(),
+        })
       );
     },
     blockRefresh() {
@@ -27668,16 +29293,26 @@
   };
   var DouYinVideoBlock_Live = {
     init() {
-      Panel.execMenuOnce("dy-video-live-block-tipClickOrKeyboardFEnterLiveRoom", () => {
-        return this.tipClickOrKeyboardFEnterLiveRoom();
+      const bindings = [
+        ["dy-video-live-block-tipClickOrKeyboardFEnterLiveRoom", () => this.tipClickOrKeyboardFEnterLiveRoom()],
+        ["dy-video-live-block-yellowCar", () => this.blockYellowCar()],
+        ["dy-video-live-block-highlight", () => this.blockHighlight()],
+      ];
+      douYinFeatureRuntime.batch(() => {
+        douYinFeatureRuntime.registerMany(
+          bindings.map(([key, mountFn]) =>
+            defineMenuFeature({
+              id: `dy-video-block-live:${key}`,
+              scope: "route",
+              keys: key,
+              matchRoute: isDouYinNonLiveIndexRoute,
+              trackValues: false,
+              mount: mountFn,
+            })
+          )
+        );
+        DouYinVideoBlock_Live_PlayerCompomemts.init();
       });
-      Panel.execMenuOnce("dy-video-live-block-yellowCar", () => {
-        return this.blockYellowCar();
-      });
-      Panel.execMenuOnce("dy-video-live-block-highlight", () => {
-        return this.blockHighlight();
-      });
-      DouYinVideoBlock_Live_PlayerCompomemts.init();
     },
     tipClickOrKeyboardFEnterLiveRoom() {
       log.info(`【屏蔽】点击或按F进入直播间`);
@@ -27715,118 +29350,87 @@
     },
     $el: { hideMenuStyle: null },
     init() {
-      Panel.onceExec("dy-video-block-right-menu", () => {
-        const ExecMenu = [
-          {
-            enable: false,
-            key: "dy-video-player-block-right-menu-clearScreen",
-            callback: () => {
-              return this.clearScreen();
-            },
+      const items = [
+        {
+          key: "dy-video-player-block-right-menu-clearScreen",
+          callback: () => this.clearScreen(),
+        },
+        {
+          key: "dy-video-player-block-right-menu-comment",
+          callback: () => this.comment(),
+        },
+        {
+          key: "dy-video-player-block-right-menu-like",
+          callback: () => this.like(),
+        },
+        {
+          key: "dy-video-player-block-right-menu-enterAuthorHomePage",
+          callback: () => this.enterAuthorHomePage(),
+        },
+        {
+          key: "dy-video-player-block-right-menu-recommendToFriends",
+          callback: () => this.recommendToFriends(),
+        },
+        {
+          key: "dy-video-player-block-right-menu-share",
+          dependsOnVideoRoute: true,
+          callback: () => this.share(),
+        },
+        {
+          key: "dy-video-player-block-right-menu-notInterested",
+          callback: () => this.notInterested(),
+        },
+        {
+          key: "dy-video-player-block-right-menu-feedback",
+          dependsOnVideoRoute: true,
+          callback: () => this.feedback(),
+        },
+        {
+          key: "dy-video-player-block-right-menu-report",
+          dependsOnVideoRoute: true,
+          callback: () => this.report(),
+        },
+        {
+          key: "dy-video-player-block-right-menu-enterDetailsPage",
+          dependsOnVideoRoute: true,
+          callback: () => this.enterDetailsPage(),
+        },
+      ];
+      const allKeys = items.map((item) => item.key);
+      douYinFeatureRuntime.registerMany([
+        ...items.map((item) => ({
+          id: `dy-video-block-right-menu:${item.key}`,
+          scope: "route",
+          settings: [item.key],
+          matchRoute: isDouYinNonLiveIndexRoute,
+          resolveStateKey: ({ route, settings }) => {
+            if (!settings.isEnabled(item.key)) return null;
+            return item.dependsOnVideoRoute ? (route.isVideo ? "video" : "default") : "enabled";
           },
-          {
-            enable: false,
-            key: "dy-video-player-block-right-menu-comment",
-            callback: () => {
-              return this.comment();
-            },
+          mount: item.callback,
+        })),
+        defineMenuFeature({
+          id: "dy-video-block-right-menu:all",
+          scope: "route",
+          keys: allKeys,
+          mode: "and",
+          matchRoute: isDouYinNonLiveIndexRoute,
+          trackValues: false,
+          mount: () => {
+            const $style = addBlockCSS(
+              this.$data.menuSelector,
+              this.$data.menuSelector_sliderVideo,
+              this.$data.menuSelector_slideMode,
+              this.$data.menuSelector_onlyVideo
+            );
+            this.$el.hideMenuStyle = $style ?? null;
+            return () => {
+              $style?.remove();
+              if (this.$el.hideMenuStyle === $style) this.$el.hideMenuStyle = null;
+            };
           },
-          {
-            enable: false,
-            key: "dy-video-player-block-right-menu-like",
-            callback: () => {
-              return this.like();
-            },
-          },
-          {
-            enable: false,
-            key: "dy-video-player-block-right-menu-enterAuthorHomePage",
-            callback: () => {
-              return this.enterAuthorHomePage();
-            },
-          },
-          {
-            enable: false,
-            key: "dy-video-player-block-right-menu-recommendToFriends",
-            callback: () => {
-              return this.recommendToFriends();
-            },
-          },
-          {
-            enable: false,
-            key: "dy-video-player-block-right-menu-share",
-            callback: () => {
-              return this.share();
-            },
-          },
-          {
-            enable: false,
-            key: "dy-video-player-block-right-menu-notInterested",
-            callback: () => {
-              return this.notInterested();
-            },
-          },
-          {
-            enable: false,
-            key: "dy-video-player-block-right-menu-feedback",
-            callback: () => {
-              return this.feedback();
-            },
-          },
-          {
-            enable: false,
-            key: "dy-video-player-block-right-menu-report",
-            callback: () => {
-              return this.report();
-            },
-          },
-          {
-            enable: false,
-            key: "dy-video-player-block-right-menu-enterDetailsPage",
-            callback: () => {
-              return this.enterDetailsPage();
-            },
-          },
-        ];
-        ExecMenu.forEach((item) => {
-          item.enable = Boolean(Panel.getValue(item.key));
-        });
-        const handleMenuBlock = () => {
-          if (!DouYinRouter.isLive() && ExecMenu.every((it) => it.enable)) {
-            if (this.$el.hideMenuStyle == null) {
-              const selectorList = [
-                this.$data.menuSelector,
-                this.$data.menuSelector_sliderVideo,
-                this.$data.menuSelector_slideMode,
-                this.$data.menuSelector_onlyVideo,
-              ];
-              this.$el.hideMenuStyle = addBlockCSS(...selectorList);
-            } else if (!document.contains(this.$el.hideMenuStyle)) document.head.appendChild(this.$el.hideMenuStyle);
-          } else if (this.$el.hideMenuStyle != null) {
-            this.$el.hideMenuStyle.remove();
-            this.$el.hideMenuStyle = null;
-          }
-        };
-        ExecMenu.forEach((item) => {
-          Panel.execMenuOnce(
-            item.key,
-            () => {
-              item.enable = true;
-              handleMenuBlock();
-              if (DouYinRouter.isLive()) return;
-              return item.callback();
-            },
-            false,
-            true
-          );
-          Panel.addValueChangeListener(item.key, (key, newValue) => {
-            const findValue = ExecMenu.find((it) => it.key === key);
-            if (findValue) findValue.enable = Boolean(newValue);
-            handleMenuBlock();
-          });
-        });
-        handleMenuBlock();
-      });
+        }),
+      ]);
     },
     clearScreen() {
       log.info(`【屏蔽】右键菜单-清屏`);
@@ -27887,56 +29491,39 @@
     $data: { menuSelector: '[data-e2e="feed-live"] div[style*="top:"][style*="left:"]:not([style*="transform:"])' },
     $el: { hideMenuStyle: null },
     init() {
-      Panel.onceExec("dy-video-block-right-menu-live", () => {
-        const ExecMenu = [
-          {
-            enable: false,
-            key: "dy-video-player-block-right-menu-live-not-interested",
-            callback: () => {
-              return this.notInterested();
-            },
+      const items = [
+        ["dy-video-player-block-right-menu-live-not-interested", () => this.notInterested()],
+        ["dy-video-player-block-right-menu-live-report", () => this.report()],
+        ["dy-video-player-block-right-menu-live-open-blank-room", () => this.openBlankRoom()],
+      ];
+      douYinFeatureRuntime.registerMany([
+        ...items.map(([key, mountFn]) =>
+          defineMenuFeature({
+            id: `dy-video-block-right-menu-live:${key}`,
+            scope: "route",
+            keys: key,
+            matchRoute: isDouYinNonLiveIndexRoute,
+            trackValues: false,
+            mount: mountFn,
+          })
+        ),
+        defineMenuFeature({
+          id: "dy-video-block-right-menu-live:all",
+          scope: "route",
+          keys: items.map(([key]) => key),
+          mode: "and",
+          matchRoute: isDouYinNonLiveIndexRoute,
+          trackValues: false,
+          mount: () => {
+            const $style = addBlockCSS(`${this.$data.menuSelector}`);
+            this.$el.hideMenuStyle = $style ?? null;
+            return () => {
+              $style?.remove();
+              if (this.$el.hideMenuStyle === $style) this.$el.hideMenuStyle = null;
+            };
           },
-          {
-            enable: false,
-            key: "dy-video-player-block-right-menu-live-report",
-            callback: () => {
-              return this.report();
-            },
-          },
-          {
-            enable: false,
-            key: "dy-video-player-block-right-menu-live-open-blank-room",
-            callback: () => {
-              return this.openBlankRoom();
-            },
-          },
-        ];
-        ExecMenu.forEach((item) => {
-          item.enable = Boolean(Panel.getValue(item.key));
-        });
-        const handleMenuBlock = () => {
-          if (ExecMenu.every((it) => it.enable)) {
-            if (this.$el.hideMenuStyle == null) this.$el.hideMenuStyle = addBlockCSS(`${this.$data.menuSelector}`);
-            else if (!document.contains(this.$el.hideMenuStyle)) document.head.appendChild(this.$el.hideMenuStyle);
-          } else if (this.$el.hideMenuStyle != null) {
-            this.$el.hideMenuStyle.remove();
-            this.$el.hideMenuStyle = null;
-          }
-        };
-        ExecMenu.forEach((item) => {
-          Panel.execMenuOnce(item.key, () => {
-            item.enable = true;
-            handleMenuBlock();
-            return item.callback();
-          });
-          Panel.addValueChangeListener(item.key, (key, newValue) => {
-            const findValue = ExecMenu.find((it) => it.key === key);
-            if (findValue) findValue.enable = Boolean(newValue);
-            handleMenuBlock();
-          });
-        });
-        handleMenuBlock();
-      });
+        }),
+      ]);
     },
     notInterested() {
       log.info(`【屏蔽】右键菜单-直播间-不感兴趣`);
@@ -27953,42 +29540,31 @@
   };
   var DouYinVideoBlock_RightToolbar = {
     init() {
-      Panel.execMenuOnce("shieldPlaySwitchButton", () => {
-        return this.shieldPlaySwitchButton();
-      });
-      Panel.execMenuOnce("blockAIDouYin", () => {
-        return this.blockAIDouYin();
-      });
-      Panel.execMenuOnce("shieldAuthorAvatar", () => {
-        return this.blockAuthorAvatar();
-      });
-      Panel.execMenuOnce("blockUserLiveSmallWindow", () => {
-        return this.blockUserLiveSmallWindow();
-      });
-      Panel.execMenuOnce("dy-video-blockUserLiveFlashingAvatar", () => {
-        return this.blockUserLiveFlashingAvatar();
-      });
-      Panel.execMenuOnce("shieldLikeButton", () => {
-        return this.blockLikeButton();
-      });
-      Panel.execMenuOnce("shieldCommentButton", () => {
-        return this.blockCommentButton();
-      });
-      Panel.execMenuOnce("shieldCollectionButton", () => {
-        return this.blockCollectionButton();
-      });
-      Panel.execMenuOnce("shieldSharenButton", () => {
-        return this.blockSharenButton();
-      });
-      Panel.execMenuOnce("shieldListenDouYinButton", () => {
-        return this.blockListenDouYinButton();
-      });
-      Panel.execMenuOnce("shieldRelatedRecommendationsButton", () => {
-        return this.blockRelatedRecommendationsButton();
-      });
-      Panel.execMenuOnce("shieldMoreButton", () => {
-        return this.blockMoreButton();
-      });
+      douYinFeatureRuntime.registerMany(
+        [
+          ["shieldPlaySwitchButton", () => this.shieldPlaySwitchButton()],
+          ["blockAIDouYin", () => this.blockAIDouYin()],
+          ["shieldAuthorAvatar", () => this.blockAuthorAvatar()],
+          ["blockUserLiveSmallWindow", () => this.blockUserLiveSmallWindow()],
+          ["dy-video-blockUserLiveFlashingAvatar", () => this.blockUserLiveFlashingAvatar()],
+          ["shieldLikeButton", () => this.blockLikeButton()],
+          ["shieldCommentButton", () => this.blockCommentButton()],
+          ["shieldCollectionButton", () => this.blockCollectionButton()],
+          ["shieldSharenButton", () => this.blockSharenButton()],
+          ["shieldListenDouYinButton", () => this.blockListenDouYinButton()],
+          ["shieldRelatedRecommendationsButton", () => this.blockRelatedRecommendationsButton()],
+          ["shieldMoreButton", () => this.blockMoreButton()],
+        ].map(([key, mountFn]) =>
+          defineMenuFeature({
+            id: `dy-video-block-right-toolbar:${key}`,
+            scope: "route",
+            keys: key,
+            matchRoute: isDouYinNonLiveIndexRoute,
+            trackValues: false,
+            mount: mountFn,
+          })
+        )
+      );
     },
     blockToolBar() {
       log.info(`【屏蔽】右侧工具栏`);
@@ -28013,24 +29589,26 @@
     },
     blockAIDouYin() {
       log.info(`【屏蔽】AI抖音`);
-      window.localStorage.setItem("aiEntryClose", "1");
+      const storageScope = new PatchScope({
+        owner: "right-toolbar-block-ai-douyin",
+        onError: (error) => {
+          log.error("屏蔽 AI 抖音 Storage 还原失败", error);
+        },
+      });
+      storageScope.patchStorage(window.localStorage, "aiEntryClose", "1");
       return [
-        addBlockCSS(
-          '.immersive-player-switch-on-hide-interaction-area > div:has(>svg path[d="M8.175 4.88C8.318 2.458 10.38.548 12.815.665l.12.008a4.428 4.428 0 0 1 3.08 1.586 4.354 4.354 0 0 1 1.014 2.948l-.005.108c-.016.282-.06.556-.129.82l-.113.444 1.927-.499.111-.027c2.335-.543 4.733.81 5.362 3.105l.05.182a4.351 4.351 0 0 1-.524 3.23l-.06.096a4.409 4.409 0 0 1-2.514 1.87l-.105.028h-.001a4.336 4.336 0 0 1-.827.133l-.458.03 1.075 1.67.06.096c1.221 2.003.705 4.63-1.222 5.957l-.095.063a4.44 4.44 0 0 1-3.424.605l-.11-.027a4.41 4.41 0 0 1-2.568-1.795l-.06-.09-.056-.09a4.355 4.355 0 0 1-.326-.65l-.17-.421-1.263 1.528c-1.53 1.85-4.265 2.207-6.162.774l-.09-.07a4.376 4.376 0 0 1-1.636-3.044l-.008-.112a4.361 4.361 0 0 1 .994-3.061 4.64 4.64 0 0 1 .592-.59l.352-.293-1.856-.722c-2.28-.886-3.468-3.423-2.606-5.68v-.001A4.407 4.407 0 0 1 3.68 6.245a4.448 4.448 0 0 1 3.991.37l.386.24.118-1.975zm4.57-2.218a2.413 2.413 0 0 0-2.547 2.165v.01l-.463 7.542a.046.046 0 0 1-.053.041l-.011-.003-.163-.064h-.001l-2.109-.821c.165-.28.28-.606.31-.978l.006-.09A2.422 2.422 0 0 0 6.475 8.23l-.081-.043-.104-.049a2.42 2.42 0 0 0-1.479-.153l-.102.024a2.403 2.403 0 0 0-1.652 1.446 2.396 2.396 0 0 0 1.285 3.076l.01.004 7.082 2.769a.044.044 0 0 1 .02.068l-.112.134v.001l-1.44 1.74a2.312 2.312 0 0 0-.775-.568l-.067-.03-.086-.033c-.856-.319-1.842-.147-2.517.48l-.066.064a2.38 2.38 0 0 0-.692 1.538c-.047.744.252 1.5.876 2.01a2.428 2.428 0 0 0 3.339-.265l.003-.004.003-.004 4.84-5.833a.046.046 0 0 1 .04-.016c.012 0 .022.005.03.012l.007.009.092.146.001.001 1.22 1.893c-.28.122-.547.302-.78.555l-.049.054v.001c-.64.74-.793 1.807-.337 2.682.282.545.737.927 1.257 1.13a2.418 2.418 0 0 0 2.19-.206 2.393 2.393 0 0 0 .78-3.24l-.002-.004-.003-.004-4.09-6.373-.001-.001-.005-.009a.043.043 0 0 1 .032-.055l.17-.044 2.195-.569c.032.325.133.654.328.974a2.445 2.445 0 0 0 2.462 1.146l.112-.022a2.405 2.405 0 0 0 1.358-.818l.29-.442a2.375 2.375 0 0 0 .206-1.621l-.018-.073a2.415 2.415 0 0 0-2.858-1.737l-.009.002-7.369 1.894h-.002a.043.043 0 0 1-.039-.009.043.043 0 0 1-.016-.037l.013-.204v-.002l.132-2.212c.32.07.67.077 1.034-.009.955-.225 1.708-.997 1.859-1.972a2.371 2.371 0 0 0-.296-1.56l-.055-.09a2.41 2.41 0 0 0-1.82-1.106l-.075-.005z"])',
-          '.immersive-player-switch-on-hide-interaction-area > div:has(>svg g[filter*="entryIcon_svg__filter"])',
-          '.immersive-player-switch-on-hide-interaction-area > div > div:has(>svg g[filter*="entryIcon_svg__filter"])',
-          '.immersive-player-switch-on-hide-interaction-area > div > div:has(>div>svg g[filter*="entryIcon_svg__filter"])',
-          '.xgplayer div:has(>svg path[d="M22.94 21.309l.58 1.364a45.819 45.819 0 0 0 2.125 4.34l.528.947-.108.056-1.077.543-.102.052-.054-.102-.576-1.087a44.077 44.077 0 0 1-.22-.423 7.704 7.704 0 0 0-3.902.001c-.087.169-.154.3-.219.422l-.576 1.087-.054.102-.102-.052-1.077-.543-.108-.056.059-.106.468-.841a45.902 45.902 0 0 0 2.125-4.34l.58-1.364.038-.086.091.017c.482.086.97.086 1.451 0l.093-.017.037.086zm6.011-.019a3.731 3.731 0 0 0-.173.9c-.022.342-.034.69-.034 1.035v3.067c0 .345.012.694.034 1.035l.022.227c.029.226.08.452.151.673l.05.153h-1.92l.049-.153c.095-.295.153-.597.173-.9.022-.345.033-.694.033-1.035v-3.067c0-.34-.01-.689-.033-1.034a3.753 3.753 0 0 0-.173-.9l-.05-.154h1.921l-.05.153zM17.161 5.395l.123.008a4.527 4.527 0 0 1 3.14 1.602 4.367 4.367 0 0 1 1.033 2.978l-.005.109c-.015.284-.063.56-.13.828l-.117.447 1.964-.504.113-.027c2.38-.549 4.824.818 5.465 3.136l.05.184a4.368 4.368 0 0 1-.534 3.265l-.06.097a4.495 4.495 0 0 1-1.965 1.674c-3.71 1.444-5.893-1.51-6.663-3.187l.134-.034 2.236-.575c.033.329.136.661.333.984a2.5 2.5 0 0 0 2.51 1.157l.113-.021a2.456 2.456 0 0 0 1.384-.825l.297-.448a2.37 2.37 0 0 0 .209-1.637l-.018-.075c-.334-1.268-1.63-2.035-2.914-1.753h-.01l-7.51 1.916h-.022a.056.056 0 0 1-.02-.01.048.048 0 0 1-.017-.037l.014-.205.136-2.238c.327.071.682.079 1.054-.008.973-.227 1.74-1.006 1.894-1.992a2.371 2.371 0 0 0-.303-1.578l-.055-.09a2.46 2.46 0 0 0-1.855-1.118l-.076-.006c-1.323-.076-2.469.897-2.596 2.188v.009l-.47 7.62a.047.047 0 0 1-.053.04l-.013-.002-.166-.065-2.15-.83c.169-.284.285-.612.316-.987l.007-.092a2.443 2.443 0 0 0-1.263-2.256l-.084-.043-.105-.048a2.482 2.482 0 0 0-1.508-.155l-.104.024a2.443 2.443 0 0 0-1.683 1.46c-.487 1.219.104 2.59 1.31 3.109l.008.003 7.22 2.797c.03.012.036.048.02.068l-.114.136-1.467 1.759a2.335 2.335 0 0 0-.79-.573l-.068-.03-.086-.034c-.873-.321-1.878-.147-2.566.484l-.069.065a2.407 2.407 0 0 0 .188 3.584 2.49 2.49 0 0 0 3.404-.268l.006-.006 3.485-4.165v3.166l-.5.607v-.004l-1.29 1.543c-1.559 1.868-4.346 2.229-6.28.782l-.092-.07a4.41 4.41 0 0 1-1.668-3.076l-.009-.113a4.384 4.384 0 0 1 1.619-3.688l.357-.297-1.892-.729c-2.323-.895-3.535-3.457-2.656-5.739a4.475 4.475 0 0 1 2.565-2.555 4.577 4.577 0 0 1 4.068.373l.393.244.12-1.995h-.001c.146-2.447 2.248-4.375 4.728-4.258zm4.679 17.909a45.987 45.987 0 0 1-.964 2.191 9.16 9.16 0 0 1 2.417 0 45.878 45.878 0 0 1-.963-2.191l-.245-.6-.245.6z"])',
-          '.immersive-player-switch-on-hide-interaction-area > div:has(> div >svg >defs+ g[clip-path*="__lottie_element_"])'
-        ),
+        () => storageScope.restore(),
+        acquirePlayerBlockRole("right-ai-douyin"),
+        addBlockCSS(`[${PLAYER_BLOCK_ATTR["right-ai-douyin"]}="true"]`),
       ];
     },
     blockAuthorAvatar() {
       log.info("【屏蔽】作者头像");
       return [
+        acquirePlayerBlockRole("right-author-avatar"),
         addBlockCSS(
-          'div.dy-tip-container:has([data-e2e="video-avatar"])',
-          '.basePlayerContainer div[aria-describedby]:has([data-e2e="video-avatar"])'
+          `.basePlayerContainer [data-e2e="video-avatar"]`,
+          `[${PLAYER_BLOCK_ATTR["right-author-avatar"]}="true"]`
         ),
       ];
     },
@@ -28054,8 +29632,10 @@
     blockUserLiveFlashingAvatar() {
       log.info(`【屏蔽】右侧直播时闪烁的头像`);
       return [
+        acquirePlayerBlockRole("right-live-avatar-badge"),
         addBlockCSS(
-          '.basePlayerContainer a[href*="live.douyin.com"] div:has(>img[src*="douyin_web/media/avatar-live"]:only-child)'
+          '.basePlayerContainer a[href*="live.douyin.com"] img[src*="douyin_web/media/avatar-live"]',
+          `[${PLAYER_BLOCK_ATTR["right-live-avatar-badge"]}="true"]`
         ),
         addStyle(`
       .basePlayerContainer a[href*="live.douyin.com"] .semi-avatar-wrapper .semi-avatar-additionalBorder{
@@ -28071,26 +29651,29 @@
     blockLikeButton() {
       log.info("【屏蔽】点赞");
       return [
+        acquirePlayerBlockRole("right-like"),
         addBlockCSS(
-          'div.dy-tip-container:has([data-e2e="video-player-digg"])',
-          '.basePlayerContainer div[aria-describedby]:has([data-e2e="video-player-digg"])'
+          `.basePlayerContainer [data-e2e="video-player-digg"]`,
+          `[${PLAYER_BLOCK_ATTR["right-like"]}="true"]`
         ),
       ];
     },
     blockCommentButton() {
       log.info("【屏蔽】评论");
       return [
+        acquirePlayerBlockRole("right-comment"),
         addBlockCSS(
-          'div.dy-tip-container:has([data-e2e="feed-comment-icon"])',
-          '.basePlayerContainer div[aria-describedby]:has([data-e2e="feed-comment-icon"])'
+          `.basePlayerContainer [data-e2e="feed-comment-icon"]`,
+          `[${PLAYER_BLOCK_ATTR["right-comment"]}="true"]`
         ),
       ];
     },
     blockCollectionButton() {
       log.info("【屏蔽】收藏");
       return [
+        acquirePlayerBlockRole("right-collect"),
         addBlockCSS(
-          'div.dy-tip-container:has([data-e2e="video-player-collect"])',
+          `[${PLAYER_BLOCK_ATTR["right-collect"]}="true"]`,
           '.basePlayerContainer div[data-e2e="video-player-collect"][data-e2e-state="video-player-no-collect"]'
         ),
       ];
@@ -28098,30 +29681,22 @@
     blockSharenButton() {
       log.info("【屏蔽】分享");
       return [
+        acquirePlayerBlockRole("right-share"),
         addBlockCSS(
-          'div.dy-tip-container:has([data-e2e="video-player-share"])',
-          '.basePlayerContainer div:has(>div[data-e2e="video-player-share"])'
+          `.basePlayerContainer [data-e2e="video-player-share"]`,
+          `[${PLAYER_BLOCK_ATTR["right-share"]}="true"]`
         ),
       ];
     },
     blockListenDouYinButton() {
       log.info("【屏蔽】听抖音");
-      return [
-        addBlockCSS(
-          '.basePlayerContainer div[aria-describedby]:has(path[d="M9.68718 12.4801C8.612 14.3927 8.1197 16.7374 8.05821 19.0767C8.23942 18.9661 8.4351 18.8725 8.64383 18.7988L9.16952 18.6132C10.7699 18.0482 12.5315 18.8701 13.1042 20.4491L15.3865 26.7417C15.9591 28.3206 15.126 30.0586 13.5257 30.6236L13 30.8092C11.4155 31.3686 9.85676 30.6485 8.86663 29.2939C8.83318 29.2583 8.80192 29.22 8.7732 29.1788C7.33136 27.1149 6.42117 24.618 6.13186 21.9841C5.75876 18.5873 6.12658 14.6403 7.8929 11.4983C9.70099 8.28189 12.9317 6 17.9885 6C23.0436 6 26.2778 8.27305 28.092 11.4819C29.8643 14.6168 30.2393 18.557 29.8725 21.9536C29.5881 24.5883 28.6825 27.0875 27.2445 29.155C27.2194 29.1911 27.1924 29.2251 27.1636 29.2569C26.1749 30.6354 24.6023 31.3737 23.0035 30.8092L22.4778 30.6236C20.8774 30.0586 20.0443 28.3206 20.617 26.7417L22.8993 20.4491C23.472 18.8701 25.2335 18.0482 26.8339 18.6132L27.3596 18.7988C27.5669 18.8719 27.7613 18.9648 27.9415 19.0744C27.8783 16.7301 27.382 14.3817 26.3001 12.468C24.846 9.89593 22.2949 8.02429 17.9885 8.02428C13.684 8.02428 11.1369 9.90129 9.68718 12.4801Z"])'
-        ),
-      ];
+      return [acquirePlayerBlockRole("right-listen"), addBlockCSS(`[${PLAYER_BLOCK_ATTR["right-listen"]}="true"]`)];
     },
     blockRelatedRecommendationsButton() {
       log.info("【屏蔽】看相关");
       return [
-        addBlockCSS(
-          'div.dy-tip-container:has(path[d="M14 8a8 8 0 00-8 8v4a8 8 0 008 8h8a8 8 0 008-8v-4a8 8 0 00-8-8h-8zm8.5 10.866a1 1 0 000-1.732l-6-3.464a1 1 0 00-1.5.866v6.928a1 1 0 001.5.866l6-3.464z"])',
-          'div.dy-tip-container:has(path[d=" M-4,-10 C-4,-10 4,-10 4,-10 C8.418000221252441,-10 12,-6.418000221252441 12,-2 C12,-2 12,2 12,2 C12,6.418000221252441 8.418000221252441,10 4,10 C4,10 -4,10 -4,10 C-8.418000221252441,10 -12,6.418000221252441 -12,2 C-12,2 -12,-2 -12,-2 C-12,-6.418000221252441 -8.418000221252441,-10 -4,-10z M4.5,0.8659999966621399 C5.166999816894531,0.48100000619888306 5.166999816894531,-0.48100000619888306 4.5,-0.8659999966621399 C4.5,-0.8659999966621399 -1.5,-4.329999923706055 -1.5,-4.329999923706055 C-2.1670000553131104,-4.715000152587891 -3,-4.234000205993652 -3,-3.4639999866485596 C-3,-3.4639999866485596 -3,3.4639999866485596 -3,3.4639999866485596 C-3,4.234000205993652 -2.1670000553131104,4.715000152587891 -1.5,4.329999923706055 C-1.5,4.329999923706055 4.5,0.8659999966621399 4.5,0.8659999966621399z"])',
-          '.basePlayerContainer div[aria-describedby]:has(path[d="M14 8a8 8 0 00-8 8v4a8 8 0 008 8h8a8 8 0 008-8v-4a8 8 0 00-8-8h-8zm8.5 10.866a1 1 0 000-1.732l-6-3.464a1 1 0 00-1.5.866v6.928a1 1 0 001.5.866l6-3.464z"])',
-          '.basePlayerContainer div[aria-describedby]:has(path[d="M14 8a8 8 0 0 0-8 8v4a8 8 0 0 0 8 8h8a8 8 0 0 0 8-8v-4a8 8 0 0 0-8-8h-8zm8.5 10.866a1 1 0 0 0 0-1.732l-6-3.464a1 1 0 0 0-1.5.866v6.928a1 1 0 0 0 1.5.866l6-3.464z"])',
-          '.basePlayerContainer div[aria-describedby]:has(path[d=" M-4,-10 C-4,-10 4,-10 4,-10 C8.418000221252441,-10 12,-6.418000221252441 12,-2 C12,-2 12,2 12,2 C12,6.418000221252441 8.418000221252441,10 4,10 C4,10 -4,10 -4,10 C-8.418000221252441,10 -12,6.418000221252441 -12,2 C-12,2 -12,-2 -12,-2 C-12,-6.418000221252441 -8.418000221252441,-10 -4,-10z M4.5,0.8659999966621399 C5.166999816894531,0.48100000619888306 5.166999816894531,-0.48100000619888306 4.5,-0.8659999966621399 C4.5,-0.8659999966621399 -1.5,-4.329999923706055 -1.5,-4.329999923706055 C-2.1670000553131104,-4.715000152587891 -3,-4.234000205993652 -3,-3.4639999866485596 C-3,-3.4639999866485596 -3,3.4639999866485596 -3,3.4639999866485596 C-3,4.234000205993652 -2.1670000553131104,4.715000152587891 -1.5,4.329999923706055 C-1.5,4.329999923706055 4.5,0.8659999966621399 4.5,0.8659999966621399z"])'
-        ),
+        acquirePlayerBlockRole("right-related"),
+        addBlockCSS(`[${PLAYER_BLOCK_ATTR["right-related"]}="true"]`),
         addStyle(`
 				/* 修复分享的悬浮框距离底部的高度 */
 				[data-e2e="video-player-share"]+div[data-e2e="video-share-container"] > div:first-child{
@@ -28133,11 +29708,10 @@
     blockMoreButton() {
       log.info("【屏蔽】更多");
       return [
+        acquirePlayerBlockRole("right-more"),
         addBlockCSS(
-          'div.dy-tip-container:has([data-e2e="video-play-more"])',
-          '.basePlayerContainer div[data-e2e="video-play-more"]',
-          '[data-e2e="feed-live"] [data-e2e="basicPlayer"] > div:has(svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"])',
-          '[data-e2e="feed-live"] .douyin-player div:has(>svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"])'
+          `[${PLAYER_BLOCK_ATTR["right-more"]}="true"]`,
+          '.basePlayerContainer div[data-e2e="video-play-more"]'
         ),
         addStyle(`
 				/* 修复分享的悬浮框距离底部的高度 */
@@ -28150,55 +29724,50 @@
   };
   var DouYinVideoBlock = {
     init() {
-      Panel.execMenuOnce("shieldRightExpandCommentButton", () => {
-        return this.blockRightExpandCommentButton();
+      douYinFeatureRuntime.batch(() => {
+        const subRouteBindings = [
+          ["shieldSearchFloatingBar", () => this.blockSearchFloatingBar()],
+          ["shieldCloseFullScreenButton", () => this.blockCloseFullScreenButton()],
+        ];
+        const bindings = [
+          ["shieldRightExpandCommentButton", () => this.blockRightExpandCommentButton()],
+          ["dy-video-blockShopInfo", () => this.blockShopInfo()],
+          ["dy-video-blockDanmaku", () => this.blockDanmaku()],
+          ["dy-video-blockStartPlayIcon", () => this.blockStartPlayIcon()],
+          ["dy-video-watchAndRemoveFullScreenTip", (signal) => this.watchAndRemoveFullScreenTip(signal)],
+          ["dy-video-blockMessage", () => this.blockMessage()],
+        ];
+        douYinFeatureRuntime.registerMany([
+          ...subRouteBindings.map(([key, mountFn]) => ({
+            id: `dy-video-block:${key}`,
+            scope: "route",
+            settings: [key],
+            matchRoute: isDouYinNonLiveIndexRoute,
+            resolveStateKey: ({ route, settings }) => {
+              if (!settings.isEnabled(key)) return null;
+              return getDouYinVideoSubRouteVariant(route);
+            },
+            mount: mountFn,
+          })),
+          ...bindings.map(([key, mountFn]) =>
+            defineMenuFeature({
+              id: `dy-video-block:${key}`,
+              scope: "route",
+              keys: key,
+              matchRoute: isDouYinNonLiveIndexRoute,
+              trackValues: false,
+              mount: ({ signal }) => mountFn(signal),
+            })
+          ),
+        ]);
+        DouYinVideoBlock_BottomToolbar_videoInfo.init();
+        DouYinVideoBlock_BottomToolbar_PlayerComponents.init();
+        DouYinVideoBlock_RightToolbar.init();
+        DouYinVideoBlock_Comment.init();
+        DouYinVideoBlock_Live.init();
+        DouYinVideoBlock_RightMenu.init();
+        DouYinVideoBlock_RightMenu_Live.init();
       });
-      Panel.execMenuOnce(
-        "shieldSearchFloatingBar",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.blockSearchFloatingBar();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "shieldCloseFullScreenButton",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.blockCloseFullScreenButton();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce("dy-video-blockShopInfo", () => {
-        return this.blockShopInfo();
-      });
-      Panel.execMenuOnce("dy-video-blockDanmaku", () => {
-        return this.blockDanmaku();
-      });
-      Panel.execMenuOnce("dy-video-blockStartPlayIcon", () => {
-        return this.blockStartPlayIcon();
-      });
-      Panel.execMenuOnce("dy-video-watchAndRemoveFullScreenTip", () => {
-        return this.watchAndRemoveFullScreenTip();
-      });
-      Panel.execMenuOnce(
-        "dy-video-blockMessage",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.blockMessage();
-        },
-        void 0,
-        true
-      );
-      DouYinVideoBlock_BottomToolbar_videoInfo.init();
-      DouYinVideoBlock_BottomToolbar_PlayerComponents.init();
-      DouYinVideoBlock_RightToolbar.init();
-      DouYinVideoBlock_Comment.init();
-      DouYinVideoBlock_Live.init();
-      DouYinVideoBlock_RightMenu.init();
-      DouYinVideoBlock_RightMenu_Live.init();
     },
     blockRightExpandCommentButton() {
       log.info("【屏蔽】右侧的展开评论按钮");
@@ -28255,7 +29824,9 @@
       result.push(
         addBlockCSS(
           '.playerContainer .slider-video > div > div:not([class*="douyin-player"]):has(path[d="M17.448 17.448a1.886 1.886 0 0 1-2.668 0L9 11.668l-5.78 5.78A1.886 1.886 0 1 1 .552 14.78L6.332 9 .552 3.22A1.886 1.886 0 1 1 3.22.552L9 6.332l5.78-5.78a1.886 1.886 0 1 1 2.668 2.668L11.668 9l5.78 5.78a1.886 1.886 0 0 1 0 2.668z"])',
-          'div:has(>svg path[d="M17.448 17.448a1.886 1.886 0 0 1-2.668 0L9 11.668l-5.78 5.78A1.886 1.886 0 1 1 .552 14.78L6.332 9 .552 3.22A1.886 1.886 0 1 1 3.22.552L9 6.332l5.78-5.78a1.886 1.886 0 1 1 2.668 2.668L11.668 9l5.78 5.78a1.886 1.886 0 0 1 0 2.668z"])'
+          '[data-e2e="feed-live"] div:has(>svg path[d="M17.448 17.448a1.886 1.886 0 0 1-2.668 0L9 11.668l-5.78 5.78A1.886 1.886 0 1 1 .552 14.78L6.332 9 .552 3.22A1.886 1.886 0 1 1 3.22.552L9 6.332l5.78-5.78a1.886 1.886 0 1 1 2.668 2.668L11.668 9l5.78 5.78a1.886 1.886 0 0 1 0 2.668z"])',
+          '.douyin-player div:has(>svg path[d="M17.448 17.448a1.886 1.886 0 0 1-2.668 0L9 11.668l-5.78 5.78A1.886 1.886 0 1 1 .552 14.78L6.332 9 .552 3.22A1.886 1.886 0 1 1 3.22.552L9 6.332l5.78-5.78a1.886 1.886 0 1 1 2.668 2.668L11.668 9l5.78 5.78a1.886 1.886 0 0 1 0 2.668z"])',
+          '.basePlayerContainer div:has(>svg path[d="M17.448 17.448a1.886 1.886 0 0 1-2.668 0L9 11.668l-5.78 5.78A1.886 1.886 0 1 1 .552 14.78L6.332 9 .552 3.22A1.886 1.886 0 1 1 3.22.552L9 6.332l5.78-5.78a1.886 1.886 0 1 1 2.668 2.668L11.668 9l5.78 5.78a1.886 1.886 0 0 1 0 2.668z"])'
         )
       );
       if (DouYinRouter.isSearch() || DouYinRouter.isDiscover())
@@ -28290,7 +29861,7 @@
       log.info(`【屏蔽】中间的播放图标`);
       return addBlockCSS(".xgplayer-start");
     },
-    watchAndRemoveFullScreenTip() {
+    watchAndRemoveFullScreenTip(signal) {
       log.info(`【屏蔽】ESC或Y可退出网页全屏`);
       let cleaned = false;
       let stopObserver;
@@ -28306,8 +29877,8 @@
           if ($el.matches(fullScreenTipSelector)) domUtils.remove($el);
         });
       };
-      domUtils.onReady(() => {
-        if (cleaned) return;
+      const cancelDomReady = onDomReady(() => {
+        if (cleaned || signal?.aborted) return;
         stopObserver = DouYinMutationScheduler.register({
           id: "video.block.fullScreenTip",
           scope: "player",
@@ -28319,9 +29890,10 @@
           run: scanFullScreenTip,
           meta: () => ({ pathname: window.location.pathname }),
         });
-      });
+      }, signal);
       return () => {
         cleaned = true;
+        cancelDomReady();
         stopObserver?.();
         stopObserver = void 0;
       };
@@ -28335,50 +29907,1076 @@
       );
     },
   };
+  var LIVE_RAWDATA_FIELDS = [
+    "liveStreamRoomId",
+    "liveStreamRoomTitle",
+    "liveStreamNickName",
+    "liveStreamRoomUserCount",
+    "liveStreamRoomDynamicSpliceLabel",
+  ];
+  var VIDEO_TAG_FIELDS = ["videoTag", "videoTagId"];
+  var SERIES_FIELDS = ["isSeriesInfo", "seriesInfoName", "seriesInfoContentTypes"];
+  var MIX_FIELDS = ["isMixInfo", "mixInfoName", "mixInfoDesc"];
+  var PRODUCT_FIELDS = ["isProduct", "productId", "productTitle"];
+  var MUSIC_PLAY_FIELDS = ["musicUrl", "musicBackUrlList"];
+  var needsField = (requiredFields, field) => {
+    return requiredFields == null || requiredFields.has(field);
+  };
+  var needsAnyField = (requiredFields, fields) => {
+    if (requiredFields == null) return true;
+    for (let index = 0; index < fields.length; index++) if (requiredFields.has(fields[index])) return true;
+    return false;
+  };
+  var isNonEmptyObject = (value) => {
+    return typeof value === "object" && value != null && !Array.isArray(value) && Object.keys(value).length > 0;
+  };
+  var getVideoBitRateDedupKey = (item) => {
+    return [
+      item.width ?? "",
+      item.height ?? "",
+      item.fps ?? "",
+      item.format ?? "",
+      item.isH265 ?? "",
+      item.qualityType ?? "",
+    ].join(":");
+  };
+  var shouldReplaceVideoBitRateItem = (existing, candidate) => {
+    if (candidate.dataSize !== existing.dataSize) return candidate.dataSize > existing.dataSize;
+    return (candidate.bitRate ?? 0) > (existing.bitRate ?? 0);
+  };
+  var finalizeVideoBitRateList = (items) => {
+    const dedupMap = new Map();
+    for (let index = 0; index < items.length; index++) {
+      const item = items[index];
+      const key = getVideoBitRateDedupKey(item);
+      const existing = dedupMap.get(key);
+      if (!existing || shouldReplaceVideoBitRateItem(existing, item)) dedupMap.set(key, item);
+    }
+    const result = Array.from(dedupMap.values(), (item) => {
+      if (typeof item.url === "string" && item.url.startsWith("http:")) item.url = item.url.replace("http:", "");
+      return item;
+    });
+    result.sort((a, b) => {
+      const widthDiff = (b.width ?? 0) - (a.width ?? 0);
+      if (widthDiff !== 0) return widthDiff;
+      const heightDiff = (b.height ?? 0) - (a.height ?? 0);
+      if (heightDiff !== 0) return heightDiff;
+      return (b.dataSize ?? 0) - (a.dataSize ?? 0);
+    });
+    return result;
+  };
+  var isNetworkAwemeAds = (awemeInfoWithNetWork, showLog = false) => {
+    if (!awemeInfoWithNetWork || typeof awemeInfoWithNetWork !== "object") return false;
+    if (awemeInfoWithNetWork.is_ads) {
+      if (showLog) log.success("广告: is_ads is true");
+      return true;
+    }
+    if (typeof awemeInfoWithNetWork.raw_ad_data === "string" && utils.isNotNull(awemeInfoWithNetWork.raw_ad_data)) {
+      if (showLog) log.success("广告: raw_ad_data is not null");
+      return true;
+    }
+    if (typeof awemeInfoWithNetWork.web_raw_data === "string") {
+      const web_raw_data = utils.toJSON(awemeInfoWithNetWork.web_raw_data);
+      if (typeof web_raw_data?.brand_ad === "string") {
+        const is_ad = utils.toJSON(web_raw_data.brand_ad)?.is_ad;
+        if (is_ad) {
+          if (showLog) log.success("广告: web_raw_data.brand_ad.is_ad is " + is_ad);
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  var isDomAwemeAds = (awemeInfoWithDOM, showLog = false) => {
+    if (awemeInfoWithDOM.isAds) {
+      if (showLog) log.success("广告: isAds is true");
+      return true;
+    }
+    if (typeof awemeInfoWithDOM?.rawAdData === "string" && utils.isNotNull(awemeInfoWithDOM.rawAdData)) {
+      if (showLog) log.success("广告: rawAdData is not null");
+      return true;
+    }
+    if (awemeInfoWithDOM?.webRawData) {
+      if (awemeInfoWithDOM.webRawData?.brandAd?.is_ad) {
+        if (showLog) log.success("广告: webRawData.brandAd.is_ad is 1");
+        return true;
+      }
+      if (awemeInfoWithDOM?.webRawData?.insertInfo?.is_ad) {
+        if (showLog) log.success("广告: webRawData.insertInfo.is_ad is true");
+        return true;
+      }
+    }
+    return false;
+  };
+  var parseNetworkVideoBitRateList = (bitRateList, cover) => {
+    const list = [];
+    if (!Array.isArray(bitRateList)) return list;
+    bitRateList.forEach((item) => {
+      let url = "";
+      const backUrl = [];
+      const url_list = item?.play_addr?.url_list;
+      if (Array.isArray(url_list))
+        for (let index = 0; index < url_list.length; index++) {
+          const candidateUrl = url_list[index];
+          if (typeof candidateUrl !== "string" || !utils.isNotNull(candidateUrl)) continue;
+          if (!url) url = candidateUrl;
+          else if (candidateUrl !== url && !backUrl.includes(candidateUrl)) backUrl.push(candidateUrl);
+        }
+      const videoBitRateListItem = {
+        cover,
+        bitRate: item.bit_rate,
+        dataSize: item?.play_addr?.data_size ?? 0,
+        format: item.format,
+        isH265: item.is_h265,
+        fps: item.FPS,
+        gearName: item.gear_name,
+        qualityType: item.quality_type,
+        width: item?.play_addr?.width,
+        height: item?.play_addr?.height,
+        url,
+        backUrl,
+      };
+      list.push(videoBitRateListItem);
+    });
+    return finalizeVideoBitRateList(list);
+  };
+  var parseDomVideoBitRateList = (bitRateList, cover) => {
+    const list = [];
+    if (!Array.isArray(bitRateList)) return list;
+    bitRateList.forEach((item) => {
+      let url = typeof item?.playApi === "string" && utils.isNotNull(item.playApi) ? item.playApi : "";
+      const backUrl = [];
+      const url_list = item?.playAddr;
+      if (Array.isArray(url_list))
+        for (let index = 0; index < url_list.length; index++) {
+          const entry = url_list[index];
+          const candidateUrl = typeof entry === "string" ? entry : entry?.src;
+          if (typeof candidateUrl === "string" && utils.isNotNull(candidateUrl)) {
+            if (!url) url = candidateUrl;
+            else if (candidateUrl !== url && !backUrl.includes(candidateUrl)) backUrl.push(candidateUrl);
+          }
+        }
+      const videoBitRateListItem = {
+        cover,
+        bitRate: item.bitRate,
+        dataSize: item.dataSize ?? 0,
+        format: item.format,
+        isH265: item.isH265,
+        fps: item.fps,
+        gearName: item.gearName,
+        qualityType: item.qualityType,
+        width: item.width,
+        height: item.height,
+        url,
+        backUrl,
+      };
+      list.push(videoBitRateListItem);
+    });
+    return finalizeVideoBitRateList(list);
+  };
+  var populateAwemeFields = (data, awemeInfo, from, showLog, requiredFields) => {
+    if (from === "network") {
+      const awemeInfoWithNetWork = awemeInfo;
+      const authorInfo = awemeInfoWithNetWork?.author;
+      const statistics = awemeInfoWithNetWork?.statistics;
+      const video = awemeInfoWithNetWork?.video;
+      data.awemeId = awemeInfoWithNetWork.aweme_id;
+      if (needsField(requiredFields, "nickname")) data.nickname = String(authorInfo?.nickname ?? "");
+      if (needsField(requiredFields, "uid")) data.uid = String(authorInfo?.uid ?? "");
+      const needDesc = needsField(requiredFields, "desc");
+      const needOriginDesc = needsField(requiredFields, "originDesc");
+      if (needDesc || needOriginDesc) {
+        const descText = String(awemeInfoWithNetWork.desc ?? "");
+        if (needDesc) data.desc = descText;
+        if (needOriginDesc) data.originDesc = descText.replace(/ #(.+) /g, "").replace(/#(.+)/g, "");
+      }
+      if (needsField(requiredFields, "width")) data.width = typeof video?.width === "number" ? video.width : 0;
+      if (needsField(requiredFields, "height")) data.height = typeof video?.height === "number" ? video.height : 0;
+      if (needsField(requiredFields, "musicAlbum")) data.musicAlbum = awemeInfoWithNetWork?.music?.album;
+      if (needsField(requiredFields, "musicAuthor")) data.musicAuthor = awemeInfoWithNetWork?.music?.author;
+      if (needsField(requiredFields, "musicDuration")) data.musicDuration = awemeInfoWithNetWork?.music?.duration ?? 0;
+      if (needsField(requiredFields, "musicTitle")) data.musicTitle = awemeInfoWithNetWork?.music?.title;
+      if (needsField(requiredFields, "collectCount")) data.collectCount = statistics?.collect_count ?? 0;
+      if (needsField(requiredFields, "commentCount")) data.commentCount = statistics?.comment_count ?? 0;
+      if (needsField(requiredFields, "diggCount")) data.diggCount = statistics?.digg_count ?? 0;
+      if (needsField(requiredFields, "shareCount")) data.shareCount = statistics?.share_count ?? 0;
+      const isPicture = awemeInfoWithNetWork.aweme_type === 68;
+      if (needsField(requiredFields, "isPicture")) data.isPicture = isPicture;
+      if (needsField(requiredFields, "duration")) data.duration = isPicture ? void 0 : video?.duration;
+      if (needsField(requiredFields, "authorCustomVerify")) data.authorCustomVerify = authorInfo?.custom_verify || "";
+      if (needsField(requiredFields, "authorEnterpriseVerifyReason"))
+        data.authorEnterpriseVerifyReason = authorInfo?.enterprise_verify_reason || "";
+      if (needsField(requiredFields, "isFollow")) data.isFollow = Boolean(authorInfo?.follow_status);
+      if (needsField(requiredFields, "createTime"))
+        if (typeof awemeInfoWithNetWork.create_time === "number") {
+          let createTime = awemeInfoWithNetWork.create_time;
+          if (createTime > 0 && createTime < 0xe8d4a51000) createTime = createTime * 1e3;
+          data.createTime = createTime;
+        } else data.createTime = void 0;
+      if (needsField(requiredFields, "isAds")) data.isAds = isNetworkAwemeAds(awemeInfoWithNetWork, showLog);
+      const needIsLive = needsField(requiredFields, "isLive");
+      const needLiveRaw = needsAnyField(requiredFields, LIVE_RAWDATA_FIELDS);
+      if (needIsLive) data.isLive = false;
+      if (
+        (needIsLive || needLiveRaw) &&
+        typeof awemeInfoWithNetWork?.cell_room === "object" &&
+        awemeInfoWithNetWork?.cell_room != null
+      ) {
+        if (needIsLive) data.isLive = true;
+        if (showLog) log.success("直播间: cell_room is not null");
+        if (needLiveRaw) {
+          let rawdata;
+          if (typeof awemeInfoWithNetWork.cell_room.rawdata === "string")
+            rawdata = utils.toJSON(awemeInfoWithNetWork.cell_room.rawdata);
+          if (typeof rawdata == "object" && rawdata != null) {
+            if (needsField(requiredFields, "liveStreamRoomId"))
+              data.liveStreamRoomId = typeof rawdata?.owner?.web_rid === "string" ? rawdata.owner.web_rid : void 0;
+            if (needsField(requiredFields, "liveStreamRoomTitle"))
+              data.liveStreamRoomTitle = typeof rawdata?.title === "string" ? rawdata.title : void 0;
+            if (needsField(requiredFields, "liveStreamNickName"))
+              data.liveStreamNickName = typeof rawdata?.owner?.nickname === "string" ? rawdata.owner.nickname : void 0;
+            if (needsField(requiredFields, "liveStreamRoomUserCount"))
+              data.liveStreamRoomUserCount = typeof rawdata?.user_count === "number" ? rawdata.user_count : void 0;
+            if (needsField(requiredFields, "liveStreamRoomDynamicSpliceLabel")) {
+              const label = rawdata?.dynamic_label?.splice_label?.text;
+              data.liveStreamRoomDynamicSpliceLabel = typeof label === "string" ? label : void 0;
+            }
+          }
+        }
+      }
+      if (needsField(requiredFields, "textExtra")) {
+        const textExtra = [];
+        if (Array.isArray(awemeInfoWithNetWork?.text_extra))
+          awemeInfoWithNetWork.text_extra.forEach((item) => {
+            const tagName = item?.hashtag_name;
+            if (typeof tagName === "string" && tagName.trim() != "") textExtra.push(tagName);
+          });
+        data.textExtra = textExtra;
+      }
+      if (needsAnyField(requiredFields, VIDEO_TAG_FIELDS)) {
+        const needTag = needsField(requiredFields, "videoTag");
+        const needTagId = needsField(requiredFields, "videoTagId");
+        const videoTag = [];
+        const videoTagId = [];
+        if (Array.isArray(awemeInfoWithNetWork.video_tag))
+          awemeInfoWithNetWork.video_tag.forEach((item) => {
+            const tagName = item?.tag_name;
+            const tagId = item?.tag_id;
+            if (needTag && typeof tagName === "string" && tagName.trim() != "") videoTag.push(tagName);
+            if (needTagId && (typeof tagId === "number" || typeof tagId === "string")) {
+              const tagTdStr = tagId.toString();
+              if (tagTdStr.trim() != "" && tagTdStr != "0") videoTagId.push(tagTdStr);
+            }
+          });
+        if (needTag) data.videoTag = videoTag;
+        if (needTagId) data.videoTagId = videoTagId;
+      }
+      if (needsField(requiredFields, "riskInfoContent")) {
+        const risk_infos = awemeInfoWithNetWork?.risk_infos;
+        if (
+          (typeof risk_infos?.content === "string" && risk_infos?.content.trim() === "") ||
+          typeof risk_infos?.content !== "string"
+        )
+          data.riskInfoContent = void 0;
+        else data.riskInfoContent = risk_infos?.content;
+      }
+      if (needsAnyField(requiredFields, SERIES_FIELDS)) {
+        const needIsSeries = needsField(requiredFields, "isSeriesInfo");
+        const needSeriesName = needsField(requiredFields, "seriesInfoName");
+        const needSeriesTypes = needsField(requiredFields, "seriesInfoContentTypes");
+        if (needIsSeries) data.isSeriesInfo = false;
+        if (needSeriesTypes) data.seriesInfoContentTypes = [];
+        const series_info = awemeInfoWithNetWork?.series_info;
+        if (typeof series_info === "object" && series_info != null) {
+          const seriesName = typeof series_info?.series_name === "string" ? series_info.series_name : void 0;
+          if (needSeriesName) data.seriesInfoName = seriesName;
+          const series_content_types = series_info?.series_content_types;
+          if (needSeriesTypes && Array.isArray(series_content_types))
+            series_content_types.forEach((it) => {
+              data.seriesInfoContentTypes.push(it.name);
+            });
+          if (needIsSeries && seriesName != null && series_content_types != null) data.isSeriesInfo = true;
+        }
+      }
+      if (needsAnyField(requiredFields, MIX_FIELDS)) {
+        const needIsMix = needsField(requiredFields, "isMixInfo");
+        if (needIsMix) data.isMixInfo = false;
+        const mixInfo = awemeInfoWithNetWork?.mix_info;
+        if (isNonEmptyObject(mixInfo)) {
+          if (needIsMix) data.isMixInfo = true;
+          if (needsField(requiredFields, "mixInfoName")) data.mixInfoName = mixInfo.mix_name;
+          if (needsField(requiredFields, "mixInfoDesc")) data.mixInfoDesc = mixInfo.desc;
+        }
+      }
+      if (needsField(requiredFields, "pictureList")) {
+        const pictureList = [];
+        if (isPicture) {
+          const images = awemeInfoWithNetWork?.images;
+          if (Array.isArray(images))
+            images.forEach((it) => {
+              let url;
+              if (Array.isArray(it.url_list) && it.url_list.length) url = it.url_list[0];
+              else if (Array.isArray(it.download_url_list) && it.download_url_list.length)
+                url = it.download_url_list[0];
+              const coverUrlList = it?.video?.cover?.url_list;
+              let cover = url;
+              if (
+                coverUrlList != null &&
+                Array.isArray(coverUrlList) &&
+                typeof coverUrlList[0] === "string" &&
+                utils.isNotNull(coverUrlList[0])
+              )
+                cover = coverUrlList[0];
+              const videoBitRateListData = it?.video?.bit_rate;
+              const videoBitRateList = parseNetworkVideoBitRateList(videoBitRateListData, cover);
+              pictureList.push({
+                width: it.width,
+                height: it.height,
+                url,
+                videoBitRateList,
+              });
+            });
+        }
+        data.pictureList = pictureList;
+      }
+      if (needsField(requiredFields, "suggestWord")) {
+        const suggestWord = [];
+        const suggestWords = awemeInfoWithNetWork?.["suggest_words"]?.suggest_words;
+        if (Array.isArray(suggestWords))
+          suggestWords.forEach((item) => {
+            const words = item?.words;
+            if (Array.isArray(words))
+              words.forEach((wordItem) => {
+                const word = wordItem?.word;
+                if (typeof word === "string" && word.trim() !== "") suggestWord.push(word);
+              });
+          });
+        data.suggestWord = [...new Set(suggestWord)];
+      }
+      if (needsField(requiredFields, "authorAccountCertInfo")) {
+        data.authorAccountCertInfo = "";
+        const authorAccountCertInfoInsStr = authorInfo?.account_cert_info;
+        if (typeof authorAccountCertInfoInsStr === "string") {
+          const authorAccountCertInfoJSON = utils.toJSON(authorAccountCertInfoInsStr);
+          if (typeof authorAccountCertInfoJSON?.label_text === "string")
+            data.authorAccountCertInfo = authorAccountCertInfoJSON.label_text;
+        }
+      }
+      if (needsAnyField(requiredFields, PRODUCT_FIELDS)) {
+        const needIsProduct = needsField(requiredFields, "isProduct");
+        if (needIsProduct) data.isProduct = false;
+        const entertainmentProductInfo = awemeInfoWithNetWork?.entertainment_product_info;
+        if (typeof entertainmentProductInfo === "object" && entertainmentProductInfo != null) {
+          if (needsField(requiredFields, "productId")) {
+            if (typeof entertainmentProductInfo.product_id === "number")
+              data.productId = entertainmentProductInfo.product_id.toString();
+            else if (typeof entertainmentProductInfo.product_id_str === "string")
+              data.productId = entertainmentProductInfo.product_id_str;
+          }
+          if (needsField(requiredFields, "productTitle") && typeof entertainmentProductInfo.title === "string")
+            data.productTitle = entertainmentProductInfo.title;
+          if (
+            needIsProduct &&
+            (typeof entertainmentProductInfo?.buy_schema === "string" ||
+              typeof entertainmentProductInfo?.buy_panel_schema === "string")
+          )
+            data.isProduct = true;
+        }
+      }
+      if (needsField(requiredFields, "videoBitRateList")) {
+        let cover = "";
+        const coverUrlList = awemeInfoWithNetWork?.video?.cover?.url_list;
+        if (Array.isArray(coverUrlList) && typeof coverUrlList[0] === "string" && utils.isNotNull(coverUrlList[0]))
+          cover = coverUrlList[0];
+        const videoBitRateListData = awemeInfoWithNetWork?.video?.bit_rate;
+        data.videoBitRateList = Array.isArray(videoBitRateListData)
+          ? parseNetworkVideoBitRateList(videoBitRateListData, cover)
+          : [];
+      }
+      if (needsAnyField(requiredFields, MUSIC_PLAY_FIELDS)) {
+        const musicPlayData = awemeInfoWithNetWork?.music?.play_url;
+        const musicUrl = musicPlayData?.uri;
+        if (needsField(requiredFields, "musicUrl")) data.musicUrl = musicUrl;
+        if (needsField(requiredFields, "musicBackUrlList")) {
+          const musicBackUrlList = [];
+          if (Array.isArray(musicPlayData?.url_list))
+            musicPlayData.url_list.forEach((it) => {
+              if (it === musicUrl) return;
+              musicBackUrlList.push(it);
+            });
+          data.musicBackUrlList = musicBackUrlList;
+        }
+      }
+      return;
+    }
+    if (from === "dom") {
+      const awemeInfoWithDOM = awemeInfo;
+      const authorInfo = awemeInfoWithDOM.authorInfo;
+      const video = awemeInfoWithDOM?.video;
+      data.awemeId = awemeInfoWithDOM.awemeId;
+      if (needsField(requiredFields, "nickname")) data.nickname = String(authorInfo?.nickname ?? "");
+      if (needsField(requiredFields, "uid")) data.uid = String(authorInfo?.uid ?? "");
+      const needDesc = needsField(requiredFields, "desc");
+      const needOriginDesc = needsField(requiredFields, "originDesc");
+      if (needDesc || needOriginDesc) {
+        const descText = String(awemeInfoWithDOM.desc ?? "");
+        if (needDesc) data.desc = descText;
+        if (needOriginDesc) data.originDesc = descText.replace(/ #(.+) /g, "").replace(/#(.+)/g, "");
+      }
+      if (needsField(requiredFields, "width")) data.width = typeof video?.width === "number" ? video.width : 0;
+      if (needsField(requiredFields, "height")) data.height = typeof video?.height === "number" ? video.height : 0;
+      if (needsField(requiredFields, "musicAlbum")) data.musicAlbum = awemeInfoWithDOM?.music?.album;
+      if (needsField(requiredFields, "musicAuthor")) data.musicAuthor = awemeInfoWithDOM?.music?.author;
+      if (needsField(requiredFields, "musicDuration")) data.musicDuration = awemeInfoWithDOM?.music?.duration ?? 0;
+      if (needsField(requiredFields, "musicTitle")) data.musicTitle = awemeInfoWithDOM?.music?.title;
+      if (needsField(requiredFields, "collectCount")) data.collectCount = awemeInfoWithDOM?.stats?.collectCount ?? 0;
+      if (needsField(requiredFields, "commentCount")) data.commentCount = awemeInfoWithDOM?.stats?.commentCount ?? 0;
+      if (needsField(requiredFields, "diggCount")) data.diggCount = awemeInfoWithDOM?.stats?.diggCount ?? 0;
+      if (needsField(requiredFields, "shareCount")) data.shareCount = awemeInfoWithDOM?.stats?.shareCount ?? 0;
+      const isPicture = awemeInfoWithDOM.awemeType === 68;
+      if (needsField(requiredFields, "isPicture")) data.isPicture = isPicture;
+      if (needsField(requiredFields, "duration")) data.duration = isPicture ? void 0 : video?.duration;
+      if (needsField(requiredFields, "authorCustomVerify")) data.authorCustomVerify = authorInfo?.customVerify || "";
+      if (needsField(requiredFields, "authorEnterpriseVerifyReason"))
+        data.authorEnterpriseVerifyReason = authorInfo?.enterpriseVerifyReason || "";
+      if (needsField(requiredFields, "isFollow")) data.isFollow = Boolean(authorInfo?.followStatus);
+      if (needsField(requiredFields, "createTime"))
+        if (typeof awemeInfoWithDOM.createTime === "number") {
+          let createTime = awemeInfoWithDOM.createTime;
+          if (createTime > 0 && createTime < 0xe8d4a51000) createTime = createTime * 1e3;
+          data.createTime = createTime;
+        } else data.createTime = void 0;
+      if (needsField(requiredFields, "isAds")) data.isAds = isDomAwemeAds(awemeInfoWithDOM, showLog);
+      const needIsLive = needsField(requiredFields, "isLive");
+      const needLiveRaw = needsAnyField(requiredFields, LIVE_RAWDATA_FIELDS);
+      if (needIsLive) data.isLive = false;
+      if (
+        (needIsLive || needLiveRaw) &&
+        typeof awemeInfoWithDOM?.cellRoom === "object" &&
+        awemeInfoWithDOM?.cellRoom != null
+      ) {
+        if (needIsLive) data.isLive = true;
+        if (showLog) log.success("直播间: cellRoom is not null");
+        if (needLiveRaw) {
+          const rawdata = awemeInfoWithDOM.cellRoom?.rawdata;
+          if (typeof rawdata == "object" && rawdata != null) {
+            if (needsField(requiredFields, "liveStreamRoomId"))
+              data.liveStreamRoomId = typeof rawdata?.owner?.web_rid === "string" ? rawdata.owner.web_rid : void 0;
+            if (needsField(requiredFields, "liveStreamRoomTitle"))
+              data.liveStreamRoomTitle = typeof rawdata?.title === "string" ? rawdata.title : void 0;
+            if (needsField(requiredFields, "liveStreamNickName"))
+              data.liveStreamNickName = typeof rawdata?.owner?.nickname === "string" ? rawdata.owner.nickname : void 0;
+            if (needsField(requiredFields, "liveStreamRoomUserCount"))
+              data.liveStreamRoomUserCount = typeof rawdata?.user_count === "number" ? rawdata.user_count : void 0;
+            if (needsField(requiredFields, "liveStreamRoomDynamicSpliceLabel")) {
+              const label = rawdata?.dynamic_label?.splice_label?.text;
+              data.liveStreamRoomDynamicSpliceLabel = typeof label === "string" ? label : void 0;
+            }
+          }
+        }
+      }
+      if (needsField(requiredFields, "textExtra")) {
+        const textExtra = [];
+        if (Array.isArray(awemeInfoWithDOM.textExtra))
+          awemeInfoWithDOM.textExtra.forEach((item) => {
+            const tagName = item?.hashtagName;
+            if (typeof tagName === "string" && tagName.trim() != "") textExtra.push(tagName);
+          });
+        data.textExtra = textExtra;
+      }
+      if (needsAnyField(requiredFields, VIDEO_TAG_FIELDS)) {
+        const needTag = needsField(requiredFields, "videoTag");
+        const needTagId = needsField(requiredFields, "videoTagId");
+        const videoTag = [];
+        const videoTagId = [];
+        if (Array.isArray(awemeInfoWithDOM.videoTag))
+          awemeInfoWithDOM.videoTag.forEach((item) => {
+            const tagName = item?.tagName;
+            const tagId = item?.tagId;
+            if (needTag && typeof tagName === "string" && tagName.trim() != "") videoTag.push(tagName);
+            if (needTagId && (typeof tagId === "number" || typeof tagId === "string")) {
+              const tagTdStr = tagId.toString();
+              if (tagTdStr.trim() != "" && tagTdStr != "0") videoTagId.push(tagTdStr);
+            }
+          });
+        if (needTag) data.videoTag = videoTag;
+        if (needTagId) data.videoTagId = videoTagId;
+      }
+      if (needsField(requiredFields, "riskInfoContent")) {
+        const riskInfos = awemeInfoWithDOM?.riskInfos;
+        if (
+          (typeof riskInfos?.content === "string" && riskInfos?.content.trim() === "") ||
+          typeof riskInfos?.content !== "string"
+        )
+          data.riskInfoContent = void 0;
+        else data.riskInfoContent = riskInfos?.content;
+      }
+      if (needsAnyField(requiredFields, SERIES_FIELDS)) {
+        const needIsSeries = needsField(requiredFields, "isSeriesInfo");
+        const needSeriesName = needsField(requiredFields, "seriesInfoName");
+        const needSeriesTypes = needsField(requiredFields, "seriesInfoContentTypes");
+        if (needIsSeries) data.isSeriesInfo = false;
+        if (needSeriesTypes) data.seriesInfoContentTypes = [];
+        const seriesInfo = awemeInfoWithDOM?.seriesInfo;
+        if (typeof seriesInfo === "object" && seriesInfo != null) {
+          const seriesName = typeof seriesInfo?.seriesName === "string" ? seriesInfo.seriesName : void 0;
+          if (needSeriesName) data.seriesInfoName = seriesName;
+          const seriesContentTypes = seriesInfo?.seriesContentTypes;
+          if (needSeriesTypes && Array.isArray(seriesContentTypes))
+            seriesContentTypes.forEach((it) => {
+              data.seriesInfoContentTypes.push(it.name);
+            });
+          if (needIsSeries && seriesName != null && seriesContentTypes != null) data.isSeriesInfo = true;
+        }
+      }
+      if (needsAnyField(requiredFields, MIX_FIELDS)) {
+        const needIsMix = needsField(requiredFields, "isMixInfo");
+        if (needIsMix) data.isMixInfo = false;
+        const mixInfo = awemeInfoWithDOM?.mixInfo;
+        if (isNonEmptyObject(mixInfo)) {
+          if (needIsMix) data.isMixInfo = true;
+          if (needsField(requiredFields, "mixInfoName")) data.mixInfoName = mixInfo.mixName;
+          if (needsField(requiredFields, "mixInfoDesc")) data.mixInfoDesc = mixInfo.desc;
+        }
+      }
+      if (needsField(requiredFields, "pictureList")) {
+        const pictureList = [];
+        if (isPicture) {
+          const images = awemeInfoWithDOM?.images;
+          if (Array.isArray(images))
+            images.forEach((it) => {
+              let url;
+              if (Array.isArray(it.urlList) && it.urlList.length) url = it.urlList[0];
+              else if (Array.isArray(it.downloadUrlList) && it.downloadUrlList.length) url = it.downloadUrlList[0];
+              const coverUrlList = it?.video?.coverUrlList;
+              let cover = url;
+              if (
+                coverUrlList != null &&
+                Array.isArray(coverUrlList) &&
+                typeof coverUrlList[0] === "string" &&
+                utils.isNotNull(coverUrlList[0])
+              )
+                cover = coverUrlList[0];
+              const videoBitRateListData = it?.video?.bitRateList;
+              const videoBitRateList = parseDomVideoBitRateList(videoBitRateListData, cover);
+              pictureList.push({
+                width: it.width,
+                height: it.height,
+                url,
+                videoBitRateList,
+              });
+            });
+        }
+        data.pictureList = pictureList;
+      }
+      if (needsField(requiredFields, "suggestWord")) {
+        const suggestWord = [];
+        const suggestWords = awemeInfoWithDOM?.suggestWords;
+        if (Array.isArray(suggestWords))
+          suggestWords.forEach((item) => {
+            const words = item?.words;
+            if (Array.isArray(words))
+              words.forEach((wordItem) => {
+                const word = wordItem?.word;
+                if (typeof word === "string" && word.trim() !== "") suggestWord.push(word);
+              });
+          });
+        data.suggestWord = [...new Set(suggestWord)];
+      }
+      if (needsField(requiredFields, "authorAccountCertInfo"))
+        data.authorAccountCertInfo =
+          typeof authorInfo?.accountCertInfo?.labelText === "string" ? authorInfo.accountCertInfo.labelText : "";
+      if (needsAnyField(requiredFields, PRODUCT_FIELDS)) {
+        const needIsProduct = needsField(requiredFields, "isProduct");
+        if (needIsProduct) data.isProduct = false;
+        const entertainmentProductInfo = awemeInfoWithDOM?.entertainmentProductInfo;
+        if (typeof entertainmentProductInfo === "object" && entertainmentProductInfo != null) {
+          if (needsField(requiredFields, "productId")) {
+            if (typeof entertainmentProductInfo.product_id === "number")
+              data.productId = entertainmentProductInfo.product_id.toString();
+            else if (typeof entertainmentProductInfo.product_id_str === "string")
+              data.productId = entertainmentProductInfo.product_id_str;
+          }
+          if (needsField(requiredFields, "productTitle") && typeof entertainmentProductInfo.title === "string")
+            data.productTitle = entertainmentProductInfo.title;
+          if (
+            needIsProduct &&
+            (typeof entertainmentProductInfo?.buy_schema === "string" ||
+              typeof entertainmentProductInfo?.buy_panel_schema === "string")
+          )
+            data.isProduct = true;
+        }
+      }
+      if (needsField(requiredFields, "videoBitRateList")) {
+        let cover = "";
+        const coverUrlList = awemeInfoWithDOM?.video?.coverUrlList;
+        if (Array.isArray(coverUrlList) && typeof coverUrlList[0] === "string" && utils.isNotNull(coverUrlList[0]))
+          cover = coverUrlList[0];
+        const videoBitRateListData = awemeInfoWithDOM?.video?.bitRateList;
+        data.videoBitRateList = Array.isArray(videoBitRateListData)
+          ? parseDomVideoBitRateList(videoBitRateListData, cover)
+          : [];
+      }
+      if (needsAnyField(requiredFields, MUSIC_PLAY_FIELDS)) {
+        const musicPlayData = awemeInfoWithDOM?.music?.playUrl;
+        const musicUrl = musicPlayData?.uri;
+        if (needsField(requiredFields, "musicUrl")) data.musicUrl = musicUrl;
+        if (needsField(requiredFields, "musicBackUrlList")) {
+          const musicBackUrlList = [];
+          if (Array.isArray(musicPlayData?.urlList))
+            musicPlayData.urlList.forEach((it) => {
+              if (it === musicUrl) return;
+              musicBackUrlList.push(it);
+            });
+          data.musicBackUrlList = musicBackUrlList;
+        }
+      }
+      return;
+    }
+    throw new Error("from参数错误");
+  };
+  var AwemeInfoTransformer = class {
+    getTemplateData() {
+      return {
+        isFollow: false,
+        isLive: false,
+        isAds: false,
+        isSeriesInfo: false,
+        isMixInfo: false,
+        isPicture: false,
+        isProduct: false,
+        awemeId: void 0,
+        nickname: void 0,
+        createTime: void 0,
+        uid: void 0,
+        desc: void 0,
+        originDesc: void 0,
+        width: 0,
+        height: 0,
+        textExtra: [],
+        videoTag: [],
+        videoTagId: [],
+        suggestWord: [],
+        musicAlbum: void 0,
+        musicAuthor: void 0,
+        musicDuration: void 0,
+        musicTitle: void 0,
+        musicUrl: void 0,
+        musicBackUrlList: [],
+        authorAccountCertInfo: "",
+        authorCustomVerify: "",
+        authorEnterpriseVerifyReason: "",
+        riskInfoContent: void 0,
+        seriesInfoName: void 0,
+        seriesInfoContentTypes: [],
+        mixInfoName: void 0,
+        mixInfoDesc: void 0,
+        collectCount: 0,
+        commentCount: 0,
+        diggCount: 0,
+        shareCount: 0,
+        duration: void 0,
+        liveStreamRoomId: void 0,
+        liveStreamRoomTitle: void 0,
+        liveStreamNickName: void 0,
+        liveStreamRoomUserCount: void 0,
+        liveStreamRoomDynamicSpliceLabel: void 0,
+        productId: void 0,
+        productTitle: void 0,
+        videoBitRateList: [],
+        pictureList: [],
+      };
+    }
+    parseFilterProjection(awemeInfo, from, requiredFields, showLog = false) {
+      const projectedFields = new Set(requiredFields);
+      projectedFields.add("awemeId");
+      const data = { projectedFields };
+      populateAwemeFields(data, awemeInfo, from, showLog, projectedFields);
+      return data;
+    }
+    parseAwemeInfoDictData(awemeInfo, from, showLog = false) {
+      const data = this.getTemplateData();
+      populateAwemeFields(data, awemeInfo, from, showLog, void 0);
+      return data;
+    }
+  };
+  var extractStatsProjection = (rawAweme, fullConversion) => {
+    const statistics = rawAweme?.statistics;
+    return {
+      collectCount: statistics?.collect_count ?? fullConversion?.collectCount ?? 0,
+      commentCount: statistics?.comment_count ?? fullConversion?.commentCount ?? 0,
+      diggCount: statistics?.digg_count ?? fullConversion?.diggCount ?? 0,
+      shareCount: statistics?.share_count ?? fullConversion?.shareCount ?? 0,
+    };
+  };
+  var extractColdRecord = (awemeId, rawAweme, statsProjection, fullConversion) => ({
+    awemeId,
+    statsProjection,
+    nickname: fullConversion?.nickname ?? rawAweme?.author?.nickname,
+    desc: fullConversion?.desc ?? rawAweme?.desc,
+    isLive: fullConversion?.isLive ?? (typeof rawAweme?.cell_room === "object" && rawAweme.cell_room != null),
+    isAds: fullConversion?.isAds ?? isNetworkAwemeAds(rawAweme),
+    isPicture: fullConversion?.isPicture ?? rawAweme?.aweme_type === 68,
+    isMixInfo:
+      fullConversion?.isMixInfo ??
+      (typeof rawAweme?.mix_info === "object" &&
+        rawAweme.mix_info != null &&
+        Object.keys(rawAweme.mix_info).length > 0),
+    isSeriesInfo:
+      fullConversion?.isSeriesInfo ??
+      (typeof rawAweme?.series_info === "object" &&
+        rawAweme.series_info != null &&
+        typeof rawAweme.series_info.series_name === "string" &&
+        rawAweme.series_info.series_content_types != null),
+    isProduct:
+      fullConversion?.isProduct ??
+      (typeof rawAweme?.entertainment_product_info?.buy_schema === "string" ||
+        typeof rawAweme?.entertainment_product_info?.buy_panel_schema === "string"),
+  });
+  var AwemeStore = class {
+    hotCache = new Map();
+    coldCache = new Map();
+    pinnedAwemeIds = new Set();
+    transformer;
+    recordSeq = 0;
+    constructor(transformer = new AwemeInfoTransformer()) {
+      this.transformer = transformer;
+    }
+    touchHotRecord(awemeId, record) {
+      this.hotCache.delete(awemeId);
+      this.hotCache.set(awemeId, record);
+    }
+    touchColdRecord(awemeId, record) {
+      this.coldCache.delete(awemeId);
+      this.coldCache.set(awemeId, record);
+    }
+    recordNetworkAweme(rawAweme, options) {
+      const awemeId =
+        options?.awemeId ?? rawAweme?.aweme_id ?? options?.fullConversion?.awemeId ?? options?.projection?.awemeId;
+      if (typeof awemeId !== "string" || !awemeId) return false;
+      const fullConversion = options?.fullConversion ?? (options?.isFullProjection ? options.projection : void 0);
+      const statsProjection = extractStatsProjection(rawAweme, fullConversion);
+      if ((options?.recordMode ?? "hot") === "hot") {
+        if (this.hotCache.has(awemeId)) this.hotCache.delete(awemeId);
+        this.hotCache.set(awemeId, {
+          awemeId,
+          rawAweme,
+          statsProjection,
+          fullConversion,
+          seq: ++this.recordSeq,
+        });
+      } else {
+        const existingHot = this.hotCache.get(awemeId);
+        if (existingHot) {
+          existingHot.statsProjection = statsProjection;
+          existingHot.rawAweme = rawAweme;
+          existingHot.fullConversion = fullConversion;
+        }
+      }
+      if (this.coldCache.has(awemeId)) this.coldCache.delete(awemeId);
+      this.coldCache.set(awemeId, extractColdRecord(awemeId, rawAweme, statsProjection, fullConversion));
+      return true;
+    }
+    touch(awemeId) {
+      let touched = false;
+      const hot = this.hotCache.get(awemeId);
+      if (hot) {
+        this.touchHotRecord(awemeId, hot);
+        touched = true;
+      }
+      const cold = this.coldCache.get(awemeId);
+      if (cold) {
+        this.touchColdRecord(awemeId, cold);
+        touched = true;
+      }
+      return touched;
+    }
+    pin(awemeId) {
+      if (typeof awemeId !== "string" || !awemeId) return false;
+      this.pinnedAwemeIds.add(awemeId);
+      this.touch(awemeId);
+      return true;
+    }
+    unpin(awemeId) {
+      return this.pinnedAwemeIds.delete(awemeId);
+    }
+    setPinnedIds(awemeIds) {
+      this.pinnedAwemeIds.clear();
+      for (const awemeId of awemeIds)
+        if (typeof awemeId === "string" && awemeId) {
+          this.pinnedAwemeIds.add(awemeId);
+          this.touch(awemeId);
+        }
+    }
+    isPinned(awemeId) {
+      return this.pinnedAwemeIds.has(awemeId);
+    }
+    getPinnedIds() {
+      return Array.from(this.pinnedAwemeIds);
+    }
+    trim(coldMaxLength = 500, hotMaxLength = 64) {
+      const normalizedColdMax = Math.max(0, coldMaxLength);
+      const normalizedHotMax = Math.max(0, Math.min(hotMaxLength, normalizedColdMax));
+      const startedAt = DouYinPerformance.isEnabled() ? performance.now() : void 0;
+      let hotRemoved = 0;
+      if (normalizedHotMax === 0) {
+        hotRemoved = this.hotCache.size;
+        this.hotCache.clear();
+      } else if (this.hotCache.size > normalizedHotMax)
+        for (const key of this.hotCache.keys()) {
+          if (this.hotCache.size <= normalizedHotMax) break;
+          if (this.pinnedAwemeIds.has(key)) continue;
+          this.hotCache.delete(key);
+          hotRemoved++;
+        }
+      let coldRemoved = 0;
+      if (normalizedColdMax === 0) {
+        coldRemoved = this.coldCache.size;
+        this.coldCache.clear();
+      } else if (this.coldCache.size > normalizedColdMax)
+        for (const key of this.coldCache.keys()) {
+          if (this.coldCache.size <= normalizedColdMax) break;
+          if (this.pinnedAwemeIds.has(key)) continue;
+          this.coldCache.delete(key);
+          coldRemoved++;
+        }
+      if (startedAt != null && (hotRemoved > 0 || coldRemoved > 0))
+        DouYinPerformance.record("aweme.store.trim", performance.now() - startedAt, {
+          hotMaxLength: normalizedHotMax,
+          coldMaxLength: normalizedColdMax,
+          hotRemoved,
+          coldRemoved,
+          hotRemaining: this.hotCache.size,
+          coldRemaining: this.coldCache.size,
+          pinnedCount: this.pinnedAwemeIds.size,
+        });
+      return {
+        hotRemoved,
+        coldRemoved,
+      };
+    }
+    has(awemeId) {
+      return this.hotCache.has(awemeId) || this.coldCache.has(awemeId);
+    }
+    hasHot(awemeId) {
+      return this.hotCache.has(awemeId);
+    }
+    delete(awemeId) {
+      const deletedHot = this.hotCache.delete(awemeId);
+      const deletedCold = this.coldCache.delete(awemeId);
+      this.pinnedAwemeIds.delete(awemeId);
+      return deletedHot || deletedCold;
+    }
+    getHotIds() {
+      return Array.from(this.hotCache.keys());
+    }
+    getRawAweme(awemeId, options) {
+      const hot = this.hotCache.get(awemeId);
+      if (!hot) return;
+      if (options?.touch) this.touchHotRecord(awemeId, hot);
+      return hot.rawAweme;
+    }
+    getStatsProjection(awemeId, options) {
+      const cold = this.coldCache.get(awemeId);
+      const hot = this.hotCache.get(awemeId);
+      if (cold) {
+        if (options?.touch) {
+          this.touchColdRecord(awemeId, cold);
+          if (hot) this.touchHotRecord(awemeId, hot);
+        }
+        return cold.statsProjection;
+      }
+      if (hot) {
+        if (options?.touch) this.touchHotRecord(awemeId, hot);
+        return hot.statsProjection;
+      }
+    }
+    getColdRecord(awemeId, options) {
+      const cold = this.coldCache.get(awemeId);
+      if (!cold) return;
+      if (options?.touch) this.touchColdRecord(awemeId, cold);
+      return cold;
+    }
+    getFullConversionInfo(awemeId, options) {
+      const hot = this.hotCache.get(awemeId);
+      if (!hot) return;
+      if (options?.touch !== false) this.touchHotRecord(awemeId, hot);
+      if (!hot.fullConversion)
+        hot.fullConversion = this.transformer.parseAwemeInfoDictData(hot.rawAweme, "network", false);
+      return hot.fullConversion;
+    }
+    getResourceProjection(awemeId, options) {
+      const conversion = this.getFullConversionInfo(awemeId, options);
+      if (!conversion) return;
+      return {
+        videoBitRateList: conversion.videoBitRateList,
+        pictureList: conversion.pictureList,
+        musicUrl: conversion.musicUrl,
+        musicBackUrlList: conversion.musicBackUrlList,
+        musicAlbum: conversion.musicAlbum,
+        musicAuthor: conversion.musicAuthor,
+        musicTitle: conversion.musicTitle,
+        musicDuration: conversion.musicDuration,
+      };
+    }
+    getHotEntry(awemeId, options) {
+      const hot = this.hotCache.get(awemeId);
+      if (!hot) return;
+      const transformAwemeInfo = this.getFullConversionInfo(awemeId, options);
+      return {
+        awemeInfo: hot.rawAweme,
+        transformAwemeInfo,
+      };
+    }
+    getLegacyView(awemeId, options) {
+      const hot = this.hotCache.get(awemeId);
+      if (!hot) return;
+      const transformAwemeInfo = this.getFullConversionInfo(awemeId, options);
+      return {
+        awemeInfo: hot.rawAweme,
+        transformAwemeInfo,
+        index: hot.seq,
+      };
+    }
+    get hotSize() {
+      return this.hotCache.size;
+    }
+    get coldSize() {
+      return this.coldCache.size;
+    }
+    clear() {
+      this.hotCache.clear();
+      this.coldCache.clear();
+      this.pinnedAwemeIds.clear();
+      this.recordSeq = 0;
+    }
+  };
+  var createAwemeStoreLegacyAdapter = (store) => ({
+    get length() {
+      return store.hotSize;
+    },
+    has(awemeId) {
+      return store.hasHot(awemeId);
+    },
+    get(awemeId) {
+      return store.getLegacyView(awemeId);
+    },
+    set(awemeId, value) {
+      store.recordNetworkAweme(value.awemeInfo, { awemeId });
+    },
+    delete(awemeId) {
+      return store.delete(awemeId);
+    },
+    clear() {
+      store.clear();
+    },
+    keys() {
+      return store.getHotIds();
+    },
+    values() {
+      const out = [];
+      for (const id of store.getHotIds()) {
+        const entry = store.getLegacyView(id, { touch: false });
+        if (entry) out.push(entry);
+      }
+      return out;
+    },
+    entries() {
+      const out = [];
+      for (const id of store.getHotIds()) {
+        const entry = store.getLegacyView(id, { touch: false });
+        if (entry) out.push([id, entry]);
+      }
+      return out;
+    },
+    forEach(callback) {
+      for (const id of store.getHotIds()) {
+        const entry = store.getLegacyView(id, { touch: false });
+        if (entry) callback(entry, id);
+      }
+    },
+    getItems() {
+      const snapshot = new Map();
+      for (const id of store.getHotIds()) {
+        const entry = store.getLegacyView(id, { touch: false });
+        if (entry) snapshot.set(id, entry);
+      }
+      return snapshot;
+    },
+  });
+  var douYinAwemeStore = new AwemeStore();
+  DouYinPerformance.registerBenchmarkReset("awemeStore", () => {
+    douYinAwemeStore.clear();
+  });
   var PLAYER_ROOT_SELECTOR = ".basePlayerContainer, .xgplayer, .douyin-player";
   var ACTIVE_FEED_VIDEO_SELECTOR = '[data-e2e="feed-active-video"]';
   var PLAYER_CONTROLS_SELECTOR = "xg-right-grid, .douyin-player-controls-right, xg-controls, .douyin-player-controls";
-  var findFiberProp = (startFiber, propName) => {
-    const found = utils.queryProperty(startFiber, (target) => {
-      if (typeof target.memoizedProps === "object" && target.memoizedProps != null) {
-        const value = target.memoizedProps[propName];
+  var findFiberPropWithOwner = (startFiber, propName) => {
+    let cursor = startFiber;
+    let depth = 0;
+    const visited = new Set();
+    while (cursor && typeof cursor === "object" && !visited.has(cursor)) {
+      visited.add(cursor);
+      if (typeof cursor.memoizedProps === "object" && cursor.memoizedProps != null) {
+        const value = cursor.memoizedProps[propName];
         if (typeof value === "object" && value != null)
           return {
-            isFind: true,
-            data: value,
+            awemeInfo: value,
+            ownerFiber: cursor,
+            chainDepth: depth,
           };
       }
-      if (typeof target.return === "object" && target.return != null)
-        return {
-          isFind: false,
-          data: target.return,
-        };
-      return {
-        isFind: false,
-        data: null,
-      };
-    });
-    return found && typeof found === "object" ? found : null;
-  };
-  var extractAwemeInfoFromElement = ($element) => {
-    if (!$element) return null;
-    const selfFiber = utils.getReactInstance($element)?.reactFiber;
-    const parentFiber = $element.parentElement ? utils.getReactInstance($element.parentElement)?.reactFiber : void 0;
-    const $basePlayerContainer = $element.closest(".basePlayerContainer");
-    const containerFiber = $basePlayerContainer ? utils.getReactInstance($basePlayerContainer)?.reactFiber : void 0;
-    const candidateFibers = [];
-    for (const fiber of [selfFiber, parentFiber, containerFiber])
-      if (fiber && !candidateFibers.includes(fiber)) candidateFibers.push(fiber);
-    if (!candidateFibers.length) return null;
-    for (let index = 0; index < candidateFibers.length; index++) {
-      const found = findFiberProp(candidateFibers[index], "awemeInfo");
-      if (found) return found;
-    }
-    for (let index = 0; index < candidateFibers.length; index++) {
-      const found = findFiberProp(candidateFibers[index], "originData");
-      if (found) return found;
+      cursor = typeof cursor.return === "object" && cursor.return != null ? cursor.return : null;
+      depth++;
     }
     return null;
+  };
+  var extractAwemeInfoWithMeta = ($element) => {
+    if (!$element) return null;
+    const $basePlayerContainer = $element.closest(".basePlayerContainer");
+    const candidateSources = [];
+    const seenFibers = new Set();
+    const addCandidate = (el) => {
+      if (!el) return;
+      const fiber = utils.getReactInstance(el)?.reactFiber;
+      if (fiber && !seenFibers.has(fiber)) {
+        seenFibers.add(fiber);
+        candidateSources.push({
+          element: el,
+          fiber,
+        });
+      }
+    };
+    addCandidate($element);
+    addCandidate($element.parentElement);
+    addCandidate($basePlayerContainer);
+    if (!candidateSources.length) return null;
+    for (let index = 0; index < candidateSources.length; index++) {
+      const source = candidateSources[index];
+      const found = findFiberPropWithOwner(source.fiber, "awemeInfo");
+      if (found)
+        return {
+          ...found,
+          propName: "awemeInfo",
+          sourceElement: source.element,
+          sourceFiber: source.fiber,
+        };
+    }
+    for (let index = 0; index < candidateSources.length; index++) {
+      const source = candidateSources[index];
+      const found = findFiberPropWithOwner(source.fiber, "originData");
+      if (found)
+        return {
+          ...found,
+          propName: "originData",
+          sourceElement: source.element,
+          sourceFiber: source.fiber,
+        };
+    }
+    return null;
+  };
+  var extractAwemeInfoFromElement = ($element) => {
+    return extractAwemeInfoWithMeta($element)?.awemeInfo ?? null;
   };
   var resolvePlayerRootFromElement = ($el) => {
     if (!$el) return null;
@@ -28389,17 +30987,51 @@
     if ($el instanceof HTMLElement && $el.matches(PLAYER_ROOT_SELECTOR)) return $el;
     return $el.querySelector(PLAYER_ROOT_SELECTOR);
   };
+  var getVideoMediaSrc = (video) => {
+    if (!video) return;
+    const candidate = video.currentSrc || video.src || video.getAttribute?.("src") || "";
+    if (typeof candidate !== "string") return;
+    const trimmed = candidate.trim();
+    return trimmed !== "" ? trimmed : void 0;
+  };
+  var computeIdentityKey = (awemeId, video, root) => {
+    if (typeof awemeId === "string" && awemeId !== "") return `aweme:${awemeId}`;
+    const videoSrc = getVideoMediaSrc(video);
+    if (videoSrc) return `src:${videoSrc}`;
+    const e2e = root.getAttribute?.("data-e2e");
+    if (typeof e2e === "string" && e2e !== "") return `e2e:${e2e}`;
+  };
+  var createRuntimeEvent = (type, detail) => {
+    if (typeof CustomEvent !== "undefined") return new CustomEvent(type, { detail });
+    const event = new Event(type);
+    Reflect.set(event, "detail", detail);
+    return event;
+  };
   var DouYinPlayerRuntime = class extends EventTarget {
     current = null;
     instances = new WeakMap();
+    trackedRoots = new Set();
+    identityCache = new WeakMap();
+    awemeStore;
     recentPlayedVideo = null;
+    previousActiveAwemeId = void 0;
     lastDispatchedRoot = null;
+    lastDispatchedGeneration = -1;
     lastDispatchedAwemeId = void 0;
+    lastDispatchedIdentityKey = void 0;
     lastDispatchedVideo = null;
     visibleRatios = new Map();
     interObserver = null;
     stopMediaListeners = null;
     activeRefCount = 0;
+    constructor(options) {
+      super();
+      this.awemeStore = options?.awemeStore === void 0 ? douYinAwemeStore : options.awemeStore;
+    }
+    emitRuntimeEvent(type, detail) {
+      if (typeof Event === "undefined") return;
+      this.dispatchEvent(createRuntimeEvent(type, detail));
+    }
     isVideoActivelyPlaying(video) {
       if (!video || !video.isConnected || DouYinUtils.isVideoEmptySrc(video)) return false;
       return video.paused === false && video.ended !== true;
@@ -28429,6 +31061,81 @@
       )
         return target;
       return null;
+    }
+    isCachedIdentityStillValid(root, cached, expectedGeneration) {
+      if (expectedGeneration !== void 0 && cached.generation !== expectedGeneration) return false;
+      if (cached.sourceParentElement !== root.parentElement) return false;
+      const currentSourceFiber = utils.getReactInstance(cached.sourceElement)?.reactFiber;
+      if (!currentSourceFiber || currentSourceFiber !== cached.sourceFiber) return false;
+      let cursor = currentSourceFiber;
+      for (let step = 0; step < cached.chainDepth; step++) {
+        cursor = cursor && typeof cursor.return === "object" ? cursor.return : null;
+        if (!cursor) return false;
+      }
+      if (cursor !== cached.ownerFiber) return false;
+      if (cached.ownerFiber.memoizedProps?.awemeInfo !== cached.awemeInfo) return false;
+      const alternateAweme = cached.ownerFiber.alternate?.memoizedProps?.awemeInfo;
+      if (typeof alternateAweme === "object" && alternateAweme != null && alternateAweme !== cached.awemeInfo)
+        return false;
+      return (
+        (typeof cached.awemeInfo.awemeId === "string" && cached.awemeInfo.awemeId !== ""
+          ? cached.awemeInfo.awemeId
+          : void 0) === cached.awemeId
+      );
+    }
+    readRootAwemeIdentity(root, expectedGeneration) {
+      const cached = this.identityCache.get(root);
+      if (cached && this.isCachedIdentityStillValid(root, cached, expectedGeneration))
+        return {
+          awemeInfo: cached.awemeInfo,
+          awemeId: cached.awemeId,
+        };
+      const extracted = extractAwemeInfoWithMeta(root);
+      if (!extracted) {
+        this.identityCache.delete(root);
+        return {
+          awemeInfo: null,
+          awemeId: void 0,
+        };
+      }
+      const awemeId =
+        typeof extracted.awemeInfo.awemeId === "string" && extracted.awemeInfo.awemeId !== ""
+          ? extracted.awemeInfo.awemeId
+          : void 0;
+      if (expectedGeneration !== void 0 && extracted.propName === "awemeInfo")
+        this.identityCache.set(root, {
+          generation: expectedGeneration,
+          sourceElement: extracted.sourceElement,
+          sourceParentElement: root.parentElement,
+          sourceFiber: extracted.sourceFiber,
+          chainDepth: extracted.chainDepth,
+          ownerFiber: extracted.ownerFiber,
+          awemeInfo: extracted.awemeInfo,
+          awemeId,
+        });
+      else if (extracted.propName !== "awemeInfo") this.identityCache.delete(root);
+      return {
+        awemeInfo: extracted.awemeInfo,
+        awemeId,
+      };
+    }
+    syncPinnedAwemes() {
+      if (!this.awemeStore) return;
+      const pinned = [];
+      const currentId = this.current?.awemeId;
+      if (currentId) pinned.push(currentId);
+      if (this.previousActiveAwemeId && this.previousActiveAwemeId !== currentId)
+        pinned.push(this.previousActiveAwemeId);
+      if (this.current?.root)
+        for (const root of this.trackedRoots) {
+          if (root === this.current.root || !root.isConnected) continue;
+          const siblingCtx = this.instances.get(root);
+          if (siblingCtx?.awemeId && !pinned.includes(siblingCtx.awemeId)) {
+            pinned.push(siblingCtx.awemeId);
+            if (pinned.length >= 3) break;
+          }
+        }
+      this.awemeStore.setPinnedIds(pinned);
     }
     start() {
       this.activeRefCount++;
@@ -28472,7 +31179,10 @@
             for (let index = 0; index < entries.length; index++) {
               const entry = entries[index];
               const target = entry.target;
-              if (!target.isConnected || !entry.isIntersecting) {
+              if (!target.isConnected) {
+                this.disposeContext(target);
+                changed = true;
+              } else if (!entry.isIntersecting) {
                 if (this.visibleRatios.delete(target)) changed = true;
               } else {
                 this.visibleRatios.set(target, entry.intersectionRatio);
@@ -28498,61 +31208,206 @@
       this.interObserver = null;
       this.visibleRatios.clear();
       this.recentPlayedVideo = null;
+      this.previousActiveAwemeId = void 0;
       this.lastDispatchedRoot = null;
+      this.lastDispatchedGeneration = -1;
       this.lastDispatchedAwemeId = void 0;
+      this.lastDispatchedIdentityKey = void 0;
       this.lastDispatchedVideo = null;
+      const roots = Array.from(this.trackedRoots);
+      for (let index = 0; index < roots.length; index++) this.disposeContext(roots[index]);
       if (this.current) {
-        this.current.abortController.abort();
+        if (!this.current.abortController.signal.aborted) this.current.abortController.abort();
         this.current = null;
       }
+      this.awemeStore?.setPinnedIds([]);
     }
     observeRoot(root) {
       if (!root || !this.interObserver) return;
       this.interObserver.observe(root);
     }
+    disposeContext(root) {
+      const context = this.instances.get(root);
+      this.trackedRoots.delete(root);
+      this.visibleRatios.delete(root);
+      this.identityCache.delete(root);
+      this.interObserver?.unobserve(root);
+      if (!context) return false;
+      this.instances.delete(root);
+      const previousAwemeId = context.awemeId;
+      const previousIdentityKey = context.identityKey;
+      const previousGeneration = context.generation;
+      if (!context.abortController.signal.aborted) context.abortController.abort();
+      if (this.current === context) {
+        this.current = null;
+        this.lastDispatchedRoot = null;
+        this.lastDispatchedGeneration = -1;
+        this.lastDispatchedAwemeId = void 0;
+        this.lastDispatchedIdentityKey = void 0;
+        this.lastDispatchedVideo = null;
+      }
+      this.emitRuntimeEvent("player:disposed", {
+        context,
+        previousAwemeId,
+        previousIdentityKey,
+        previousGeneration,
+      });
+      this.syncPinnedAwemes();
+      return true;
+    }
+    pruneDisconnectedContexts() {
+      if (this.trackedRoots.size === 0) return 0;
+      let disposedCount = 0;
+      const roots = Array.from(this.trackedRoots);
+      for (let index = 0; index < roots.length; index++) {
+        const root = roots[index];
+        if (!root.isConnected) {
+          if (this.disposeContext(root)) disposedCount++;
+        }
+      }
+      return disposedCount;
+    }
+    getTrackedRootCount() {
+      return this.trackedRoots.size;
+    }
+    getTrackedContexts() {
+      this.pruneDisconnectedContexts();
+      const contexts = [];
+      this.trackedRoots.forEach((root) => {
+        const ctx = this.instances.get(root);
+        if (ctx && !ctx.abortController.signal.aborted) contexts.push(ctx);
+      });
+      return contexts;
+    }
     getOrCreateContext(root, videoHint) {
       let context = this.instances.get(root);
       if (!context || context.abortController.signal.aborted) {
+        const video = videoHint ?? root.querySelector("video");
+        const controls = root.querySelector(PLAYER_CONTROLS_SELECTOR);
+        const { awemeId } = this.readRootAwemeIdentity(root);
         context = {
+          generation: 1,
+          identityKey: computeIdentityKey(awemeId, video, root),
           root,
-          video: videoHint ?? root.querySelector("video"),
-          controls: root.querySelector(PLAYER_CONTROLS_SELECTOR),
-          awemeId: extractAwemeInfoFromElement(root)?.awemeId,
+          video,
+          controls,
+          awemeId,
           abortController: new AbortController(),
         };
         this.instances.set(root, context);
+        this.trackedRoots.add(root);
+        this.readRootAwemeIdentity(root, context.generation);
         this.observeRoot(root);
-      } else {
-        if (videoHint && videoHint.isConnected) context.video = videoHint;
-        else if (!context.video || !context.video.isConnected) context.video = root.querySelector("video");
-        if (!context.controls || !context.controls.isConnected)
-          context.controls = root.querySelector(PLAYER_CONTROLS_SELECTOR);
-        const nextAwemeId = extractAwemeInfoFromElement(root)?.awemeId;
-        if (nextAwemeId) context.awemeId = nextAwemeId;
+        this.emitRuntimeEvent("player:mounted", { context });
+        return context;
+      }
+      const previousVideo = context.video;
+      const previousAwemeId = context.awemeId;
+      const previousIdentityKey = context.identityKey;
+      const previousGeneration = context.generation;
+      if (videoHint && videoHint.isConnected) context.video = videoHint;
+      else if (!context.video || !context.video.isConnected) context.video = root.querySelector("video");
+      if (!context.controls || !context.controls.isConnected)
+        context.controls = root.querySelector(PLAYER_CONTROLS_SELECTOR);
+      const { awemeId: nextAwemeId } = this.readRootAwemeIdentity(root, context.generation);
+      const nextIdentityKey = computeIdentityKey(nextAwemeId, context.video, root);
+      const videoReplacedWithoutAweme =
+        nextAwemeId === void 0 && previousVideo != null && context.video != null && context.video !== previousVideo;
+      if (
+        nextAwemeId !== previousAwemeId ||
+        nextIdentityKey !== previousIdentityKey ||
+        (previousAwemeId !== void 0 && nextAwemeId === void 0) ||
+        videoReplacedWithoutAweme
+      ) {
+        if (!context.abortController.signal.aborted) context.abortController.abort();
+        context.generation++;
+        context.abortController = new AbortController();
+        context.awemeId = nextAwemeId;
+        context.identityKey = nextIdentityKey;
+        this.identityCache.delete(root);
+        this.readRootAwemeIdentity(root, context.generation);
+        this.emitRuntimeEvent("player:identitychange", {
+          context,
+          previousAwemeId,
+          previousIdentityKey,
+          previousGeneration,
+        });
+        if (this.current === context) {
+          if (previousAwemeId && previousAwemeId !== nextAwemeId) this.previousActiveAwemeId = previousAwemeId;
+          this.syncPinnedAwemes();
+        }
       }
       return context;
     }
     getContextForElement($el) {
+      this.pruneDisconnectedContexts();
       const root = resolvePlayerRootFromElement($el);
       if (!root) return null;
       return this.getOrCreateContext(root);
+    }
+    resolveAwemeIdentity($el) {
+      if (!$el)
+        return {
+          context: null,
+          awemeInfo: null,
+          awemeId: void 0,
+        };
+      const root = resolvePlayerRootFromElement($el);
+      if (!root) {
+        const awemeInfo = extractAwemeInfoFromElement($el);
+        return {
+          context: null,
+          awemeInfo,
+          awemeId: awemeInfo?.awemeId,
+        };
+      }
+      const context = this.getOrCreateContext(root);
+      const { awemeInfo, awemeId } = this.readRootAwemeIdentity(root, context.generation);
+      if (awemeInfo)
+        return {
+          context,
+          awemeInfo,
+          awemeId,
+        };
+      const fallback = $el !== root ? extractAwemeInfoFromElement($el) : null;
+      return {
+        context,
+        awemeInfo: fallback,
+        awemeId: fallback?.awemeId ?? context.awemeId,
+      };
     }
     promoteCurrent(nextContext) {
       if (!nextContext) return null;
       const unchanged =
         this.current != null &&
         this.lastDispatchedRoot === nextContext.root &&
+        this.lastDispatchedGeneration === nextContext.generation &&
         this.lastDispatchedAwemeId === nextContext.awemeId &&
         this.lastDispatchedVideo === nextContext.video;
+      const previousAwemeId = this.lastDispatchedAwemeId;
+      const previousIdentityKey = this.lastDispatchedIdentityKey;
+      const previousGeneration = this.lastDispatchedGeneration;
       this.current = nextContext;
       if (unchanged) return nextContext;
+      if (previousAwemeId && previousAwemeId !== nextContext.awemeId) this.previousActiveAwemeId = previousAwemeId;
       this.lastDispatchedRoot = nextContext.root;
+      this.lastDispatchedGeneration = nextContext.generation;
       this.lastDispatchedAwemeId = nextContext.awemeId;
+      this.lastDispatchedIdentityKey = nextContext.identityKey;
       this.lastDispatchedVideo = nextContext.video;
-      if (typeof Event !== "undefined") this.dispatchEvent(new Event("activechange"));
+      this.syncPinnedAwemes();
+      const detail = {
+        context: nextContext,
+        previousAwemeId,
+        previousIdentityKey,
+        previousGeneration: previousGeneration >= 0 ? previousGeneration : void 0,
+      };
+      this.emitRuntimeEvent("player:activechange", detail);
+      this.emitRuntimeEvent("activechange", detail);
       return nextContext;
     }
     setActiveFromVideo(video) {
+      this.pruneDisconnectedContexts();
       if (!video || !video.isConnected) return null;
       this.recentPlayedVideo = video;
       const root = resolvePlayerRootFromElement(video) ?? video.parentElement;
@@ -28560,6 +31415,7 @@
       return this.promoteCurrent(this.getOrCreateContext(root, video));
     }
     resolveCurrent() {
+      this.pruneDisconnectedContexts();
       const recentVideoRoot =
         this.recentPlayedVideo && this.recentPlayedVideo.isConnected
           ? (resolvePlayerRootFromElement(this.recentPlayedVideo) ?? this.recentPlayedVideo.parentElement)
@@ -28610,7 +31466,7 @@
       let bestRatio = 0;
       for (const [root, ratio] of this.visibleRatios.entries()) {
         if (!root.isConnected) {
-          this.visibleRatios.delete(root);
+          this.disposeContext(root);
           continue;
         }
         if (ratio > bestRatio) {
@@ -28622,6 +31478,7 @@
       if (this.current && this.current.root.isConnected && this.isElementVisible(this.current.root))
         return this.promoteCurrent(this.getOrCreateContext(this.current.root));
       this.current = null;
+      this.syncPinnedAwemes();
       return null;
     }
     reset() {
@@ -28694,48 +31551,58 @@
   var mobile_default$1 =
     '/* 竖屏且高度小于550px */\n@media screen and (max-width: 550px) and (orientation: portrait) {\n  /* 右侧工具栏放大 */\n  .basePlayerContainer .positionBox {\n    bottom: 80px !important;\n    padding-right: 5px !important;\n    scale: unset !important;\n    transform: scale3d(1.12, 1.12, 1.12) !important;\n  }\n  /* 右侧工具栏的svg再放大 */\n  .basePlayerContainer .positionBox svg {\n    transform: scale3d(1.12, 1.12, 1.12);\n  }\n  /* 重置关注按钮的scale */\n  .basePlayerContainer .positionBox .dy-tip-container div[data-e2e="feed-follow-icon"] svg {\n    scale: unset !important;\n  }\n\n  /* 调整顶部搜索框的宽度 */\n  #douyin-header\n    div[data-click="doubleClick"]\n    > div[data-click="doubleClick"]\n    > div:has(input[data-e2e="searchbar-input"]) {\n    width: 150px;\n    padding-right: 0;\n    max-width: unset;\n    flex: 1;\n  }\n  /* 搜索框获取焦点时隐藏右侧的菜单 */\n  #douyin-header\n    div[data-click="doubleClick"]\n    > div[data-click="doubleClick"]:has(input[data-e2e="searchbar-input"]:focus)\n    [id^="douyin-header-menu"] {\n    display: none !important;\n  }\n  /* 搜索框获取焦点时自动放大宽度 */\n  #douyin-header\n    div[data-click="doubleClick"]\n    > div[data-click="doubleClick"]\n    > div:has(input[data-e2e="searchbar-input"]:focus) {\n    width: 100vw;\n    width: 100dvw;\n  }\n  /* 搜索页面 搜索详情的宽度、视频结果列表的宽度 */\n  #search-content-area > div,\n  #search-content-area > div div:has(+ #search-result-container),\n  #search-content-area > div #search-result-container {\n    width: 100%;\n    width: -webkit-fill-available;\n    width: -moz-available;\n  }\n  /* 搜索页面 视频右侧的工具栏缩小 */\n  #search-content-area .basePlayerContainer .positionBox {\n    bottom: 28px !important;\n    transform: scale3d(0.6, 0.6, 0.6) !important;\n  }\n  /* 搜索页面 搜索出的用户信息换行 */\n  #search-content-area #search-result-container ul[data-e2e="scroll-list"] li .search-result-card > div > div {\n    flex-wrap: wrap;\n  }\n  /* 搜索页面 搜索结果筛选选项 综合、视频、用户、直播的超出宽度换行 */\n  #search-content-area div:has(> div > div > span[data-key="general"]) {\n    overflow: auto;\n    gap: 10px;\n  }\n  /* 搜索页面 搜索结果筛选选项 */\n  #search-content-area div:has(> span[data-key="general"]) {\n    gap: 10px;\n  }\n  /* 搜索页面 搜索结果筛选选项弹窗修复 */\n  #search-content-area div:has(> div > span[data-key="general"]) {\n    position: unset !important;\n  }\n  /* 搜索页面 搜索结果筛选选项 */\n  #search-content-area div:has(> span[data-key="general"]) > * {\n    white-space: nowrap !important;\n    width: auto !important;\n    width: fit-content !important;\n    margin-left: 0px !important;\n    margin-right: 0px !important;\n  }\n  /* 去除设置min-width超出浏览器宽度的问题 */\n  body {\n    min-width: 100% !important;\n  }\n  /* 去除设置width导致顶部工具栏超出浏览器宽度的问题 */\n  #douyin-right-container #douyin-header {\n    width: 100%;\n  }\n  /* 去除设置 */\n  #douyin-right-container #douyin-header > div[data-click="doubleClick"] {\n    min-width: 100%;\n  }\n\n  /* /video/xxx页面 */\n  /* 点赞、评论、分享偏移 */\n  div[data-e2e="video-detail"] .leftContainer .basePlayerContainer .positionBox {\n    padding-right: 30px !important;\n  }\n  /* 底部工具栏右侧的按钮 */\n  div[data-e2e="video-detail"] .leftContainer .xgplayer.xgplayer-pc .xg-right-grid {\n    margin-right: 35px !important;\n  }\n  /* 评论区全屏 */\n  div[data-e2e="video-detail"] .leftContainer > div:has(.comment-mainContent[data-e2e="comment-list"]),\n  div[data-e2e="video-detail"] .leftContainer > div > div:has(.comment-mainContent[data-e2e="comment-list"]) {\n    width: calc(100dvw - 20px) !important;\n  }\n\n  /* 设置视频区域的高度 */\n  #slidelist {\n    width: 100%;\n    height: calc(100dvh - var(--header-height)) !important;\n  }\n  /* 修正网页全屏下的视频高度 */\n  #slidelist[class*="isCssFullScreen"] {\n    height: round(nearest, 100dvh, 1px) !important;\n  }\n  /* 去除视频区域右侧偏移 */\n  .is-mobile-pc div[data-e2e="slideList"] {\n    padding-right: 0px !important;\n  }\n  /* 推荐视频的高度适配 */\n  #slidelist .page-recommend-container {\n    margin-top: 8px !important;\n    margin-bottom: 4px !important;\n  }\n  /* 网页全屏下的推荐视频的高度适配 */\n  #slidelist[class*="isCssFullScreen"] .page-recommend-container {\n    margin: 0px !important;\n  }\n  /* 底部工具栏右侧的按钮不换行显示 */\n  #slidelist .page-recommend-container xg-right-grid.xg-right-grid {\n    flex-wrap: nowrap;\n    white-space: nowrap;\n    overflow: auto;\n    align-items: start;\n    justify-content: start;\n    margin: 0px;\n  }\n}\n\n/* 横屏且高度小于550px */\n@media screen and (max-height: 550px) and (orientation: landscape) {\n  /* 右侧工具栏缩小 */\n  .basePlayerContainer .positionBox {\n    transform: scale(0.95) !important;\n    bottom: 42px !important;\n    padding-right: 10px !important;\n  }\n  /* 右侧工具栏的svg再缩小 */\n  .basePlayerContainer .positionBox svg {\n    transform: scale3d(0.95, 0.95, 0.95);\n  }\n  /* 修复全屏下不显示视频底部的控制栏 */\n  .isCssFullScreen [data-e2e="slideList"] {\n    min-height: auto !important;\n  }\n}\n';
   var portraitCommentSplit_default =
-    '@media screen and (orientation: portrait) {\n  #sliderVideo[data-e2e="feed-active-video"],\n  #slideMode[data-e2e="feed-active-video"] {\n    --comment-height: 60%;\n  }\n  /* 当前观看的视频 */\n  [data-e2e="feed-active-video"]:has([data-comment-show]) .playerContainer {\n    height: calc(100% - var(--comment-height)) !important;\n  }\n}\n/* 如果是小屏，则屏蔽以下组件 */\n@media screen and (orientation: portrait) and (max-height: 1024px) {\n  /* 评论区打开状态 */\n  [data-e2e="feed-active-video"]:has([data-comment-show]) {\n    /* 右侧工具栏 */\n    & .playerContainer .positionBox,\n    /* 底部信息区域 */\n    & .playerContainer .player-position-box-bottom {\n      display: none !important;\n    }\n  }\n}\n';
+    '@media screen and (orientation: portrait) {\n  #sliderVideo[data-e2e="feed-active-video"],\n  #slideMode[data-e2e="feed-active-video"] {\n    --comment-height: 60%;\n  }\n  /* 当前观看的视频（通过 DouYinVideoMobileMode 同步 data-dy-comment-open，避免祖先 :has()） */\n  [data-e2e="feed-active-video"][data-dy-comment-open="true"] .playerContainer {\n    height: calc(100% - var(--comment-height)) !important;\n  }\n}\n/* 如果是小屏，则屏蔽以下组件 */\n@media screen and (orientation: portrait) and (max-height: 1024px) {\n  /* 评论区打开状态 */\n  [data-e2e="feed-active-video"][data-dy-comment-open="true"] {\n    /* 右侧工具栏 */\n    & .playerContainer .positionBox,\n    /* 底部信息区域 */\n    & .playerContainer .player-position-box-bottom {\n      display: none !important;\n    }\n  }\n}\n';
   var DouYinVideoMobileMode = {
     init() {
-      Panel.execMenuOnce(
-        [DouYinVideoPlayerSettingRegistry.mobileMode.key, DouYinVideoPlayerSettingRegistry.changeCommentToBottom.key],
-        () => {
-          return this.changeCommentToBottom();
-        }
-      );
-      Panel.execMenuOnce(
-        [DouYinVideoPlayerSettingRegistry.mobileMode.key, DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.key],
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return this.gestureBackCloseComment();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        [DouYinVideoPlayerSettingRegistry.mobileMode.key, DouYinVideoPlayerSettingRegistry.repairProgressBar.key],
-        () => {
-          const result = [];
-          Panel.onceExec(DouYinVideoPlayerSettingRegistry.repairProgressBar.key, () => {
-            result.push(...this.repairVideoProgressBar());
-          });
-          return result;
-        }
-      );
-      domUtils.onReady(() => {
-        Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.mobileMode.key, () => {
-          return this.mobileMode();
-        });
-      });
+      douYinFeatureRuntime.registerMany([
+        defineMenuFeature({
+          id: "dy-video-mobile-change-comment-to-bottom",
+          scope: "route",
+          keys: [
+            DouYinVideoPlayerSettingRegistry.mobileMode.key,
+            DouYinVideoPlayerSettingRegistry.changeCommentToBottom.key,
+          ],
+          matchRoute: isDouYinNonLiveIndexRoute,
+          trackValues: false,
+          mount: () => this.changeCommentToBottom(),
+        }),
+        defineMenuFeature({
+          id: "dy-video-mobile-gesture-back-close-comment",
+          scope: "route",
+          keys: [
+            DouYinVideoPlayerSettingRegistry.mobileMode.key,
+            DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.key,
+          ],
+          matchRoute: isDouYinNonLiveIndexRoute,
+          trackValues: false,
+          mount: () => this.gestureBackCloseComment(),
+        }),
+        defineMenuFeature({
+          id: "dy-video-mobile-repair-progress-bar",
+          scope: "route",
+          keys: [
+            DouYinVideoPlayerSettingRegistry.mobileMode.key,
+            DouYinVideoPlayerSettingRegistry.repairProgressBar.key,
+          ],
+          matchRoute: isDouYinNonLiveIndexRoute,
+          trackValues: false,
+          mount: ({ signal }) => this.repairVideoProgressBar(signal),
+        }),
+        defineMenuFeature({
+          id: "dy-video-mobile-mode",
+          scope: "route",
+          keys: DouYinVideoPlayerSettingRegistry.mobileMode.key,
+          matchRoute: isDouYinNonLiveIndexRoute,
+          waitDomReady: true,
+          trackValues: false,
+          mount: ({ signal }) => this.mobileMode(signal),
+        }),
+      ]);
     },
-    mobileMode() {
+    mobileMode(signal) {
       log.info("启用手机模式");
-      const result = [];
-      DouYin.initialScale();
+      const result = [ViewportMetaManager.acquire("mobileMode", signal)];
       result.push(addBlockCSS("img#douyin-temp-sidebar"), addStyle(mobile_default$1));
-      Panel.onceExec(DouYinVideoPlayerSettingRegistry.repairProgressBar.key, () => {
-        result.push(...this.repairVideoProgressBar());
-      });
       result.push(
         addStyle(`
           #douyin-right-container .parent-route-container [data-e2e="video-detail"]{
@@ -28801,17 +31668,27 @@
         '#sliderVideo[data-e2e="feed-active-video"]',
         '#slideMode[data-e2e="feed-active-video"]',
       ];
+      const COMMENT_OPEN_ATTR = "data-dy-comment-open";
       let activeCommentEl = null;
+      let activeFeedVideoEl = null;
       let viewportSyncRafId;
       const clearActiveCommentShow = (fullCleanup = false) => {
         if (activeCommentEl) {
           activeCommentEl.removeAttribute("data-comment-show");
           activeCommentEl = null;
         }
-        if (fullCleanup)
+        if (activeFeedVideoEl) {
+          activeFeedVideoEl.removeAttribute(COMMENT_OPEN_ATTR);
+          activeFeedVideoEl = null;
+        }
+        if (fullCleanup) {
           $$("[data-comment-show]").forEach(($el) => {
             $el.removeAttribute("data-comment-show");
           });
+          $$(`[${COMMENT_OPEN_ATTR}]`).forEach(($el) => {
+            $el.removeAttribute(COMMENT_OPEN_ATTR);
+          });
+        }
       };
       const resolveCommentFromBatch = (batch) => {
         if (!batch || batch.isFullScan) return $(activeCommentSelector) ?? null;
@@ -28843,15 +31720,32 @@
               activeCommentEl.removeAttribute("data-comment-show");
               activeCommentEl = null;
             }
-            if (!$comment) return;
+            if (!$comment) {
+              if (activeFeedVideoEl) {
+                activeFeedVideoEl.removeAttribute(COMMENT_OPEN_ATTR);
+                activeFeedVideoEl = null;
+              }
+              return;
+            }
+            const $feedVideo = $comment.closest('[data-e2e="feed-active-video"]');
+            if (activeFeedVideoEl && activeFeedVideoEl !== $feedVideo) {
+              activeFeedVideoEl.removeAttribute(COMMENT_OPEN_ATTR);
+              activeFeedVideoEl = null;
+            }
             const width = domUtils.width($comment, true);
             const opacity = domUtils.css($comment, "opacity");
             if (width && opacity != "0") {
               if (!$comment.hasAttribute("data-comment-show")) $comment.setAttribute("data-comment-show", "");
+              if ($feedVideo && $feedVideo.getAttribute(COMMENT_OPEN_ATTR) !== "true")
+                $feedVideo.setAttribute(COMMENT_OPEN_ATTR, "true");
               activeCommentEl = $comment;
+              activeFeedVideoEl = $feedVideo;
             } else {
               if ($comment.hasAttribute("data-comment-show")) $comment.removeAttribute("data-comment-show");
+              if ($feedVideo && $feedVideo.hasAttribute(COMMENT_OPEN_ATTR))
+                $feedVideo.removeAttribute(COMMENT_OPEN_ATTR);
               if (activeCommentEl === $comment) activeCommentEl = null;
+              if (activeFeedVideoEl === $feedVideo) activeFeedVideoEl = null;
             }
           },
           () => ({
@@ -28977,7 +31871,7 @@
         },
       ];
     },
-    repairVideoProgressBar() {
+    repairVideoProgressBar(signal) {
       log.info("修复进度条按钮");
       const result = [
         addStyle(`
@@ -28991,41 +31885,37 @@
           }
           `),
       ];
-      const mobileMode = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.mobileMode.key);
-      const repairProgressBar = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.repairProgressBar.key);
-      result.push(mobileMode.destory, repairProgressBar.destory);
       let cleaned = false;
       let touchStartOff;
       let touchEndOff;
+      let cancelDomReady;
       result.push(() => {
         cleaned = true;
+        cancelDomReady?.();
+        cancelDomReady = void 0;
         touchStartOff?.();
         touchEndOff?.();
         touchStartOff = void 0;
         touchEndOff = void 0;
-        Panel.deleteOnceExec(DouYinVideoPlayerSettingRegistry.repairProgressBar.key);
       });
-      const checkEnable = () => {
-        return mobileMode.value || repairProgressBar.value;
-      };
       const isMobile = () => {
         if (DouYinUtils.isVerticalScreen()) return window.innerWidth <= 600;
         else return window.innerHeight <= 600;
       };
-      domUtils.onReady(() => {
-        if (cleaned) return;
+      cancelDomReady = onDomReady(() => {
+        if (cleaned || signal?.aborted) return;
         const touchStartListener = domUtils.on(
           document.body,
           "touchstart",
           "xg-progress",
-          (event, $click) => {
-            if (!checkEnable()) return;
-            if (!isMobile()) return;
+          (_event, $click) => {
+            if (cleaned || !isMobile()) return;
             const $xg_outer = $click.querySelector("xg-outer");
             if ($xg_outer) $xg_outer.style.height = "6px";
           },
           {
             capture: true,
+            passive: true,
             overrideTarget: false,
           }
         );
@@ -29033,14 +31923,14 @@
           document.body,
           "touchend",
           "xg-progress",
-          (event, $click) => {
-            if (!checkEnable()) return;
-            if (!isMobile()) return;
+          (_event, $click) => {
+            if (cleaned || !isMobile()) return;
             const $xg_outer = $click.querySelector("xg-outer");
             if ($xg_outer) $xg_outer.style.height = "";
           },
           {
             capture: true,
+            passive: true,
             overrideTarget: false,
           }
         );
@@ -29052,40 +31942,39 @@
   };
   var DouYinVideoPlayerBlockMouseHoverTip = {
     init() {
-      DouYinVideoPlayerBlockMouseHoverTip_RightToolBar.init();
-      DouYinVideoPlayerBlockMouseHoverTip_BottomToolBar.init();
+      douYinFeatureRuntime.batch(() => {
+        DouYinVideoPlayerBlockMouseHoverTip_RightToolBar.init();
+        DouYinVideoPlayerBlockMouseHoverTip_BottomToolBar.init();
+      });
     },
   };
   var DouYinVideoPlayerBlockMouseHoverTip_RightToolBar = {
     init() {
-      Panel.execMenuOnce("dy-video-mouseHoverTip-rightToolBar-enterUserHome", () => {
-        return this.blockEnterUserHomeMouseHoverTip();
-      });
-      Panel.execMenuOnce("dy-video-mouseHoverTip-rightToolBar-follow", () => {
-        return this.blockFollowMouseHoverTip();
-      });
-      Panel.execMenuOnce("dy-video-mouseHoverTip-rightToolBar-addLike", () => {
-        return this.blockAddLikeMouseHoverTip();
-      });
-      Panel.execMenuOnce("dy-video-mouseHoverTip-rightToolBar-comment", () => {
-        return this.blockCommentMouseHoverTip();
-      });
-      Panel.execMenuOnce("dy-video-mouseHoverTip-rightToolBar-collect", () => {
-        return this.blockCollectMouseHoverTip();
-      });
-      Panel.execMenuOnce("dy-video-mouseHoverTip-rightToolBar-share", () => {
-        return this.blockShareMouseHoverTip();
-      });
-      Panel.execMenuOnce("dy-video-mouseHoverTip-rightToolBar-seeCorrelation", () => {
-        return this.blockSeeCorrelationMouseHoverTip();
-      });
-      Panel.execMenuOnce("dy-video-mouseHoverTip-rightToolBar-more", () => {
-        return this.blockMoreMouseHoverTip();
-      });
+      douYinFeatureRuntime.registerMany(
+        [
+          ["dy-video-mouseHoverTip-rightToolBar-enterUserHome", () => this.blockEnterUserHomeMouseHoverTip()],
+          ["dy-video-mouseHoverTip-rightToolBar-follow", () => this.blockFollowMouseHoverTip()],
+          ["dy-video-mouseHoverTip-rightToolBar-addLike", () => this.blockAddLikeMouseHoverTip()],
+          ["dy-video-mouseHoverTip-rightToolBar-comment", () => this.blockCommentMouseHoverTip()],
+          ["dy-video-mouseHoverTip-rightToolBar-collect", () => this.blockCollectMouseHoverTip()],
+          ["dy-video-mouseHoverTip-rightToolBar-share", () => this.blockShareMouseHoverTip()],
+          ["dy-video-mouseHoverTip-rightToolBar-seeCorrelation", () => this.blockSeeCorrelationMouseHoverTip()],
+          ["dy-video-mouseHoverTip-rightToolBar-more", () => this.blockMoreMouseHoverTip()],
+        ].map(([key, mountFn]) =>
+          defineMenuFeature({
+            id: `dy-video-hover-tip-right:${key}`,
+            scope: "route",
+            keys: key,
+            matchRoute: isDouYinNonLiveIndexRoute,
+            trackValues: false,
+            mount: mountFn,
+          })
+        )
+      );
     },
     blockEnterUserHomeMouseHoverTip() {
       log.info(`禁用进入作者主页按钮的悬浮提示`);
-      return addBlockCSS(` div > div:has( >a[data-e2e="video-avatar"]) + .semi-portal`);
+      return addBlockCSS(`.positionBox div > div:has( >a[data-e2e="video-avatar"]) + .semi-portal`);
     },
     blockFollowMouseHoverTip() {
       log.info(`禁用关注按钮的悬浮提示`);
@@ -29109,7 +31998,7 @@
     },
     blockSeeCorrelationMouseHoverTip() {
       log.info(`禁用看相关推荐按钮的悬浮提示`);
-      return addBlockCSS(`div:has(+[data-e2e="video-play-more"]) .semi-portal`);
+      return addBlockCSS(`.positionBox div:has(+[data-e2e="video-play-more"]) .semi-portal`);
     },
     blockMoreMouseHoverTip() {
       log.info(`禁用更多按钮的悬浮提示`);
@@ -29118,21 +32007,24 @@
   };
   var DouYinVideoPlayerBlockMouseHoverTip_BottomToolBar = {
     init() {
-      Panel.execMenuOnce("dy-video-mouseHoverTip-bottomToolBar-automaticBroadcast", () => {
-        return this.blockAutomaticBroadcast();
-      });
-      Panel.execMenuOnce("dy-video-mouseHoverTip-bottomToolBar-clearScreen", () => {
-        return this.blockClearScreenMouseHoverTip();
-      });
-      Panel.execMenuOnce("dy-video-mouseHoverTip-bottomToolBar-watchLater", () => {
-        return this.blockWatchLaterMouseHoverTip();
-      });
-      Panel.execMenuOnce("dy-video-mouseHoverTip-bottomToolBar-pageFullScreen", () => {
-        return this.blockPageFullScreenMouseHoverTip();
-      });
-      Panel.execMenuOnce("dy-video-mouseHoverTip-bottomToolBar-fullScreen", () => {
-        return this.blockFullScreenMouseHoverTip();
-      });
+      douYinFeatureRuntime.registerMany(
+        [
+          ["dy-video-mouseHoverTip-bottomToolBar-automaticBroadcast", () => this.blockAutomaticBroadcast()],
+          ["dy-video-mouseHoverTip-bottomToolBar-clearScreen", () => this.blockClearScreenMouseHoverTip()],
+          ["dy-video-mouseHoverTip-bottomToolBar-watchLater", () => this.blockWatchLaterMouseHoverTip()],
+          ["dy-video-mouseHoverTip-bottomToolBar-pageFullScreen", () => this.blockPageFullScreenMouseHoverTip()],
+          ["dy-video-mouseHoverTip-bottomToolBar-fullScreen", () => this.blockFullScreenMouseHoverTip()],
+        ].map(([key, mountFn]) =>
+          defineMenuFeature({
+            id: `dy-video-hover-tip-bottom:${key}`,
+            scope: "route",
+            keys: key,
+            matchRoute: isDouYinNonLiveIndexRoute,
+            trackValues: false,
+            mount: mountFn,
+          })
+        )
+      );
     },
     blockAutomaticBroadcast() {
       log.info(`禁用自动连播按钮的悬浮提示`);
@@ -29155,16 +32047,50 @@
       return addBlockCSS(`.xgplayer-fullscreen .xg-tips`);
     },
   };
+  var COMMENT_TIME_PATTERN = /(\d{1,2}:[0-5]\d:[0-5]\d|[0-5]?\d:[0-5]\d)/g;
+  var isAsciiDigit = (char) => {
+    return char != null && char >= "0" && char <= "9";
+  };
+  var isValidCommentTimeBoundary = (text, start, end) => {
+    const prevChar = start > 0 ? text[start - 1] : void 0;
+    if (isAsciiDigit(prevChar)) return false;
+    if (prevChar === ":" && start > 1 && isAsciiDigit(text[start - 2])) return false;
+    const nextChar = end < text.length ? text[end] : void 0;
+    if (isAsciiDigit(nextChar)) return false;
+    if (nextChar === ":" && end + 1 < text.length && isAsciiDigit(text[end + 1])) return false;
+    return true;
+  };
+  var findCommentTimeMatches = (text) => {
+    const matches = [];
+    COMMENT_TIME_PATTERN.lastIndex = 0;
+    let match;
+    while ((match = COMMENT_TIME_PATTERN.exec(text)) !== null) {
+      const matchedText = match[1];
+      const start = match.index;
+      const end = start + matchedText.length;
+      if (!isValidCommentTimeBoundary(text, start, end)) continue;
+      const seconds = parseCommentTimestampSeconds(matchedText);
+      if (typeof seconds !== "number" || Number.isNaN(seconds)) continue;
+      matches.push({
+        text: matchedText,
+        start,
+        end,
+        seconds,
+      });
+    }
+    return matches;
+  };
+  var parseCommentTimestampSeconds = (time) => {
+    const timeArr = time.split(":");
+    if (timeArr.length !== 2 && timeArr.length !== 3) return;
+    const second = parseInt(timeArr[timeArr.length - 1], 10);
+    const minute = parseInt(timeArr[timeArr.length - 2], 10);
+    const hour = timeArr.length === 3 ? parseInt(timeArr[0], 10) : 0;
+    if (Number.isNaN(second) || Number.isNaN(minute) || Number.isNaN(hour)) return;
+    return hour * 60 * 60 + minute * 60 + second;
+  };
   function commentTimeJump() {
     log.info(`评论区时间可跳转`);
-    const transformTime = (time) => {
-      const timeArr = time.split(":");
-      if (timeArr.length !== 2 && timeArr.length !== 3) return;
-      const second = parseInt(timeArr[timeArr.length - 1]);
-      const minute = parseInt(timeArr[timeArr.length - 2]);
-      return (timeArr.length === 3 ? parseInt(timeArr[0]) : 0) * 60 * 60 + minute * 60 + second;
-    };
-    const timePatterns = [/(\d{1,2}:[0-5][0-9]:[0-5][0-9])/g, /([0-5]{0,1}[0-9]:[0-5][0-9])/g];
     const TIME_WRAPPER_ATTR = "data-dy-time-wrapper";
     const processCommentSubtree = ($root, markProcessedTarget) => {
       if (markProcessedTarget) {
@@ -29175,13 +32101,10 @@
       const walker = document.createTreeWalker($root, NodeFilter.SHOW_TEXT, {
         acceptNode: (node) => {
           if (node.parentElement?.closest(`.dy-comment-time, [${TIME_WRAPPER_ATTR}]`)) return NodeFilter.FILTER_REJECT;
-          const text = node.textContent || "";
-          const result = timePatterns.some((pattern) => {
-            pattern.lastIndex = 0;
-            return pattern.test(text);
-          })
-            ? NodeFilter.FILTER_ACCEPT
-            : NodeFilter.FILTER_REJECT;
+          const result =
+            findCommentTimeMatches(node.textContent || "").length > 0
+              ? NodeFilter.FILTER_ACCEPT
+              : NodeFilter.FILTER_REJECT;
           if (result === NodeFilter.FILTER_ACCEPT) {
             if (node.parentElement?.closest("[data-click-from='title']")) return NodeFilter.FILTER_REJECT;
           }
@@ -29192,52 +32115,48 @@
       let node;
       while ((node = walker.nextNode())) textNodes.push(node);
       textNodes.forEach((textNode) => {
-        let originalText = textNode.textContent || "";
-        let hasTimeMatch = false;
-        let processedText = originalText;
-        timePatterns.forEach((pattern) => {
-          pattern.lastIndex = 0;
-          processedText = processedText.replace(pattern, (match) => {
-            const timestamp = transformTime(match);
-            if (typeof timestamp === "number" && !isNaN(timestamp)) {
-              hasTimeMatch = true;
-              return `<span class="dy-comment-time" data-time="${timestamp}" data-type="gm-script">${match}</span>`;
-            }
-            return match;
-          });
-        });
-        if (hasTimeMatch && processedText !== originalText) {
-          const wrapper = domUtils.createElement("span", { innerHTML: processedText }, { [TIME_WRAPPER_ATTR]: "true" });
-          const parent = textNode.parentNode;
-          if (parent) {
-            parent.replaceChild(wrapper, textNode);
-            replacedTextNodeCount++;
-          }
+        const originalText = textNode.textContent || "";
+        const parent = textNode.parentNode;
+        if (!parent) return;
+        const timeMatches = findCommentTimeMatches(originalText);
+        if (timeMatches.length === 0) return;
+        const wrapper = document.createElement("span");
+        wrapper.setAttribute(TIME_WRAPPER_ATTR, "true");
+        let lastIndex = 0;
+        for (let index = 0; index < timeMatches.length; index++) {
+          const item = timeMatches[index];
+          if (item.start > lastIndex)
+            wrapper.appendChild(document.createTextNode(originalText.slice(lastIndex, item.start)));
+          const $time = document.createElement("span");
+          $time.className = "dy-comment-time";
+          $time.setAttribute("data-time", String(item.seconds));
+          $time.setAttribute("data-type", "gm-script");
+          $time.textContent = item.text;
+          wrapper.appendChild($time);
+          lastIndex = item.end;
         }
+        if (lastIndex < originalText.length)
+          wrapper.appendChild(document.createTextNode(originalText.slice(lastIndex)));
+        parent.replaceChild(wrapper, textNode);
+        replacedTextNodeCount++;
       });
       return replacedTextNodeCount;
     };
     const handleTimeClick = (event, $click) => {
       domUtils.preventEvent(event);
       const timeStr = $click.getAttribute("data-time") || "0";
-      const jumpTimeDuration = parseInt(timeStr);
+      const jumpTimeDuration = parseInt(timeStr, 10);
       if (!isNaN(jumpTimeDuration) && jumpTimeDuration >= 0) {
         let $video = null;
+        let $videoContainer = null;
         if (DouYinRouter.isVideo()) {
-          const $videoContainer = $click.closest('[data-e2e="video-detail"]');
-          if (!$videoContainer) {
-            qmsg.error("未找到视频容器");
-            return;
-          }
-          $video = $videoContainer.querySelector('[data-e2e="player-container"] video');
+          $videoContainer = $click.closest('[data-e2e="video-detail"]');
+          $video = $videoContainer?.querySelector('[data-e2e="player-container"] video') ?? null;
         } else {
-          const $videoContainer = $click.closest(".sliderVideo") || $click.closest('[data-e2e="feed-active-video"]');
-          if (!$videoContainer) {
-            qmsg.error("未找到视频容器");
-            return;
-          }
-          $video = $videoContainer.querySelector("video");
+          $videoContainer = $click.closest('[data-e2e="feed-active-video"], #sliderVideo, .sliderVideo, #slideMode');
+          $video = $videoContainer?.querySelector("video") ?? null;
         }
+        if (!$video && !$videoContainer) $video = douYinPlayerRuntime.resolveCurrent()?.video ?? null;
         if (!$video) {
           qmsg.error("未找到视频元素");
           return;
@@ -29322,8 +32241,9 @@
       () => {
         listener.off();
         stopObserver();
-        $$('[data-e2e="comment-item"] .dy-comment-time').forEach(($time) => {
-          domUtils.html($time, domUtils.text($time));
+        $$(`[data-e2e="comment-item"] [${TIME_WRAPPER_ATTR}]`).forEach(($wrapper) => {
+          const text = $wrapper.textContent ?? "";
+          $wrapper.parentNode?.replaceChild(document.createTextNode(text), $wrapper);
         });
         $$('[data-e2e="comment-item"][data-dy-time-processed]').forEach(($comment) => {
           $comment.removeAttribute("data-dy-time-processed");
@@ -29342,11 +32262,16 @@
           domUtils.preventEvent(event);
           const $click = selectorTarget;
           const rectFiber = utils.getReactInstance($click.parentElement)?.reactFiber;
-          if (!rectFiber) {
-            qmsg.error("获取rectFiber属性失败");
-            return;
+          const buttonAwemeInfo = rectFiber?.return?.return?.memoizedProps?.awemeInfo;
+          const hasShareUrl = (candidate) =>
+            typeof candidate?.shareInfo?.shareUrl === "string" && candidate.shareInfo.shareUrl !== "";
+          let awemeInfo = hasShareUrl(buttonAwemeInfo) ? buttonAwemeInfo : null;
+          if (!awemeInfo) {
+            const runtimeAwemeInfo = douYinPlayerRuntime.resolveAwemeIdentity($click).awemeInfo;
+            awemeInfo = hasShareUrl(runtimeAwemeInfo)
+              ? runtimeAwemeInfo
+              : (buttonAwemeInfo ?? runtimeAwemeInfo ?? null);
           }
-          const awemeInfo = rectFiber?.return?.return?.memoizedProps?.awemeInfo;
           if (awemeInfo == null || typeof awemeInfo !== "object") {
             qmsg.error("获取awemeInfo属性失败");
             return;
@@ -29382,732 +32307,6 @@
       ).off,
     ];
   }
-  var LIVE_RAWDATA_FIELDS = [
-    "liveStreamRoomId",
-    "liveStreamRoomTitle",
-    "liveStreamNickName",
-    "liveStreamRoomUserCount",
-    "liveStreamRoomDynamicSpliceLabel",
-  ];
-  var VIDEO_TAG_FIELDS = ["videoTag", "videoTagId"];
-  var SERIES_FIELDS = ["isSeriesInfo", "seriesInfoName", "seriesInfoContentTypes"];
-  var MIX_FIELDS = ["isMixInfo", "mixInfoName", "mixInfoDesc"];
-  var PRODUCT_FIELDS = ["isProduct", "productId", "productTitle"];
-  var MUSIC_PLAY_FIELDS = ["musicUrl", "musicBackUrlList"];
-  var needsField = (requiredFields, field) => {
-    return requiredFields == null || requiredFields.has(field);
-  };
-  var needsAnyField = (requiredFields, fields) => {
-    if (requiredFields == null) return true;
-    for (let index = 0; index < fields.length; index++) if (requiredFields.has(fields[index])) return true;
-    return false;
-  };
-  var isNonEmptyObject = (value) => {
-    return typeof value === "object" && value != null && !Array.isArray(value) && Object.keys(value).length > 0;
-  };
-  var getVideoBitRateDedupKey = (item) => {
-    return [
-      item.width ?? "",
-      item.height ?? "",
-      item.fps ?? "",
-      item.format ?? "",
-      item.isH265 ?? "",
-      item.qualityType ?? "",
-    ].join(":");
-  };
-  var shouldReplaceVideoBitRateItem = (existing, candidate) => {
-    if (candidate.dataSize !== existing.dataSize) return candidate.dataSize > existing.dataSize;
-    return (candidate.bitRate ?? 0) > (existing.bitRate ?? 0);
-  };
-  var finalizeVideoBitRateList = (items) => {
-    const dedupMap = new Map();
-    for (let index = 0; index < items.length; index++) {
-      const item = items[index];
-      const key = getVideoBitRateDedupKey(item);
-      const existing = dedupMap.get(key);
-      if (!existing || shouldReplaceVideoBitRateItem(existing, item)) dedupMap.set(key, item);
-    }
-    const result = Array.from(dedupMap.values(), (item) => {
-      if (typeof item.url === "string" && item.url.startsWith("http:")) item.url = item.url.replace("http:", "");
-      return item;
-    });
-    result.sort((a, b) => {
-      const widthDiff = (b.width ?? 0) - (a.width ?? 0);
-      if (widthDiff !== 0) return widthDiff;
-      const heightDiff = (b.height ?? 0) - (a.height ?? 0);
-      if (heightDiff !== 0) return heightDiff;
-      return (b.dataSize ?? 0) - (a.dataSize ?? 0);
-    });
-    return result;
-  };
-  var isNetworkAwemeAds = (awemeInfoWithNetWork, showLog = false) => {
-    if (!awemeInfoWithNetWork || typeof awemeInfoWithNetWork !== "object") return false;
-    if (awemeInfoWithNetWork.is_ads) {
-      if (showLog) log.success("广告: is_ads is true");
-      return true;
-    }
-    if (typeof awemeInfoWithNetWork.raw_ad_data === "string" && utils.isNotNull(awemeInfoWithNetWork.raw_ad_data)) {
-      if (showLog) log.success("广告: raw_ad_data is not null");
-      return true;
-    }
-    if (typeof awemeInfoWithNetWork.web_raw_data === "string") {
-      const web_raw_data = utils.toJSON(awemeInfoWithNetWork.web_raw_data);
-      if (typeof web_raw_data?.brand_ad === "string") {
-        const is_ad = utils.toJSON(web_raw_data.brand_ad)?.is_ad;
-        if (is_ad) {
-          if (showLog) log.success("广告: web_raw_data.brand_ad.is_ad is " + is_ad);
-          return true;
-        }
-      }
-    }
-    return false;
-  };
-  var AwemeInfoTransformer = class {
-    getTemplateData() {
-      return {
-        isFollow: false,
-        isLive: false,
-        isAds: false,
-        isSeriesInfo: false,
-        isMixInfo: false,
-        isPicture: false,
-        isProduct: false,
-        awemeId: void 0,
-        nickname: void 0,
-        createTime: void 0,
-        uid: void 0,
-        desc: void 0,
-        originDesc: void 0,
-        width: 0,
-        height: 0,
-        textExtra: [],
-        videoTag: [],
-        videoTagId: [],
-        suggestWord: [],
-        musicAlbum: void 0,
-        musicAuthor: void 0,
-        musicDuration: void 0,
-        musicTitle: void 0,
-        musicUrl: void 0,
-        musicBackUrlList: [],
-        authorAccountCertInfo: "",
-        authorCustomVerify: "",
-        authorEnterpriseVerifyReason: "",
-        riskInfoContent: void 0,
-        seriesInfoName: void 0,
-        seriesInfoContentTypes: [],
-        mixInfoName: void 0,
-        mixInfoDesc: void 0,
-        collectCount: 0,
-        commentCount: 0,
-        diggCount: 0,
-        shareCount: 0,
-        duration: void 0,
-        liveStreamRoomId: void 0,
-        liveStreamRoomTitle: void 0,
-        liveStreamNickName: void 0,
-        liveStreamRoomUserCount: void 0,
-        liveStreamRoomDynamicSpliceLabel: void 0,
-        productId: void 0,
-        productTitle: void 0,
-        videoBitRateList: [],
-        pictureList: [],
-      };
-    }
-    parseAwemeInfoDictData(awemeInfo, from, showLog = false, requiredFields) {
-      const data = this.getTemplateData();
-      if (from === "network") {
-        const awemeInfoWithNetWork = awemeInfo;
-        const authorInfo = awemeInfoWithNetWork?.author;
-        const statistics = awemeInfoWithNetWork?.statistics;
-        const video = awemeInfoWithNetWork?.video;
-        data.awemeId = awemeInfoWithNetWork.aweme_id;
-        if (needsField(requiredFields, "nickname")) data.nickname = String(authorInfo?.nickname ?? "");
-        if (needsField(requiredFields, "uid")) data.uid = String(authorInfo?.uid ?? "");
-        const needDesc = needsField(requiredFields, "desc");
-        const needOriginDesc = needsField(requiredFields, "originDesc");
-        if (needDesc || needOriginDesc) {
-          const descText = String(awemeInfoWithNetWork.desc ?? "");
-          if (needDesc) data.desc = descText;
-          if (needOriginDesc) data.originDesc = descText.replace(/ #(.+) /g, "").replace(/#(.+)/g, "");
-        }
-        if (needsField(requiredFields, "width")) data.width = typeof video?.width === "number" ? video.width : 0;
-        if (needsField(requiredFields, "height")) data.height = typeof video?.height === "number" ? video.height : 0;
-        if (needsField(requiredFields, "musicAlbum")) data.musicAlbum = awemeInfoWithNetWork?.music?.album;
-        if (needsField(requiredFields, "musicAuthor")) data.musicAuthor = awemeInfoWithNetWork?.music?.author;
-        if (needsField(requiredFields, "musicDuration"))
-          data.musicDuration = awemeInfoWithNetWork?.music?.duration ?? 0;
-        if (needsField(requiredFields, "musicTitle")) data.musicTitle = awemeInfoWithNetWork?.music?.title;
-        if (needsField(requiredFields, "collectCount")) data.collectCount = statistics?.collect_count ?? 0;
-        if (needsField(requiredFields, "commentCount")) data.commentCount = statistics?.comment_count ?? 0;
-        if (needsField(requiredFields, "diggCount")) data.diggCount = statistics?.digg_count ?? 0;
-        if (needsField(requiredFields, "shareCount")) data.shareCount = statistics?.share_count ?? 0;
-        if (needsField(requiredFields, "duration")) data.duration = video?.duration;
-        if (needsField(requiredFields, "authorCustomVerify")) data.authorCustomVerify = authorInfo?.custom_verify || "";
-        if (needsField(requiredFields, "authorEnterpriseVerifyReason"))
-          data.authorEnterpriseVerifyReason = authorInfo?.enterprise_verify_reason || "";
-        data.isPicture = awemeInfoWithNetWork.aweme_type === 68;
-        if (needsField(requiredFields, "isFollow")) data.isFollow = Boolean(authorInfo?.follow_status);
-        if (needsField(requiredFields, "createTime") && typeof awemeInfoWithNetWork.create_time === "number") {
-          data.createTime = awemeInfoWithNetWork.create_time;
-          if (data.createTime > 0 && data.createTime < 0xe8d4a51000) data.createTime = data.createTime * 1e3;
-        }
-        if (needsField(requiredFields, "isAds")) data.isAds = isNetworkAwemeAds(awemeInfoWithNetWork, showLog);
-        if (
-          (needsField(requiredFields, "isLive") || needsAnyField(requiredFields, LIVE_RAWDATA_FIELDS)) &&
-          typeof awemeInfoWithNetWork?.cell_room === "object" &&
-          awemeInfoWithNetWork?.cell_room != null
-        ) {
-          data.isLive = true;
-          if (showLog) log.success("直播间: cell_room is not null");
-          if (needsAnyField(requiredFields, LIVE_RAWDATA_FIELDS)) {
-            let rawdata;
-            if (typeof awemeInfoWithNetWork.cell_room.rawdata === "string")
-              rawdata = utils.toJSON(awemeInfoWithNetWork.cell_room.rawdata);
-            if (typeof rawdata == "object" && rawdata != null) {
-              data.liveStreamRoomId = rawdata?.owner?.web_rid;
-              data.liveStreamRoomTitle = rawdata?.title;
-              data.liveStreamNickName = rawdata?.owner?.nickname;
-              data.liveStreamRoomUserCount = rawdata?.user_count;
-              data.liveStreamRoomDynamicSpliceLabel = rawdata?.dynamic_label?.splice_label?.text;
-              if (typeof data.liveStreamRoomId !== "string") data.liveStreamRoomId = void 0;
-              if (typeof data.liveStreamRoomTitle !== "string") data.liveStreamRoomTitle = void 0;
-              if (typeof data.liveStreamNickName !== "string") data.liveStreamNickName = void 0;
-              if (typeof data.liveStreamRoomUserCount !== "number") data.liveStreamRoomUserCount = void 0;
-              if (typeof data.liveStreamRoomDynamicSpliceLabel !== "string")
-                data.liveStreamRoomDynamicSpliceLabel = void 0;
-            }
-          }
-        }
-        if (needsField(requiredFields, "textExtra") && Array.isArray(awemeInfoWithNetWork?.text_extra))
-          awemeInfoWithNetWork.text_extra.forEach((item) => {
-            const tagName = item?.hashtag_name;
-            if (typeof tagName === "string" && tagName.trim() != "") data.textExtra.push(tagName);
-          });
-        if (needsAnyField(requiredFields, VIDEO_TAG_FIELDS) && Array.isArray(awemeInfoWithNetWork.video_tag))
-          awemeInfoWithNetWork.video_tag.forEach((item) => {
-            const tagName = item?.tag_name;
-            const tagId = item?.tag_id;
-            if (typeof tagName === "string" && tagName.trim() != "") data.videoTag.push(tagName);
-            if (typeof tagId === "number" || typeof tagId === "string") {
-              const tagTdStr = tagId.toString();
-              if (tagTdStr.trim() != "" && tagTdStr != "0") data.videoTagId.push(tagTdStr);
-            }
-          });
-        if (needsField(requiredFields, "riskInfoContent")) {
-          const risk_infos = awemeInfoWithNetWork?.risk_infos;
-          if (
-            (typeof risk_infos?.content === "string" && risk_infos?.content.trim() === "") ||
-            typeof risk_infos?.content !== "string"
-          )
-            data.riskInfoContent = void 0;
-          else data.riskInfoContent = risk_infos?.content;
-        }
-        if (needsAnyField(requiredFields, SERIES_FIELDS)) {
-          const series_info = awemeInfoWithNetWork?.series_info;
-          if (typeof series_info === "object" && series_info != null) {
-            if (typeof series_info?.series_name === "string") data.seriesInfoName = series_info?.series_name;
-            const series_content_types = series_info?.series_content_types;
-            if (Array.isArray(series_content_types))
-              series_content_types.forEach((it) => {
-                const __seriesInfoName = it.name;
-                data.seriesInfoContentTypes.push(__seriesInfoName);
-              });
-            if (data.seriesInfoName != null && series_content_types != null) data.isSeriesInfo = true;
-          }
-        }
-        if (needsAnyField(requiredFields, MIX_FIELDS)) {
-          const mixInfo = awemeInfoWithNetWork?.mix_info;
-          if (isNonEmptyObject(mixInfo)) {
-            data.isMixInfo = true;
-            data.mixInfoName = mixInfo.mix_name;
-            data.mixInfoDesc = mixInfo.desc;
-          }
-        }
-        const parseVideoBitRateList = (bitRateList, cover) => {
-          const list = [];
-          if (!Array.isArray(bitRateList)) return list;
-          bitRateList.forEach((item) => {
-            let url = "";
-            const backUrl = [];
-            const url_list = item?.play_addr?.url_list;
-            if (Array.isArray(url_list))
-              for (let index = 0; index < url_list.length; index++) {
-                const candidateUrl = url_list[index];
-                if (typeof candidateUrl !== "string" || !utils.isNotNull(candidateUrl)) continue;
-                if (!url) url = candidateUrl;
-                else if (candidateUrl !== url && !backUrl.includes(candidateUrl)) backUrl.push(candidateUrl);
-              }
-            const videoBitRateListItem = {
-              cover,
-              bitRate: item.bit_rate,
-              dataSize: item?.play_addr?.data_size ?? 0,
-              format: item.format,
-              isH265: item.is_h265,
-              fps: item.FPS,
-              gearName: item.gear_name,
-              qualityType: item.quality_type,
-              width: item?.play_addr?.width,
-              height: item?.play_addr?.height,
-              url,
-              backUrl,
-            };
-            list.push(videoBitRateListItem);
-          });
-          return finalizeVideoBitRateList(list);
-        };
-        if (data.isPicture) {
-          data.duration = void 0;
-          if (needsField(requiredFields, "pictureList")) {
-            const images = awemeInfoWithNetWork?.images;
-            if (Array.isArray(images))
-              data.pictureList = images.map((it) => {
-                let url;
-                if (Array.isArray(it.url_list) && it.url_list.length) url = it.url_list[0];
-                else if (Array.isArray(it.download_url_list) && it.download_url_list.length)
-                  url = it.download_url_list[0];
-                const coverUrlList = it?.video?.cover?.url_list;
-                let cover = url;
-                if (
-                  coverUrlList != null &&
-                  Array.isArray(coverUrlList) &&
-                  typeof coverUrlList[0] === "string" &&
-                  utils.isNotNull(coverUrlList[0])
-                )
-                  cover = coverUrlList[0];
-                const videoBitRateListData = it?.video?.bit_rate;
-                const videoBitRateList = parseVideoBitRateList(videoBitRateListData, cover);
-                return {
-                  width: it.width,
-                  height: it.height,
-                  url,
-                  videoBitRateList,
-                };
-              });
-          }
-        }
-        if (needsField(requiredFields, "suggestWord")) {
-          const suggestWords = awemeInfoWithNetWork?.["suggest_words"]?.suggest_words;
-          if (Array.isArray(suggestWords))
-            suggestWords.forEach((item) => {
-              let words = item?.words;
-              if (Array.isArray(words))
-                words.forEach((wordItem) => {
-                  let word = wordItem?.word;
-                  if (typeof word === "string" && word.trim() !== "") data.suggestWord.push(word);
-                });
-            });
-          data.suggestWord = [...new Set(data.suggestWord)];
-        }
-        if (needsField(requiredFields, "authorAccountCertInfo")) {
-          const authorAccountCertInfoInsStr = authorInfo?.account_cert_info;
-          if (typeof authorAccountCertInfoInsStr === "string") {
-            const authorAccountCertInfoJSON = utils.toJSON(authorAccountCertInfoInsStr);
-            if (typeof authorAccountCertInfoJSON?.label_text === "string")
-              data.authorAccountCertInfo = authorAccountCertInfoJSON.label_text;
-          }
-        }
-        if (needsAnyField(requiredFields, PRODUCT_FIELDS)) {
-          const entertainmentProductInfo = awemeInfoWithNetWork?.entertainment_product_info;
-          if (typeof entertainmentProductInfo === "object" && entertainmentProductInfo != null) {
-            if (typeof entertainmentProductInfo.product_id === "number")
-              data.productId = entertainmentProductInfo.product_id.toString();
-            else if (typeof entertainmentProductInfo.product_id_str === "string")
-              data.productId = entertainmentProductInfo.product_id_str;
-            if (typeof entertainmentProductInfo.title === "string") data.productTitle = entertainmentProductInfo.title;
-            if (
-              typeof entertainmentProductInfo?.buy_schema === "string" ||
-              typeof entertainmentProductInfo?.buy_panel_schema === "string"
-            )
-              data.isProduct = true;
-          }
-        }
-        if (needsField(requiredFields, "videoBitRateList")) {
-          let cover = "";
-          const coverUrlList = awemeInfoWithNetWork?.video?.cover?.url_list;
-          if (typeof cover !== "string" || utils.isNull(cover)) {
-            if (Array.isArray(coverUrlList) && typeof coverUrlList[0] === "string" && utils.isNotNull(coverUrlList[0]))
-              cover = coverUrlList[0];
-          }
-          const videoBitRateListData = awemeInfoWithNetWork?.video?.bit_rate;
-          if (Array.isArray(videoBitRateListData))
-            data.videoBitRateList = parseVideoBitRateList(videoBitRateListData, cover);
-        }
-        if (needsAnyField(requiredFields, MUSIC_PLAY_FIELDS)) {
-          const musicPlayData = awemeInfoWithNetWork?.music?.play_url;
-          data.musicUrl = musicPlayData?.uri;
-          if (Array.isArray(musicPlayData?.url_list))
-            musicPlayData.url_list.forEach((it) => {
-              if (it === data.musicUrl) return;
-              data.musicBackUrlList.push(it);
-            });
-        }
-      } else if (from === "dom") {
-        const awemeInfoWithDOM = awemeInfo;
-        const authorInfo = awemeInfoWithDOM.authorInfo;
-        const video = awemeInfoWithDOM?.video;
-        data.nickname = String(authorInfo?.nickname ?? "");
-        data.uid = String(authorInfo?.uid ?? "");
-        data.desc = String(awemeInfoWithDOM.desc ?? "");
-        data.originDesc = data.desc.replace(/ #(.+) /g, "").replace(/#(.+)/g, "");
-        data.width = typeof video?.width === "number" ? video?.width : 0;
-        data.height = typeof video?.height === "number" ? video?.height : 0;
-        data.musicAlbum = awemeInfoWithDOM?.music?.album;
-        data.musicAuthor = awemeInfoWithDOM?.music?.author;
-        data.musicDuration = awemeInfoWithDOM?.music?.duration ?? 0;
-        data.musicTitle = awemeInfoWithDOM?.music?.title;
-        data.collectCount = awemeInfoWithDOM?.stats?.collectCount ?? 0;
-        data.commentCount = awemeInfoWithDOM?.stats?.commentCount ?? 0;
-        data.diggCount = awemeInfoWithDOM?.stats?.diggCount ?? 0;
-        data.shareCount = awemeInfoWithDOM?.stats?.shareCount ?? 0;
-        data.duration = video?.duration;
-        data.awemeId = awemeInfoWithDOM.awemeId;
-        data.authorCustomVerify = authorInfo?.customVerify || "";
-        data.authorEnterpriseVerifyReason = authorInfo?.enterpriseVerifyReason || "";
-        data.isPicture = awemeInfoWithDOM.awemeType === 68;
-        data.isFollow = Boolean(authorInfo?.followStatus);
-        if (typeof awemeInfoWithDOM.createTime === "number") {
-          data.createTime = awemeInfoWithDOM.createTime;
-          if (data.createTime > 0 && data.createTime < 0xe8d4a51000) data.createTime = data.createTime * 1e3;
-        }
-        data.isAds = [
-          () => {
-            if (awemeInfoWithDOM.isAds) {
-              if (showLog) log.success("广告: isAds is true");
-              return true;
-            }
-          },
-          () => {
-            if (typeof awemeInfoWithDOM?.rawAdData === "string" && utils.isNotNull(awemeInfoWithDOM.rawAdData)) {
-              if (showLog) log.success("广告: rawAdData is not null");
-              return true;
-            }
-          },
-          () => {
-            if (awemeInfoWithDOM?.webRawData) {
-              if (awemeInfoWithDOM.webRawData?.brandAd?.is_ad) {
-                if (showLog) log.success("广告: webRawData.brandAd.is_ad is 1");
-                return true;
-              }
-              if (awemeInfoWithDOM?.webRawData?.insertInfo?.is_ad) {
-                if (showLog) log.success("广告: webRawData.insertInfo.is_ad is true");
-                return true;
-              }
-            }
-          },
-        ].some((it) => it());
-        if (typeof awemeInfoWithDOM?.cellRoom === "object" && awemeInfoWithDOM?.cellRoom != null) {
-          data.isLive = true;
-          if (showLog) log.success("直播间: cellRoom is not null");
-          let rawdata = awemeInfoWithDOM.cellRoom?.rawdata;
-          if (typeof rawdata == "object" && rawdata != null) {
-            data.liveStreamRoomId = rawdata?.owner?.web_rid;
-            data.liveStreamRoomTitle = rawdata?.title;
-            data.liveStreamNickName = rawdata?.owner?.nickname;
-            data.liveStreamRoomUserCount = rawdata?.user_count;
-            data.liveStreamRoomDynamicSpliceLabel = rawdata?.dynamic_label?.splice_label?.text;
-            if (typeof data.liveStreamRoomId !== "string") data.liveStreamRoomId = void 0;
-            if (typeof data.liveStreamRoomTitle !== "string") data.liveStreamRoomTitle = void 0;
-            if (typeof data.liveStreamNickName !== "string") data.liveStreamNickName = void 0;
-            if (typeof data.liveStreamRoomUserCount !== "number") data.liveStreamRoomUserCount = void 0;
-            if (typeof data.liveStreamRoomDynamicSpliceLabel !== "string")
-              data.liveStreamRoomDynamicSpliceLabel = void 0;
-          }
-        }
-        if (Array.isArray(awemeInfoWithDOM.textExtra))
-          awemeInfoWithDOM.textExtra.forEach((item) => {
-            const tagName = item?.hashtagName;
-            if (typeof tagName === "string" && tagName.trim() != "") data.textExtra.push(tagName);
-          });
-        if (Array.isArray(awemeInfoWithDOM.videoTag))
-          awemeInfoWithDOM.videoTag.forEach((item) => {
-            const tagName = item?.tagName;
-            const tagId = item?.tagId;
-            if (typeof tagName === "string" && tagName.trim() != "") data.videoTag.push(tagName);
-            if (typeof tagId === "number" || typeof tagId === "string") {
-              const tagTdStr = tagId.toString();
-              if (tagTdStr.trim() != "" && tagTdStr != "0") data.videoTagId.push(tagTdStr);
-            }
-          });
-        const riskInfos = awemeInfoWithDOM?.riskInfos;
-        if (
-          (typeof riskInfos?.content === "string" && riskInfos?.content.trim() === "") ||
-          typeof riskInfos?.content !== "string"
-        )
-          data.riskInfoContent = void 0;
-        else data.riskInfoContent = riskInfos?.content;
-        let seriesInfo = awemeInfoWithDOM?.seriesInfo;
-        if (typeof seriesInfo === "object" && seriesInfo != null) {
-          if (typeof seriesInfo?.seriesName === "string") data.seriesInfoName = seriesInfo?.seriesName;
-          const seriesContentTypes = seriesInfo?.seriesContentTypes;
-          if (Array.isArray(seriesContentTypes))
-            seriesContentTypes.forEach((it) => {
-              const __seriesInfoName = it.name;
-              data.seriesInfoContentTypes.push(__seriesInfoName);
-            });
-          if (data.seriesInfoName != null && seriesContentTypes != null) data.isSeriesInfo = true;
-        }
-        const mixInfo = awemeInfoWithDOM?.mixInfo;
-        if (isNonEmptyObject(mixInfo)) {
-          data.isMixInfo = true;
-          data.mixInfoName = mixInfo.mixName;
-          data.mixInfoDesc = mixInfo.desc;
-        }
-        const parseVideoBitRateList = (bitRateList, cover) => {
-          const list = [];
-          if (!Array.isArray(bitRateList)) return list;
-          bitRateList.forEach((item) => {
-            let url = typeof item?.playApi === "string" && utils.isNotNull(item.playApi) ? item.playApi : "";
-            const backUrl = [];
-            const url_list = item?.playAddr;
-            if (Array.isArray(url_list))
-              for (let index = 0; index < url_list.length; index++) {
-                const entry = url_list[index];
-                const candidateUrl = typeof entry === "string" ? entry : entry?.src;
-                if (typeof candidateUrl === "string" && utils.isNotNull(candidateUrl)) {
-                  if (!url) url = candidateUrl;
-                  else if (candidateUrl !== url && !backUrl.includes(candidateUrl)) backUrl.push(candidateUrl);
-                }
-              }
-            const videoBitRateListItem = {
-              cover,
-              bitRate: item.bitRate,
-              dataSize: item.dataSize ?? 0,
-              format: item.format,
-              isH265: item.isH265,
-              fps: item.fps,
-              gearName: item.gearName,
-              qualityType: item.qualityType,
-              width: item.width,
-              height: item.height,
-              url,
-              backUrl,
-            };
-            list.push(videoBitRateListItem);
-          });
-          return finalizeVideoBitRateList(list);
-        };
-        if (data.isPicture) {
-          data.duration = void 0;
-          const images = awemeInfoWithDOM?.images;
-          if (Array.isArray(images))
-            data.pictureList = images.map((it) => {
-              let url;
-              if (Array.isArray(it.urlList) && it.urlList.length) url = it.urlList[0];
-              else if (Array.isArray(it.downloadUrlList) && it.downloadUrlList.length) url = it.downloadUrlList[0];
-              const coverUrlList = it?.video?.coverUrlList;
-              let cover = url;
-              if (
-                coverUrlList != null &&
-                Array.isArray(coverUrlList) &&
-                typeof coverUrlList[0] === "string" &&
-                utils.isNotNull(coverUrlList[0])
-              )
-                cover = coverUrlList[0];
-              const videoBitRateListData = it?.video?.bitRateList;
-              const videoBitRateList = parseVideoBitRateList(videoBitRateListData, cover);
-              return {
-                width: it.width,
-                height: it.height,
-                url,
-                videoBitRateList,
-              };
-            });
-        }
-        let suggestWords = awemeInfoWithDOM?.suggestWords;
-        if (Array.isArray(suggestWords))
-          suggestWords.forEach((item) => {
-            let words = item?.words;
-            if (Array.isArray(words))
-              words.forEach((wordItem) => {
-                let word = wordItem?.word;
-                if (typeof word === "string" && word.trim() !== "") data.suggestWord.push(word);
-              });
-          });
-        data.suggestWord = [...new Set(data.suggestWord)];
-        if (typeof authorInfo?.accountCertInfo?.labelText === "string")
-          data.authorAccountCertInfo = authorInfo?.accountCertInfo?.labelText;
-        const entertainmentProductInfo = awemeInfoWithDOM?.entertainmentProductInfo;
-        if (typeof entertainmentProductInfo === "object" && entertainmentProductInfo != null) {
-          if (typeof entertainmentProductInfo.product_id === "number")
-            data.productId = entertainmentProductInfo.product_id.toString();
-          else if (typeof entertainmentProductInfo.product_id_str === "string")
-            data.productId = entertainmentProductInfo.product_id_str;
-          if (typeof entertainmentProductInfo.title === "string") data.productTitle = entertainmentProductInfo.title;
-          if (
-            typeof entertainmentProductInfo?.buy_schema === "string" ||
-            typeof entertainmentProductInfo?.buy_panel_schema === "string"
-          )
-            data.isProduct = true;
-        }
-        let cover = "";
-        const coverUrlList = awemeInfoWithDOM?.video?.coverUrlList;
-        if (typeof cover !== "string" || utils.isNull(cover)) {
-          if (Array.isArray(coverUrlList) && typeof coverUrlList[0] === "string" && utils.isNotNull(coverUrlList[0]))
-            cover = coverUrlList[0];
-        }
-        const videoBitRateListData = awemeInfoWithDOM?.video?.bitRateList;
-        if (Array.isArray(videoBitRateListData))
-          data.videoBitRateList = parseVideoBitRateList(videoBitRateListData, cover);
-        const musicPlayData = awemeInfoWithDOM?.music?.playUrl;
-        data.musicUrl = musicPlayData?.uri;
-        if (Array.isArray(musicPlayData?.urlList))
-          musicPlayData.urlList.forEach((it) => {
-            if (it === data.musicUrl) return;
-            data.musicBackUrlList.push(it);
-          });
-      } else throw new Error("from参数错误");
-      return data;
-    }
-  };
-  var extractStatsProjection = (rawAweme, projection) => {
-    const statistics = rawAweme?.statistics;
-    return {
-      collectCount: statistics?.collect_count ?? projection?.collectCount ?? 0,
-      commentCount: statistics?.comment_count ?? projection?.commentCount ?? 0,
-      diggCount: statistics?.digg_count ?? projection?.diggCount ?? 0,
-      shareCount: statistics?.share_count ?? projection?.shareCount ?? 0,
-    };
-  };
-  var extractColdRecord = (awemeId, rawAweme, statsProjection, projection) => ({
-    awemeId,
-    statsProjection,
-    nickname: projection?.nickname ?? rawAweme?.author?.nickname,
-    desc: projection?.desc ?? rawAweme?.desc,
-    isLive: projection?.isLive ?? (typeof rawAweme?.cell_room === "object" && rawAweme.cell_room != null),
-    isAds: projection?.isAds ?? isNetworkAwemeAds(rawAweme),
-    isPicture: projection?.isPicture ?? rawAweme?.aweme_type === 68,
-    isMixInfo:
-      projection?.isMixInfo ??
-      (typeof rawAweme?.mix_info === "object" &&
-        rawAweme.mix_info != null &&
-        Object.keys(rawAweme.mix_info).length > 0),
-    isSeriesInfo:
-      projection?.isSeriesInfo ??
-      (typeof rawAweme?.series_info === "object" &&
-        rawAweme.series_info != null &&
-        typeof rawAweme.series_info.series_name === "string" &&
-        rawAweme.series_info.series_content_types != null),
-    isProduct:
-      projection?.isProduct ??
-      (typeof rawAweme?.entertainment_product_info?.buy_schema === "string" ||
-        typeof rawAweme?.entertainment_product_info?.buy_panel_schema === "string"),
-  });
-  var AwemeStore = class {
-    hotCache = new Map();
-    coldCache = new Map();
-    transformer;
-    constructor(transformer = new AwemeInfoTransformer()) {
-      this.transformer = transformer;
-    }
-    recordNetworkAweme(rawAweme, options) {
-      const awemeId = options?.awemeId ?? rawAweme?.aweme_id ?? options?.projection?.awemeId;
-      if (typeof awemeId !== "string" || !awemeId) return false;
-      const statsProjection = extractStatsProjection(rawAweme, options?.projection);
-      const fullConversion = options?.isFullProjection ? options.projection : void 0;
-      if (this.hotCache.has(awemeId)) this.hotCache.delete(awemeId);
-      this.hotCache.set(awemeId, {
-        awemeId,
-        rawAweme,
-        statsProjection,
-        fullConversion,
-      });
-      if (this.coldCache.has(awemeId)) this.coldCache.delete(awemeId);
-      this.coldCache.set(awemeId, extractColdRecord(awemeId, rawAweme, statsProjection, fullConversion));
-      return true;
-    }
-    trim(coldMaxLength = 500, hotMaxLength = 64) {
-      const normalizedColdMax = Math.max(0, coldMaxLength);
-      const normalizedHotMax = Math.max(0, Math.min(hotMaxLength, normalizedColdMax));
-      const startedAt = DouYinPerformance.isEnabled() ? performance.now() : void 0;
-      let hotRemoved = 0;
-      while (this.hotCache.size > normalizedHotMax) {
-        const oldest = this.hotCache.keys().next();
-        if (oldest.done) break;
-        this.hotCache.delete(oldest.value);
-        hotRemoved++;
-      }
-      let coldRemoved = 0;
-      while (this.coldCache.size > normalizedColdMax) {
-        const oldest = this.coldCache.keys().next();
-        if (oldest.done) break;
-        this.coldCache.delete(oldest.value);
-        coldRemoved++;
-      }
-      if (startedAt != null && (hotRemoved > 0 || coldRemoved > 0))
-        DouYinPerformance.record("aweme.store.trim", performance.now() - startedAt, {
-          hotMaxLength: normalizedHotMax,
-          coldMaxLength: normalizedColdMax,
-          hotRemoved,
-          coldRemoved,
-          hotRemaining: this.hotCache.size,
-          coldRemaining: this.coldCache.size,
-        });
-      return {
-        hotRemoved,
-        coldRemoved,
-      };
-    }
-    has(awemeId) {
-      return this.hotCache.has(awemeId) || this.coldCache.has(awemeId);
-    }
-    hasHot(awemeId) {
-      return this.hotCache.has(awemeId);
-    }
-    getRawAweme(awemeId) {
-      return this.hotCache.get(awemeId)?.rawAweme;
-    }
-    getStatsProjection(awemeId) {
-      return this.hotCache.get(awemeId)?.statsProjection ?? this.coldCache.get(awemeId)?.statsProjection;
-    }
-    getColdRecord(awemeId) {
-      return this.coldCache.get(awemeId);
-    }
-    getFullConversionInfo(awemeId) {
-      const hot = this.hotCache.get(awemeId);
-      if (!hot) return;
-      if (!hot.fullConversion)
-        hot.fullConversion = this.transformer.parseAwemeInfoDictData(hot.rawAweme, "network", false);
-      return hot.fullConversion;
-    }
-    getResourceProjection(awemeId) {
-      const conversion = this.getFullConversionInfo(awemeId);
-      if (!conversion) return;
-      return {
-        videoBitRateList: conversion.videoBitRateList,
-        pictureList: conversion.pictureList,
-        musicUrl: conversion.musicUrl,
-        musicBackUrlList: conversion.musicBackUrlList,
-        musicAlbum: conversion.musicAlbum,
-        musicAuthor: conversion.musicAuthor,
-        musicTitle: conversion.musicTitle,
-        musicDuration: conversion.musicDuration,
-      };
-    }
-    getHotEntry(awemeId) {
-      const hot = this.hotCache.get(awemeId);
-      if (!hot) return;
-      const transformAwemeInfo = this.getFullConversionInfo(awemeId);
-      return {
-        awemeInfo: hot.rawAweme,
-        transformAwemeInfo,
-      };
-    }
-    get hotSize() {
-      return this.hotCache.size;
-    }
-    get coldSize() {
-      return this.coldCache.size;
-    }
-    clear() {
-      this.hotCache.clear();
-      this.coldCache.clear();
-    }
-  };
-  var douYinAwemeStore = new AwemeStore();
-  DouYinPerformance.registerBenchmarkReset("awemeStore", () => {
-    douYinAwemeStore.clear();
-  });
   var stringifyError = (error) => {
     if (error instanceof Error) return `${error.name}: ${error.message}`;
     if (typeof error === "string") return error;
@@ -30148,6 +32347,30 @@
       diagnostic.lastDurationMs = context.durationMs;
       diagnostic.lastError = stringifyError(error);
     }
+    recordTimeout(rule, context, error) {
+      const diagnostic = this.ensureRuleDiagnostic(rule);
+      diagnostic.lastScope = context.scope;
+      diagnostic.lastSampleAwemeId = context.awemeId;
+      diagnostic.lastDurationMs = context.durationMs;
+      diagnostic.lastError = stringifyError(error);
+      diagnostic.timeoutCount = (diagnostic.timeoutCount ?? 0) + 1;
+      diagnostic.consecutiveTimeoutCount = (diagnostic.consecutiveTimeoutCount ?? 0) + 1;
+      return diagnostic.consecutiveTimeoutCount;
+    }
+    resetConsecutiveTimeouts(ruleUuid) {
+      const diagnostic = this.ruleDiagnostics.get(ruleUuid);
+      if (diagnostic) diagnostic.consecutiveTimeoutCount = 0;
+    }
+    recordAborted(rule, context) {
+      const diagnostic = this.ensureRuleDiagnostic(rule);
+      diagnostic.lastScope = context.scope;
+      diagnostic.lastSampleAwemeId = context.awemeId;
+      diagnostic.abortedCount = (diagnostic.abortedCount ?? 0) + 1;
+    }
+    recordDisabled(rule, reason) {
+      const diagnostic = this.ensureRuleDiagnostic(rule);
+      diagnostic.disabledReason = reason;
+    }
     getRuleDiagnostic(ruleUuid) {
       return this.ruleDiagnostics.get(ruleUuid);
     }
@@ -30162,10 +32385,10 @@
     }
   };
   var filterDiagnosticsStore = new FilterDiagnosticsStore();
-  var createFilterBatchPerfMetrics = (scopeName, ruleCount, itemCount) => ({
+  var createFilterBatchPerfMetrics = (scopeName, ruleCount, awemeCount) => ({
     scopeName,
     ruleCount,
-    itemCount,
+    awemeCount,
     evaluatedAwemeCount: 0,
     ruleAttemptCount: 0,
     dynamicConditionAttemptCount: 0,
@@ -30173,135 +32396,164 @@
     itemAwaitCount: 0,
     customFunctionAwaitCount: 0,
     awaitCount: 0,
-    sliceCount: 0,
     ruleCpuMs: 0,
     maxRuleSliceMs: 0,
-    lastRuleSliceMs: 0,
+    sliceCount: 0,
     slowRuleSliceCount: 0,
   });
   var FILTER_RULE_SLOW_THRESHOLD_MS = 16;
-  var DEFAULT_NETWORK_CUSTOM_FUNCTION_TIMEOUT_MS = 3e3;
+  var DEFAULT_NETWORK_CUSTOM_FUNCTION_TIMEOUT_MS = 1500;
   var DEFAULT_DOM_CUSTOM_FUNCTION_TIMEOUT_MS = 1e4;
+  var DEFAULT_MAX_CONSECUTIVE_TIMEOUTS = 3;
+  var MAX_PREPARED_RULE_PLAN_CACHE = 32;
   var computeCpuPerAttemptMs = (ruleCpuMs, ruleAttemptCount) => {
     if (ruleAttemptCount <= 0) return 0;
     return Number((ruleCpuMs / ruleAttemptCount).toFixed(4));
   };
-  var runWithTimeout = async (promise, timeoutMs, errorMessage) => {
-    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return promise;
+  var isAbortError = (error) => {
+    if (error instanceof Error && error.name === "AbortError") return true;
+    if (typeof DOMException !== "undefined" && error instanceof DOMException && error.name === "AbortError")
+      return true;
+    return false;
+  };
+  var CustomFunctionTimeoutError = class extends Error {
+    constructor(message) {
+      super(message);
+      this.name = "CustomFunctionTimeoutError";
+    }
+  };
+  var runWithAbortableTimeout = async (promise, timeoutMs, errorMessage, controller, onLateAbortAcknowledged) => {
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0)
+      return {
+        status: "resolved",
+        value: await promise,
+      };
     let timerId;
+    let timedOut = false;
+    let timeoutError;
+    promise.then(
+      () => {},
+      (lateError) => {
+        if (timedOut && (lateError === timeoutError || isAbortError(lateError))) onLateAbortAcknowledged?.();
+      }
+    );
     try {
-      return await Promise.race([
-        promise,
-        new Promise((_, reject) => {
-          timerId = setTimeout(() => {
-            reject(new Error(errorMessage));
-          }, timeoutMs);
-        }),
-      ]);
+      return {
+        status: "resolved",
+        value: await Promise.race([
+          promise,
+          new Promise((_, reject) => {
+            timerId = setTimeout(() => {
+              timedOut = true;
+              timeoutError = new CustomFunctionTimeoutError(errorMessage);
+              try {
+                controller.abort(timeoutError);
+              } catch {}
+              reject(timeoutError);
+            }, timeoutMs);
+          }),
+        ]),
+      };
+    } catch (error) {
+      if (timedOut && timeoutError && error === timeoutError)
+        return {
+          status: "timeout",
+          error: timeoutError,
+        };
+      throw error;
     } finally {
       if (timerId !== void 0) clearTimeout(timerId);
     }
   };
   var commitRuleMatchAggregate = (metrics) => {
     if (metrics.ruleAttemptCount <= 0 && metrics.sliceCount <= 0) return;
-    const cpuPerAttemptMs = computeCpuPerAttemptMs(metrics.ruleCpuMs, metrics.ruleAttemptCount);
-    if (metrics.ruleAttemptCount > 0)
-      DouYinPerformance.increment("filter.rule.attempts", metrics.ruleAttemptCount, {
-        scopeName: metrics.scopeName,
-        ruleCount: metrics.ruleCount,
-        itemCount: metrics.itemCount,
-        evaluatedAwemeCount: metrics.evaluatedAwemeCount,
-        cpuPerAttemptMs,
-      });
-    if (metrics.sliceCount > 0)
-      DouYinPerformance.recordAggregate(
-        "filter.rule.cpuSlice",
-        {
-          count: metrics.sliceCount,
-          totalMs: metrics.ruleCpuMs,
-          maxMs: metrics.maxRuleSliceMs,
-          lastMs: metrics.lastRuleSliceMs,
-          slowCount: metrics.slowRuleSliceCount,
-        },
-        {
-          scopeName: metrics.scopeName,
-          ruleCount: metrics.ruleCount,
-          itemCount: metrics.itemCount,
-          evaluatedAwemeCount: metrics.evaluatedAwemeCount,
-          ruleAttemptCount: metrics.ruleAttemptCount,
-          cpuPerAttemptMs,
-          dynamicConditionAttemptCount: metrics.dynamicConditionAttemptCount,
-          customFunctionAttemptCount: metrics.customFunctionAttemptCount,
-          itemAwaitCount: metrics.itemAwaitCount,
-          customFunctionAwaitCount: metrics.customFunctionAwaitCount,
-          awaitCount: metrics.awaitCount,
-        }
-      );
-  };
-  var flushFilterBatchPerfMetrics = (metrics) => {
-    if (!metrics || !DouYinPerformance.isEnabled()) return;
-    const cpuPerAttemptMs = computeCpuPerAttemptMs(metrics.ruleCpuMs, metrics.ruleAttemptCount);
-    commitRuleMatchAggregate(metrics);
-    DouYinPerformance.record(`filter.response.${metrics.scopeName}.ruleCpu`, metrics.ruleCpuMs, {
+    const roundedCpuMs = Math.round(metrics.ruleCpuMs * 100) / 100;
+    const roundedMaxSliceMs = Math.round(metrics.maxRuleSliceMs * 100) / 100;
+    const meta = {
       scopeName: metrics.scopeName,
       ruleCount: metrics.ruleCount,
-      itemCount: metrics.itemCount,
+      awemeCount: metrics.awemeCount,
       evaluatedAwemeCount: metrics.evaluatedAwemeCount,
-      sliceCount: metrics.sliceCount,
       ruleAttemptCount: metrics.ruleAttemptCount,
-      cpuPerAttemptMs,
       dynamicConditionAttemptCount: metrics.dynamicConditionAttemptCount,
       customFunctionAttemptCount: metrics.customFunctionAttemptCount,
       itemAwaitCount: metrics.itemAwaitCount,
       customFunctionAwaitCount: metrics.customFunctionAwaitCount,
       awaitCount: metrics.awaitCount,
-    });
-    DouYinPerformance.increment(`filter.response.${metrics.scopeName}.ruleAttempts`, metrics.ruleAttemptCount, {
+      sliceCount: metrics.sliceCount,
+      cpuPerAttemptMs: computeCpuPerAttemptMs(metrics.ruleCpuMs, metrics.ruleAttemptCount),
+    };
+    if (metrics.sliceCount > 0)
+      DouYinPerformance.recordAggregate(
+        "filter.rule.cpuSlice",
+        {
+          count: metrics.sliceCount,
+          totalMs: roundedCpuMs,
+          maxMs: roundedMaxSliceMs,
+          slowCount: metrics.slowRuleSliceCount,
+        },
+        meta
+      );
+    if (metrics.ruleAttemptCount > 0)
+      DouYinPerformance.increment("filter.rule.attempts", metrics.ruleAttemptCount, meta);
+  };
+  var flushFilterBatchPerfMetrics = (metrics) => {
+    if (!metrics || !DouYinPerformance.isEnabled()) return;
+    commitRuleMatchAggregate(metrics);
+    const scopePrefix = `filter.response.${metrics.scopeName}`;
+    const meta = {
       scopeName: metrics.scopeName,
       ruleCount: metrics.ruleCount,
+      awemeCount: metrics.awemeCount,
       evaluatedAwemeCount: metrics.evaluatedAwemeCount,
-      cpuPerAttemptMs,
-    });
+      ruleAttemptCount: metrics.ruleAttemptCount,
+      dynamicConditionAttemptCount: metrics.dynamicConditionAttemptCount,
+      customFunctionAttemptCount: metrics.customFunctionAttemptCount,
+      itemAwaitCount: metrics.itemAwaitCount,
+      customFunctionAwaitCount: metrics.customFunctionAwaitCount,
+      awaitCount: metrics.awaitCount,
+      sliceCount: metrics.sliceCount,
+      cpuPerAttemptMs: computeCpuPerAttemptMs(metrics.ruleCpuMs, metrics.ruleAttemptCount),
+    };
+    if (metrics.ruleAttemptCount > 0)
+      DouYinPerformance.increment(`${scopePrefix}.ruleAttemptCount`, metrics.ruleAttemptCount, meta);
     if (metrics.dynamicConditionAttemptCount > 0)
       DouYinPerformance.increment(
-        `filter.response.${metrics.scopeName}.dynamicAttempts`,
+        `${scopePrefix}.dynamicConditionAttemptCount`,
         metrics.dynamicConditionAttemptCount,
-        { scopeName: metrics.scopeName }
+        meta
       );
     if (metrics.customFunctionAttemptCount > 0)
       DouYinPerformance.increment(
-        `filter.response.${metrics.scopeName}.customFunctionAttempts`,
+        `${scopePrefix}.customFunctionAttemptCount`,
         metrics.customFunctionAttemptCount,
-        { scopeName: metrics.scopeName }
+        meta
       );
     if (metrics.itemAwaitCount > 0)
-      DouYinPerformance.increment(`filter.response.${metrics.scopeName}.itemAwaitCount`, metrics.itemAwaitCount, {
-        scopeName: metrics.scopeName,
-        ruleCount: metrics.ruleCount,
-      });
+      DouYinPerformance.increment(`${scopePrefix}.itemAwaitCount`, metrics.itemAwaitCount, meta);
     if (metrics.customFunctionAwaitCount > 0)
-      DouYinPerformance.increment(
-        `filter.response.${metrics.scopeName}.customFunctionAwaitCount`,
-        metrics.customFunctionAwaitCount,
+      DouYinPerformance.increment(`${scopePrefix}.customFunctionAwaitCount`, metrics.customFunctionAwaitCount, meta);
+    if (metrics.awaitCount > 0) DouYinPerformance.increment(`${scopePrefix}.awaitCount`, metrics.awaitCount, meta);
+    if (metrics.ruleCpuMs > 0)
+      DouYinPerformance.record(`${scopePrefix}.ruleCpuMs`, Math.round(metrics.ruleCpuMs * 100) / 100, meta);
+    if (metrics.sliceCount > 0)
+      DouYinPerformance.recordAggregate(
+        `${scopePrefix}.ruleCpuSlice`,
         {
-          scopeName: metrics.scopeName,
-          ruleCount: metrics.ruleCount,
-        }
+          count: metrics.sliceCount,
+          totalMs: Math.round(metrics.ruleCpuMs * 100) / 100,
+          maxMs: Math.round(metrics.maxRuleSliceMs * 100) / 100,
+          slowCount: metrics.slowRuleSliceCount,
+        },
+        meta
       );
-    DouYinPerformance.increment(`filter.response.${metrics.scopeName}.awaitCount`, metrics.awaitCount, {
-      scopeName: metrics.scopeName,
-      ruleCount: metrics.ruleCount,
-      itemAwaitCount: metrics.itemAwaitCount,
-      customFunctionAwaitCount: metrics.customFunctionAwaitCount,
-    });
   };
   var recordRuleCpuSlice = (metrics, sliceStartedAt) => {
-    const elapsedMs = performance.now() - sliceStartedAt;
+    const durationMs = performance.now() - sliceStartedAt;
+    metrics.ruleCpuMs += durationMs;
     metrics.sliceCount++;
-    metrics.ruleCpuMs += elapsedMs;
-    metrics.lastRuleSliceMs = elapsedMs;
-    if (elapsedMs > metrics.maxRuleSliceMs) metrics.maxRuleSliceMs = elapsedMs;
-    if (elapsedMs >= FILTER_RULE_SLOW_THRESHOLD_MS) metrics.slowRuleSliceCount++;
+    if (durationMs > metrics.maxRuleSliceMs) metrics.maxRuleSliceMs = durationMs;
+    if (durationMs >= FILTER_RULE_SLOW_THRESHOLD_MS) metrics.slowRuleSliceCount++;
   };
   var NUMBER_COMPARATOR_REGEXP = /^\s*(>=|>|<=|<|=)\s*(-?\d+(?:\.\d+)?)\s*$/;
   var normalizeRuleNameList = (ruleName) => {
@@ -30321,6 +32573,7 @@
   };
   var validateDeclarativeRulePattern = (option) => {
     if (option.isFunctionHandler) return null;
+    if (option.matchMode === "includes" || option.matchMode === "equals") return null;
     if (typeof option.ruleValue !== "string") return null;
     try {
       new RegExp(option.ruleValue);
@@ -30329,12 +32582,22 @@
       return error instanceof Error ? error : new Error(String(error));
     }
   };
-  var compileStringMatcher = (ruleValue, isFunctionHandler) => {
+  var compileStringMatcher = (ruleValue, isFunctionHandler, matchMode) => {
     if (isFunctionHandler || ruleValue == null) return null;
     if (ruleValue instanceof RegExp)
       return {
         kind: "regexp",
         regexp: ruleValue,
+      };
+    if (matchMode === "includes")
+      return {
+        kind: "includes",
+        text: String(ruleValue),
+      };
+    if (matchMode === "equals")
+      return {
+        kind: "equals",
+        text: String(ruleValue),
       };
     try {
       return {
@@ -30348,18 +32611,54 @@
       };
     }
   };
+  var testStringWithMatcher = (value, matcher) => {
+    if (matcher.kind === "regexp") {
+      if (matcher.regexp.global || matcher.regexp.sticky) matcher.regexp.lastIndex = 0;
+      return matcher.regexp.test(value);
+    }
+    if (matcher.kind === "equals") return value === matcher.text;
+    return value.includes(matcher.text);
+  };
   var prepareFilterRuleOption = (option) => {
     const isFunctionHandler = Boolean(option.isFunctionHandler) && typeof option.ruleValue === "string";
     const ruleValue = option.ruleValue;
+    const declaredRequiredFields =
+      isFunctionHandler && Array.isArray(option.requiredFields) && option.requiredFields.length > 0
+        ? option.requiredFields
+        : void 0;
     return {
       option,
       fields: normalizeRuleNameList(option.ruleName),
       isFunctionHandler,
+      declaredRequiredFields,
       rawRuleValue: ruleValue,
-      stringMatcher: compileStringMatcher(ruleValue, isFunctionHandler),
+      stringMatcher: compileStringMatcher(ruleValue, isFunctionHandler, option.matchMode),
       numberComparator: !isFunctionHandler && typeof ruleValue === "string" ? parseNumberComparator(ruleValue) : null,
       booleanRuleValue: !isFunctionHandler && typeof ruleValue === "string" ? ruleValue.trim() : void 0,
     };
+  };
+  var serializeOptionFingerprint = (option) => [
+    Array.isArray(option.ruleName) ? option.ruleName : [option.ruleName ?? ""],
+    Boolean(option.isFunctionHandler),
+    option.matchMode ?? "regexp",
+    Array.isArray(option.requiredFields) ? option.requiredFields : null,
+    option.ruleValue instanceof RegExp
+      ? ["RegExp", option.ruleValue.source, option.ruleValue.flags]
+      : [typeof option.ruleValue, option.ruleValue ?? null],
+  ];
+  var computeRulePlanFingerprint = (rules) => {
+    const payload = new Array(rules.length);
+    for (let index = 0; index < rules.length; index++) {
+      const rule = rules[index];
+      payload[index] = [
+        rule.uuid,
+        rule.name,
+        Boolean(rule.enable),
+        serializeOptionFingerprint(rule.data),
+        Array.isArray(rule.dynamicData) ? rule.dynamicData.map(serializeOptionFingerprint) : null,
+      ];
+    }
+    return JSON.stringify(payload);
   };
   var compareNumberValue = (videoInfoValue, comparator) => {
     switch (comparator.operator) {
@@ -30380,22 +32679,26 @@
     diagnosticsStore;
     networkCustomFunctionTimeoutMs;
     domCustomFunctionTimeoutMs;
+    maxConsecutiveTimeouts;
     handlerFunctionMap = new Map();
-    preparedRulePlanMap = new Map();
+    preparedRulePlanByFingerprint = new Map();
     reportedInvalidRegexKeys = new Set();
+    circuitBrokenRuleUuids = new Set();
     constructor(transformer = new AwemeInfoTransformer(), diagnosticsStore = filterDiagnosticsStore, options = {}) {
       this.transformer = transformer;
       this.diagnosticsStore = diagnosticsStore;
       this.networkCustomFunctionTimeoutMs =
         options.customFunctionTimeoutMs?.network ?? DEFAULT_NETWORK_CUSTOM_FUNCTION_TIMEOUT_MS;
       this.domCustomFunctionTimeoutMs = options.customFunctionTimeoutMs?.dom ?? DEFAULT_DOM_CUSTOM_FUNCTION_TIMEOUT_MS;
+      this.maxConsecutiveTimeouts = Math.max(1, options.maxConsecutiveTimeouts ?? DEFAULT_MAX_CONSECUTIVE_TIMEOUTS);
     }
     invalidateRule(ruleUuid) {
       if (!ruleUuid) {
         this.invalidateAll();
         return;
       }
-      this.preparedRulePlanMap.clear();
+      this.preparedRulePlanByFingerprint.clear();
+      this.circuitBrokenRuleUuids.delete(ruleUuid);
       const keyPrefix = ruleUuid + ":";
       Array.from(this.handlerFunctionMap.keys()).forEach((key) => {
         if (key.startsWith(keyPrefix)) this.handlerFunctionMap.delete(key);
@@ -30407,51 +32710,81 @@
     }
     invalidateAll() {
       this.handlerFunctionMap.clear();
-      this.preparedRulePlanMap.clear();
+      this.preparedRulePlanByFingerprint.clear();
       this.reportedInvalidRegexKeys.clear();
+      this.circuitBrokenRuleUuids.clear();
       this.diagnosticsStore.clearAll();
     }
     clearDiagnostics() {
       this.diagnosticsStore.clearAll();
       this.reportedInvalidRegexKeys.clear();
+      this.circuitBrokenRuleUuids.clear();
+    }
+    isRuleDisabled(ruleUuid) {
+      return this.circuitBrokenRuleUuids.has(ruleUuid);
     }
     prepareRulePlan(rules) {
-      const cachedPlan = this.preparedRulePlanMap.get(rules);
-      if (cachedPlan) return cachedPlan;
+      const fingerprint = computeRulePlanFingerprint(rules);
+      const cachedPlan = this.preparedRulePlanByFingerprint.get(fingerprint);
+      if (cachedPlan) {
+        this.preparedRulePlanByFingerprint.delete(fingerprint);
+        this.preparedRulePlanByFingerprint.set(fingerprint, cachedPlan);
+        return cachedPlan;
+      }
       let hasAsyncHandler = false;
+      let planRequiresFullProjection = false;
       const requiredFields = new Set();
+      const collectOptionFields = (preparedOption) => {
+        for (let index = 0; index < preparedOption.fields.length; index++)
+          requiredFields.add(preparedOption.fields[index]);
+        if (preparedOption.declaredRequiredFields)
+          for (let index = 0; index < preparedOption.declaredRequiredFields.length; index++)
+            requiredFields.add(preparedOption.declaredRequiredFields[index]);
+      };
       const plan = {
+        fingerprint,
         rules: rules.map((rule) => {
           const mainOption = prepareFilterRuleOption(rule.data);
           const dynamicOptions = Array.isArray(rule.dynamicData)
             ? rule.dynamicData.map((option) => prepareFilterRuleOption(option))
             : [];
-          for (let index = 0; index < mainOption.fields.length; index++) requiredFields.add(mainOption.fields[index]);
-          for (let dynIndex = 0; dynIndex < dynamicOptions.length; dynIndex++) {
-            const dynFields = dynamicOptions[dynIndex].fields;
-            for (let fieldIndex = 0; fieldIndex < dynFields.length; fieldIndex++)
-              requiredFields.add(dynFields[fieldIndex]);
-          }
+          collectOptionFields(mainOption);
+          for (let dynIndex = 0; dynIndex < dynamicOptions.length; dynIndex++)
+            collectOptionFields(dynamicOptions[dynIndex]);
           const ruleHasAsyncHandler =
             mainOption.isFunctionHandler || dynamicOptions.some((dynamicOption) => dynamicOption.isFunctionHandler);
+          const ruleRequiresFullProjection =
+            (mainOption.isFunctionHandler && !mainOption.declaredRequiredFields) ||
+            dynamicOptions.some(
+              (dynamicOption) => dynamicOption.isFunctionHandler && !dynamicOption.declaredRequiredFields
+            );
           if (ruleHasAsyncHandler) hasAsyncHandler = true;
+          if (ruleRequiresFullProjection) planRequiresFullProjection = true;
           return {
             rule,
+            kind: ruleHasAsyncHandler ? "async" : "sync",
             mainOption,
             dynamicOptions,
             hasAsyncHandler: ruleHasAsyncHandler,
+            requiresFullProjection: ruleRequiresFullProjection,
           };
         }),
         hasAsyncHandler,
         requiredFields,
-        requiresFullProjection: hasAsyncHandler,
+        requiresFullProjection: planRequiresFullProjection,
       };
-      this.preparedRulePlanMap.set(rules, plan);
+      this.preparedRulePlanByFingerprint.set(fingerprint, plan);
+      while (this.preparedRulePlanByFingerprint.size > MAX_PREPARED_RULE_PLAN_CACHE) {
+        const oldestKey = this.preparedRulePlanByFingerprint.keys().next();
+        if (oldestKey.done) break;
+        this.preparedRulePlanByFingerprint.delete(oldestKey.value);
+      }
       return plan;
     }
     inspectRulePlan(rules) {
       const plan = this.prepareRulePlan(rules);
       return {
+        fingerprint: plan.fingerprint,
         hasAsyncHandler: plan.hasAsyncHandler,
         requiredFields: plan.requiredFields,
         requiresFullProjection: plan.requiresFullProjection,
@@ -30469,19 +32802,24 @@
       this.diagnosticsStore.recordError(
         config.rule,
         {
-          scope: config.scopeName,
-          awemeId: config.transformAwemeInfo.awemeId,
+          scope: config.scopeName ?? "unknown",
+          awemeId: config.transformAwemeInfo?.awemeId,
         },
         error
       );
       log.error("视频过滤器规则: 自定义函数执行失败", {
-        config,
-        ruleDynamicOption,
+        ruleUuid: config.rule.uuid,
+        ruleName: config.rule.name,
+        ruleKey: config.ruleKey,
+        scope: config.scopeName ?? "unknown",
+        awemeId: config.transformAwemeInfo?.awemeId,
+        ruleValue: ruleDynamicOption.ruleValue,
         error,
         ...extraLogData,
       });
     }
     recordDeclarativeRuleError(rule, scopeName, awemeId, ruleValue, error) {
+      const reportKey = `${rule.uuid}:${String(ruleValue)}`;
       this.diagnosticsStore.recordError(
         rule,
         {
@@ -30490,34 +32828,30 @@
         },
         error
       );
-      const dedupKey = `${rule.uuid}:${String(ruleValue ?? "")}`;
-      if (!this.reportedInvalidRegexKeys.has(dedupKey)) {
-        this.reportedInvalidRegexKeys.add(dedupKey);
-        log.error("视频过滤器规则: 正则表达式无效，已跳过该规则", {
-          ruleUuid: rule.uuid,
-          ruleName: rule.name,
-          ruleValue,
-          scopeName,
-          error,
-        });
-      }
+      if (this.reportedInvalidRegexKeys.has(reportKey)) return;
+      this.reportedInvalidRegexKeys.add(reportKey);
+      log.error("视频过滤器规则: 非法正则表达式已跳过", {
+        ruleUuid: rule.uuid,
+        ruleName: rule.name,
+        scope: scopeName,
+        awemeId,
+        ruleValue,
+        error,
+      });
     }
-    buildRuleCheckConfig(videoInfoKey, videoInfoValue, preparedOption, awemeInfo, transformAwemeInfo, rule, scopeName) {
+    buildRuleCheckConfig(field, fieldValue, preparedOption, awemeInfo, transformAwemeInfo, filterRule, scopeName) {
       return {
-        videoInfoKey,
-        videoInfoValue,
-        ruleKey: videoInfoKey,
+        videoInfoKey: field,
+        videoInfoValue: fieldValue,
+        ruleKey: field,
         ruleValue: preparedOption.rawRuleValue,
-        stringRuleValue:
-          preparedOption.stringMatcher?.kind === "regexp"
-            ? preparedOption.stringMatcher.regexp
-            : preparedOption.rawRuleValue,
+        stringRuleValue: preparedOption.rawRuleValue,
         stringMatcher: preparedOption.stringMatcher,
         numberComparator: preparedOption.numberComparator,
         booleanRuleValue: preparedOption.booleanRuleValue,
         awemeInfo,
         transformAwemeInfo,
-        rule,
+        rule: filterRule,
         scopeName,
       };
     }
@@ -30532,8 +32866,7 @@
           onInvalidMatcher?.(matcher.error);
           return false;
         }
-        if (matcher.kind === "regexp") return matcher.regexp.test(videoInfoValue);
-        return videoInfoValue.includes(matcher.text);
+        return testStringWithMatcher(videoInfoValue, matcher);
       }
       if (typeof videoInfoValue === "object") {
         if (Array.isArray(videoInfoValue)) {
@@ -30543,26 +32876,15 @@
             onInvalidMatcher?.(matcher.error);
             return false;
           }
-          if (matcher.kind === "regexp")
-            for (let index = 0; index < videoInfoValue.length; index++) {
-              const awemeInfoDictValue = videoInfoValue[index];
-              if (
-                typeof awemeInfoDictValue === "string" &&
-                awemeInfoDictValue.length > 0 &&
-                matcher.regexp.test(awemeInfoDictValue)
-              )
-                return true;
-            }
-          else
-            for (let index = 0; index < videoInfoValue.length; index++) {
-              const awemeInfoDictValue = videoInfoValue[index];
-              if (
-                typeof awemeInfoDictValue === "string" &&
-                awemeInfoDictValue.length > 0 &&
-                awemeInfoDictValue.includes(matcher.text)
-              )
-                return true;
-            }
+          for (let index = 0; index < videoInfoValue.length; index++) {
+            const awemeInfoDictValue = videoInfoValue[index];
+            if (
+              typeof awemeInfoDictValue === "string" &&
+              awemeInfoDictValue.length > 0 &&
+              testStringWithMatcher(awemeInfoDictValue, matcher)
+            )
+              return true;
+          }
         }
         return false;
       }
@@ -30609,20 +32931,27 @@
       return false;
     }
     async checkFunctionRule(config, ruleDynamicOption, metrics) {
+      if (this.circuitBrokenRuleUuids.has(config.rule.uuid)) return false;
       if (config.videoInfoValue == null || config.ruleValue == null) return false;
       if (metrics) {
         metrics.customFunctionAttemptCount++;
         metrics.customFunctionAwaitCount++;
         metrics.awaitCount++;
       }
+      const controller = new AbortController();
       const data = {
         ruleKey: config.ruleKey,
         transformAwemeInfo: config.transformAwemeInfo,
         awemeInfo: config.awemeInfo,
+        signal: controller.signal,
       };
       const functionCacheKey = `${config.rule.uuid}:${ruleDynamicOption.ruleValue}`;
       const timeoutMs =
         config.scopeName === "dom" ? this.domCustomFunctionTimeoutMs : this.networkCustomFunctionTimeoutMs;
+      const diagnosticContext = {
+        scope: config.scopeName ?? "unknown",
+        awemeId: config.transformAwemeInfo?.awemeId,
+      };
       let handlerFunction;
       let handlerResult;
       try {
@@ -30641,13 +32970,17 @@
           });
           this.handlerFunctionMap.set(functionCacheKey, handlerFunction);
         }
-        handlerResult = await DouYinPerformance.measure(
+        const outcome = await DouYinPerformance.measure(
           "filter.rule.customFunction",
           () =>
-            runWithTimeout(
-              Promise.resolve(handlerFunction(data)),
+            runWithAbortableTimeout(
+              Promise.resolve().then(() => handlerFunction(data)),
               timeoutMs,
-              `视频过滤器规则: 自定义函数执行超时 (${timeoutMs}ms)`
+              `视频过滤器规则: 自定义函数执行超时 (${timeoutMs}ms)`,
+              controller,
+              () => {
+                this.diagnosticsStore.recordAborted(config.rule, diagnosticContext);
+              }
             ),
           {
             scopeName: config.scopeName,
@@ -30656,7 +32989,34 @@
             ruleKey: config.ruleKey,
           }
         );
+        if (outcome.status === "timeout") {
+          const consecutive = this.diagnosticsStore.recordTimeout(config.rule, diagnosticContext, outcome.error);
+          log.error("视频过滤器规则: 自定义函数执行超时", {
+            ruleUuid: config.rule.uuid,
+            ruleName: config.rule.name,
+            ruleKey: config.ruleKey,
+            scope: diagnosticContext.scope,
+            awemeId: diagnosticContext.awemeId,
+            timeoutMs,
+            consecutiveTimeouts: consecutive,
+          });
+          if (consecutive >= this.maxConsecutiveTimeouts) {
+            const reason = `连续超时 ${consecutive} 次，已在当前会话暂停执行`;
+            this.circuitBrokenRuleUuids.add(config.rule.uuid);
+            this.diagnosticsStore.recordDisabled(config.rule, reason);
+            log.warn("视频过滤器规则: 连续超时已熔断禁用", {
+              ruleUuid: config.rule.uuid,
+              ruleName: config.rule.name,
+              reason,
+            });
+          }
+          return false;
+        }
+        handlerResult = outcome.value;
+        this.diagnosticsStore.resetConsecutiveTimeouts(config.rule.uuid);
       } catch (error) {
+        if (controller.signal.aborted || isAbortError(error))
+          this.diagnosticsStore.recordAborted(config.rule, diagnosticContext);
         this.recordFunctionRuleError(config, ruleDynamicOption, error);
         return false;
       }
@@ -30671,7 +33031,7 @@
       const matchStartedAt = DouYinPerformance.isEnabled() ? performance.now() : void 0;
       try {
         if (config.videoInfoValue == null || config.ruleValue == null) return false;
-        if (Boolean(ruleDynamicOption.isFunctionHandler) && typeof config.ruleValue === "string")
+        if (ruleDynamicOption.isFunctionHandler && typeof ruleDynamicOption.ruleValue === "string")
           return await this.checkFunctionRule(config, ruleDynamicOption);
         const preparedOption = {
           option: ruleDynamicOption,
@@ -30681,10 +33041,7 @@
           stringMatcher:
             config.stringMatcher !== void 0
               ? config.stringMatcher
-              : compileStringMatcher(
-                  config.stringRuleValue !== void 0 ? config.stringRuleValue : config.ruleValue,
-                  false
-                ),
+              : compileStringMatcher(config.stringRuleValue ?? config.ruleValue, false, ruleDynamicOption.matchMode),
           numberComparator:
             config.numberComparator !== void 0
               ? config.numberComparator
@@ -30705,52 +33062,59 @@
           (error) =>
             this.recordDeclarativeRuleError(
               config.rule,
-              config.scopeName,
-              config.transformAwemeInfo.awemeId,
-              preparedOption.rawRuleValue,
+              config.scopeName ?? "unknown",
+              config.transformAwemeInfo?.awemeId,
+              config.ruleValue,
               error
             )
         );
       } finally {
         if (matchStartedAt != null)
-          DouYinPerformance.recordHot("filter.rule.match", performance.now() - matchStartedAt);
+          DouYinPerformance.record("filter.rule.match", performance.now() - matchStartedAt, {
+            scopeName: config.scopeName ?? "unknown",
+            ruleUuid: config.rule.uuid,
+            ruleKey: config.ruleKey,
+          });
       }
     }
     logMatchedRule(
       filterRule,
-      tagKey,
-      tagValue,
+      mainField,
+      mainValue,
       mainOption,
       matchedDynamicDetails,
       awemeInfo,
       transformAwemeInfo,
       scopeName
     ) {
-      const config = this.buildRuleCheckConfig(
-        tagKey,
-        tagValue,
-        mainOption,
-        awemeInfo,
-        transformAwemeInfo,
-        filterRule,
-        scopeName
-      );
       if (matchedDynamicDetails.length > 0) {
-        const dynamicConfigList = matchedDynamicDetails.map(({ preparedOption, field, value }) =>
-          this.buildRuleCheckConfig(field, value, preparedOption, awemeInfo, transformAwemeInfo, filterRule, scopeName)
-        );
-        log.success(`视频过滤器-多组 ==> ${filterRule.name}`, {
+        log.success(`触发视频过滤规则`, {
+          scopeName,
+          rule: {
+            ruleKey: mainField,
+            ruleValue: mainOption.rawRuleValue,
+            videoInfoKey: mainField,
+            videoInfoValue: mainValue,
+          },
+          dynamicRule: matchedDynamicDetails.map((detail) => ({
+            ruleKey: detail.field,
+            ruleValue: detail.preparedOption.rawRuleValue,
+            videoInfoKey: detail.field,
+            videoInfoValue: detail.value,
+          })),
           transformAwemeInfo,
-          config,
           awemeInfo,
           filterRule,
-          dynamicConfigList,
         });
         return;
       }
-      log.success(`视频过滤器 ==> ${filterRule.name}`, {
+      log.success(`触发视频过滤规则`, {
+        scopeName,
+        ruleKey: mainField,
+        ruleValue: mainOption.rawRuleValue,
+        videoInfoKey: mainField,
+        videoInfoValue: mainValue,
         transformAwemeInfo,
-        config,
         awemeInfo,
         filterRule,
       });
@@ -30805,19 +33169,22 @@
       }
       return { matched: false };
     }
-    async evaluateOptionAsync(
+    async evaluateFunctionOptionAsync(
       preparedOption,
       filterRule,
       awemeInfo,
-      transformAwemeInfo,
+      getProjectionForOption,
       scopeName,
       isDynamic,
       flushSyncSlice,
       resumeSyncSlice,
       metrics
     ) {
+      if (this.circuitBrokenRuleUuids.has(filterRule.uuid)) return { matched: false };
+      const transformAwemeInfo = getProjectionForOption(preparedOption);
       const fields = preparedOption.fields;
       for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex++) {
+        if (this.circuitBrokenRuleUuids.has(filterRule.uuid)) return { matched: false };
         const field = fields[fieldIndex];
         if (!Reflect.has(transformAwemeInfo, field)) continue;
         const fieldValue = transformAwemeInfo[field];
@@ -30825,43 +33192,18 @@
           metrics.ruleAttemptCount++;
           if (isDynamic) metrics.dynamicConditionAttemptCount++;
         }
-        let matched;
-        if (preparedOption.isFunctionHandler) {
-          const config = this.buildRuleCheckConfig(
-            field,
-            fieldValue,
-            preparedOption,
-            awemeInfo,
-            transformAwemeInfo,
-            filterRule,
-            scopeName
-          );
-          flushSyncSlice();
-          matched = await this.checkFunctionRule(config, preparedOption.option, metrics);
-          resumeSyncSlice();
-        } else
-          matched = this.checkDeclarativeRule(
-            fieldValue,
-            preparedOption,
-            () =>
-              this.buildRuleCheckConfig(
-                field,
-                fieldValue,
-                preparedOption,
-                awemeInfo,
-                transformAwemeInfo,
-                filterRule,
-                scopeName
-              ),
-            (error) =>
-              this.recordDeclarativeRuleError(
-                filterRule,
-                scopeName,
-                transformAwemeInfo.awemeId,
-                preparedOption.rawRuleValue,
-                error
-              )
-          );
+        const config = this.buildRuleCheckConfig(
+          field,
+          fieldValue,
+          preparedOption,
+          awemeInfo,
+          transformAwemeInfo,
+          filterRule,
+          scopeName
+        );
+        flushSyncSlice();
+        const matched = await this.checkFunctionRule(config, preparedOption.option, metrics);
+        resumeSyncSlice();
         if (matched)
           return {
             matched: true,
@@ -30871,16 +33213,56 @@
       }
       return { matched: false };
     }
-    checkAwemeWithPlanSync(plan, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, metrics) {
-      const projectionFields =
-        isQueryAllMatchedFilterRules || plan.requiresFullProjection ? void 0 : plan.requiredFields;
+    evaluateSyncRule(preparedRule, filterRule, awemeInfo, transformAwemeInfo, scopeName, metrics) {
+      const mainOption = preparedRule.mainOption;
+      const dynamicOptions = preparedRule.dynamicOptions;
+      const mainMatch = this.evaluateDeclarativeOptionSync(
+        mainOption,
+        filterRule,
+        awemeInfo,
+        transformAwemeInfo,
+        scopeName,
+        false,
+        metrics
+      );
+      let ruleMatched = mainMatch.matched;
+      const matchedDynamicDetails = [];
+      if (ruleMatched && dynamicOptions.length > 0)
+        for (let dynamicIndex = 0; dynamicIndex < dynamicOptions.length; dynamicIndex++) {
+          const dynamicPreparedOption = dynamicOptions[dynamicIndex];
+          const dynamicMatch = this.evaluateDeclarativeOptionSync(
+            dynamicPreparedOption,
+            filterRule,
+            awemeInfo,
+            transformAwemeInfo,
+            scopeName,
+            true,
+            metrics
+          );
+          if (!dynamicMatch.matched) {
+            ruleMatched = false;
+            break;
+          }
+          matchedDynamicDetails.push({
+            preparedOption: dynamicPreparedOption,
+            field: dynamicMatch.matchedField,
+            value: dynamicMatch.matchedValue,
+          });
+        }
+      return {
+        matched: ruleMatched,
+        mainMatch,
+        matchedDynamicDetails,
+      };
+    }
+    checkAwemeWithPlanSync(plan, rules, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, metrics) {
       const transformAwemeInfo = DouYinPerformance.measure(
         `filter.transform.${from}`,
-        () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false, projectionFields),
+        () => this.transformer.parseFilterProjection(awemeInfo, from, plan.requiredFields, false),
         {
           scopeName,
-          projectedFieldCount: projectionFields ? projectionFields.size : 0,
-          fullProjection: projectionFields == null,
+          projectedFieldCount: plan.requiredFields.size,
+          fullProjection: false,
         }
       );
       let matchedFilterOption = null;
@@ -30897,48 +33279,18 @@
       try {
         for (let index = 0; index < preparedRules.length; index++) {
           const preparedRule = preparedRules[index];
-          const filterRule = preparedRule.rule;
-          const mainOption = preparedRule.mainOption;
-          const dynamicOptions = preparedRule.dynamicOptions;
-          const mainMatch = this.evaluateDeclarativeOptionSync(
-            mainOption,
-            filterRule,
-            awemeInfo,
-            transformAwemeInfo,
-            scopeName,
-            false,
-            metrics
-          );
-          let ruleMatched = mainMatch.matched;
-          const matchedDynamicDetails = [];
-          if (ruleMatched && dynamicOptions.length > 0)
-            for (let dynamicIndex = 0; dynamicIndex < dynamicOptions.length; dynamicIndex++) {
-              const dynamicPreparedOption = dynamicOptions[dynamicIndex];
-              const dynamicMatch = this.evaluateDeclarativeOptionSync(
-                dynamicPreparedOption,
-                filterRule,
-                awemeInfo,
-                transformAwemeInfo,
-                scopeName,
-                true,
-                metrics
-              );
-              if (!dynamicMatch.matched) {
-                ruleMatched = false;
-                break;
-              }
-              matchedDynamicDetails.push({
-                preparedOption: dynamicPreparedOption,
-                field: dynamicMatch.matchedField,
-                value: dynamicMatch.matchedValue,
-              });
-            }
+          const filterRule = rules[index] ?? preparedRule.rule;
+          const {
+            matched: ruleMatched,
+            mainMatch,
+            matchedDynamicDetails,
+          } = this.evaluateSyncRule(preparedRule, filterRule, awemeInfo, transformAwemeInfo, scopeName, metrics);
           if (ruleMatched) {
             this.logMatchedRule(
               filterRule,
               mainMatch.matchedField,
               mainMatch.matchedValue,
-              mainOption,
+              preparedRule.mainOption,
               matchedDynamicDetails,
               awemeInfo,
               transformAwemeInfo,
@@ -30973,21 +33325,38 @@
         matchedFilterRule: isQueryAllMatchedFilterRules ? matchedFilterOptionList : matchedFilterOption,
         notMatchedFilterRule: isQueryAllMatchedFilterRules ? notMatchedFilterRule : null,
         transformAwemeInfo,
+        isFullProjection: false,
         awemeInfo,
       };
     }
-    async checkAwemeWithPlanAsync(plan, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, metrics) {
-      const projectionFields =
-        isQueryAllMatchedFilterRules || plan.requiresFullProjection ? void 0 : plan.requiredFields;
-      const transformAwemeInfo = DouYinPerformance.measure(
+    async checkAwemeWithPlanAsync(plan, rules, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, metrics) {
+      const sparseProjection = DouYinPerformance.measure(
         `filter.transform.${from}`,
-        () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false, projectionFields),
+        () => this.transformer.parseFilterProjection(awemeInfo, from, plan.requiredFields, false),
         {
           scopeName,
-          projectedFieldCount: projectionFields ? projectionFields.size : 0,
-          fullProjection: projectionFields == null,
+          projectedFieldCount: plan.requiredFields.size,
+          fullProjection: false,
         }
       );
+      let fullProjection;
+      const getFullProjection = () => {
+        if (!fullProjection)
+          fullProjection = DouYinPerformance.measure(
+            `filter.transform.${from}`,
+            () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false),
+            {
+              scopeName,
+              projectedFieldCount: 0,
+              fullProjection: true,
+            }
+          );
+        return fullProjection;
+      };
+      const getProjectionForFunctionOption = (option) => {
+        if (option.declaredRequiredFields) return fullProjection ?? sparseProjection;
+        return getFullProjection();
+      };
       let matchedFilterOption = null;
       const matchedFilterOptionList = [];
       const notMatchedFilterRule = [];
@@ -31011,60 +33380,102 @@
       try {
         for (let index = 0; index < preparedRules.length; index++) {
           const preparedRule = preparedRules[index];
-          const filterRule = preparedRule.rule;
-          const mainOption = preparedRule.mainOption;
-          const dynamicOptions = preparedRule.dynamicOptions;
-          const mainMatch = await this.evaluateOptionAsync(
-            mainOption,
-            filterRule,
-            awemeInfo,
-            transformAwemeInfo,
-            scopeName,
-            false,
-            flushSyncSlice,
-            resumeSyncSlice,
-            metrics
-          );
-          let ruleMatched = mainMatch.matched;
-          const matchedDynamicDetails = [];
-          if (ruleMatched && dynamicOptions.length > 0)
-            for (let dynamicIndex = 0; dynamicIndex < dynamicOptions.length; dynamicIndex++) {
-              const dynamicPreparedOption = dynamicOptions[dynamicIndex];
-              const dynamicMatch = await this.evaluateOptionAsync(
-                dynamicPreparedOption,
-                filterRule,
-                awemeInfo,
-                transformAwemeInfo,
-                scopeName,
-                true,
-                flushSyncSlice,
-                resumeSyncSlice,
-                metrics
-              );
-              if (!dynamicMatch.matched) {
-                ruleMatched = false;
-                break;
+          const filterRule = rules[index] ?? preparedRule.rule;
+          let ruleMatched;
+          let mainMatch;
+          let matchedDynamicDetails;
+          if (preparedRule.kind === "sync") {
+            const syncEval = this.evaluateSyncRule(
+              preparedRule,
+              filterRule,
+              awemeInfo,
+              fullProjection ?? sparseProjection,
+              scopeName,
+              metrics
+            );
+            ruleMatched = syncEval.matched;
+            mainMatch = syncEval.mainMatch;
+            matchedDynamicDetails = syncEval.matchedDynamicDetails;
+          } else if (this.circuitBrokenRuleUuids.has(filterRule.uuid)) {
+            ruleMatched = false;
+            mainMatch = { matched: false };
+            matchedDynamicDetails = [];
+          } else {
+            const mainOption = preparedRule.mainOption;
+            const dynamicOptions = preparedRule.dynamicOptions;
+            mainMatch = mainOption.isFunctionHandler
+              ? await this.evaluateFunctionOptionAsync(
+                  mainOption,
+                  filterRule,
+                  awemeInfo,
+                  getProjectionForFunctionOption,
+                  scopeName,
+                  false,
+                  flushSyncSlice,
+                  resumeSyncSlice,
+                  metrics
+                )
+              : this.evaluateDeclarativeOptionSync(
+                  mainOption,
+                  filterRule,
+                  awemeInfo,
+                  fullProjection ?? sparseProjection,
+                  scopeName,
+                  false,
+                  metrics
+                );
+            ruleMatched = mainMatch.matched;
+            matchedDynamicDetails = [];
+            if (ruleMatched && dynamicOptions.length > 0)
+              for (let dynamicIndex = 0; dynamicIndex < dynamicOptions.length; dynamicIndex++) {
+                const dynamicPreparedOption = dynamicOptions[dynamicIndex];
+                const dynamicMatch = dynamicPreparedOption.isFunctionHandler
+                  ? await this.evaluateFunctionOptionAsync(
+                      dynamicPreparedOption,
+                      filterRule,
+                      awemeInfo,
+                      getProjectionForFunctionOption,
+                      scopeName,
+                      true,
+                      flushSyncSlice,
+                      resumeSyncSlice,
+                      metrics
+                    )
+                  : this.evaluateDeclarativeOptionSync(
+                      dynamicPreparedOption,
+                      filterRule,
+                      awemeInfo,
+                      fullProjection ?? sparseProjection,
+                      scopeName,
+                      true,
+                      metrics
+                    );
+                if (!dynamicMatch.matched) {
+                  ruleMatched = false;
+                  break;
+                }
+                matchedDynamicDetails.push({
+                  preparedOption: dynamicPreparedOption,
+                  field: dynamicMatch.matchedField,
+                  value: dynamicMatch.matchedValue,
+                });
               }
-              matchedDynamicDetails.push({
-                preparedOption: dynamicPreparedOption,
-                field: dynamicMatch.matchedField,
-                value: dynamicMatch.matchedValue,
-              });
-            }
+          }
           if (ruleMatched) {
+            const effectiveTransform = fullProjection ?? sparseProjection;
             this.logMatchedRule(
               filterRule,
               mainMatch.matchedField,
               mainMatch.matchedValue,
-              mainOption,
+              preparedRule.mainOption,
               matchedDynamicDetails,
               awemeInfo,
-              transformAwemeInfo,
+              effectiveTransform,
               scopeName
             );
             this.diagnosticsStore.recordMatch(filterRule, {
               scope: scopeName,
-              awemeId: transformAwemeInfo.awemeId,
+              awemeId: effectiveTransform.awemeId,
               durationMs: sliceStartedAt != null ? performance.now() - sliceStartedAt : void 0,
             });
             if (isQueryAllMatchedFilterRules) {
@@ -31090,7 +33501,8 @@
         isFilter: isQueryAllMatchedFilterRules ? matchedFilterOptionList.length > 0 : matchedFilterOption !== null,
         matchedFilterRule: isQueryAllMatchedFilterRules ? matchedFilterOptionList : matchedFilterOption,
         notMatchedFilterRule: isQueryAllMatchedFilterRules ? notMatchedFilterRule : null,
-        transformAwemeInfo,
+        transformAwemeInfo: fullProjection ?? sparseProjection,
+        isFullProjection: fullProjection != null,
         awemeInfo,
       };
     }
@@ -31103,6 +33515,7 @@
         (DouYinPerformance.isEnabled() ? createFilterBatchPerfMetrics(scopeName, rules.length, 1) : void 0);
       const result = this.checkAwemeWithPlanSync(
         plan,
+        rules,
         awemeInfo,
         from,
         isQueryAllMatchedFilterRules,
@@ -31120,13 +33533,22 @@
       const result = plan.hasAsyncHandler
         ? await this.checkAwemeWithPlanAsync(
             plan,
+            rules,
             awemeInfo,
             from,
             isQueryAllMatchedFilterRules,
             scopeName,
             localMetrics
           )
-        : this.checkAwemeWithPlanSync(plan, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, localMetrics);
+        : this.checkAwemeWithPlanSync(
+            plan,
+            rules,
+            awemeInfo,
+            from,
+            isQueryAllMatchedFilterRules,
+            scopeName,
+            localMetrics
+          );
       if (!batchMetrics && localMetrics) commitRuleMatchAggregate(localMetrics);
       return result;
     }
@@ -31541,12 +33963,20 @@
     if (typeof value === "string") return value.trim() !== "";
     return Array.isArray(value) && value.length > 0 && value.every((item) => isNonEmptyString(item));
   };
+  var validMatchModes = new Set(["regexp", "includes", "equals"]);
   var validateDynamicOption = (value) => {
     if (!isPlainObject(value)) return false;
     if (!isValidRuleName(value.ruleName)) return false;
-    if (typeof value.ruleValue !== "string") return false;
+    if (!isNonEmptyString(value.ruleValue)) return false;
     if (typeof value.remarks !== "string") return false;
     if (value.isFunctionHandler != null && typeof value.isFunctionHandler !== "boolean") return false;
+    if (value.matchMode != null && (typeof value.matchMode !== "string" || !validMatchModes.has(value.matchMode)))
+      return false;
+    if (
+      value.requiredFields != null &&
+      (!Array.isArray(value.requiredFields) || !value.requiredFields.every((field) => isNonEmptyString(field)))
+    )
+      return false;
     return true;
   };
   var validateImportRule = (value) => {
@@ -31555,16 +33985,56 @@
     if (typeof value.enable !== "boolean") return false;
     if (typeof value.name !== "string") return false;
     if (!isPlainObject(value.data)) return false;
-    if (!Array.isArray(value.data.scope) || value.data.scope.some((scope) => !validRuleScopes.has(scope))) return false;
+    if (
+      !Array.isArray(value.data.scope) ||
+      value.data.scope.length === 0 ||
+      value.data.scope.some((scope) => !validRuleScopes.has(scope))
+    )
+      return false;
     if (!isValidRuleName(value.data.ruleName)) return false;
-    if (typeof value.data.ruleValue !== "string") return false;
+    if (!isNonEmptyString(value.data.ruleValue)) return false;
     if (typeof value.data.remarks !== "string") return false;
     if (value.data.isFunctionHandler != null && typeof value.data.isFunctionHandler !== "boolean") return false;
+    if (
+      value.data.matchMode != null &&
+      (typeof value.data.matchMode !== "string" || !validMatchModes.has(value.data.matchMode))
+    )
+      return false;
+    if (
+      value.data.requiredFields != null &&
+      (!Array.isArray(value.data.requiredFields) ||
+        !value.data.requiredFields.every((field) => isNonEmptyString(field)))
+    )
+      return false;
     if (value.dynamicData != null) {
       if (!Array.isArray(value.dynamicData)) return false;
       if (value.dynamicData.some((item) => !validateDynamicOption(item))) return false;
     }
     return true;
+  };
+  var isFunctionHandlerRule = (rule) => {
+    if (rule.data.isFunctionHandler) return true;
+    return Array.isArray(rule.dynamicData) && rule.dynamicData.some((item) => Boolean(item.isFunctionHandler));
+  };
+  var applyImportedFunctionRulePolicy = (rules, policy) => {
+    if (policy === "enable") return rules;
+    return rules.map((rule) => {
+      if (!rule.enable || !isFunctionHandlerRule(rule)) return rule;
+      return {
+        ...rule,
+        enable: false,
+      };
+    });
+  };
+  var formatFunctionRulePreview = (rule) => {
+    const snippets = [];
+    if (rule.data.isFunctionHandler) snippets.push(rule.data.ruleValue.trim());
+    if (Array.isArray(rule.dynamicData))
+      rule.dynamicData.forEach((item) => {
+        if (item.isFunctionHandler) snippets.push(item.ruleValue.trim());
+      });
+    const combined = snippets.join(" ; ").replace(/\s+/g, " ");
+    return combined.length > 120 ? `${combined.slice(0, 120)}...` : combined;
   };
   var findInvalidRuleRegexError = (rule) => {
     const mainError = validateDeclarativeRulePattern(rule.data);
@@ -31579,11 +34049,19 @@
   var validateImportRules = (data) => {
     const validRules = [];
     const skippedRules = [];
+    const seenUuids = new Set();
     data.forEach((item, index) => {
       if (!validateImportRule(item)) {
         skippedRules.push({
           index,
           reason: `第 ${index + 1} 条规则缺少必要字段或字段类型不正确`,
+        });
+        return;
+      }
+      if (seenUuids.has(item.uuid)) {
+        skippedRules.push({
+          index,
+          reason: `第 ${index + 1} 条规则与同批次规则 uuid 重复（${item.uuid}）`,
         });
         return;
       }
@@ -31595,6 +34073,7 @@
         });
         return;
       }
+      seenUuids.add(item.uuid);
       validRules.push(item);
     });
     return {
@@ -31683,12 +34162,101 @@
           log.error("视频过滤器规则导入校验失败", skippedRules);
           return false;
         }
+        let rulesToImport = validRules;
+        const enabledFunctionRules = validRules.filter((rule) => rule.enable && isFunctionHandlerRule(rule));
+        let disabledFunctionRuleCount = 0;
+        if (enabledFunctionRules.length > 0) {
+          const previewItems = enabledFunctionRules
+            .slice(0, 5)
+            .map((rule) => {
+              return `<li><strong>${DouYinUtils.escapeHtml(rule.name || rule.uuid)}</strong>：<code>${DouYinUtils.escapeHtml(formatFunctionRulePreview(rule))}</code></li>`;
+            })
+            .join("");
+          const moreTip =
+            enabledFunctionRules.length > 5
+              ? `<p style="margin-top: 6px;">其余 ${enabledFunctionRules.length - 5} 条未展开。</p>`
+              : "";
+          const functionRuleDecision = await new Promise((resolve) => {
+            let settled = false;
+            const finish = (decision) => {
+              if (settled) return;
+              settled = true;
+              resolve(decision);
+            };
+            __pops__
+              .confirm({
+                title: {
+                  text: "安全确认：包含自定义脚本规则",
+                  position: "center",
+                },
+                content: {
+                  text: `
+                <div style="line-height: 1.6; word-break: break-all;">
+                  <p>检测到 <strong>${enabledFunctionRules.length}</strong> 条处于启用状态的自定义函数规则。此类规则会在命中视频时执行外部 JavaScript 代码，并具备脚本网络请求权限。</p>
+                  <ul style="margin: 8px 0 0 18px; padding: 0;">${previewItems}</ul>
+                  ${moreTip}
+                </div>
+              `,
+                  html: true,
+                },
+                btn: {
+                  ok: {
+                    text: "以禁用状态导入（推荐）",
+                    type: "primary",
+                    callback(details) {
+                      details.close();
+                      finish("disable");
+                    },
+                  },
+                  other: {
+                    enable: true,
+                    text: "仍保持启用导入",
+                    type: "danger",
+                    callback(details) {
+                      details.close();
+                      finish("enable");
+                    },
+                  },
+                  cancel: {
+                    enable: true,
+                    text: "取消导入",
+                    callback(details) {
+                      details.close();
+                      finish("cancel");
+                    },
+                  },
+                  close: {
+                    callback(details) {
+                      details.close();
+                      finish("cancel");
+                    },
+                  },
+                },
+                width: PanelUISize.info.width,
+                height: "auto",
+                mask: {
+                  enable: true,
+                  clickEvent: { toClose: false },
+                },
+                drag: true,
+              })
+              ?.emitter?.on("pops:before-destory", () => {
+                finish("cancel");
+              });
+          });
+          if (functionRuleDecision === "cancel") {
+            qmsg.info("已取消导入");
+            return false;
+          }
+          rulesToImport = applyImportedFunctionRulePolicy(validRules, functionRuleDecision);
+          if (functionRuleDecision === "disable") disabledFunctionRuleCount = enabledFunctionRules.length;
+        }
         let allData = this.getAllRule();
         const addNewData = [];
         const repeatData = [];
         let isRepeat = false;
-        for (let index = 0; index < validRules.length; index++) {
-          const dataItem = validRules[index];
+        for (let index = 0; index < rulesToImport.length; index++) {
+          const dataItem = rulesToImport[index];
           const findIndex = allData.findIndex((it) => it.uuid === dataItem.uuid);
           if (findIndex !== -1)
             repeatData.push({
@@ -31700,35 +34268,48 @@
         if (repeatData.length) {
           if (
             await new Promise((resolve) => {
-              __pops__.alert({
-                title: {
-                  text: "覆盖规则",
-                  position: "center",
-                },
-                content: {
-                  text: `存在相同的uuid的规则 ${repeatData.length}条，是否进行覆盖？`,
-                  html: true,
-                },
-                btn: {
-                  close: {
-                    callback(details) {
-                      details.close();
-                      resolve(false);
+              let settled = false;
+              const finish = (value) => {
+                if (settled) return;
+                settled = true;
+                resolve(value);
+              };
+              __pops__
+                .alert({
+                  title: {
+                    text: "覆盖规则",
+                    position: "center",
+                  },
+                  content: {
+                    text: `存在相同的uuid的规则 ${repeatData.length}条，是否进行覆盖？`,
+                    html: true,
+                  },
+                  btn: {
+                    close: {
+                      callback(details) {
+                        details.close();
+                        finish(false);
+                      },
+                    },
+                    ok: {
+                      text: "覆盖",
+                      callback(details) {
+                        details.close();
+                        finish(true);
+                      },
                     },
                   },
-                  ok: {
-                    text: "覆盖",
-                    callback(details) {
-                      details.close();
-                      resolve(true);
-                    },
+                  width: PanelUISize.info.width,
+                  height: PanelUISize.info.height,
+                  mask: {
+                    enable: true,
+                    clickEvent: { toClose: false },
                   },
-                },
-                width: PanelUISize.info.width,
-                height: PanelUISize.info.height,
-                mask: { enable: true },
-                drag: true,
-              });
+                  drag: true,
+                })
+                ?.emitter?.on("pops:before-destory", () => {
+                  finish(false);
+                });
             })
           ) {
             for (const repeatDataItem of repeatData) allData[repeatDataItem.index] = repeatDataItem.data;
@@ -31737,6 +34318,7 @@
         }
         if (addNewData.length) allData = allData.concat(addNewData);
         this.setAllRule(allData);
+        const disabledTip = disabledFunctionRuleCount > 0 ? `，已默认禁用 ${disabledFunctionRuleCount} 条脚本规则` : "";
         const skippedSummary = skippedRules.length
           ? `，跳过 ${skippedRules.length} 条：${skippedRules
               .slice(0, 3)
@@ -31744,7 +34326,7 @@
               .join("；")}`
           : "";
         qmsg.success(
-          `共 ${data.length} 条规则，合法 ${validRules.length} 条，新增 ${addNewData.length} 条，覆盖 ${isRepeat ? repeatData.length : 0} 条${skippedSummary}`
+          `共 ${data.length} 条规则，合法 ${validRules.length} 条，新增 ${addNewData.length} 条，覆盖 ${isRepeat ? repeatData.length : 0} 条${disabledTip}${skippedSummary}`
         );
         if (skippedRules.length) log.warn("视频过滤器规则导入跳过项", skippedRules);
         importEndCallBack?.();
@@ -31814,9 +34396,17 @@
                   return;
                 }
                 const $loading = qmsg.loading("正在获取配置...");
-                const response = await httpx.get(url, { allowInterceptConfig: false });
-                $loading.close();
-                if (!response.status) {
+                let response;
+                try {
+                  response = await httpx.get(url, { allowInterceptConfig: false });
+                } catch (error) {
+                  log.error("网络导入过滤规则异常", error);
+                  qmsg.error("获取配置失败", { consoleLogContent: true });
+                  return;
+                } finally {
+                  $loading.close();
+                }
+                if (!response?.status) {
                   log.error(response);
                   qmsg.error("获取配置失败", { consoleLogContent: true });
                   return;
@@ -31869,12 +34459,11 @@
     enable: void 0,
     onlyShowFilteredVideo: void 0,
     isFilterAwemeInfoListWithOnlyShowFilteredVideo: new utils$1.Dictionary(),
-    networkAwemeInfoMap: new utils$1.Dictionary(),
+    networkAwemeInfoMap: createAwemeStoreLegacyAdapter(douYinAwemeStore),
     addParseButton: void 0,
     __videoFilterRuleStorage: null,
     __filterBase: null,
     __filterRuleVersion: 0,
-    __networkAwemeCacheSeq: 0,
     __filterRuleCache: null,
     get videoFilterRuleStorage() {
       if (this.__videoFilterRuleStorage == null)
@@ -31915,43 +34504,33 @@
       }
     },
     setNetworkAwemeInfo(awemeId, info) {
-      const items = this.networkAwemeInfoMap.getItems();
-      if (items.has(awemeId)) items.delete(awemeId);
-      items.set(awemeId, {
-        awemeInfo: info.awemeInfo,
-        transformAwemeInfo: info.transformAwemeInfo,
-        index: info.index ?? ++this.__networkAwemeCacheSeq,
-      });
+      douYinAwemeStore.recordNetworkAweme(info.awemeInfo, { awemeId });
+    },
+    recordOnlyShowFilteredRule(awemeId, rule, maxLength = 64) {
+      const existing = this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.get(awemeId);
+      const nextList = existing ? [...existing] : [];
+      const existingIndex = nextList.findIndex((item) => item.uuid === rule.uuid);
+      if (existingIndex === -1) nextList.push(rule);
+      else nextList[existingIndex] = rule;
+      if (existing) this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.delete(awemeId);
+      this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.set(awemeId, nextList);
+      this.trimOnlyShowFilteredMap(maxLength);
+    },
+    trimOnlyShowFilteredMap(maxLength) {
+      const normalizedLimit = Math.max(0, Math.floor(maxLength));
+      const keys = Array.from(this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.keys());
+      const overflow = keys.length - normalizedLimit;
+      if (overflow <= 0) return 0;
+      for (let index = 0; index < overflow; index++)
+        this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.delete(keys[index]);
+      return overflow;
     },
     trimNetworkAwemeInfoMap(maxLength) {
-      const items = this.networkAwemeInfoMap.getItems();
-      const normalizedMaxLength = Math.max(0, Math.min(maxLength, 64));
-      if (items.size - normalizedMaxLength <= 0) return 0;
-      const startedAt = DouYinPerformance.isEnabled() ? performance.now() : void 0;
-      let removedCount = 0;
-      while (items.size > normalizedMaxLength) {
-        const oldest = items.keys().next();
-        if (oldest.done) break;
-        items.delete(oldest.value);
-        removedCount++;
-      }
-      if (startedAt != null && removedCount > 0) {
-        DouYinPerformance.record("filter.cache.trim", performance.now() - startedAt, {
-          maxLength: normalizedMaxLength,
-          removedCount,
-          remainingSize: items.size,
-        });
-        DouYinPerformance.increment("filter.cache.trim.removedCount", removedCount, {
-          maxLength: normalizedMaxLength,
-          remainingSize: items.size,
-        });
-      }
-      return removedCount;
+      this.trimOnlyShowFilteredMap(maxLength);
+      return douYinAwemeStore.trim(maxLength, 64).hotRemoved;
     },
     resetDiagnosticsAndCaches() {
-      this.networkAwemeInfoMap.clear();
       this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.clear();
-      this.__networkAwemeCacheSeq = 0;
       douYinAwemeStore.clear();
       this.__filterBase?.clearRuleDiagnostics();
     },
@@ -32017,7 +34596,7 @@
     return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
   };
   var isObjectRecord = (value) => {
-    return typeof value === "object" && value != null;
+    return typeof value === "object" && value != null && !Array.isArray(value);
   };
   var awemeListAdapter = {
     id: "xhr_hook_callback_1",
@@ -32105,14 +34684,13 @@
               () => utils.toJSON(rawAwemeField),
               { nestedField: "cards.aweme" }
             );
-            if (!isObjectRecord(parsed) || Array.isArray(parsed) || Object.keys(parsed).length === 0)
-              return { kind: "skip" };
+            if (!isObjectRecord(parsed) || Object.keys(parsed).length === 0) return { kind: "skip" };
             return {
               kind: "aweme",
               aweme: parsed,
             };
           }
-          if (isObjectRecord(rawAwemeField) && !Array.isArray(rawAwemeField) && Object.keys(rawAwemeField).length > 0)
+          if (isObjectRecord(rawAwemeField) && Object.keys(rawAwemeField).length > 0)
             return {
               kind: "aweme",
               aweme: rawAwemeField,
@@ -32176,45 +34754,39 @@
   var getNetworkAwemeInfoMaxLength = () => (window.innerWidth > 768 ? 500 : 250);
   var createPipelineRunner = (host) => {
     const createNetworkAwemeInfoBatch = () => ({ recordedCount: 0 });
-    const flushNetworkAwemeInfoBatch = (batch, filterState) => {
+    const hasRawConsumer = () => {
+      for (const record of host.consumers.values())
+        if (record.needs.has("raw") || record.needs.has("resources")) return true;
+      return false;
+    };
+    const flushNetworkAwemeInfoBatch = (batch) => {
       if (batch.recordedCount === 0) return;
       const maxLength = getNetworkAwemeInfoMaxLength();
       host.awemeStore.trim(maxLength, 64);
-      filterState?.trimNetworkAwemeInfoMap(maxLength);
       DouYinPerformance.gauge("filter.cache.networkAwemeInfoMap.size", host.awemeStore.coldSize, {
         maxLength,
         hotSize: host.awemeStore.hotSize,
         recordedCount: batch.recordedCount,
       });
     };
-    const checkFilterCallBack = (filterState, rawAweme, awemeFilterInfoResult, batch, isFullProjection) => {
+    const checkFilterCallBack = (filterState, rawAweme, awemeFilterInfoResult, batch) => {
       if (Boolean(filterState.onlyShowFilteredVideo?.value)) {
         awemeFilterInfoResult.isFilter = !awemeFilterInfoResult.isFilter;
         if (
           typeof awemeFilterInfoResult.transformAwemeInfo.awemeId === "string" &&
           awemeFilterInfoResult.matchedFilterRule
-        ) {
-          const filterOptionList =
-            filterState.isFilterAwemeInfoListWithOnlyShowFilteredVideo.get(
-              awemeFilterInfoResult.transformAwemeInfo.awemeId
-            ) || [];
-          filterOptionList.push(awemeFilterInfoResult.matchedFilterRule);
-          filterState.isFilterAwemeInfoListWithOnlyShowFilteredVideo.set(
+        )
+          filterState.recordOnlyShowFilteredRule(
             awemeFilterInfoResult.transformAwemeInfo.awemeId,
-            filterOptionList
+            awemeFilterInfoResult.matchedFilterRule
           );
-        }
       }
       const awemeId = awemeFilterInfoResult.transformAwemeInfo.awemeId ?? rawAweme?.aweme_id;
       if (typeof awemeId === "string" && awemeId) {
         host.awemeStore.recordNetworkAweme(rawAweme, {
           awemeId,
-          projection: awemeFilterInfoResult.transformAwemeInfo,
-          isFullProjection,
-        });
-        filterState.setNetworkAwemeInfo(awemeId, {
-          awemeInfo: rawAweme,
-          transformAwemeInfo: awemeFilterInfoResult.transformAwemeInfo,
+          fullConversion: awemeFilterInfoResult.isFullProjection ? awemeFilterInfoResult.transformAwemeInfo : void 0,
+          recordMode: hasRawConsumer() ? "hot" : "cold",
         });
         batch.recordedCount++;
       }
@@ -32257,7 +34829,6 @@
       DouYinPerformance.increment(`filter.response.${scopeName}.filtered`, result.filter, { count: result.count });
     };
     const finalizeResponseBatch = (
-      filterState,
       scopeName,
       response,
       data,
@@ -32270,23 +34841,25 @@
       flushFilterBatchPerfMetrics(batchPerfMetrics);
       if (logPrefix && filterInfo.filter)
         log.info(`${logPrefix} ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`);
-      flushNetworkAwemeInfoBatch(batch, filterState);
+      flushNetworkAwemeInfoBatch(batch);
       recordFilterResponseResult(scopeName, filterInfo);
       if (shouldWriteResponse) writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
     };
     const collectEntriesToAwemeStore = (adapter, scopeName, entries) => {
       const batch = createNetworkAwemeInfoBatch();
+      const recordMode = hasRawConsumer() ? "hot" : "cold";
       for (let index = 0; index < entries.length; index++) {
         const spec = adapter.inspectEntry(entries[index], scopeName);
         if (spec.kind === "aweme") {
-          if (host.awemeStore.recordNetworkAweme(spec.aweme)) batch.recordedCount++;
+          if (host.awemeStore.recordNetworkAweme(spec.aweme, { recordMode })) batch.recordedCount++;
         } else if (spec.kind === "mix")
           for (let mixIndex = 0; mixIndex < spec.mixItems.length; mixIndex++) {
             const mixItem = spec.mixItems[mixIndex];
-            if (isObjectRecord(mixItem) && host.awemeStore.recordNetworkAweme(mixItem)) batch.recordedCount++;
+            if (isObjectRecord(mixItem) && host.awemeStore.recordNetworkAweme(mixItem, { recordMode }))
+              batch.recordedCount++;
           }
       }
-      flushNetworkAwemeInfoBatch(batch, null);
+      flushNetworkAwemeInfoBatch(batch);
     };
     const processAdapterResponse = (filterState, adapter, scopeName, response, data, entries, filterRules) => {
       const filterBase = filterState.filterBase;
@@ -32319,7 +34892,7 @@
                   scopeName,
                   batchPerfMetrics
                 );
-                checkFilterCallBack(filterState, spec.aweme, filterResult, batch, false);
+                checkFilterCallBack(filterState, spec.aweme, filterResult, batch);
                 if (filterResult.isFilter) {
                   filterInfo.filter++;
                   filterBase.sendDislikeVideo(filterResult.matchedFilterRule, spec.aweme);
@@ -32344,7 +34917,7 @@
                     scopeName,
                     batchPerfMetrics
                   );
-                  checkFilterCallBack(filterState, mixItem, filterResult, batch, false);
+                  checkFilterCallBack(filterState, mixItem, filterResult, batch);
                   if (filterResult.isFilter) {
                     mixFilteredCount++;
                     filterInfo.filter++;
@@ -32363,7 +34936,6 @@
           () => ({ count: filterInfo.count })
         );
         finalizeResponseBatch(
-          filterState,
           scopeName,
           response,
           data,
@@ -32398,7 +34970,7 @@
                   scopeName,
                   batchPerfMetrics
                 );
-                checkFilterCallBack(filterState, spec.aweme, filterResult, batch, true);
+                checkFilterCallBack(filterState, spec.aweme, filterResult, batch);
                 if (filterResult.isFilter) {
                   filterInfo.filter++;
                   filterBase.sendDislikeVideo(filterResult.matchedFilterRule, spec.aweme);
@@ -32427,7 +34999,7 @@
                     scopeName,
                     batchPerfMetrics
                   );
-                  checkFilterCallBack(filterState, mixItem, filterResult, batch, true);
+                  checkFilterCallBack(filterState, mixItem, filterResult, batch);
                   if (filterResult.isFilter) {
                     mixFilteredCount++;
                     filterInfo.filter++;
@@ -32446,7 +35018,6 @@
           () => ({ count: filterInfo.count })
         );
         finalizeResponseBatch(
-          filterState,
           scopeName,
           response,
           data,
@@ -32490,6 +35061,12 @@
       };
     };
   };
+  var resolveDefaultConsumerNeeds = (consumerId, explicitNeeds) => {
+    if (explicitNeeds && explicitNeeds.length > 0) return new Set(explicitNeeds);
+    if (consumerId === "counts") return new Set(["stats"]);
+    if (consumerId === "downloader" || consumerId === "parseButton") return new Set(["raw", "resources"]);
+    return new Set(["raw"]);
+  };
   function registerNetworkAwemeConsumer(consumerId, options) {
     const ajaxHooker = options?.ajaxHooker ?? DouYinNetWorkHook.ajaxHooker;
     let host = pipelineHostsByHooker.get(ajaxHooker);
@@ -32516,13 +35093,14 @@
         registerAdapterResponse(responseRoute.adapter, responseRoute.scopeName, request);
       });
       pipelineHostsByHooker.set(ajaxHooker, host);
-    }
-    if (options?.awemeStore) host.awemeStore = options.awemeStore;
+    } else if (options?.awemeStore && options.awemeStore !== host.awemeStore)
+      throw new Error(`NetworkAwemePipelineHost already bound to a different AwemeStore (consumer: ${consumerId})`);
     if (options?.filterState) host.filterState = options.filterState;
     const token = Symbol(consumerId);
     host.consumers.set(token, {
       consumerId,
       filterState: options?.filterState,
+      needs: resolveDefaultConsumerNeeds(consumerId, options?.needs),
     });
     let cleaned = false;
     return () => {
@@ -32592,9 +35170,38 @@
           if (DouYinRouter.isLive()) return;
           const $containers = collectTargetContainers(batch);
           candidateCount = $containers.length;
+          const isVideoDetail = DouYinRouter.isVideo();
+          const hasPrimaryDetailContainer =
+            isVideoDetail &&
+            ($containers.some(($item) => Boolean($item.closest('[data-e2e="video-detail"]'))) ||
+              Boolean($('[data-e2e="video-detail"] .basePlayerContainer')));
+          let appliedVideoDetailCounts = false;
+          let $detailDigg;
+          let $detailComment;
+          let $detailCollect;
+          let $detailShare;
+          if (isVideoDetail && $containers.length > 0) {
+            $detailDigg = $(
+              '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(1) > span:not(:has(>*))'
+            );
+            $detailComment = $(
+              '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(2) > span:not(:has(>*))'
+            );
+            $detailCollect = $(
+              '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(3) > span:not(:has(>*))'
+            );
+            $detailShare = $(
+              '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(4) > span:not(:has(>*))'
+            );
+          }
           $containers.forEach(($basePlayerContainer) => {
-            const awemeInfo = extractAwemeInfoFromElement($basePlayerContainer);
+            if (isVideoDetail) {
+              if (appliedVideoDetailCounts) return;
+              if (hasPrimaryDetailContainer && !$basePlayerContainer.closest('[data-e2e="video-detail"]')) return;
+            }
+            const { awemeInfo } = douYinPlayerRuntime.resolveAwemeIdentity($basePlayerContainer);
             if (!awemeInfo) return;
+            if (isVideoDetail) appliedVideoDetailCounts = true;
             let counts;
             const domAwemeId = awemeInfo.awemeId;
             const networkStats =
@@ -32608,19 +35215,11 @@
                 shareCount: awemeInfo.stats?.shareCount ?? 0,
               };
             let $digg, $comment, $collect, $share;
-            if (DouYinRouter.isVideo()) {
-              $digg = $(
-                '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(1) > span:not(:has(>*))'
-              );
-              $comment = $(
-                '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(2) > span:not(:has(>*))'
-              );
-              $collect = $(
-                '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(3) > span:not(:has(>*))'
-              );
-              $share = $(
-                '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(4) > span:not(:has(>*))'
-              );
+            if (isVideoDetail) {
+              $digg = $detailDigg;
+              $comment = $detailComment;
+              $collect = $detailCollect;
+              $share = $detailShare;
             } else {
               $digg = $basePlayerContainer.querySelector(
                 '[data-e2e="video-player-digg"] > div:last-child:not(:has(>*))'
@@ -32990,11 +35589,161 @@
     ".douyin-player-controls-right",
   ];
   var extensions = new Map();
+  var mountedByControlsRoot = new Map();
   var pendingHiddenLiveGrids = new Set();
   var sortedExtensionsCache = [];
   var hasLiveExtensionCache = false;
   var stopObserver = null;
+  var stopRuntimeListeners = null;
   var liveVisibilityObserver = null;
+  var isMountedHandle = (value) => {
+    return (
+      typeof value === "object" &&
+      value != null &&
+      "element" in value &&
+      typeof value.element === "object" &&
+      value.element != null
+    );
+  };
+  var cleanupMountedRecord = (record) => {
+    if (record.cleanup) {
+      try {
+        record.cleanup();
+      } catch (error) {
+        log.error(`[PlayerControlExtensionRegistry] extension "${record.extension.id}" instance cleanup failed`, error);
+      }
+      return;
+    }
+    if (record.element.parentElement === record.controlsRoot)
+      try {
+        record.element.remove();
+      } catch (error) {
+        log.error(`[PlayerControlExtensionRegistry] extension "${record.extension.id}" element removal failed`, error);
+      }
+  };
+  var cleanupMountedRoot = (controlsRoot) => {
+    const records = mountedByControlsRoot.get(controlsRoot);
+    if (!records) return;
+    mountedByControlsRoot.delete(controlsRoot);
+    records.forEach((record) => {
+      cleanupMountedRecord(record);
+    });
+  };
+  var cleanupMountedInstancesForExtension = (extensionId) => {
+    mountedByControlsRoot.forEach((records, controlsRoot) => {
+      const record = records.get(extensionId);
+      if (!record) return;
+      records.delete(extensionId);
+      cleanupMountedRecord(record);
+      if (records.size === 0) mountedByControlsRoot.delete(controlsRoot);
+    });
+  };
+  var pruneDisconnectedMountedRoots = () => {
+    if (mountedByControlsRoot.size === 0) return;
+    mountedByControlsRoot.forEach((records, controlsRoot) => {
+      if (!controlsRoot.isConnected) {
+        mountedByControlsRoot.delete(controlsRoot);
+        records.forEach((record) => {
+          cleanupMountedRecord(record);
+        });
+        return;
+      }
+      records.forEach((record, extensionId) => {
+        if (!record.element.isConnected || record.element.parentElement !== controlsRoot) {
+          records.delete(extensionId);
+          cleanupMountedRecord(record);
+        }
+      });
+      if (records.size === 0) mountedByControlsRoot.delete(controlsRoot);
+    });
+  };
+  var matchesPlayerRoot = (controlsRoot, playerRoot, targetRoot) => {
+    if (playerRoot === targetRoot) return true;
+    if (typeof targetRoot.contains === "function" && targetRoot.contains(controlsRoot)) return true;
+    if (playerRoot && typeof targetRoot.contains === "function" && targetRoot.contains(playerRoot)) return true;
+    return false;
+  };
+  var handlePlayerIdentityChange = (context) => {
+    const rootsToRemount = [];
+    mountedByControlsRoot.forEach((records, controlsRoot) => {
+      if (!controlsRoot.isConnected) {
+        cleanupMountedRoot(controlsRoot);
+        return;
+      }
+      let needsRemount = false;
+      let remountKind = "video";
+      records.forEach((record, extensionId) => {
+        if (!matchesPlayerRoot(controlsRoot, record.playerRoot, context.root)) return;
+        if (record.generation === context.generation) return;
+        if (record.onIdentityChange) {
+          record.generation = context.generation;
+          try {
+            record.onIdentityChange(context);
+          } catch (error) {
+            log.error(
+              `[PlayerControlExtensionRegistry] extension "${record.extension.id}" onIdentityChange failed`,
+              error
+            );
+          }
+          return;
+        }
+        if (record.extension.remountOnIdentityChange) {
+          records.delete(extensionId);
+          cleanupMountedRecord(record);
+          needsRemount = true;
+          remountKind = record.targetKind;
+          return;
+        }
+        record.generation = context.generation;
+      });
+      if (records.size === 0) mountedByControlsRoot.delete(controlsRoot);
+      if (needsRemount)
+        rootsToRemount.push({
+          controlsRoot,
+          targetKind: remountKind,
+        });
+    });
+    for (let index = 0; index < rootsToRemount.length; index++) {
+      const item = rootsToRemount[index];
+      mountExtensionsOnRoot(item.controlsRoot, item.targetKind);
+    }
+  };
+  var handlePlayerDisposed = (context) => {
+    const rootsToCleanup = [];
+    mountedByControlsRoot.forEach((records, controlsRoot) => {
+      if (!controlsRoot.isConnected) {
+        rootsToCleanup.push(controlsRoot);
+        return;
+      }
+      for (const record of records.values())
+        if (matchesPlayerRoot(controlsRoot, record.playerRoot, context.root)) {
+          rootsToCleanup.push(controlsRoot);
+          break;
+        }
+    });
+    for (let index = 0; index < rootsToCleanup.length; index++) cleanupMountedRoot(rootsToCleanup[index]);
+  };
+  var ensureRuntimeListenersActive = () => {
+    if (stopRuntimeListeners) return;
+    const onIdentityChange = (event) => {
+      const detail = event.detail;
+      if (detail?.context) handlePlayerIdentityChange(detail.context);
+    };
+    const onDisposed = (event) => {
+      const detail = event.detail;
+      if (detail?.context) handlePlayerDisposed(detail.context);
+    };
+    douYinPlayerRuntime.addEventListener("player:identitychange", onIdentityChange);
+    douYinPlayerRuntime.addEventListener("player:disposed", onDisposed);
+    stopRuntimeListeners = () => {
+      douYinPlayerRuntime.removeEventListener("player:identitychange", onIdentityChange);
+      douYinPlayerRuntime.removeEventListener("player:disposed", onDisposed);
+    };
+  };
+  var stopAllRuntimeListeners = () => {
+    stopRuntimeListeners?.();
+    stopRuntimeListeners = null;
+  };
   var clearPendingHiddenLiveGrids = () => {
     pendingHiddenLiveGrids.clear();
     liveVisibilityObserver?.disconnect();
@@ -33043,6 +35792,7 @@
     if (!controlsRoot.isConnected) {
       pendingHiddenLiveGrids.delete(controlsRoot);
       liveVisibilityObserver?.unobserve(controlsRoot);
+      cleanupMountedRoot(controlsRoot);
       return 0;
     }
     if (targetKind === "live" && !utils.isVisible(controlsRoot, false)) {
@@ -33054,22 +35804,96 @@
     }
     if (pendingHiddenLiveGrids.delete(controlsRoot)) liveVisibilityObserver?.unobserve(controlsRoot);
     const isDyPlayer = controlsRoot.classList.contains("douyin-player-controls-right");
+    const playerRoot =
+      targetKind === "live"
+        ? controlsRoot.closest('[data-e2e="feed-live"]')
+        : controlsRoot.closest(".basePlayerContainer");
+    const playerContext =
+      douYinPlayerRuntime.getContextForElement(controlsRoot) ??
+      (playerRoot ? douYinPlayerRuntime.getContextForElement(playerRoot) : null);
+    const currentGeneration = playerContext?.generation ?? 0;
     const context = {
       controlsRoot,
-      playerRoot:
-        targetKind === "live"
-          ? controlsRoot.closest('[data-e2e="feed-live"]')
-          : controlsRoot.closest(".basePlayerContainer"),
+      playerRoot,
+      playerContext,
       isDyPlayer,
       targetKind,
     };
+    let rootRecords = mountedByControlsRoot.get(controlsRoot);
+    if (!rootRecords) {
+      rootRecords = new Map();
+      mountedByControlsRoot.set(controlsRoot, rootRecords);
+    }
     const mountedElements = [];
     for (let index = 0; index < sortedExtensionsCache.length; index++) {
       const ext = sortedExtensionsCache[index];
       if (!(ext.targetKinds ?? ["video"]).includes(targetKind)) continue;
-      const mounted = ext.mount(context);
-      if (mounted) mountedElements.push(mounted);
+      const existingRecord = rootRecords.get(ext.id);
+      if (
+        existingRecord &&
+        existingRecord.extension === ext &&
+        existingRecord.targetKind === targetKind &&
+        existingRecord.element.isConnected &&
+        existingRecord.element.parentElement === controlsRoot
+      )
+        if (playerContext && existingRecord.generation !== currentGeneration) {
+          if (existingRecord.onIdentityChange) {
+            existingRecord.generation = currentGeneration;
+            try {
+              existingRecord.onIdentityChange(playerContext);
+            } catch (error) {
+              log.error(`[PlayerControlExtensionRegistry] extension "${ext.id}" onIdentityChange failed`, error);
+            }
+            mountedElements.push(existingRecord.element);
+            continue;
+          }
+          if (ext.remountOnIdentityChange) {
+            rootRecords.delete(ext.id);
+            cleanupMountedRecord(existingRecord);
+          } else {
+            existingRecord.generation = currentGeneration;
+            mountedElements.push(existingRecord.element);
+            continue;
+          }
+        } else {
+          mountedElements.push(existingRecord.element);
+          continue;
+        }
+      else if (existingRecord) {
+        rootRecords.delete(ext.id);
+        cleanupMountedRecord(existingRecord);
+      }
+      try {
+        const mounted = ext.mount(context);
+        if (mounted)
+          if (isMountedHandle(mounted)) {
+            rootRecords.set(ext.id, {
+              extension: ext,
+              controlsRoot,
+              playerRoot,
+              targetKind,
+              element: mounted.element,
+              onIdentityChange: mounted.onIdentityChange,
+              cleanup: mounted.cleanup,
+              generation: currentGeneration,
+            });
+            mountedElements.push(mounted.element);
+          } else {
+            rootRecords.set(ext.id, {
+              extension: ext,
+              controlsRoot,
+              playerRoot,
+              targetKind,
+              element: mounted,
+              generation: currentGeneration,
+            });
+            mountedElements.push(mounted);
+          }
+      } catch (error) {
+        log.error(`[PlayerControlExtensionRegistry] extension "${ext.id}" mount failed`, error);
+      }
     }
+    if (rootRecords.size === 0) mountedByControlsRoot.delete(controlsRoot);
     let previous = null;
     for (let index = 0; index < mountedElements.length; index++) {
       const $el = mountedElements[index];
@@ -33087,10 +35911,14 @@
       "player.controlExtensions.scan",
       () => {
         pruneDisconnectedHiddenLiveGrids();
+        pruneDisconnectedMountedRoots();
         if (DouYinRouter.isLive() || sortedExtensionsCache.length === 0) return;
         const videoRightGrids = DouYinMutationScheduler.collectElements(batch, VIDEO_CONTROL_SELECTORS);
-        for (let index = 0; index < videoRightGrids.length; index++)
-          mountedCount += mountExtensionsOnRoot(videoRightGrids[index], "video");
+        for (let index = 0; index < videoRightGrids.length; index++) {
+          const $grid = videoRightGrids[index];
+          if ($grid.closest('[data-e2e="feed-live"]')) continue;
+          mountedCount += mountExtensionsOnRoot($grid, "video");
+        }
         candidateCount += videoRightGrids.length;
         if (hasLiveExtensionCache) {
           const processedLiveGrids = new Set();
@@ -33120,9 +35948,14 @@
   };
   var reconcileMountedRootsNow = () => {
     pruneDisconnectedHiddenLiveGrids();
+    pruneDisconnectedMountedRoots();
     if (typeof document === "undefined" || DouYinRouter.isLive() || sortedExtensionsCache.length === 0) return;
     const videoRoots = Array.from($$(VIDEO_CONTROL_SELECTORS.join(", ")));
-    for (let index = 0; index < videoRoots.length; index++) mountExtensionsOnRoot(videoRoots[index], "video");
+    for (let index = 0; index < videoRoots.length; index++) {
+      const $grid = videoRoots[index];
+      if ($grid.closest('[data-e2e="feed-live"]')) continue;
+      mountExtensionsOnRoot($grid, "video");
+    }
     if (hasLiveExtensionCache) {
       const liveRoots = Array.from($$(LIVE_CONTROL_SELECTORS.join(", ")));
       for (let index = 0; index < liveRoots.length; index++) mountExtensionsOnRoot(liveRoots[index], "live");
@@ -33152,10 +35985,18 @@
   var PlayerControlExtensionRegistry = {
     register(extension) {
       const existing = extensions.get(extension.id);
-      if (existing) existing.unmount?.();
+      if (existing) {
+        cleanupMountedInstancesForExtension(existing.id);
+        try {
+          existing.unmount?.();
+        } catch (error) {
+          log.error(`[PlayerControlExtensionRegistry] extension "${existing.id}" unmount failed`, error);
+        }
+      }
       const hadObserver = stopObserver != null;
       extensions.set(extension.id, extension);
       refreshExtensionCache();
+      ensureRuntimeListenersActive();
       ensureObserverActive();
       if (hadObserver) reconcileMountedRootsNow();
       let cleaned = false;
@@ -33165,11 +36006,17 @@
         if (extensions.get(extension.id) === extension) {
           extensions.delete(extension.id);
           refreshExtensionCache();
-          extension.unmount?.();
+          cleanupMountedInstancesForExtension(extension.id);
+          try {
+            extension.unmount?.();
+          } catch (error) {
+            log.error(`[PlayerControlExtensionRegistry] extension "${extension.id}" unmount failed`, error);
+          }
         }
         if (extensions.size === 0) {
           stopObserver?.();
           stopObserver = null;
+          stopAllRuntimeListeners();
           clearPendingHiddenLiveGrids();
         }
       };
@@ -33180,191 +36027,243 @@
     getRegisteredIds() {
       return sortedExtensionsCache.map((ext) => ext.id);
     },
+    getMountedInstanceCount(extensionId) {
+      let count = 0;
+      mountedByControlsRoot.forEach((records) => {
+        if (extensionId) {
+          if (records.has(extensionId)) count++;
+        } else count += records.size;
+      });
+      return count;
+    },
     clearAll() {
       const list = Array.from(extensions.values());
       extensions.clear();
       refreshExtensionCache();
-      list.forEach((ext) => ext.unmount?.());
+      Array.from(mountedByControlsRoot.keys()).forEach((controlsRoot) => {
+        cleanupMountedRoot(controlsRoot);
+      });
+      list.forEach((ext) => {
+        try {
+          ext.unmount?.();
+        } catch (error) {
+          log.error(`[PlayerControlExtensionRegistry] extension "${ext.id}" unmount failed`, error);
+        }
+      });
       stopObserver?.();
       stopObserver = null;
+      stopAllRuntimeListeners();
       clearPendingHiddenLiveGrids();
     },
+  };
+  var transformDownloadFileName = (data, fileNameTemplate = Panel.getValue("dy-video-parseVideo-downloadFileName")) => {
+    for (const key in data) {
+      if (!Reflect.has(data, key)) continue;
+      const value = data[key];
+      if (value == null) continue;
+      const valueStr = value?.toString();
+      fileNameTemplate = fileNameTemplate.replaceAll(`{${key}}`, valueStr);
+    }
+    fileNameTemplate = fileNameTemplate.replaceAll(
+      /[:?"*<>|~/\\\u{1}-\u{1f}\u{7f}\u{80}-\u{9f}\p{Cf}\p{Cn}]|^[.\u{0}\p{Zl}\p{Zp}\p{Zs}]|[.\u{0}\p{Zl}\p{Zp}\p{Zs}]$|^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?=\.|$)/giu,
+      "_"
+    );
+    return fileNameTemplate;
+  };
+  var buildParseInfoDialogHTML = (data) => {
+    const esc = DouYinUtils.escapeHtml;
+    const safeUrl = DouYinUtils.sanitizeHttpUrl;
+    let showHTML = "";
+    let showParseVideoInfoHTML = "";
+    let showParseMusicInfoHTML = "";
+    let showParsePictureInfoHTML = "";
+    if (data.videoInfo)
+      showHTML += `
+      <div class="dy-link-info-wrapper dy-link-item">
+        <div class="dy-info-name">
+          <span>作者：</span>
+          <span>${esc(data.videoInfo.author)}</span>
+        </div>
+        <div class="dy-info-desc">
+          <span>文案：</span>
+          <span>${esc(data.videoInfo.desc)}</span>
+        </div>
+      </div>
+      `;
+    if (data.videoDownloadInfo) {
+      data.videoDownloadInfo.urlInfoList.forEach((downloadInfo) => {
+        const { width: videoWidth, height: videoHeight } = downloadInfo;
+        const videoQualityInfo = `${videoWidth}x${videoHeight} @${downloadInfo.fps}`;
+        let videoQualityTransform = videoWidth.toString();
+        const qualityMax = Math.max(videoWidth, videoHeight);
+        const qualityMin = Math.min(videoWidth, videoHeight);
+        if (qualityMax > 1920 && qualityMin > 1080)
+          if (qualityMax > 7e3 && qualityMax < 9e3) videoQualityTransform = "8K";
+          else if (qualityMax > 3500) videoQualityTransform = "4K";
+          else if (qualityMax > 2e3) videoQualityTransform = "2K";
+          else videoQualityTransform = `${qualityMin}P`;
+        else videoQualityTransform = `${qualityMin}P`;
+        let downloadFileName = data.videoDownloadInfo.fileName;
+        downloadFileName = transformDownloadFileName(
+          {
+            quality: videoQualityInfo,
+            "quality-t": videoQualityTransform,
+          },
+          downloadFileName
+        );
+        const downloadFormat = downloadInfo.format || "mp4";
+        downloadFileName = downloadFileName + "." + downloadFormat;
+        const extraTags = [
+          downloadInfo.isH265 === 1 ? "H.265" : downloadInfo.isH265 === 0 ? "H.264" : "",
+          downloadInfo.format ? downloadInfo.format.toUpperCase() : "",
+        ]
+          .filter(Boolean)
+          .join(" / ");
+        const mainHref = safeUrl(downloadInfo.url);
+        const safeFormatAttr = esc(downloadFormat);
+        const safeFileNameAttr = esc(downloadFileName);
+        const safeBackUrls = downloadInfo.backUrl.map((url) => safeUrl(url)).filter((url) => url !== "");
+        showParseVideoInfoHTML += `
+        <div class="dy-link-item">
+          <div class="dy-link-item-name">
+            <span>清晰度信息：</span>
+            <span>${esc(videoQualityInfo)} - ${esc(videoQualityTransform)}${extraTags ? ` (${esc(extraTags)})` : ""}</span>
+          </div>
+          <div class="dy-link-item-size">
+            <span>视频大小：</span>
+            <span>${esc(downloadInfo.dataSize ? utils.formatByteToSize(downloadInfo.dataSize) : "未知大小")}</span>
+          </div>
+          <div class="dy-link-item-download-uri">
+            <span>下载地址：</span>
+            ${mainHref ? `<a href="${esc(mainHref)}" data-format="${safeFormatAttr}" data-file-name="${safeFileNameAttr}" download="${safeFileNameAttr}">${esc(mainHref)}</a>` : `<span>无效地址</span>`}
+          </div>
+          ${
+            safeBackUrls.length
+              ? `
+            <div class="dy-link-item-back-uri">
+              <span>备用地址：</span>
+              ${safeBackUrls
+                .map((url, index) => {
+                  return `
+                  <a href="${esc(url)}" data-format="${safeFormatAttr}" data-file-name="${safeFileNameAttr}" download="${safeFileNameAttr}">地址${index + 1}</a>
+                `;
+                })
+                .join("，")}
+            </div>
+          `
+              : ""
+          }
+        </div>`;
+      });
+      if (utils.isNotNull(showParseVideoInfoHTML))
+        showHTML += `<div class="dy-link-download-wrapper">${showParseVideoInfoHTML}</div>`;
+    }
+    if (data.musicDownloadInfo) {
+      data.musicDownloadInfo.urlInfoList.forEach((downloadInfo) => {
+        let downloadFileName = data.musicDownloadInfo.fileName;
+        downloadFileName = transformDownloadFileName({}, downloadFileName);
+        downloadFileName = downloadFileName + ".mp3";
+        const mainHref = safeUrl(downloadInfo.url);
+        const safeFileNameAttr = esc(downloadFileName);
+        const safeBackUrls = downloadInfo.backUrl.map((url) => safeUrl(url)).filter((url) => url !== "");
+        showParseMusicInfoHTML += `
+        <div class="dy-link-item">
+          ${
+            utils.isNotNull(downloadInfo.album)
+              ? `
+          <div class="dy-link-item-name">
+            <span>专辑：</span><span>${esc(downloadInfo.album)}</span>
+          </div>`
+              : ""
+          }
+          <div class="dy-link-item-name">
+            <span>音乐人：</span>
+            <span>${esc(downloadInfo.author)}</span>
+          </div>
+          <div class="dy-link-item-title">
+            <span>音乐名称：</span>
+            <span>${esc(downloadInfo.title)}</span>
+          </div>
+          <div class="dy-link-item-title">
+            <span>播放时长：</span>
+            <span>${esc(downloadInfo.duration ? DouYinUtils.parseDuration(downloadInfo.duration) : "未知时长")}</span>
+          </div>
+          <div class="dy-link-item-download-uri">
+            <span>下载地址：</span>
+            ${mainHref ? `<a href="${esc(mainHref)}" data-format="mp3" data-file-name="${safeFileNameAttr}" download="${safeFileNameAttr}">${esc(mainHref)}</a>` : `<span>无效地址</span>`}
+          </div>
+          ${
+            safeBackUrls.length
+              ? `
+            <div class="dy-link-item-back-uri">
+              <span>备用地址：</span>
+              ${safeBackUrls
+                .map((url, index) => {
+                  return `
+                  <a href="${esc(url)}" data-format="mp3" data-file-name="${safeFileNameAttr}" download="${safeFileNameAttr}">地址${index + 1}</a>
+                `;
+                })
+                .join("，")}
+            </div>
+          `
+              : ""
+          }
+        </div>
+        `;
+      });
+      if (utils.isNotNull(showParseMusicInfoHTML))
+        showHTML += `<div class="dy-link-download-wrapper">${showParseMusicInfoHTML}</div>`;
+    }
+    if (data.pictureDownloadInfo) {
+      data.pictureDownloadInfo?.urlInfoList.forEach((downloadInfo, index) => {
+        const pictureSizeInfo = `${downloadInfo.width}x${downloadInfo.height}`;
+        let downloadFileName = data.pictureDownloadInfo.fileName;
+        downloadFileName = transformDownloadFileName(
+          {
+            quality: pictureSizeInfo,
+            "quality-t": pictureSizeInfo,
+          },
+          downloadFileName
+        );
+        downloadFileName = downloadFileName + ".png";
+        const safePictureHref = safeUrl(downloadInfo.url);
+        const safeFileNameAttr = esc(downloadFileName);
+        showParsePictureInfoHTML += `
+        <div class="dy-link-item">
+          <div class="dy-card-wrapper">
+            <div class="dy-img-wrapper">
+              ${
+                safePictureHref
+                  ? `<a class="dy-cover-link" href="${esc(safePictureHref)}" data-format="png" data-file-name="${safeFileNameAttr}" download="${safeFileNameAttr}">
+                <img src="${esc(safePictureHref)}" loading="lazy" />
+              </a>`
+                  : `<span>无效图片地址</span>`
+              }
+            </div>
+            <div class="dy-card_stats" data-size-info>
+              <span>${esc(pictureSizeInfo)}</span>
+            </div>
+            ${
+              downloadInfo.video?.length
+                ? `
+            <div class="dy-card_stats" data-video="true" data-index="${index}">
+              <span>视频</span>
+            </div>  
+            `
+                : ""
+            }
+          </div>
+        </div>`;
+      });
+      if (utils.isNotNull(showParsePictureInfoHTML))
+        showHTML += `<div class="dy-link-download-wrapper">${showParsePictureInfoHTML}</div>`;
+    }
+    return showHTML;
   };
   function supportVideoDownloader($parseNode) {
     log.info("视频下载支持");
     const showParseInfoDialog = (data) => {
-      let showHTML = "";
-      let showParseVideoInfoHTML = "";
-      let showParseMusicInfoHTML = "";
-      let showParsePictureInfoHTML = "";
-      if (data.videoInfo)
-        showHTML += `
-        <div class="dy-link-info-wrapper dy-link-item">
-          <div class="dy-info-name">
-            <span>作者：</span>
-            <span>${data.videoInfo.author}</span>
-          </div>
-          <div class="dy-info-desc">
-            <span>文案：</span>
-            <span>${data.videoInfo.desc}</span>
-          </div>
-        </div>
-        `;
-      if (data.videoDownloadInfo) {
-        data.videoDownloadInfo.urlInfoList.forEach((downloadInfo) => {
-          const { width: videoWidth, height: videoHeight } = downloadInfo;
-          const videoQualityInfo = `${videoWidth}x${videoHeight} @${downloadInfo.fps}`;
-          let videoQualityTransform = videoWidth.toString();
-          const qualityMax = Math.max(videoWidth, videoHeight);
-          const qualityMin = Math.min(videoWidth, videoHeight);
-          if (qualityMax > 1920 && qualityMin > 1080)
-            if (qualityMax > 7e3 && qualityMax < 9e3) videoQualityTransform = "8K";
-            else if (qualityMax > 3500) videoQualityTransform = "4K";
-            else if (qualityMax > 2e3) videoQualityTransform = "2K";
-            else videoQualityTransform = `${qualityMin}P`;
-          else videoQualityTransform = `${qualityMin}P`;
-          let downloadFileName = data.videoDownloadInfo.fileName;
-          downloadFileName = transformDownloadFileName(
-            {
-              quality: videoQualityInfo,
-              "quality-t": videoQualityTransform,
-            },
-            downloadFileName
-          );
-          const downloadFormat = downloadInfo.format || "mp4";
-          downloadFileName = downloadFileName + "." + downloadFormat;
-          const extraTags = [
-            downloadInfo.isH265 === 1 ? "H.265" : downloadInfo.isH265 === 0 ? "H.264" : "",
-            downloadInfo.format ? downloadInfo.format.toUpperCase() : "",
-          ]
-            .filter(Boolean)
-            .join(" / ");
-          showParseVideoInfoHTML += `
-          <div class="dy-link-item">
-            <div class="dy-link-item-name">
-              <span>清晰度信息：</span>
-              <span>${videoQualityInfo} - ${videoQualityTransform}${extraTags ? ` (${extraTags})` : ""}</span>
-            </div>
-            <div class="dy-link-item-size">
-              <span>视频大小：</span>
-              <span>${downloadInfo.dataSize ? utils.formatByteToSize(downloadInfo.dataSize) : "未知大小"}</span>
-            </div>
-            <div class="dy-link-item-download-uri">
-              <span>下载地址：</span>
-              <a href="${downloadInfo.url}" data-format="${downloadFormat}" data-file-name="${downloadFileName}" download="${downloadFileName}">${downloadInfo.url}</a>
-            </div>
-            ${
-              downloadInfo.backUrl.length
-                ? `
-              <div class="dy-link-item-back-uri">
-                <span>备用地址：</span>
-                ${downloadInfo.backUrl
-                  .map((url, index) => {
-                    return `
-                    <a href="${url}" data-format="${downloadFormat}" data-file-name="${downloadFileName}" download="${downloadFileName}">地址${index + 1}</a>
-                  `;
-                  })
-                  .join("，")}
-              </div>
-            `
-                : ""
-            }
-          </div>`;
-        });
-        if (utils.isNotNull(showParseVideoInfoHTML))
-          showHTML += `<div class="dy-link-download-wrapper">${showParseVideoInfoHTML}</div>`;
-      }
-      if (data.musicDownloadInfo) {
-        data.musicDownloadInfo.urlInfoList.forEach((downloadInfo) => {
-          let downloadFileName = data.musicDownloadInfo.fileName;
-          downloadFileName = transformDownloadFileName({}, downloadFileName);
-          downloadFileName = downloadFileName + ".mp3";
-          showParseMusicInfoHTML += `
-          <div class="dy-link-item">
-            ${
-              utils.isNotNull(downloadInfo.album)
-                ? `
-            <div class="dy-link-item-name">
-              <span>专辑：</span><span>${downloadInfo.album}</span>
-            </div>`
-                : ""
-            }
-            <div class="dy-link-item-name">
-              <span>音乐人：</span>
-              <span>${downloadInfo.author}</span>
-            </div>
-            <div class="dy-link-item-title">
-              <span>音乐名称：</span>
-              <span>${downloadInfo.title}</span>
-            </div>
-            <div class="dy-link-item-title">
-              <span>播放时长：</span>
-              <span>${downloadInfo.duration ? DouYinUtils.parseDuration(downloadInfo.duration) : "未知时长"}</span>
-            </div>
-            <div class="dy-link-item-download-uri">
-              <span>下载地址：</span>
-              <a href="${downloadInfo.url}" data-format="mp3" data-file-name="${downloadFileName}" download="${downloadFileName}">${downloadInfo.url}</a>
-            </div>
-            ${
-              downloadInfo.backUrl.length
-                ? `
-              <div class="dy-link-item-back-uri">
-                <span>备用地址：</span>
-                ${downloadInfo.backUrl
-                  .map((url, index) => {
-                    return `
-                    <a href="${url}" data-format="mp3" data-file-name="${downloadFileName}" download="${downloadFileName}">地址${index + 1}</a>
-                  `;
-                  })
-                  .join("，")}
-              </div>
-            `
-                : ""
-            }
-          </div>
-          `;
-        });
-        if (utils.isNotNull(showParseMusicInfoHTML))
-          showHTML += `<div class="dy-link-download-wrapper">${showParseMusicInfoHTML}</div>`;
-      }
-      if (data.pictureDownloadInfo) {
-        data.pictureDownloadInfo?.urlInfoList.forEach((downloadInfo, index) => {
-          const pictureSizeInfo = `${downloadInfo.width}x${downloadInfo.height}`;
-          let downloadFileName = data.pictureDownloadInfo.fileName;
-          downloadFileName = transformDownloadFileName(
-            {
-              quality: pictureSizeInfo,
-              "quality-t": pictureSizeInfo,
-            },
-            downloadFileName
-          );
-          downloadFileName = downloadFileName + ".png";
-          showParsePictureInfoHTML += `
-          <div class="dy-link-item">
-            <div class="dy-card-wrapper">
-              <div class="dy-img-wrapper">
-                <a class="dy-cover-link" href="${downloadInfo.url}" data-format="png" data-file-name="${downloadFileName}" download="${downloadFileName}">
-                  <img src="${downloadInfo.url}" loading="lazy" />
-                </a>
-              </div>
-              <div class="dy-card_stats" data-size-info>
-                <span>${pictureSizeInfo}</span>
-              </div>
-              ${
-                downloadInfo.video?.length
-                  ? `
-              <div class="dy-card_stats" data-video="true" data-index="${index}">
-                <span>视频</span>
-              </div>  
-              `
-                  : ""
-              }
-            </div>
-          </div>`;
-        });
-        if (utils.isNotNull(showParsePictureInfoHTML))
-          showHTML += `<div class="dy-link-download-wrapper">${showParsePictureInfoHTML}</div>`;
-      }
+      const showHTML = buildParseInfoDialogHTML(data);
       const $dialog = __pops__.alert({
         title: {
           text: `视频解析（${data.isFromNetWork ? "NetWork" : "DOM"}）`,
@@ -33503,8 +36402,12 @@
         "a",
         (evt, $click) => {
           domUtils.preventEvent(evt);
-          const url = $click.getAttribute("href");
-          let fileName = $click.getAttribute("data-file-name");
+          const url = DouYinUtils.sanitizeHttpUrl($click.getAttribute("href"));
+          if (!url) {
+            qmsg.error("无效的下载地址");
+            return;
+          }
+          let fileName = $click.getAttribute("data-file-name") || "download";
           const isSupport_GM_download = function () {
             try {
               return typeof _GM_download === "function";
@@ -33525,7 +36428,7 @@
           }
           if (!isSupport_GM_download()) {
             log.error("当前脚本环境不支持API 【GM_download】");
-            window.open(url, "_blank");
+            window.open(url, "_blank", "noopener,noreferrer");
             return;
           }
           let abortDownload = null;
@@ -33547,10 +36450,19 @@
               qmsg.success(`下载 ${fileName} 已完成`);
             },
             onprogress(details) {
-              if (typeof details === "object" && "loaded" in details && "total" in details && !isDownloadEnd) {
-                const formatProgressNum = ((details.loaded / details.total) * 100).toFixed(2);
-                downloadingQmsg.setText(`下载中...${formatProgressNum}%`);
-                if (details.loaded === details.total) isDownloadEnd = true;
+              if (
+                typeof details === "object" &&
+                details != null &&
+                "loaded" in details &&
+                "total" in details &&
+                !isDownloadEnd
+              ) {
+                if (typeof details.total === "number" && details.total > 0) {
+                  const formatProgressNum = (Math.min(1, Math.max(0, details.loaded / details.total)) * 100).toFixed(2);
+                  downloadingQmsg.setText(`下载中...${formatProgressNum}%`);
+                  if (details.loaded >= details.total) isDownloadEnd = true;
+                } else if (typeof details.loaded === "number" && details.loaded >= 0)
+                  downloadingQmsg.setText(`下载中...${utils.formatByteToSize(details.loaded)}`);
               }
             },
             onerror(error) {
@@ -33572,23 +36484,6 @@
           overrideTarget: false,
         }
       );
-    };
-    const transformDownloadFileName = (
-      data,
-      fileNameTemplate = Panel.getValue("dy-video-parseVideo-downloadFileName")
-    ) => {
-      for (const key in data) {
-        if (!Reflect.has(data, key)) continue;
-        const value = data[key];
-        if (value == null) continue;
-        const valueStr = value?.toString();
-        fileNameTemplate = fileNameTemplate.replace(`{${key}}`, valueStr);
-      }
-      fileNameTemplate = fileNameTemplate.replaceAll(
-        /[:?"*<>|~/\\\u{1}-\u{1f}\u{7f}\u{80}-\u{9f}\p{Cf}\p{Cn}]|^[.\u{0}\p{Zl}\p{Zp}\p{Zs}]|[.\u{0}\p{Zl}\p{Zp}\p{Zs}]$|^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?=\.|$)/giu,
-        "_"
-      );
-      return fileNameTemplate;
     };
     const addDownloadButton = () => {
       const downloadButtonClassName = "gm-video-download-btn";
@@ -33619,7 +36514,7 @@
               font-size: 13px;
               font-weight: 500;
               line-height: 21px;
-              display: inline-flex;">${DouYinVideoPlayerShortcutRegistry.getShowText("dy-video-shortcut-parseVideo", "")}</span>`
+              display: inline-flex;">${DouYinUtils.escapeHtml(DouYinVideoPlayerShortcutRegistry.getShowText("dy-video-shortcut-parseVideo", ""))}</span>`
               : ""
           }</div>
 				`,
@@ -33641,15 +36536,19 @@
         order: 10,
         targetKinds: ["video"],
         mount({ controlsRoot, isDyPlayer }) {
-          let $btn = controlsRoot.querySelector(".gm-video-download-btn");
-          if (!$btn) {
-            $btn = createButton(isDyPlayer);
-            domUtils.on($btn, "click", async (event) => {
-              domUtils.preventEvent(event);
-              await onClick($btn);
-            });
-          }
-          return $btn;
+          controlsRoot.querySelector(".gm-video-download-btn")?.remove();
+          const $btn = createButton(isDyPlayer);
+          const listener = domUtils.on($btn, "click", async (event) => {
+            domUtils.preventEvent(event);
+            await onClick($btn);
+          });
+          return {
+            element: $btn,
+            cleanup() {
+              listener.off();
+              $btn.remove();
+            },
+          };
         },
         unmount() {
           domUtils.remove(`.${downloadButtonClassName}`);
@@ -33667,7 +36566,7 @@
         return;
       }
       try {
-        const awemeInfo = extractAwemeInfoFromElement($click);
+        const { awemeInfo } = douYinPlayerRuntime.resolveAwemeIdentity($click);
         if (!awemeInfo) {
           log.error($click);
           qmsg.error("获取awemeInfo属性失败");
@@ -33784,19 +36683,29 @@
         DouYinVideoPlayerSettingRegistry.parseVideo.key,
         "dy-video-downloader-addDownloadButton",
       ];
-      Panel.execMenuOnce(downloadBtnKeys, () => {
-        const { off } = addDownloadButton();
-        return [
-          () => {
-            off();
+      const unregisterDownloadButton = douYinFeatureRuntime.register(
+        defineMenuFeature({
+          id: "dy-video-downloader-add-button",
+          scope: "route",
+          keys: downloadBtnKeys,
+          matchRoute: isDouYinNonLiveIndexRoute,
+          trackValues: false,
+          mount: () => {
+            const { off } = addDownloadButton();
+            return [
+              () => {
+                off();
+              },
+            ];
           },
-        ];
-      });
+        }),
+        { replace: true }
+      );
       return [
         listener.off,
         stopNetworkCollector,
         () => {
-          Panel.deleteExecMenuOnce(downloadBtnKeys);
+          unregisterDownloadButton();
         },
       ];
     }
@@ -33822,6 +36731,155 @@
     },
   };
   var DouYinVideoPlayerState = { isWaitEnterFullScreen: false };
+  var PLAYER_INACTIVE_ATTR = "data-dy-player-inactive";
+  var setAttributeIdempotent = (el, name, value) => {
+    if (el.getAttribute(name) === value) return false;
+    el.setAttribute(name, value);
+    return true;
+  };
+  var removeAttributeIdempotent = (el, name) => {
+    if (!el.hasAttribute(name)) return false;
+    el.removeAttribute(name);
+    return true;
+  };
+  var syncPlayerInactiveAttribute = ($xgplayer, $container) => {
+    const $targetContainer = $container ?? $xgplayer.closest(".playerContainer");
+    if (!$targetContainer) return false;
+    return setAttributeIdempotent(
+      $targetContainer,
+      PLAYER_INACTIVE_ATTR,
+      $xgplayer.classList.contains("xgplayer-inactive") ? "true" : "false"
+    );
+  };
+  var startPlayerInactiveStateSync = (options = {}) => {
+    const runtime = options.runtime ?? douYinPlayerRuntime;
+    const scanRoot = options.root ?? (typeof document !== "undefined" ? document : void 0);
+    const useMutationScheduler = options.useMutationScheduler ?? true;
+    const observedPlayers = new Map();
+    let stopped = false;
+    const releasePlayerEntry = ($xgplayer, entry) => {
+      entry.observer?.disconnect();
+      observedPlayers.delete($xgplayer);
+      let stillReferenced = false;
+      observedPlayers.forEach((other) => {
+        if (other.container === entry.container) stillReferenced = true;
+      });
+      if (!stillReferenced) removeAttributeIdempotent(entry.container, PLAYER_INACTIVE_ATTR);
+    };
+    const pruneDisconnectedPlayers = () => {
+      if (observedPlayers.size === 0) return;
+      observedPlayers.forEach((entry, $xgplayer) => {
+        if (!$xgplayer.isConnected || !entry.container.isConnected) releasePlayerEntry($xgplayer, entry);
+      });
+    };
+    const trackXgPlayer = ($xgplayer) => {
+      if (stopped || !$xgplayer || !$xgplayer.isConnected) return;
+      const $container = $xgplayer.closest(".playerContainer");
+      if (!$container || !$container.isConnected) return;
+      const existing = observedPlayers.get($xgplayer);
+      if (existing) {
+        if (existing.container === $container) {
+          syncPlayerInactiveAttribute($xgplayer, $container);
+          return;
+        }
+        releasePlayerEntry($xgplayer, existing);
+      }
+      let observer = null;
+      if (typeof MutationObserver !== "undefined") {
+        observer = new MutationObserver(() => {
+          if (stopped) return;
+          if (!$xgplayer.isConnected || !$container.isConnected) {
+            const current = observedPlayers.get($xgplayer);
+            if (current) releasePlayerEntry($xgplayer, current);
+            return;
+          }
+          syncPlayerInactiveAttribute($xgplayer, $container);
+        });
+        observer.observe($xgplayer, {
+          attributes: true,
+          attributeFilter: ["class"],
+        });
+      }
+      observedPlayers.set($xgplayer, {
+        container: $container,
+        observer,
+      });
+      syncPlayerInactiveAttribute($xgplayer, $container);
+    };
+    const trackFromRoot = ($root) => {
+      if (stopped || !$root || !("isConnected" in $root) || !$root.isConnected) return;
+      if (typeof $root.matches === "function" && $root.matches(".xgplayer")) {
+        trackXgPlayer($root);
+        return;
+      }
+      const $nested = $root.querySelector(".xgplayer");
+      if ($nested) trackXgPlayer($nested);
+    };
+    const untrackFromRoot = ($root) => {
+      observedPlayers.forEach((entry, $xgplayer) => {
+        if (
+          $xgplayer === $root ||
+          entry.container === $root ||
+          !$xgplayer.isConnected ||
+          (typeof $root.contains === "function" && $root.contains($xgplayer))
+        )
+          releasePlayerEntry($xgplayer, entry);
+      });
+    };
+    const handleRuntimeEvent = (event) => {
+      const context = event.detail?.context;
+      if (!context) return;
+      if (event.type === "player:disposed") {
+        untrackFromRoot(context.root);
+        return;
+      }
+      trackFromRoot(context.root);
+    };
+    const trackedContexts = runtime.getTrackedContexts();
+    for (let index = 0; index < trackedContexts.length; index++) trackFromRoot(trackedContexts[index].root);
+    if (scanRoot && typeof scanRoot.querySelectorAll === "function") {
+      const existingPlayers = scanRoot.querySelectorAll(".playerContainer .xgplayer");
+      for (let index = 0; index < existingPlayers.length; index++) trackXgPlayer(existingPlayers[index]);
+    }
+    runtime.addEventListener("player:mounted", handleRuntimeEvent);
+    runtime.addEventListener("player:identitychange", handleRuntimeEvent);
+    runtime.addEventListener("player:disposed", handleRuntimeEvent);
+    let stopScheduler = null;
+    if (useMutationScheduler && typeof document !== "undefined")
+      stopScheduler = DouYinMutationScheduler.register({
+        id: "player.stateAttrSync.inactive",
+        scope: "player",
+        target: document,
+        config: {
+          subtree: true,
+          childList: true,
+        },
+        mutationSelectors: [".xgplayer", ".playerContainer"],
+        immediate: false,
+        minIntervalMs: 100,
+        priority: "idle",
+        run: (batch) => {
+          if (stopped || DouYinRouter.isLive()) return;
+          pruneDisconnectedPlayers();
+          const nodes = DouYinMutationScheduler.collectElements(batch, [".playerContainer .xgplayer"]);
+          for (let index = 0; index < nodes.length; index++) trackXgPlayer(nodes[index]);
+        },
+        meta: () => ({ observedCount: observedPlayers.size }),
+      });
+    return () => {
+      if (stopped) return;
+      stopped = true;
+      runtime.removeEventListener("player:mounted", handleRuntimeEvent);
+      runtime.removeEventListener("player:identitychange", handleRuntimeEvent);
+      runtime.removeEventListener("player:disposed", handleRuntimeEvent);
+      stopScheduler?.();
+      stopScheduler = null;
+      Array.from(observedPlayers.entries()).forEach(([$xgplayer, entry]) => {
+        releasePlayerEntry($xgplayer, entry);
+      });
+      observedPlayers.clear();
+    };
+  };
   function fullScreen(mode) {
     log.info("沉浸模式：" + mode);
     const result = [];
@@ -33829,8 +36887,8 @@
       result.push(addBlockCSS("xg-controls.xgplayer-controls"));
       result.push(...DouYinVideoBlock.blockSearchFloatingBar());
       result.push(DouYinVideoBlock_RightToolbar.blockToolBar());
-      result.push(DouYinVideoBlock_BottomToolbar_videoInfo.blockVideoInfoWrap());
-      result.push(DouYinVideoBlock_BottomToolbar_PlayerComponents.blockBottomVideoToolBar());
+      result.push(...DouYinVideoBlock_BottomToolbar_videoInfo.blockVideoInfoWrap());
+      result.push(...DouYinVideoBlock_BottomToolbar_PlayerComponents.blockBottomVideoToolBar());
       result.push(DouYinVideoBlock.blockMessage());
       result.push(
         addStyle(`
@@ -33852,8 +36910,10 @@
       }
       `)
       );
-    } else if (mode === "mouseEnterShow")
+    } else if (mode === "mouseEnterShow") {
+      const stopInactiveAttrSync = startPlayerInactiveStateSync();
       result.push(
+        stopInactiveAttrSync,
         addStyle(`
         ${[
           "#video-info-wrap",
@@ -33867,20 +36927,20 @@
           opacity: 0 !important;
         }
         ${[
-          ".playerContainer:not(:has(.xgplayer-inactive)):hover #video-info-wrap",
-          ".playerContainer:not(:has(.xgplayer-inactive)):hover .basePlayerContainer .player-position-box-bottom",
+          `.playerContainer:not([${PLAYER_INACTIVE_ATTR}="true"]):hover #video-info-wrap`,
+          `.playerContainer:not([${PLAYER_INACTIVE_ATTR}="true"]):hover .basePlayerContainer .player-position-box-bottom`,
           '[data-e2e="feed-live"]:hover [data-e2e="basicPlayer"] > div:has([aria-label*="直播"])',
           '[data-e2e="feed-live"]:hover .douyin-player > div:has([aria-label*="直播"])',
-          ".playerContainer:not(:has(.xgplayer-inactive)):hover xg-controls.xgplayer-controls",
+          `.playerContainer:not([${PLAYER_INACTIVE_ATTR}="true"]):hover xg-controls.xgplayer-controls`,
           '[data-e2e="feed-live"]:hover .douyin-player-controls',
-          ".playerContainer:not(:has(.xgplayer-inactive)):hover .positionBox",
+          `.playerContainer:not([${PLAYER_INACTIVE_ATTR}="true"]):hover .positionBox`,
           '[data-e2e="feed-live"]:hover .douyin-player > div:has(svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"])',
         ].join(",")}{
           opacity: 1 !important;
         }
       `)
       );
-    else if (mode === "bottomInfoWrap-rightToolBar") {
+    } else if (mode === "bottomInfoWrap-rightToolBar") {
       result.push(...DouYinVideoBlock.blockSearchFloatingBar());
       result.push(DouYinVideoBlock_RightToolbar.blockToolBar());
       result.push(...DouYinVideoBlock_BottomToolbar_videoInfo.blockVideoInfoWrap());
@@ -33933,7 +36993,7 @@
       releaseWaitFlag();
     };
     externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
-    domUtils.onReady(() => {
+    onDomReady(() => {
       if (controller.signal.aborted) {
         releaseWaitFlag();
         return;
@@ -33982,13 +37042,13 @@
           externalSignal?.removeEventListener("abort", onExternalAbort);
           releaseWaitFlag();
         });
-    });
+    }, controller.signal);
     return cancel;
   }
   function doubleClickAction(action) {
     const isWebSiteFullScreen = action === "website-fullscreen";
     log.info("双击video动作：" + action);
-    let videoPaused = false;
+    const pausedBeforeClick = new WeakMap();
     return domUtils.onOneOrDouble(
       document,
       [".newVideoPlayer", ".slider-video"],
@@ -34003,14 +37063,14 @@
           return;
         }
         if (options.isDouble)
-          if (videoPaused) {
-            log.info(`双击动作：${$video.paused ? "由暂停恢复到双击前的播放" : "保持暂停"}`);
+          if (pausedBeforeClick.get($video) ?? false) {
+            log.info(`双击动作：${$video.paused ? "保持暂停" : "由播放恢复到双击前的暂停"}`);
             $video.pause();
           } else {
-            log.info(`双击动作：${$video.paused ? "保持播放" : "由播放恢复到双击前的暂停"}`);
+            log.info(`双击动作：${$video.paused ? "由暂停恢复到双击前的播放" : "保持播放"}`);
             $video.play();
           }
-        else videoPaused = $video.paused;
+        else pausedBeforeClick.set($video, $video.paused);
       },
       {
         eventType: "click",
@@ -34051,7 +37111,6 @@
       }
       return false;
     };
-    const waitToRemovePauseDialog = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key);
     const hasPauseDialogKeyword = ($el) => {
       const text = $el.textContent;
       return Boolean(text && (text.includes("长时间无操作") || text.includes("暂停播放")));
@@ -34101,7 +37160,6 @@
         "player.pauseDialog.scan",
         () => {
           if (DouYinRouter.isLive()) return;
-          if (!waitToRemovePauseDialog.value) return;
           const candidates = collectDialogCandidates(batch);
           candidateCount = candidates.size;
           candidates.forEach(($elementTiming) => {
@@ -34110,7 +37168,7 @@
         },
         () => ({
           pathname: window.location.pathname,
-          enabled: Boolean(waitToRemovePauseDialog.value),
+          enabled: true,
           candidateCount,
           closedCount,
           isFullScan: batch.isFullScan,
@@ -34135,7 +37193,6 @@
       () => {
         stopObserver();
       },
-      waitToRemovePauseDialog.destory,
     ];
   }
   var QUALITY_SESSION_KEY = "MANUAL_SWITCH";
@@ -34265,7 +37322,13 @@
     }
     const { definition, serialized } = entry;
     if (definition.gearName === "无") return;
-    syncVideoQualityStorage(definition, serialized);
+    const storageScope = new PatchScope({
+      owner: "video-choose-quality",
+      onError: (error) => {
+        log.error("清晰度 Storage 还原失败", error);
+      },
+    });
+    storageScope.patchStorage(_unsafeWindow.sessionStorage, QUALITY_SESSION_KEY, serialized);
     const onActivePlayerChange = () => {
       if (DouYinRouter.isLive()) return;
       syncVideoQualityStorage(definition, serialized);
@@ -34274,6 +37337,7 @@
     log.success("设置当前视频的清晰度: " + definition.gearName);
     return () => {
       douYinPlayerRuntime.removeEventListener("activechange", onActivePlayerChange);
+      storageScope.restore();
     };
   }
   var PLAYBACK_RATE_SESSION_KEY = "player_playbackratio";
@@ -34312,8 +37376,9 @@
         return false;
       }
       const numericRate = Number(value);
+      const ignoreLive = Boolean(options?.ignoreLive);
       $$playbackSetting.forEach(($playbackSetting) => {
-        if (applyRateToPlaybackSetting($playbackSetting, numericRate)) isSuccess = true;
+        if (applyRateToPlaybackSetting($playbackSetting, numericRate, ignoreLive)) isSuccess = true;
       });
       if (!isSuccess) {
         if (!options?.silent) qmsg.error("设置倍速失败，原因：未找到更新播放倍速的函数");
@@ -34344,7 +37409,12 @@
         () => {
           if (DouYinRouter.isLive()) return;
           if (batch.isFullScan) {
-            applied = Boolean(chooseVideoRate(rateStr, { silent: true }));
+            applied = Boolean(
+              chooseVideoRate(rateStr, {
+                silent: true,
+                ignoreLive: true,
+              })
+            );
             if (!applied)
               $$("video").forEach(($video) => {
                 if ($video.closest('[data-e2e="feed-live"]')) return;
@@ -34407,171 +37477,223 @@
         stopObserver();
       },
       () => {
-        if (!chooseVideoRate("1", { silent: true }))
+        if (
+          !chooseVideoRate("1", {
+            silent: true,
+            ignoreLive: true,
+          })
+        )
           $$("video").forEach(($video) => {
+            if ($video.closest('[data-e2e="feed-live"]')) return;
             $video.playbackRate = 1;
           });
       },
     ];
   }
   function registerVideoPlayerSettingBindings(target) {
-    const runCleanupResult = (cleanup) => {
-      if (typeof cleanup === "function") cleanup();
-      else if (Array.isArray(cleanup))
-        cleanup.forEach((fn) => {
-          if (typeof fn === "function") fn();
-        });
-    };
-    const registerRouteQuality = () => {
-      DouYinLifecycle.register("dy-video-choose-quality", "route", () => {
-        if (DouYinRouter.isLive()) return;
-        let activeQualityCleanup = target.chooseQuality(
-          Panel.getValue(
+    return douYinFeatureRuntime.registerMany([
+      {
+        id: "dy-video-player-full-screen",
+        scope: "route",
+        settings: [DouYinVideoPlayerSettingRegistry.fullScreen.key],
+        matchRoute: isDouYinNonLiveIndexRoute,
+        resolveStateKey: ({ route, settings }) => {
+          const key = DouYinVideoPlayerSettingRegistry.fullScreen.key;
+          if (!settings.isEnabled(key)) return null;
+          const mode = settings.get(key);
+          if (mode === "mouseEnterShow") return serializeFeatureStateKey(mode);
+          return `${serializeFeatureStateKey(mode)}:${getDouYinVideoSubRouteVariant(route)}`;
+        },
+        mount: ({ settings }) => {
+          const mode = settings.get(DouYinVideoPlayerSettingRegistry.fullScreen.key);
+          return target.fullScreen(mode);
+        },
+      },
+      defineMenuFeature({
+        id: "dy-video-player-parse-video",
+        scope: "route",
+        keys: DouYinVideoPlayerSettingRegistry.parseVideo.key,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        trackValues: false,
+        mount: () => target.supportVideoDownloader(),
+      }),
+      defineMenuFeature({
+        id: "dy-video-player-hook-copy-link",
+        scope: "route",
+        keys: DouYinVideoPlayerSettingRegistry.hookCopyLinkButton.key,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        trackValues: false,
+        mount: () => target.hookCopyLinkButton(),
+      }),
+      defineMenuFeature({
+        id: "dy-video-player-auto-enter-fullscreen",
+        scope: "route",
+        keys: VIDEO_PLAYER_AUTO_ENTER_FULLSCREEN_SETTING_KEYS,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        remountOnRouteChange: true,
+        trackValues: false,
+        isEnabled: ({ route, settings }) => {
+          const [mainKey, childKey] = VIDEO_PLAYER_AUTO_ENTER_FULLSCREEN_SETTING_KEYS;
+          const mainValue = settings.isEnabled(mainKey);
+          const childValue = settings.get(childKey);
+          if (route.isSearch && mainValue) {
+            if (childValue == 1) return true;
+            if (childValue == 0) return false;
+          }
+          return mainValue;
+        },
+        mount: ({ signal }) => target.autoEnterElementFullScreen(false, true, { signal }),
+      }),
+      defineMenuFeature({
+        id: "dy-video-player-double-click-action",
+        scope: "route",
+        keys: DouYinVideoPlayerSettingRegistry.doubleClickAction.key,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        isEnabled: ({ settings }) => {
+          const key = DouYinVideoPlayerSettingRegistry.doubleClickAction.key;
+          if (settings.isDisabled(key)) return false;
+          const value = settings.get(key);
+          return Boolean(value) && value !== "";
+        },
+        mount: ({ value }) => {
+          if (value === "") return;
+          return target.doubleClickAction(value);
+        },
+      }),
+      defineMenuFeature({
+        id: "dy-video-player-background-color",
+        scope: "route",
+        keys: VIDEO_PLAYER_BACKGROUND_COLOR_SETTING_KEYS,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        mount: ({ value }) => target.changeBackgroundColor(value[1]),
+      }),
+      defineMenuFeature({
+        id: "dy-video-player-remove-style-bottom",
+        scope: "route",
+        keys: DouYinVideoPlayerSettingRegistry.removeStyleBottom.key,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        trackValues: false,
+        mount: () => target.removeStyleBottom(),
+      }),
+      defineMenuFeature({
+        id: "dy-video-player-disable-right-toolbar-transform",
+        scope: "route",
+        keys: DouYinVideoPlayerSettingRegistry.disableRightToolbarTransform.key,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        trackValues: false,
+        mount: () => target.disableRightToolbarTransform(),
+      }),
+      {
+        id: "dy-video-choose-quality",
+        scope: "route",
+        settings: [DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key],
+        matchRoute: isDouYinNonLiveIndexRoute,
+        remountOnRouteChange: true,
+        resolveStateKey: ({ settings }) => {
+          const key = DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key;
+          if (settings.isDisabled(key)) return null;
+          const value = settings.get(key, DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.defaultValue);
+          return String(value);
+        },
+        mount: ({ settings }) => {
+          const mode = settings.get(
             DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key,
             DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.defaultValue
-          )
-        );
-        const listenerId = Panel.addValueChangeListener(
-          DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key,
-          (_key, newValue) => {
-            runCleanupResult(activeQualityCleanup);
-            activeQualityCleanup = void 0;
-            if (DouYinRouter.isLive()) return;
-            activeQualityCleanup = target.chooseQuality(newValue);
-          }
-        );
-        return () => {
-          Panel.removeValueChangeListener(listenerId);
-          runCleanupResult(activeQualityCleanup);
-          activeQualityCleanup = void 0;
-        };
-      });
-    };
-    Panel.execMenuOnce(
-      DouYinVideoPlayerSettingRegistry.fullScreen.key,
-      (config) => {
-        if (DouYinRouter.isLive()) return;
-        return target.fullScreen(config.value);
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      DouYinVideoPlayerSettingRegistry.parseVideo.key,
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return target.supportVideoDownloader();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.hookCopyLinkButton.key, () => {
-      return target.hookCopyLinkButton();
-    });
-    Panel.exec(
-      VIDEO_PLAYER_AUTO_ENTER_FULLSCREEN_SETTING_KEYS,
-      () => {
-        if (DouYinRouter.isLive()) return;
-        DouYinLifecycle.register("dy-video-auto-enter-fullscreen", "route", ({ signal }) => {
-          if (DouYinRouter.isLive()) return;
-          return target.autoEnterElementFullScreen(false, true, { signal });
-        });
-      },
-      (keyList) => {
-        const [mainKey, childKey] = keyList;
-        const mainValue = Panel.getValue(mainKey);
-        const childValue = Panel.getValue(childKey);
-        if (DouYinRouter.isSearch()) {
-          if (mainValue) {
-            if (childValue == 1) return true;
-            else if (childValue == 0) return false;
-          }
-        }
-        return mainValue;
-      },
-      false
-    );
-    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.doubleClickAction.key, (option) => {
-      if (option.value === "") return;
-      return target.doubleClickAction(option.value);
-    });
-    Panel.execMenuOnce(VIDEO_PLAYER_BACKGROUND_COLOR_SETTING_KEYS, (option) => {
-      return target.changeBackgroundColor(option.value[1]);
-    });
-    Panel.execMenuOnce(
-      DouYinVideoPlayerSettingRegistry.removeStyleBottom.key,
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return target.removeStyleBottom();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.disableRightToolbarTransform.key, () => {
-      return target.disableRightToolbarTransform();
-    });
-    registerRouteQuality();
-    Panel.execMenuOnce(
-      DouYinVideoPlayerSettingRegistry.objectFit.key,
-      (option) => {
-        if (DouYinRouter.isLive()) return;
-        return target.objectFit(option.value);
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(VIDEO_PLAYER_PLAYBACK_RATE_SETTING_KEYS, (option) => {
-      const rate = option.value[1];
-      if (utils.isNull(rate)) return;
-      return target.playbackrate(rate);
-    });
-    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.allowSelectTitleText.key, () => {
-      return target.allowSelectTitleText();
-    });
-    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.playerCollectShowScroll.key, () => {
-      return target.playerCollectShowScroll();
-    });
-    domUtils.onReady(() => {
-      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key, () => {
-        return target.waitToRemovePauseDialog();
-      });
-      Panel.execMenuOnce(
-        DouYinVideoPlayerSettingRegistry.autoHideBottomControls.key,
-        (config) => {
-          if (DouYinRouter.isLive()) return;
-          return target.autoHideBottomControls(config.value);
+          );
+          return target.chooseQuality(mode);
         },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        DouYinVideoPlayerSettingRegistry.rightToolBarAutoHide.key,
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return target.rightToolBarAutoHide();
+      },
+      defineMenuFeature({
+        id: "dy-video-player-object-fit",
+        scope: "route",
+        keys: DouYinVideoPlayerSettingRegistry.objectFit.key,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        mount: ({ value }) => target.objectFit(value),
+      }),
+      defineMenuFeature({
+        id: "dy-video-player-playback-rate",
+        scope: "route",
+        keys: VIDEO_PLAYER_PLAYBACK_RATE_SETTING_KEYS,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        isEnabled: ({ settings }) => {
+          const [enableKey, rateKey] = VIDEO_PLAYER_PLAYBACK_RATE_SETTING_KEYS;
+          if (!settings.isEnabled(enableKey)) return false;
+          const rate = settings.get(rateKey);
+          return !utils.isNull(rate) && Boolean(rate);
         },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.commentTimeJump.key, () => {
-        return target.commentTimeJump();
-      });
-      Panel.execMenuOnce(
-        DouYinVideoPlayerSettingRegistry.showLikeCommentCollectShareCount.key,
-        () => {
-          if (DouYinRouter.isLive()) return;
-          return target.showCompleteLikeCommentCollectShareCount();
+        mount: ({ value }) => {
+          const rate = value[1];
+          if (utils.isNull(rate)) return;
+          return target.playbackrate(rate);
         },
-        void 0,
-        true
-      );
-    });
+      }),
+      defineMenuFeature({
+        id: "dy-video-player-allow-select-title",
+        scope: "route",
+        keys: DouYinVideoPlayerSettingRegistry.allowSelectTitleText.key,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        trackValues: false,
+        mount: () => target.allowSelectTitleText(),
+      }),
+      defineMenuFeature({
+        id: "dy-video-player-collect-show-scroll",
+        scope: "route",
+        keys: DouYinVideoPlayerSettingRegistry.playerCollectShowScroll.key,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        trackValues: false,
+        mount: () => target.playerCollectShowScroll(),
+      }),
+      defineMenuFeature({
+        id: "dy-video-player-wait-remove-pause-dialog",
+        scope: "route",
+        keys: DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        waitDomReady: true,
+        trackValues: false,
+        mount: () => target.waitToRemovePauseDialog(),
+      }),
+      defineMenuFeature({
+        id: "dy-video-player-auto-hide-bottom-controls",
+        scope: "route",
+        keys: DouYinVideoPlayerSettingRegistry.autoHideBottomControls.key,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        waitDomReady: true,
+        mount: ({ value }) => target.autoHideBottomControls(value),
+      }),
+      defineMenuFeature({
+        id: "dy-video-player-right-toolbar-auto-hide",
+        scope: "route",
+        keys: DouYinVideoPlayerSettingRegistry.rightToolBarAutoHide.key,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        waitDomReady: true,
+        trackValues: false,
+        mount: () => target.rightToolBarAutoHide(),
+      }),
+      defineMenuFeature({
+        id: "dy-video-player-comment-time-jump",
+        scope: "route",
+        keys: DouYinVideoPlayerSettingRegistry.commentTimeJump.key,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        waitDomReady: true,
+        trackValues: false,
+        mount: () => target.commentTimeJump(),
+      }),
+      defineMenuFeature({
+        id: "dy-video-player-show-complete-counts",
+        scope: "route",
+        keys: DouYinVideoPlayerSettingRegistry.showLikeCommentCollectShareCount.key,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        waitDomReady: true,
+        trackValues: false,
+        mount: () => target.showCompleteLikeCommentCollectShareCount(),
+      }),
+    ]);
   }
   var DouYinShortCut = {
     shortCut: new ShortCut("general-short-cut"),
     $data: {},
     init() {
-      this.shortCut.initGlobalKeyboardListener(this.shorCutMapOption(), {
+      return this.shortCut.initGlobalKeyboardListener(this.shorCutMapOption(), {
         capture: true,
         beforeCallBack() {
           if (DouYinRouter.isLiveUCenter() || DouYinUtils.isIgnoreKeyboardTarget()) return false;
@@ -34653,7 +37775,7 @@
     shortCut: DouYinVideoPlayerShortcutRegistry.shortCut,
     $data: { rateMap: DouYinVideoPlayerShortcutRegistry.rateMap },
     init() {
-      this.shortCut.initGlobalKeyboardListener(this.shorCutMapOption(), {
+      return this.shortCut.initGlobalKeyboardListener(this.shorCutMapOption(), {
         capture: true,
         beforeCallBack() {
           if (DouYinRouter.isLive() || DouYinUtils.isIgnoreKeyboardTarget()) return false;
@@ -34767,16 +37889,27 @@
   var DouYinVideoPlayer = {
     $flag: DouYinVideoPlayerState,
     init() {
-      DouYinLifecycle.register("dy-video-player-runtime", "route", () => {
-        return douYinPlayerRuntime.start();
+      douYinFeatureRuntime.batch(() => {
+        douYinFeatureRuntime.registerMany([
+          defineActionFeature({
+            id: "dy-video-player-runtime",
+            scope: "route",
+            order: -30,
+            matchRoute: isDouYinNonLiveIndexRoute,
+            mount: () => douYinPlayerRuntime.start(),
+          }),
+          defineActionFeature({
+            id: "dy-video-player-short-cut",
+            scope: "global",
+            order: 60,
+            mount: () => DouYinVideoPlayerShortCut.init(),
+          }),
+        ]);
+        DouYinVideoBlock.init();
+        DouYinVideoPlayerBlockMouseHoverTip.init();
+        DouYinVideoMobileMode.init();
+        registerVideoPlayerSettingBindings(this);
       });
-      DouYinVideoBlock.init();
-      Panel.onceExec("dy-short-cut", () => {
-        DouYinVideoPlayerShortCut.init();
-      });
-      DouYinVideoPlayerBlockMouseHoverTip.init();
-      DouYinVideoMobileMode.init();
-      registerVideoPlayerSettingBindings(this);
     },
     fullScreen(mode) {
       return fullScreen(mode);
@@ -34848,80 +37981,110 @@
       return showCompleteLikeCommentCollectShareCount();
     },
   };
-  var isLiveBlockActive = () => DouYinRouter.isLive() && !DouYinRouter.isLiveUCenter();
+  var LIVE_CHAT_BADGE_ATTR = {
+    level: "data-dy-chat-badge-level",
+    vip: "data-dy-chat-badge-vip",
+    fans: "data-dy-chat-badge-fans",
+  };
+  var activeLiveChatBadgeCounts = new Map();
+  var stopLiveChatBadgeObserver;
+  var markLiveChatItemBadges = ($item) => {
+    const wantLevel = (activeLiveChatBadgeCounts.get("level") ?? 0) > 0;
+    const wantVip = (activeLiveChatBadgeCounts.get("vip") ?? 0) > 0;
+    const wantFans = (activeLiveChatBadgeCounts.get("fans") ?? 0) > 0;
+    if (!wantLevel && !wantVip && !wantFans) return;
+    const imgs = $item.querySelectorAll("img[src]");
+    for (let index = 0; index < imgs.length; index++) {
+      const $img = imgs[index];
+      const src = $img.getAttribute("src") ?? "";
+      const $parent = $img.parentElement;
+      if (!$parent || $parent === $item) continue;
+      if (wantLevel && (src.includes("level") || src.includes("aweme_grade_buff") || src.includes("league"))) {
+        if (!$parent.hasAttribute(LIVE_CHAT_BADGE_ATTR.level)) $parent.setAttribute(LIVE_CHAT_BADGE_ATTR.level, "true");
+      }
+      if (wantVip && src.includes("subscribe")) {
+        if (!$parent.hasAttribute(LIVE_CHAT_BADGE_ATTR.vip)) $parent.setAttribute(LIVE_CHAT_BADGE_ATTR.vip, "true");
+      }
+      if (wantFans && src.includes("fansclub")) {
+        if (!$parent.hasAttribute(LIVE_CHAT_BADGE_ATTR.fans)) $parent.setAttribute(LIVE_CHAT_BADGE_ATTR.fans, "true");
+      }
+    }
+    if (wantFans) {
+      const fansDivs = $item.querySelectorAll('span > div[style*="fansclub"]');
+      for (let index = 0; index < fansDivs.length; index++) {
+        const $span = fansDivs[index].parentElement;
+        if ($span && $span.tagName === "SPAN" && !$span.hasAttribute(LIVE_CHAT_BADGE_ATTR.fans))
+          $span.setAttribute(LIVE_CHAT_BADGE_ATTR.fans, "true");
+      }
+    }
+  };
+  var scanLiveChatBadges = (batch) => {
+    if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+    const items =
+      batch && !batch.isFullScan
+        ? DouYinMutationScheduler.collectElements(batch, "#chatroom .webcast-chatroom___item")
+        : Array.from($$("#chatroom .webcast-chatroom___item"));
+    for (let index = 0; index < items.length; index++) markLiveChatItemBadges(items[index]);
+  };
+  var acquireLiveChatBadgeSync = (kind) => {
+    const prevCount = activeLiveChatBadgeCounts.get(kind) ?? 0;
+    activeLiveChatBadgeCounts.set(kind, prevCount + 1);
+    if (!stopLiveChatBadgeObserver)
+      stopLiveChatBadgeObserver = DouYinMutationScheduler.register({
+        id: "live.block.chatBadges",
+        scope: "live",
+        target: document,
+        config: {
+          childList: true,
+          subtree: true,
+        },
+        mutationSelectors: [".webcast-chatroom___list", ".webcast-chatroom___item"],
+        immediate: true,
+        minIntervalMs: 50,
+        priority: "frame",
+        run: scanLiveChatBadges,
+        meta: () => ({ pathname: window.location.pathname }),
+      });
+    else if (prevCount === 0) scanLiveChatBadges();
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const nextCount = (activeLiveChatBadgeCounts.get(kind) ?? 1) - 1;
+      if (nextCount <= 0) {
+        activeLiveChatBadgeCounts.delete(kind);
+        $$(`[${LIVE_CHAT_BADGE_ATTR[kind]}]`).forEach(($el) => {
+          $el.removeAttribute(LIVE_CHAT_BADGE_ATTR[kind]);
+        });
+      } else activeLiveChatBadgeCounts.set(kind, nextCount);
+      if (activeLiveChatBadgeCounts.size === 0 && stopLiveChatBadgeObserver) {
+        stopLiveChatBadgeObserver();
+        stopLiveChatBadgeObserver = void 0;
+      }
+    };
+  };
   var DouYinLiveBlock_ChatRoom = {
     init() {
-      Panel.execMenuOnce(
-        "live-shieldChatRoom",
-        () => {
-          if (!isLiveBlockActive()) return;
-          return this.shieldChatRoom();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "live-shielChatRoomVipSeats",
-        () => {
-          if (!isLiveBlockActive()) return;
-          return this.shielChatRoomVipSeats();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "live-shieldDoubleScreen",
-        () => {
-          if (!isLiveBlockActive()) return;
-          return this.shieldDoubleScreen();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "dy-live-shieldUserLevelIcon",
-        () => {
-          if (!isLiveBlockActive()) return;
-          return this.shieldUserLevelIcon();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "dy-live-shieldUserVIPIcon",
-        () => {
-          if (!isLiveBlockActive()) return;
-          return this.shieldUserVIPIcon();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "dy-live-shieldUserFansIcon",
-        () => {
-          if (!isLiveBlockActive()) return;
-          return this.shieldUserFansIcon();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "dy-live-shieldMessage",
-        () => {
-          if (!isLiveBlockActive()) return;
-          return this.shieldMessage();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "dy-live-blockBottomArea",
-        () => {
-          if (!isLiveBlockActive()) return;
-          return this.blockBottomArea();
-        },
-        void 0,
-        true
+      douYinFeatureRuntime.registerMany(
+        [
+          ["live-shieldChatRoom", () => this.shieldChatRoom()],
+          ["live-shielChatRoomVipSeats", () => this.shielChatRoomVipSeats()],
+          ["live-shieldDoubleScreen", () => this.shieldDoubleScreen()],
+          ["dy-live-shieldUserLevelIcon", () => this.shieldUserLevelIcon()],
+          ["dy-live-shieldUserVIPIcon", () => this.shieldUserVIPIcon()],
+          ["dy-live-shieldUserFansIcon", () => this.shieldUserFansIcon()],
+          ["dy-live-shieldMessage", () => this.shieldMessage()],
+          ["dy-live-blockBottomArea", () => this.blockBottomArea()],
+        ].map(([key, mountFn]) =>
+          defineMenuFeature({
+            id: `dy-live-block-chatroom:${key}`,
+            scope: "route",
+            keys: key,
+            matchRoute: isDouYinActiveLiveRoute,
+            trackValues: false,
+            mount: mountFn,
+          })
+        )
       );
     },
     shieldChatRoom() {
@@ -34952,21 +38115,33 @@
     shieldUserLevelIcon() {
       log.info("【屏蔽】用户等级图标");
       return [
-        addBlockCSS('#chatroom .webcast-chatroom___item *:has(>img[src*="level"])'),
-        addBlockCSS('#chatroom .webcast-chatroom___item *:has(>img[src*="aweme_grade_buff"])'),
-        addBlockCSS('#chatroom .webcast-chatroom___item *:has(>img[src*="league"])'),
+        acquireLiveChatBadgeSync("level"),
+        addBlockCSS(
+          '#chatroom .webcast-chatroom___item img[src*="level"]',
+          '#chatroom .webcast-chatroom___item img[src*="aweme_grade_buff"]',
+          '#chatroom .webcast-chatroom___item img[src*="league"]',
+          `#chatroom .webcast-chatroom___item [${LIVE_CHAT_BADGE_ATTR.level}="true"]`
+        ),
       ];
     },
     shieldUserVIPIcon() {
       log.info("【屏蔽】VIP图标");
-      return [addBlockCSS('#chatroom .webcast-chatroom___item *:has(>img[src*="subscribe"])')];
+      return [
+        acquireLiveChatBadgeSync("vip"),
+        addBlockCSS(
+          '#chatroom .webcast-chatroom___item img[src*="subscribe"]',
+          `#chatroom .webcast-chatroom___item [${LIVE_CHAT_BADGE_ATTR.vip}="true"]`
+        ),
+      ];
     },
     shieldUserFansIcon() {
       log.info("【屏蔽】粉丝牌");
       return [
+        acquireLiveChatBadgeSync("fans"),
         addBlockCSS(
-          '#chatroom .webcast-chatroom___item span:has(>div[style*="fansclub"])',
-          '#chatroom .webcast-chatroom___item *:has(>img[src*="fansclub"])'
+          '#chatroom .webcast-chatroom___item span > div[style*="fansclub"]',
+          '#chatroom .webcast-chatroom___item img[src*="fansclub"]',
+          `#chatroom .webcast-chatroom___item [${LIVE_CHAT_BADGE_ATTR.fans}="true"]`
         ),
       ];
     },
@@ -34992,14 +38167,15 @@
   };
   var DouYinLiveBlock_VideoAreaRightMenu = {
     init() {
-      Panel.execMenuOnce(
-        "dy-live-blockVideoRightMenu-downloadClient",
-        () => {
-          if (!isLiveBlockActive()) return;
-          return this.blockDownloadClient();
-        },
-        void 0,
-        true
+      douYinFeatureRuntime.register(
+        defineMenuFeature({
+          id: "dy-live-block-video-right-menu:downloadClient",
+          scope: "route",
+          keys: "dy-live-blockVideoRightMenu-downloadClient",
+          matchRoute: isDouYinActiveLiveRoute,
+          trackValues: false,
+          mount: () => this.blockDownloadClient(),
+        })
       );
     },
     blockDownloadClient() {
@@ -35009,73 +38185,41 @@
   };
   var DouYinLiveBlock = {
     init() {
-      Panel.execMenuOnce(
-        "live-shieldGiftColumn",
-        () => {
-          if (!isLiveBlockActive()) return;
-          return this.shieldGiftColumn();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "live-shieldTopToolBarInfo",
-        () => {
-          if (!isLiveBlockActive()) return;
-          return this.shieldTopToolBarInfo();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "live-shieldGiftEffects",
-        () => {
-          if (!isLiveBlockActive()) return;
-          return this.shieldGiftEffects();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "live-shieldLucky",
-        () => {
-          if (!isLiveBlockActive()) return;
-          return this.shieldLucky();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "live-shielYellowCar",
-        () => {
-          if (!isLiveBlockActive()) return;
-          return this.shieldYellowCar();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "live-shieldDanmuku",
-        () => {
-          if (!isLiveBlockActive()) return;
-          return this.shieldDanmu();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "live-block-exhibition-banner-dylive-tooltip",
-        () => {
-          if (!isLiveBlockActive()) return;
-          return this.block_exhibition_banner_dylive_tooltip();
-        },
-        void 0,
-        true
-      );
-      DouYinLiveBlock_ChatRoom.init();
-      DouYinLiveBlock_VideoAreaRightMenu.init();
+      const bindings = [
+        ["live-shieldTopToolBarInfo", () => this.shieldTopToolBarInfo()],
+        ["live-shieldGiftEffects", () => this.shieldGiftEffects()],
+        ["live-shieldLucky", () => this.shieldLucky()],
+        ["live-shielYellowCar", () => this.shieldYellowCar()],
+        ["live-shieldDanmuku", () => this.shieldDanmu()],
+        ["live-block-exhibition-banner-dylive-tooltip", () => this.block_exhibition_banner_dylive_tooltip()],
+      ];
+      douYinFeatureRuntime.batch(() => {
+        douYinFeatureRuntime.registerMany([
+          defineMenuFeature({
+            id: "dy-live-block:live-shieldGiftColumn",
+            scope: "route",
+            keys: "live-shieldGiftColumn",
+            matchRoute: isDouYinActiveLiveRoute,
+            remountOnRouteChange: true,
+            trackValues: false,
+            mount: ({ signal }) => this.shieldGiftColumn(signal),
+          }),
+          ...bindings.map(([key, mountFn]) =>
+            defineMenuFeature({
+              id: `dy-live-block:${key}`,
+              scope: "route",
+              keys: key,
+              matchRoute: isDouYinActiveLiveRoute,
+              trackValues: false,
+              mount: mountFn,
+            })
+          ),
+        ]);
+        DouYinLiveBlock_ChatRoom.init();
+        DouYinLiveBlock_VideoAreaRightMenu.init();
+      });
     },
-    shieldGiftColumn() {
+    shieldGiftColumn(signal) {
       log.info("【屏蔽】底部的礼物栏");
       const result = [
         addBlockCSS(
@@ -35094,9 +38238,11 @@
       ];
       let cleaned = false;
       let $multiCameraStyle;
+      let $markedBottomLayout;
       domUtils.waitNode("#BottomLayout:contains('多机位')", 1e4).then(($el) => {
-        if (cleaned || !$el) return;
+        if (cleaned || signal?.aborted || !$el || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
         domUtils.attr($el, "data-multi-camera", "true");
+        $markedBottomLayout = $el;
         $multiCameraStyle = addBlockCSS("#BottomLayout[data-multi-camera] .gitBarOptimizeEnabled");
       });
       return [
@@ -35105,6 +38251,11 @@
           cleaned = true;
           $multiCameraStyle?.remove();
           $multiCameraStyle = void 0;
+          $markedBottomLayout?.removeAttribute("data-multi-camera");
+          $markedBottomLayout = void 0;
+          $$("#BottomLayout[data-multi-camera]").forEach(($el) => {
+            $el.removeAttribute("data-multi-camera");
+          });
         },
       ];
     },
@@ -35158,117 +38309,154 @@
       return [addBlockCSS('[data-e2e="exhibition-banner"] .dylive-tooltip')];
     },
   };
+  var settingPanelQueue = Promise.resolve();
+  var enqueueSettingPanelTask = (task) => {
+    const next = settingPanelQueue.then(task, task);
+    settingPanelQueue = next.catch(() => {});
+    return next;
+  };
+  var waitDanmakuOptionNode = (label, timeoutMs, signal) => {
+    const queryOption = () =>
+      domUtils.selector(`xpath://div[@data-e2e="danmaku-setting-icon"]/following::span[contains(text(),"${label}")]`);
+    if (signal?.aborted) return Promise.resolve(null);
+    const existing = queryOption();
+    if (existing) return Promise.resolve(existing);
+    return new Promise((resolve) => {
+      let settled = false;
+      let stopObserver;
+      let timerId;
+      const finish = (el) => {
+        if (settled) return;
+        settled = true;
+        if (timerId != null) {
+          clearTimeout(timerId);
+          timerId = void 0;
+        }
+        signal?.removeEventListener("abort", onAbort);
+        stopObserver?.();
+        stopObserver = void 0;
+        resolve(el);
+      };
+      const onAbort = () => {
+        finish(null);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      stopObserver = DouYinMutationScheduler.register({
+        id: `live.danmakuOptionWait.${label}`,
+        scope: "live",
+        target: document,
+        config: {
+          childList: true,
+          subtree: true,
+        },
+        immediate: true,
+        minIntervalMs: 50,
+        priority: "frame",
+        run: () => {
+          if (signal?.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+            finish(null);
+            return;
+          }
+          const $found = queryOption();
+          if ($found) finish($found);
+        },
+      });
+      if (settled) {
+        stopObserver();
+        stopObserver = void 0;
+        return;
+      }
+      timerId = setTimeout(() => {
+        finish(null);
+      }, timeoutMs);
+    });
+  };
+  var closeDanmakuOptions = (labels, signal) => {
+    if (labels.length === 0 || signal?.aborted) return;
+    log.info(`【屏蔽】弹幕设置项：${labels.join("、")}`);
+    ReactUtils.waitReactPropsToSet(
+      '[data-e2e="danmaku-setting-icon"]',
+      "reactProps",
+      {
+        check(reactPropInst) {
+          return typeof reactPropInst?.onMouseEnter === "function" && typeof reactPropInst?.onMouseLeave === "function";
+        },
+        set(reactPropInst) {
+          if (signal?.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+          enqueueSettingPanelTask(async () => {
+            if (signal?.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+            const onMouseEnter = reactPropInst.onMouseEnter;
+            const onMouseLeave = reactPropInst.onMouseLeave;
+            log.info(`【屏蔽】弹出弹幕设置面板（${labels.join("、")}）`);
+            onMouseEnter();
+            try {
+              for (const label of labels) {
+                if (signal?.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+                const $el = await waitDanmakuOptionNode(label, 2e3, signal);
+                if (signal?.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+                if (!$el) {
+                  log.error(`【屏蔽】${label}-未找到目标选项`);
+                  continue;
+                }
+                const $next = domUtils.next($el);
+                if (!$next) {
+                  log.error(`【屏蔽】${label}-未找到 Checkbox 按钮`);
+                  continue;
+                }
+                const rect = utils.getReactInstance($next);
+                const onClick = rect?.reactFiber?.child?.child?.memoizedProps?.onClick;
+                const checked = rect?.reactFiber?.child?.memoizedProps?.checked;
+                if (typeof checked === "boolean" && checked && typeof onClick === "function") {
+                  log.success(`点击关闭 ${label}`);
+                  onClick();
+                }
+              }
+            } catch (error) {
+              log.error(error);
+            } finally {
+              try {
+                onMouseLeave();
+              } catch (error) {
+                log.error(error);
+              }
+            }
+          });
+        },
+      },
+      { signal }
+    );
+  };
   var DouYinLiveDanmaku = {
     init() {
-      Panel.execMenu("dy-live-danmaku-block-gift", () => {
-        return this.blockGift();
-      });
-      Panel.execMenu("dy-live-danmaku-block-lucky-bag", () => {
-        return this.blockLuckyBag();
-      });
+      douYinFeatureRuntime.register(
+        defineMenuFeature({
+          id: "dy-live-danmaku-block-settings",
+          scope: "route",
+          keys: ["dy-live-danmaku-block-gift", "dy-live-danmaku-block-lucky-bag"],
+          mode: "or",
+          matchRoute: isDouYinActiveLiveRoute,
+          remountOnRouteChange: true,
+          mount: ({ settings, signal }) => {
+            const labels = [];
+            if (settings.isEnabled("dy-live-danmaku-block-gift")) labels.push("送礼信息");
+            if (settings.isEnabled("dy-live-danmaku-block-lucky-bag")) labels.push("福袋口令");
+            closeDanmakuOptions(labels, signal);
+          },
+        })
+      );
     },
-    blockGift() {
-      log.info(`【屏蔽】送礼信息`);
-      ReactUtils.waitReactPropsToSet('[data-e2e="danmaku-setting-icon"]', "reactProps", {
-        check(reactPropInst, $el) {
-          return typeof reactPropInst?.onMouseEnter === "function" && typeof reactPropInst?.onMouseLeave === "function";
-        },
-        set(reactPropInst, $el) {
-          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-          log.info(`【屏蔽】送礼信息-弹出弹幕设置面板`);
-          const onMouseEnter = reactPropInst.onMouseEnter;
-          const onMouseLeave = reactPropInst.onMouseLeave;
-          onMouseEnter();
-          domUtils
-            .waitNode(
-              () =>
-                domUtils.selector(
-                  'xpath://div[@data-e2e="danmaku-setting-icon"]/following::span[contains(text(),"送礼信息")]'
-                ),
-              2e3
-            )
-            .then(($el) => {
-              if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-              try {
-                if (!$el) {
-                  log.error(`【屏蔽】送礼信息-未找到送礼信息按钮`);
-                  return;
-                }
-                const $next = domUtils.next($el);
-                if (!$next) {
-                  log.error(`【屏蔽】送礼信息-未找到送礼信息的Checkbox按钮`);
-                  return;
-                }
-                const rect = utils.getReactInstance($next);
-                const onClick = rect?.reactFiber?.child?.child?.memoizedProps?.onClick;
-                const checked = rect?.reactFiber?.child?.memoizedProps?.checked;
-                if (typeof checked === "boolean" && checked && typeof onClick === "function") {
-                  log.success(`点击关闭 送礼信息`);
-                  onClick();
-                }
-              } catch (error) {
-                log.error(error);
-              } finally {
-                onMouseLeave();
-              }
-            });
-        },
-      });
+    blockGift(signal) {
+      closeDanmakuOptions(["送礼信息"], signal);
     },
-    blockLuckyBag() {
-      log.info(`【屏蔽】福袋口令`);
-      ReactUtils.waitReactPropsToSet('[data-e2e="danmaku-setting-icon"]', "reactProps", {
-        check(reactPropInst, $el) {
-          return typeof reactPropInst?.onMouseEnter === "function" && typeof reactPropInst?.onMouseLeave === "function";
-        },
-        set(reactPropInst, $el) {
-          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-          log.info(`【屏蔽】福袋口令-弹出弹幕设置面板`);
-          const onMouseEnter = reactPropInst.onMouseEnter;
-          const onMouseLeave = reactPropInst.onMouseLeave;
-          onMouseEnter();
-          domUtils
-            .waitNode(
-              () =>
-                domUtils.selector(
-                  'xpath://div[@data-e2e="danmaku-setting-icon"]/following::span[contains(text(),"福袋口令")]'
-                ),
-              2e3
-            )
-            .then(($el) => {
-              if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-              try {
-                if (!$el) {
-                  log.error(`【屏蔽】福袋口令-未找到福袋口令按钮`);
-                  return;
-                }
-                const $next = domUtils.next($el);
-                if (!$next) {
-                  log.error(`【屏蔽】福袋口令-未找到福袋口令的Checkbox按钮`);
-                  return;
-                }
-                const rect = utils.getReactInstance($next);
-                const onClick = rect?.reactFiber?.child?.child?.memoizedProps?.onClick;
-                const checked = rect?.reactFiber?.child?.memoizedProps?.checked;
-                if (typeof checked === "boolean" && checked && typeof onClick === "function") {
-                  log.success(`福袋口令：点击关闭`);
-                  onClick();
-                }
-              } catch (error) {
-                log.error(error);
-              } finally {
-                onMouseLeave();
-              }
-            });
-        },
-      });
+    blockLuckyBag(signal) {
+      closeDanmakuOptions(["福袋口令"], signal);
     },
   };
   var DouYinLiveShortCut = {
     shortCut: new ShortCut("live-short-cut"),
     $data: { blockChatRoom: false },
     init() {
-      this.shortCut.initGlobalKeyboardListener(this.getShortCutOptions(), {
+      return this.shortCut.initGlobalKeyboardListener(this.getShortCutOptions(), {
         capture: true,
         beforeCallBack() {
           if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter() || DouYinUtils.isIgnoreKeyboardTarget())
@@ -35353,42 +38541,31 @@
   DouYinLiveShortCut.shortCut.addOtherShortCutInstance(DouYinShortCut.shortCut);
   var DouYinLivePlayerBlock = {
     init() {
-      Panel.execMenuOnce("dy-live-player-block", () => {
-        return this.block();
-      });
-      Panel.execMenuOnce("dy-live-player-block-play", () => {
-        return this.blockPlay();
-      });
-      Panel.execMenuOnce("dy-live-player-block-refresh", () => {
-        return this.blockRefresh();
-      });
-      Panel.execMenuOnce("dy-live-player-block-playclarity", () => {
-        return this.blockPlayclarity();
-      });
-      Panel.execMenuOnce("dy-live-player-block-threeScreen", () => {
-        return this.blockThreeScreen();
-      });
-      Panel.execMenuOnce("dy-live-player-block-rotate", () => {
-        return this.blockScreenRotate();
-      });
-      Panel.execMenuOnce("dy-live-player-block-danmukuSwitch", () => {
-        return this.blockDanmakuSwitch();
-      });
-      Panel.execMenuOnce("dy-live-player-block-giftSetting", () => {
-        return this.blockGiftSetting();
-      });
-      Panel.execMenuOnce("dy-live-player-block-volume", () => {
-        return this.blockVolume();
-      });
-      Panel.execMenuOnce("dy-live-player-block-miniMode", () => {
-        return this.blockMiniMode();
-      });
-      Panel.execMenuOnce("dy-live-player-block-pageFullScreen", () => {
-        return this.blockPageFullScreen();
-      });
-      Panel.execMenuOnce("dy-live-player-block-fullScreen", () => {
-        return this.blockFullScreen();
-      });
+      douYinFeatureRuntime.registerMany(
+        [
+          ["dy-live-player-block", () => this.block()],
+          ["dy-live-player-block-play", () => this.blockPlay()],
+          ["dy-live-player-block-refresh", () => this.blockRefresh()],
+          ["dy-live-player-block-playclarity", () => this.blockPlayclarity()],
+          ["dy-live-player-block-threeScreen", () => this.blockThreeScreen()],
+          ["dy-live-player-block-rotate", () => this.blockScreenRotate()],
+          ["dy-live-player-block-danmukuSwitch", () => this.blockDanmakuSwitch()],
+          ["dy-live-player-block-giftSetting", () => this.blockGiftSetting()],
+          ["dy-live-player-block-volume", () => this.blockVolume()],
+          ["dy-live-player-block-miniMode", () => this.blockMiniMode()],
+          ["dy-live-player-block-pageFullScreen", () => this.blockPageFullScreen()],
+          ["dy-live-player-block-fullScreen", () => this.blockFullScreen()],
+        ].map(([key, mountFn]) =>
+          defineMenuFeature({
+            id: `dy-live-player-block:${key}`,
+            scope: "route",
+            keys: key,
+            matchRoute: isDouYinActiveLiveRoute,
+            trackValues: false,
+            mount: mountFn,
+          })
+        )
+      );
     },
     block() {
       log.info(`【屏蔽】播放器组件`);
@@ -35479,52 +38656,58 @@
       const react = utils.getReactInstance($ele);
       return react?.reactFiber?.return?.memoizedProps?.playerInstance || Reflect.get(react, "_player")?.proxy;
     },
+    buildParseDialogHTML(playerInstance) {
+      const instance = playerInstance === void 0 ? this.$data.playerInstance : playerInstance;
+      const esc = DouYinUtils.escapeHtml;
+      const safeUrl = DouYinUtils.sanitizeHttpUrl;
+      const currentPlayerSrc = safeUrl(instance?.src);
+      const urlList = instance?.baseConfig?.abr?.urls ?? {};
+      const currentBitrate = instance?.baseConfig?.abr?.bitrate;
+      return `
+      <div class="live-dy-parse-container">
+          <div class="live-dy-parse-item">
+              <div class="live-dy-parse-item-name">播放器版本：</div>
+              <div class="live-dy-parse-item-value">${esc(instance?.version ?? "")}</div>
+          </div>
+          <div class="live-dy-parse-item">
+              <div class="live-dy-parse-item-name">BitRate：</div>
+              <div class="live-dy-parse-item-value">${esc(currentBitrate ?? "")}</div>
+          </div>
+          <div class="live-dy-parse-item">
+              <div class="live-dy-parse-item-name">当前播放的源：</div>
+              ${currentPlayerSrc ? `<a class="live-dy-parse-item-value" href="${esc(currentPlayerSrc)}" target="_blank" rel="noopener noreferrer">${esc(currentPlayerSrc)}</a>` : `<span class="live-dy-parse-item-value">无有效推流地址</span>`}
+          </div>
+          ${Object.keys(urlList)
+            .sort((a, b) => Number(a) - Number(b))
+            .map((bitRate) => {
+              const src = safeUrl(urlList[bitRate]);
+              let qualityName = String(bitRate);
+              if (currentBitrate != null && bitRate === currentBitrate.toString()) qualityName = "原画";
+              return `
+              <div class="live-dy-parse-item">
+                  <div class="live-dy-parse-item-name">${esc(qualityName)}：</div>
+                  ${src ? `<a class="live-dy-parse-item-value" href="${esc(src)}" target="_blank" rel="noopener noreferrer">${esc(src)}</a>` : `<span class="live-dy-parse-item-value">无效地址</span>`}
+              </div>
+              `;
+            })
+            .join("\n")}
+      </div>
+      `;
+    },
     showParseDialog() {
       log.info("playerInstance：", this.$data.playerInstance);
-      const currentPlayerSrc = this.$data.playerInstance?.src;
-      const urlList = this.$data.playerInstance?.baseConfig?.abr?.urls ?? {};
       __pops__.alert({
         title: {
           text: "解析信息",
           position: "center",
         },
         content: {
-          text: `
-        <div class="live-dy-parse-container">
-            <div class="live-dy-parse-item">
-                <div class="live-dy-parse-item-name">播放器版本：</div>
-                <div class="live-dy-parse-item-value">${this.$data.playerInstance?.version}</div>
-            </div>
-            <div class="live-dy-parse-item">
-                <div class="live-dy-parse-item-name">BitRate：</div>
-                <div class="live-dy-parse-item-value">${this.$data.playerInstance?.baseConfig?.abr?.bitrate}</div>
-            </div>
-            <div class="live-dy-parse-item">
-                <div class="live-dy-parse-item-name">当前播放的源：</div>
-                <a class="live-dy-parse-item-value" href="${currentPlayerSrc}" target="_blank">${currentPlayerSrc}</a>
-            </div>
-            ${Object.keys(urlList)
-              .sort((a, b) => Number(a) - Number(b))
-              .map((bitRate) => {
-                const src = urlList[bitRate];
-                let qualityName = String(bitRate);
-                if (bitRate === this.$data.playerInstance?.baseConfig?.abr?.bitrate?.toString()) qualityName = "原画";
-                return `
-                <div class="live-dy-parse-item">
-                    <div class="live-dy-parse-item-name">${qualityName}：</div>
-                    <a class="live-dy-parse-item-value" href="${src}" target="_blank">${src}</a>
-                </div>
-                `;
-              })
-              .filter((it) => it != null)
-              .join("\n")}
-        </div>
-        `,
+          text: this.buildParseDialogHTML(this.$data.playerInstance),
           html: true,
         },
         mask: { clickEvent: { toClose: true } },
         btn: { ok: { enable: false } },
-        width: window.innerWidth > 550 ? "550px" : "88wv",
+        width: window.innerWidth > 550 ? "550px" : "88vw",
         height: window.innerHeight > 550 ? "550px" : "70vh",
         style: `
       .live-dy-parse-container{
@@ -35583,136 +38766,214 @@
   };
   var DouYinLive = {
     init() {
-      DouYinLiveBlock.init();
-      Panel.onceExec("dy-live-short-cut", () => {
-        DouYinLiveShortCut.init();
-      });
-      DouYinLiveDanmaku.init();
-      DouYinLivePlayer.init();
-      DouYinLifecycle.register("dy-live-parse-player-menu", "route", () => {
-        DouYinLivePlayer.registerMenu();
-        return () => {
-          MenuRegister.delete("live-parsePlayerInstance");
-          DouYinLivePlayer.$el.$player = null;
-          DouYinLivePlayer.$data.playerInstance = null;
-        };
-      });
-      Panel.execMenuOnce(
-        "live-pauseVideo",
-        () => {
-          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-          return this.disableVideoAutoPlay();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        ["live-bgColor-enable", "live-changeBackgroundColor"],
-        () => {
-          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-          return this.changeBackgroundColor();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce("live-prevent-wheel-switchLiveRoom", (option) => {
-        log.info(`禁用鼠标滚轮切换直播间`);
-        const switchLiveRoom = Panel.getDynamicValue(option.key[0]);
-        return [
-          domUtils.on(
-            document,
-            ["wheel", "mousewheel"],
-            (evt) => {
-              if (!switchLiveRoom.value) return;
-              if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-              domUtils.preventEvent(evt, true);
+      douYinFeatureRuntime.batch(() => {
+        DouYinLiveBlock.init();
+        DouYinLiveDanmaku.init();
+        DouYinLivePlayer.init();
+        douYinFeatureRuntime.registerMany([
+          defineActionFeature({
+            id: "dy-live-short-cut",
+            scope: "global",
+            order: 60,
+            mount: () => DouYinLiveShortCut.init(),
+          }),
+          defineActionFeature({
+            id: "dy-live-parse-player-menu",
+            scope: "route",
+            matchRoute: isDouYinActiveLiveRoute,
+            mount: () => {
+              DouYinLivePlayer.registerMenu();
+              return () => {
+                MenuRegister.delete("live-parsePlayerInstance");
+                DouYinLivePlayer.$el.$player = null;
+                DouYinLivePlayer.$data.playerInstance = null;
+              };
             },
-            {
-              capture: true,
-              overrideTarget: false,
+          }),
+          defineMenuFeature({
+            id: "dy-live-pause-video",
+            scope: "route",
+            keys: "live-pauseVideo",
+            matchRoute: isDouYinActiveLiveRoute,
+            remountOnRouteChange: true,
+            trackValues: false,
+            mount: () => this.disableVideoAutoPlay(),
+          }),
+          defineMenuFeature({
+            id: "dy-live-background-color",
+            scope: "route",
+            keys: ["live-bgColor-enable", "live-changeBackgroundColor"],
+            matchRoute: isDouYinActiveLiveRoute,
+            mount: () => this.changeBackgroundColor(),
+          }),
+          defineMenuFeature({
+            id: "dy-live-prevent-wheel-switch",
+            scope: "route",
+            keys: "live-prevent-wheel-switchLiveRoom",
+            matchRoute: isDouYinActiveLiveRoute,
+            trackValues: false,
+            mount: () => {
+              log.info(`禁用鼠标滚轮切换直播间`);
+              return domUtils.on(
+                document,
+                ["wheel", "mousewheel"],
+                (evt) => {
+                  if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+                  domUtils.preventEvent(evt, true);
+                },
+                {
+                  capture: true,
+                  overrideTarget: false,
+                }
+              ).off;
+            },
+          }),
+          defineMenuFeature({
+            id: "dy-live-quick-gift",
+            scope: "route",
+            keys: "dy-live-quickGift",
+            matchRoute: isDouYinActiveLiveRoute,
+            remountOnRouteChange: true,
+            trackValues: false,
+            mount: ({ signal }) => {
+              const cleanups = [this.disableQuickGift()];
+              if (typeof document !== "undefined" && document.readyState === "loading")
+                cleanups.push(
+                  onDomReady(() => {
+                    if (!signal.aborted && DouYinRouter.isLive() && !DouYinRouter.isLiveUCenter())
+                      window.localStorage.setItem("disable_shortcut_key_v2", "false");
+                  }, signal)
+                );
+              return cleanups;
+            },
+          }),
+          defineMenuFeature({
+            id: "dy-live-click-actions",
+            scope: "route",
+            keys: ["dy-live-doubleClickAction", "dy-live-oneClickAction"],
+            mode: "or",
+            matchRoute: isDouYinActiveLiveRoute,
+            mount: ({ value }) => {
+              const [doubleClickActionValue, oneClickActionValue] = value;
+              if (doubleClickActionValue === "" && oneClickActionValue === "") return;
+              return this.oneClickOrDoubleClickAction(doubleClickActionValue, oneClickActionValue);
+            },
+          }),
+          defineMenuFeature({
+            id: "dy-live-danmu-shield-rule",
+            scope: "route",
+            keys: "live-danmu-shield-rule-enable",
+            matchRoute: isDouYinActiveLiveRoute,
+            waitDomReady: true,
+            trackValues: false,
+            mount: () => DouYinHook.hookLiveMessageDecoder(),
+          }),
+          defineMenuFeature({
+            id: "dy-live-wait-remove-pause-dialog",
+            scope: "route",
+            keys: "live-waitToRemovePauseDialog",
+            matchRoute: isDouYinActiveLiveRoute,
+            waitDomReady: true,
+            trackValues: false,
+            mount: () => this.waitToRemovePauseDialog(),
+          }),
+          defineMenuFeature({
+            id: "dy-live-show-audience-count",
+            scope: "route",
+            keys: "dy-live-showLiveRoomAudienceCount",
+            matchRoute: isDouYinActiveLiveRoute,
+            remountOnRouteChange: true,
+            waitDomReady: true,
+            trackValues: false,
+            mount: () => this.showRoomUserCount(),
+          }),
+          defineMenuFeature({
+            id: "dy-live-choose-quality",
+            scope: "route",
+            keys: "live-chooseQuality",
+            matchRoute: isDouYinActiveLiveRoute,
+            remountOnRouteChange: true,
+            waitDomReady: true,
+            isEnabled: ({ settings }) => {
+              if (settings.isDisabled("live-chooseQuality")) return false;
+              const value = settings.get("live-chooseQuality");
+              return Boolean(value) && value !== "auto";
+            },
+            mount: ({ value, signal }) => {
+              this.chooseQuality(value, signal);
+            },
+          }),
+          defineMenuFeature({
+            id: "dy-live-auto-enter-fullscreen",
+            scope: "route",
+            keys: "live-autoEnterElementFullScreen",
+            matchRoute: isDouYinActiveLiveRoute,
+            remountOnRouteChange: true,
+            waitDomReady: true,
+            trackValues: false,
+            mount: ({ signal }) => {
+              this.autoEnterElementFullScreen(signal);
+            },
+          }),
+          defineMenuFeature({
+            id: "dy-live-auto-close-chatroom",
+            scope: "route",
+            keys: "dy-live-autoCloseChatRoom",
+            matchRoute: isDouYinActiveLiveRoute,
+            remountOnRouteChange: true,
+            waitDomReady: true,
+            trackValues: false,
+            mount: ({ signal }) => {
+              this.autoCloseChatRoom(signal);
+            },
+          }),
+        ]);
+      });
+    },
+    autoEnterElementFullScreen(signal) {
+      ReactUtils.waitReactPropsToSet(
+        "xg-icon.xgplayer-fullscreen + xg-icon  div:has(>svg)",
+        "reactFiber",
+        {
+          check(reactInstance) {
+            return typeof reactInstance?.memoizedProps?.onClick === "function";
+          },
+          set(reactInstance, $target) {
+            if (signal?.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+            const $xgIcon = $target.closest("xg-icon");
+            if ($xgIcon && domUtils.text($xgIcon).includes("退出网页全屏")) {
+              log.warn("抖音已自动进入网页全屏，不执行脚本的操作");
+              return;
             }
-          ).off,
-          switchLiveRoom.destory,
-        ];
-      });
-      Panel.execMenu("dy-live-quickGift", () => {
-        return this.disableQuickGift();
-      });
-      Panel.execMenuOnce(
-        ["dy-live-doubleClickAction", "dy-live-oneClickAction"],
-        (option) => {
-          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-          const doubleClickActionValue = option.value[0];
-          const oneClickActionValue = option.value[1];
-          if (doubleClickActionValue == "" && oneClickActionValue == "") return;
-          return this.oneClickOrDoubleClickAction(doubleClickActionValue, oneClickActionValue);
+            reactInstance.memoizedProps.onClick();
+            log.success("成功自动进入网页全屏");
+          },
         },
-        void 0,
-        true
+        { signal }
       );
-      domUtils.onReady(() => {
-        Panel.execMenuOnce(
-          "live-danmu-shield-rule-enable",
-          () => {
-            if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-            return DouYinHook.hookLiveMessageDecoder();
-          },
-          void 0,
-          true
-        );
-        Panel.execMenuOnce(
-          "live-waitToRemovePauseDialog",
-          () => {
-            if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-            return this.waitToRemovePauseDialog();
-          },
-          void 0,
-          true
-        );
-        Panel.execMenuOnce(
-          "dy-live-showLiveRoomAudienceCount",
-          () => {
-            if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-            return this.showRoomUserCount();
-          },
-          void 0,
-          true
-        );
-        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-        Panel.execMenu("live-chooseQuality", (option) => {
-          if (option.value === "auto") return;
-          this.chooseQuality(option.value);
-        });
-        Panel.execMenu("live-autoEnterElementFullScreen", () => {
-          this.autoEnterElementFullScreen();
-        });
-        Panel.execMenu("dy-live-autoCloseChatRoom", () => {
-          this.autoCloseChatRoom();
-        });
-        Panel.execMenu("dy-live-quickGift", () => {
-          return this.disableQuickGift();
-        });
-      });
     },
-    autoEnterElementFullScreen() {
-      ReactUtils.waitReactPropsToSet("xg-icon.xgplayer-fullscreen + xg-icon  div:has(>svg)", "reactFiber", {
-        check(reactInstance) {
-          return typeof reactInstance?.memoizedProps?.onClick === "function";
-        },
-        set(reactInstance, $target) {
-          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-          const $xgIcon = $target.closest("xg-icon");
-          if ($xgIcon && domUtils.text($xgIcon).includes("退出网页全屏")) {
-            log.warn("抖音已自动进入网页全屏，不执行脚本的操作");
-            return;
-          }
-          reactInstance.memoizedProps.onClick();
-          log.success("成功自动进入网页全屏");
-        },
-      });
-    },
-    chooseQuality(quality = "origin") {
+    chooseQuality(quality = "origin", signal) {
+      const hasOwnQuality = (key) => Object.prototype.hasOwnProperty.call(VideoQualityMap, key);
+      if (!hasOwnQuality(quality)) {
+        log.error("未知的直播画质配置：【" + quality + "】");
+        return;
+      }
       const chooseQualityName = VideoQualityMap[quality].label;
+      const selectAvailableQuality = (currentQualityList, targetQuality) => {
+        if (!Array.isArray(currentQualityList) || currentQualityList.length === 0) return;
+        if (currentQualityList.includes(targetQuality)) return targetQuality;
+        qmsg.warning("当前直播没有【" + targetQuality + "】画质，自动选择最高画质");
+        const knownQualities = currentQualityList.filter((item) => {
+          if (typeof item !== "string" || !hasOwnQuality(item)) {
+            log.error("画质【" + String(item) + "】不存在");
+            return false;
+          }
+          return true;
+        });
+        if (knownQualities.length === 0) return;
+        const sortedQualityList = [...knownQualities].sort((a, b) => VideoQualityMap[a].sign - VideoQualityMap[b].sign);
+        return sortedQualityList[sortedQualityList.length - 1];
+      };
       window.localStorage.setItem("webcast_local_quality", quality);
       cookieManager.update({
         name: "webcast_local_quality",
@@ -35736,28 +38997,16 @@
             );
           },
           set(reactInstance) {
-            if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+            if (signal?.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
             const qualityHandler = reactInstance.children.props.children.props.qualityHandler;
             const currentQualityList = qualityHandler.getCurrentQualityList();
-            if (!currentQualityList.includes(quality)) {
-              qmsg.warning("当前直播没有【" + quality + "】画质，自动选择最高画质");
-              currentQualityList.sort((a, b) => {
-                if (!VideoQualityMap[a]) {
-                  log.error("画质【" + a + "】不存在");
-                  return 0;
-                }
-                if (!VideoQualityMap[b]) {
-                  log.error("画质【" + b + "】不存在");
-                  return 0;
-                }
-                return VideoQualityMap[a].sign - VideoQualityMap[b].sign;
-              });
-              quality = currentQualityList[currentQualityList.length - 1];
-            }
-            qualityHandler.setCurrentQuality(quality);
-            log.success("成功设置画质为【" + quality + "】");
+            const selectedQuality = selectAvailableQuality(currentQualityList, quality);
+            if (!selectedQuality) return;
+            qualityHandler.setCurrentQuality(selectedQuality);
+            log.success("成功设置画质为【" + selectedQuality + "】");
           },
-        }
+        },
+        { signal }
       );
       ReactUtils.waitReactPropsToSet(
         "#PlayerLayout .douyin-player-controls .QualitySwitchNewPlugin > div",
@@ -35770,100 +39019,32 @@
             );
           },
           set(reactPropInst) {
-            if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+            if (signal?.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
             const qualityHandler = reactPropInst.return.memoizedProps.qualityHandler;
             const currentQualityList = reactPropInst?.return?.memoizedProps?.qualityList;
-            if (!currentQualityList.includes(quality)) {
-              qmsg.warning("当前直播没有【" + quality + "】画质，自动选择最高画质");
-              currentQualityList.sort((a, b) => {
-                if (!VideoQualityMap[a]) {
-                  log.error("画质【" + a + "】不存在");
-                  return 0;
-                }
-                if (!VideoQualityMap[b]) {
-                  log.error("画质【" + b + "】不存在");
-                  return 0;
-                }
-                return VideoQualityMap[a].sign - VideoQualityMap[b].sign;
-              });
-              quality = currentQualityList[currentQualityList.length - 1];
-            }
-            qualityHandler.setCurrentQuality(quality);
-            log.success("成功设置画质为【" + quality + "】");
+            const selectedQuality = selectAvailableQuality(currentQualityList, quality);
+            if (!selectedQuality) return;
+            qualityHandler.setCurrentQuality(selectedQuality);
+            log.success("成功设置画质为【" + selectedQuality + "】");
           },
-        }
+        },
+        { signal }
       );
-      const switchSelector = chooseQualityName.includes("自动")
-        ? `#PlayerLayout .douyin-player-controls .QualitySwitchNewPlugin > div [data-e2e="quality-selector"] > div:contains("${chooseQualityName}")`
-        : `#PlayerLayout .douyin-player-controls .QualitySwitchNewPlugin > div [data-e2e="quality-selector"] > div:contains("${chooseQualityName}")`;
-      ReactUtils.waitReactPropsToSet(switchSelector, "reactProps", {
-        check(reactPropInst) {
-          return typeof reactPropInst?.onClick === "function";
-        },
-        set(reactPropInst, $el) {
-          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-          log.success(`调用onClick切换至画质【${domUtils.text($el)}】`);
-          reactPropInst.onClick();
-        },
-      });
-    },
-    unlockImageQuality() {
-      log.info("解锁画质选择");
-      domUtils.on(
-        document,
-        "click",
-        'div[data-e2e="quality-selector"] > div',
-        function (event, clickNode) {
-          domUtils.preventEvent(event);
-          try {
-            const reactInst = utils.getReactInstance(clickNode);
-            const $QualitySwitchNewPlugin = clickNode.closest(".QualitySwitchNewPlugin");
-            const parent = clickNode.closest(".QualitySwitchNewPlugin > div") || clickNode.closest("div[data-index]");
-            const parentReactInst = utils.getReactInstance(parent);
-            let qualityHandler = {
-              getCurrentQuality() {
-                return reactInst?.reactFiber?.["key"];
-              },
-              getCurrentQualityList() {
-                return (
-                  parentReactInst?.reactFiber?.return?.memoizedProps?.qualityList ||
-                  parentReactInst?.reactProps?.["children"]?.["ref"]?.["current"]
-                );
-              },
-              setCurrentQuality(quality) {
-                const setCurrentQuality =
-                  parentReactInst?.reactFiber?.return?.memoizedProps?.qualityHandler?.setCurrentQuality ||
-                  parentReactInst?.reactFiber?.child?.memoizedProps?.qualityHandler?.setCurrentQuality ||
-                  parentReactInst?.reactFiber?.return?.memoizedProps?.qualityHandler?.setCurrentQuality ||
-                  parentReactInst?.reactProps?.["children"]?.["ref"]?.["current"]?.setCurrentQuality;
-                if (typeof setCurrentQuality === "function") setCurrentQuality(quality);
-                else throw new Error("not find function：setCurrentQuality ");
-              },
-            };
-            if ($QualitySwitchNewPlugin) {
-              const current = utils.getReactInstance($QualitySwitchNewPlugin)?.reactFiber?.child?.ref?.current;
-              if (
-                typeof current === "object" &&
-                current != null &&
-                typeof current?.getCurrentQuality === "function" &&
-                typeof current?.getCurrentQualityList === "function" &&
-                typeof current?.setCurrentQuality === "function"
-              )
-                qualityHandler = current;
-            }
-            const currentQuality = qualityHandler.getCurrentQuality();
-            log.info("当前选择的画质: " + currentQuality);
-            log.info("所有的画质: ", qualityHandler.getCurrentQualityList());
-            qualityHandler.setCurrentQuality(currentQuality);
-          } catch (error) {
-            log.error(error);
-            qmsg.error("切换画质失败");
-          }
-        },
+      const switchSelector = `#PlayerLayout .douyin-player-controls .QualitySwitchNewPlugin > div [data-e2e="quality-selector"] > div:contains("${chooseQualityName}")`;
+      ReactUtils.waitReactPropsToSet(
+        switchSelector,
+        "reactProps",
         {
-          capture: true,
-          overrideTarget: false,
-        }
+          check(reactPropInst) {
+            return typeof reactPropInst?.onClick === "function";
+          },
+          set(reactPropInst, $el) {
+            if (signal?.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+            log.success(`调用onClick切换至画质【${domUtils.text($el)}】`);
+            reactPropInst.onClick();
+          },
+        },
+        { signal }
       );
     },
     waitToRemovePauseDialog() {
@@ -35921,7 +39102,6 @@
         }
         return false;
       };
-      const waitToRemovePauseDialog = Panel.getDynamicValue("live-waitToRemovePauseDialog");
       const observerTarget = document.body || document.documentElement;
       const scanLivePauseDialog = (batch) => {
         let elementTimingCount = 0;
@@ -35931,7 +39111,7 @@
         DouYinPerformance.measure(
           "live.pauseDialog.scan",
           () => {
-            if (!waitToRemovePauseDialog.value || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+            if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
             const elementTimingList = DouYinMutationScheduler.collectElements(
               batch,
               "body > div[elementtiming='element-timing']",
@@ -35960,7 +39140,7 @@
           },
           () => ({
             pathname: window.location.pathname,
-            enabled: Boolean(waitToRemovePauseDialog.value),
+            enabled: true,
             elementTimingCount,
             bodyDialogCount,
             tipsLayoutCount,
@@ -35988,7 +39168,6 @@
         () => {
           stopObserver();
         },
-        waitToRemovePauseDialog.destory,
       ];
     },
     disableVideoAutoPlay() {
@@ -36097,10 +39276,7 @@
               else $video.pause();
             }
           },
-          {
-            capture: true,
-            once: true,
-          }
+          { capture: true }
         );
         timeId = setTimeout(() => {
           stopInitialListeners(true);
@@ -36129,25 +39305,54 @@
 		}
 		`);
     },
-    autoCloseChatRoom() {
-      ReactUtils.waitReactPropsToSet("#chatroom .chatroom_close", "reactFiber", {
-        check(reactPropInst) {
-          return typeof reactPropInst?.memoizedProps?.onClick === "function";
+    autoCloseChatRoom(signal) {
+      ReactUtils.waitReactPropsToSet(
+        "#chatroom .chatroom_close, #chatroom .KH9DQgyz",
+        "reactFiber",
+        {
+          check(reactPropInst) {
+            return typeof reactPropInst?.memoizedProps?.onClick === "function";
+          },
+          set(_reactPropInst, $el) {
+            if (signal?.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+            const $chatroom = $el.closest("#chatroom");
+            if ($chatroom) {
+              const computedDisplay =
+                typeof window.getComputedStyle === "function" ? window.getComputedStyle($chatroom)?.display : void 0;
+              const rectWidth =
+                typeof $chatroom.getBoundingClientRect === "function"
+                  ? $chatroom.getBoundingClientRect().width
+                  : void 0;
+              if (
+                $chatroom.style?.display === "none" ||
+                computedDisplay === "none" ||
+                (typeof rectWidth === "number" && rectWidth <= 0)
+              )
+                return;
+            }
+            log.info(`自动关闭聊天室-点击关闭聊天室按钮`);
+            $el.click();
+          },
         },
-        set(reactPropInst, $el) {
-          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-          log.info(`自动关闭聊天室-点击关闭聊天室按钮`);
-          $el.click();
-        },
-      });
+        { signal }
+      );
     },
     disableQuickGift() {
       log.info(`禁用快捷键送礼 - localStorage处理`);
-      window.localStorage.setItem("disable_shortcut_key_v2", "false");
+      const storageScope = new PatchScope({
+        owner: "live-disable-quick-gift",
+        onError: (error) => {
+          log.error("禁用快捷键送礼 Storage 还原失败", error);
+        },
+      });
+      storageScope.patchStorage(window.localStorage, "disable_shortcut_key_v2", "false");
+      return () => {
+        storageScope.restore();
+      };
     },
     oneClickOrDoubleClickAction(doubleClickAction, oneClickAction) {
       const isWebSiteFullScreen = doubleClickAction === "website-fullscreen";
-      log.info("双击video动作：" + doubleClickAction);
+      log.info(`直播点击动作：double=${doubleClickAction || "none"}, single=${oneClickAction || "none"}`);
       const listener = domUtils.onOneOrDouble(
         document,
         '[id^="living_player_container"] .douyin-player',
@@ -36161,6 +39366,7 @@
             if (!$selector.contains($click)) return;
           }
           if (options.isDouble) {
+            if (!doubleClickAction) return;
             domUtils.preventEvent(evt);
             DouYinVideoPlayer.autoEnterElementFullScreen(true, isWebSiteFullScreen);
           } else if (oneClickAction == "switch-video-play-state") {
@@ -36211,7 +39417,7 @@
         const observerTarget = document.body || document.documentElement;
         let currentAudience = $audience;
         let currentReact = react;
-        const updateRoomUserCount = async (batch) => {
+        const updateRoomUserCount = (batch) => {
           if (cleaned || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
           if (!currentAudience?.isConnected) {
             const nextAudience =
@@ -36244,7 +39450,6 @@
             if (currentAudience.textContent !== displayText) {
               domUtils.text(currentAudience, displayText);
               log.info(`更新人数：${displayText}`);
-              await utils.sleep(500);
             }
           }
         };
@@ -36256,9 +39461,13 @@
             subtree: true,
             childList: true,
           },
-          mutationSelectors: ['[data-e2e="live-room-audience"]', '[data-e2e="living-container"]'],
+          mutationSelectors: [
+            '[data-e2e="live-room-audience"]',
+            "#HeaderLayout",
+            '[id*="living_room_player_container"]',
+          ],
           immediate: true,
-          minIntervalMs: 200,
+          minIntervalMs: 500,
           priority: "idle",
           run: updateRoomUserCount,
           meta: () => ({ pathname: window.location.pathname }),
@@ -36277,29 +39486,48 @@
     '/* 右侧视频信息里的 下载客户端，桌面快捷访问 */\n[data-e2e="note-detail"] div:has(> [data-e2e="user-info"]) > div:has(a[download*="douyin-downloader"]) {\n  display: none !important;\n}\n';
   var DouYinNote = {
     init() {
-      DouYinLifecycle.register("dy-note-block-css", "route", () => addStyle(block_default$7));
+      douYinFeatureRuntime.register(
+        defineActionFeature({
+          id: "dy-note-block-css",
+          scope: "route",
+          matchRoute: (route) => route.isNote,
+          mount: () => addStyle(block_default$7),
+        })
+      );
     },
   };
   var DouYinRecommend = {
     init() {
-      Panel.execMenuOnce(
-        "dy-recommend-pauseVideo",
-        () => {
-          if (!DouYinRouter.isRecommend()) return;
-          return this.pauseVideo();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce("dy-recommend-disableVideoSatisfaction", () => {
-        this.disableVideoSatisfaction();
-      });
-      domUtils.onReady(() => {
-        Panel.execMenuOnce("dy-recommend-automaticContinuousPlayback", (option) => {
-          const isPlayCollection = option.value === "Sequence+Collection";
-          return this.automaticContinuousPlayback(isPlayCollection);
-        });
-      });
+      douYinFeatureRuntime.registerMany([
+        defineMenuFeature({
+          id: "dy-recommend-pause-video",
+          scope: "route",
+          keys: "dy-recommend-pauseVideo",
+          matchRoute: (route) => route.isRecommend,
+          remountOnRouteChange: true,
+          trackValues: false,
+          mount: () => this.pauseVideo(),
+        }),
+        defineMenuFeature({
+          id: "dy-recommend-disable-video-satisfaction",
+          scope: "route",
+          keys: "dy-recommend-disableVideoSatisfaction",
+          matchRoute: (route) => route.isRecommend,
+          trackValues: false,
+          mount: () => this.disableVideoSatisfaction(),
+        }),
+        defineMenuFeature({
+          id: "dy-recommend-automatic-continuous-playback",
+          scope: "route",
+          keys: "dy-recommend-automaticContinuousPlayback",
+          matchRoute: (route) => route.isRecommend,
+          waitDomReady: true,
+          mount: ({ value }) => {
+            const isPlayCollection = value === "Sequence+Collection";
+            return this.automaticContinuousPlayback(isPlayCollection);
+          },
+        }),
+      ]);
     },
     pauseVideo() {
       log.info(`禁止自动播放`);
@@ -36360,10 +39588,7 @@
               else $video.pause();
             }
           },
-          {
-            capture: true,
-            once: true,
-          }
+          { capture: true }
         );
         const timeId = setTimeout(offAllListener, timeout);
         cleanupListeners = offAllListener;
@@ -36377,12 +39602,25 @@
     },
     automaticContinuousPlayback(isPlayCollection) {
       log.info(`自动连播`);
-      const attrFlagName = "data-automaticContinuousPlayback";
-      const queryActiveVideo = (withAttr = false, isAll = false) => {
-        const selector = `.page-recommend-container:not(:has([data-e2e="feed-live"])) [data-e2e="feed-active-video"] video${withAttr ? `:not([${attrFlagName}])` : ""}`;
-        return isAll ? $$(selector) : $(selector);
+      const isLiveSlideContainer = ($container) => {
+        return (
+          $container.matches('[data-e2e="feed-live"]') ||
+          Boolean($container.closest('[data-e2e="feed-live"]')) ||
+          Boolean($container.querySelector('[data-e2e="feed-live"]'))
+        );
+      };
+      const queryActiveVideo = () => {
+        const $videos = $$('.page-recommend-container [data-e2e="feed-active-video"] video');
+        for (let index = 0; index < $videos.length; index++) {
+          const $video = $videos[index];
+          const $activeContainer = $video.closest('[data-e2e="feed-active-video"]');
+          if ($activeContainer && !isLiveSlideContainer($activeContainer)) return $video;
+        }
+        return null;
       };
       const keyboardHookPageUpAndDown = Panel.getDynamicValue("dy-keyboard-hook-pageUpAndDown");
+      let cleaned = false;
+      let switchGeneration = 0;
       const switchActiveVideo = () => {
         const $next = $(".xgplayer-playswitch-next");
         if ($next) $next.click();
@@ -36420,255 +39658,183 @@
           $currentRelated: $relatedList[currentRelatedPlayIndex],
         };
       };
-      const activeVideoContainerSelector =
-        '.page-recommend-container:not(:has([data-e2e="feed-live"])) [data-e2e="feed-active-video"]';
-      const collectActiveVideos = (batch) => {
-        if (batch.isFullScan) return queryActiveVideo(false, true);
-        const activeContainers = DouYinMutationScheduler.collectElements(batch, activeVideoContainerSelector);
-        const videos = new Set();
-        activeContainers.forEach(($container) => {
-          const $video = $container.querySelector("video");
-          if ($video) videos.add($video);
-        });
-        if (videos.size === 0) {
-          const $unattachedActiveVideo = queryActiveVideo(true, false);
-          if ($unattachedActiveVideo) videos.add($unattachedActiveVideo);
-        }
-        return Array.from(videos);
-      };
-      const scanAutoPlayVideo = (batch) => {
-        let activeVideoCount = 0;
-        let didAttachListener = false;
-        DouYinPerformance.measure(
-          "dom.observer.recommend.autoPlay.scan",
-          () => {
-            if (!DouYinRouter.isRecommend()) return;
-            const activeVideos = collectActiveVideos(batch);
-            activeVideoCount = activeVideos.length;
-            const $activeVideo = activeVideos[0];
-            if (!$activeVideo) return;
-            if ($activeVideo.hasAttribute(attrFlagName)) return;
-            $activeVideo.setAttribute(attrFlagName, "true");
-            didAttachListener = true;
-            let currentVideoSrc = $activeVideo.src;
-            domUtils.on(
-              $activeVideo,
-              "ended",
-              async (evt) => {
-                log.success(`视频播放完毕，准备切换至下一个视频`);
-                domUtils.preventEvent(evt);
-                currentVideoSrc = $activeVideo.src;
-                const $recommend = $activeVideo.closest(".page-recommend-container");
-                if (isPlayCollection && $recommend) {
-                  const $collectionNextEpisode = $(
-                    `xpath:.//div[contains(@class,'under-title-tag')]/descendant::span[contains(text(),"合集")]`,
-                    $recommend
-                  );
-                  if ($collectionNextEpisode) {
-                    const key = utils.getReactInstance($collectionNextEpisode)?.reactFiber?.return?.key;
-                    if (
-                      key === "series" ||
-                      key === "mix" ||
-                      $collectionNextEpisode.textContent.trim().startsWith("合集：")
-                    ) {
-                      if (
-                        !$collectionNextEpisode.parentElement?.parentElement?.textContent.trim().includes("已是最新集")
-                      ) {
-                        log.success(`点击 合集`);
-                        $collectionNextEpisode.click();
-                        await domUtils.waitNode("#slideMode", 3e3);
-                        log.success(`合集容器加载完成`);
-                        await utils.sleep(1500);
-                      }
-                    }
-                  }
-                }
-                CommonUtil.interval(
-                  async (isTimeout) => {
-                    const isSlideMode = Boolean($activeVideo.closest("#slideMode"));
-                    if (isTimeout) {
-                      const { $exit } = queryRelatedModeInfo();
-                      if (isSlideMode) {
-                        log.success(`当前视频为合集中的最后一个视频，退出合集并播放下一个视频`);
-                        if ($exit) {
-                          $exit.click();
-                          log.info(`点击退出合集按钮`);
-                          await utils.sleep(1500);
-                        } else log.error(`退出合集失败，未找到退出合集按钮`);
-                      } else log.error(`切换视频超时，切换失败`);
-                      return true;
-                    }
-                    const $playingVideo = queryActiveVideo();
-                    const playingSrc = $playingVideo?.src;
-                    if (isSlideMode) {
-                      if (playingSrc && $activeVideo === $playingVideo && currentVideoSrc !== playingSrc) {
-                        log.success("合集-切换视频成功");
-                        return true;
-                      }
-                    } else if ($activeVideo !== $playingVideo) {
-                      log.success("切换视频成功");
-                      return true;
-                    }
-                    switchActiveVideo();
-                  },
-                  500,
-                  5e3
-                );
-              },
-              { capture: true }
+      const endedListener = domUtils.on(
+        document,
+        "ended",
+        async (evt) => {
+          if (cleaned || !DouYinRouter.isRecommend()) return;
+          const target = evt.target;
+          if (!(target instanceof Element) || target.tagName !== "VIDEO") return;
+          const $activeVideo = target;
+          const $activeContainer = $activeVideo.closest('[data-e2e="feed-active-video"]');
+          if (!$activeContainer || isLiveSlideContainer($activeContainer)) return;
+          if (!$activeContainer.closest(".page-recommend-container")) return;
+          log.success(`视频播放完毕，准备切换至下一个视频`);
+          domUtils.preventEvent(evt);
+          const currentGeneration = ++switchGeneration;
+          const isStale = () => cleaned || currentGeneration !== switchGeneration || !DouYinRouter.isRecommend();
+          const currentVideoSrc = $activeVideo.src;
+          const alreadyInSlideMode = Boolean($activeVideo.closest("#slideMode"));
+          if (isPlayCollection && !alreadyInSlideMode) {
+            const $collectionNextEpisode = $(
+              `xpath:.//div[contains(@class,'under-title-tag')]/descendant::span[contains(text(),"合集")]`,
+              $activeContainer
             );
-          },
-          () => ({
-            pathname: window.location.pathname,
-            isPlayCollection,
-            activeVideoCount,
-            didAttachListener,
-            isFullScan: batch.isFullScan,
-          })
-        );
-      };
-      const stopObserver = DouYinMutationScheduler.register({
-        id: "recommend.automaticContinuousPlayback",
-        scope: "recommend",
-        target: document,
-        config: {
-          subtree: true,
-          childList: true,
+            if ($collectionNextEpisode) {
+              const key = utils.getReactInstance($collectionNextEpisode)?.reactFiber?.return?.key;
+              if (key === "series" || key === "mix" || $collectionNextEpisode.textContent.trim().startsWith("合集：")) {
+                if (!$collectionNextEpisode.parentElement?.parentElement?.textContent.trim().includes("已是最新集")) {
+                  log.success(`点击 合集`);
+                  $collectionNextEpisode.click();
+                  await domUtils.waitNode("#slideMode", 3e3);
+                  if (isStale()) return;
+                  log.success(`合集容器加载完成`);
+                  await utils.sleep(1500);
+                  if (isStale()) return;
+                }
+              }
+            }
+          }
+          if (isStale()) return;
+          CommonUtil.interval(
+            async (isTimeout) => {
+              if (isStale()) return true;
+              const isSlideMode = Boolean($activeVideo.closest("#slideMode"));
+              if (isTimeout) {
+                const { $exit } = queryRelatedModeInfo();
+                if (isSlideMode) {
+                  log.success(`当前视频为合集中的最后一个视频，退出合集并播放下一个视频`);
+                  if ($exit) {
+                    $exit.click();
+                    log.info(`点击退出合集按钮`);
+                    await utils.sleep(1500);
+                  } else log.error(`退出合集失败，未找到退出合集按钮`);
+                } else log.error(`切换视频超时，切换失败`);
+                return true;
+              }
+              const $playingVideo = queryActiveVideo();
+              const playingSrc = $playingVideo?.src;
+              if (isSlideMode) {
+                if (playingSrc && $activeVideo === $playingVideo && currentVideoSrc !== playingSrc) {
+                  log.success("合集-切换视频成功");
+                  return true;
+                }
+              } else if ($activeVideo !== $playingVideo) {
+                log.success("切换视频成功");
+                return true;
+              }
+              switchActiveVideo();
+            },
+            500,
+            5e3
+          );
         },
-        mutationSelectors: ['.page-recommend-container [data-e2e="feed-active-video"]'],
-        immediate: true,
-        minIntervalMs: 100,
-        priority: "frame",
-        run: scanAutoPlayVideo,
-        meta: () => ({
-          pathname: window.location.pathname,
-          isPlayCollection,
-        }),
-      });
+        { capture: true }
+      );
       return [
         () => {
-          stopObserver();
-          const $videos = queryActiveVideo(void 0, true);
-          domUtils.off($videos, "ended");
-          $$(`video[${attrFlagName}]`).forEach(($video) => {
-            domUtils.off($video, "ended");
-            $video.removeAttribute(attrFlagName);
-          });
+          cleaned = true;
+          switchGeneration++;
+          endedListener.off();
         },
         keyboardHookPageUpAndDown.destory,
       ];
     },
     disableVideoSatisfaction() {
       log.info(`禁用视频满意评价`);
-      _unsafeWindow.localStorage.setItem("questionV1", String(Date.now() + 1e3 * 60 * 60 * 24 * 365));
+      const storageScope = new PatchScope({
+        owner: "recommend-disable-satisfaction",
+        onError: (error) => {
+          log.error("禁用视频满意评价 Storage 还原失败", error);
+        },
+      });
+      storageScope.patchStorage(
+        _unsafeWindow.localStorage,
+        "questionV1",
+        String(Date.now() + 1e3 * 60 * 60 * 24 * 365)
+      );
+      return () => {
+        storageScope.restore();
+      };
     },
   };
   var mobile_default =
     '/* 去除顶部的padding距离 */\n#douyin-right-container {\n  padding-top: 0;\n}\n/* 放大放大顶部的综合、视频、用户等header的宽度 */\n#search-content-area > div > div:nth-child(1) > div:nth-child(1) {\n  width: 100vw;\n}\n/* 放大顶部的综合、视频、用户等header */\n#search-content-area > div > div:nth-child(1) > div:nth-child(1) > div {\n  transform: scale(0.8);\n}\n/* 视频宽度 */\nul[data-e2e="scroll-list"] {\n  padding: 0px 10px;\n}\n#sliderVideo {\n  width: -webkit-fill-available;\n}\n/* 距离是顶部导航栏的高度 */\n#search-content-area {\n  margin-top: var(--header-height, 56px);\n}\n/* 从其它页面进入搜索页面，例如路径是/root/search，会出现返回按钮 */\n#douyin-header header {\n  flex-direction: row-reverse !important;\n}\n#douyin-header header > div:nth-child(2) {\n  position: unset !important;\n}\n/* 调整视频列表的宽度 */\n@media screen and (max-width: 550px) {\n  #sliderVideo {\n    width: 100%;\n  }\n  /* 调整顶部搜索框的宽度 */\n  #component-header\n    div[data-click="doubleClick"]\n    > div[data-click="doubleClick"]\n    > div:has(input[data-e2e="searchbar-input"]) {\n    width: -webkit-fill-available;\n    width: -moz-available;\n    padding-right: 0;\n  }\n}\n';
   var DouYinSearchBlock = {
     init() {
-      Panel.execMenuOnce(
-        "douyin-search-shieldReleatedSearches",
-        () => {
-          if (!DouYinRouter.isSearch()) return;
-          return this.shieldReleatedSearches();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "douyin-search-blockAIAsk",
-        () => {
-          if (!DouYinRouter.isSearch()) return;
-          return this.blockAIAsk();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "douyin-search-blockAskAI",
-        () => {
-          if (!DouYinRouter.isSearch()) return;
-          return this.blockAskAI();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "dy-search-blockUserLiveFlashingAvatar",
-        () => {
-          if (!DouYinRouter.isSearch()) return;
-          return this.blockUserLiveFlashingAvatar();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "dy-search-blockKeywordsOptions",
-        () => {
-          if (!DouYinRouter.isSearch()) return;
-          return this.blockKeywordsOptions();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "dy-search-blockSideBar",
-        () => {
-          if (!DouYinRouter.isSearch()) return;
-          return this.blockSideBar();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "dy-search-blockAIAssistant",
-        () => {
-          if (!DouYinRouter.isSearch()) return;
-          return this.blockAIAssistant();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "dy-search-blockColumn",
-        () => {
-          if (!DouYinRouter.isSearch()) return;
-          return this.blockColumn();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "dy-search-blockSingleColumn",
-        () => {
-          if (!DouYinRouter.isSearch()) return;
-          return this.blockSingleColumn();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce(
-        "dy-search-blockFilter",
-        () => {
-          if (!DouYinRouter.isSearch()) return;
-          return this.blockFilter();
-        },
-        void 0,
-        true
-      );
-      this.resizeSearchFilterBar();
+      douYinFeatureRuntime.registerMany([
+        ...[
+          ["douyin-search-shieldReleatedSearches", () => this.shieldReleatedSearches()],
+          ["douyin-search-blockAIAsk", () => this.blockAIAsk()],
+          ["douyin-search-blockAskAI", () => this.blockAskAI()],
+          ["dy-search-blockUserLiveFlashingAvatar", () => this.blockUserLiveFlashingAvatar()],
+          ["dy-search-blockKeywordsOptions", () => this.blockKeywordsOptions()],
+          ["dy-search-blockSideBar", () => this.blockSideBar()],
+          ["dy-search-blockAIAssistant", () => this.blockAIAssistant()],
+          ["dy-search-blockColumn", () => this.blockColumn()],
+          ["dy-search-blockSingleColumn", () => this.blockSingleColumn()],
+          ["dy-search-blockFilter", () => this.blockFilter()],
+        ].map(([key, mountFn]) =>
+          defineMenuFeature({
+            id: `dy-search-block:${key}`,
+            scope: "route",
+            keys: key,
+            matchRoute: (route) => route.isSearch,
+            trackValues: false,
+            mount: mountFn,
+          })
+        ),
+        defineActionFeature({
+          id: "dy-search-resize-filter-bar",
+          scope: "route",
+          matchRoute: (route) => route.isSearch,
+          remountOnRouteChange: true,
+          waitDomReady: true,
+          mount: () => this.resizeSearchFilterBar(),
+        }),
+      ]);
     },
     resizeSearchFilterBar() {
-      domUtils.onReady(() => {
+      if (!DouYinRouter.isSearch()) return;
+      let targetFilterEl = null;
+      let previousInlineWidth = null;
+      const syncWidth = () => {
         if (!DouYinRouter.isSearch()) return;
-        const $searchFilter = $("div:has(+#search-result-container)");
         const $searchResultContainer = $("#search-result-container");
-        if (!$searchFilter) return;
         if (!$searchResultContainer) return;
+        const $prev = $searchResultContainer.previousElementSibling;
+        const $searchFilter = $prev instanceof HTMLElement && $prev.tagName === "DIV" ? $prev : null;
+        if (!$searchFilter) return;
+        if (targetFilterEl !== $searchFilter) {
+          if (targetFilterEl && previousInlineWidth !== null) targetFilterEl.style.width = previousInlineWidth;
+          targetFilterEl = $searchFilter;
+          previousInlineWidth = $searchFilter.style.width;
+        }
         const searchResultContainerWidth = domUtils.width($searchResultContainer);
-        domUtils.css($searchFilter, "width", searchResultContainerWidth + "px");
+        if (searchResultContainerWidth > 0) domUtils.css($searchFilter, "width", searchResultContainerWidth + "px");
+      };
+      const stopObserver = DouYinMutationScheduler.register({
+        id: "search.resizeFilterBar",
+        scope: "search",
+        target: document,
+        config: {
+          childList: true,
+          subtree: true,
+        },
+        mutationSelectors: ["#search-result-container", "#search-content-area"],
+        immediate: true,
+        minIntervalMs: 150,
+        priority: "idle",
+        run: syncWidth,
       });
+      const resizeListener = domUtils.on(window, "resize", syncWidth, { passive: true });
+      return () => {
+        stopObserver();
+        resizeListener.off();
+        if (targetFilterEl && previousInlineWidth !== null) targetFilterEl.style.width = previousInlineWidth;
+        targetFilterEl = null;
+        previousInlineWidth = null;
+      };
     },
     shieldReleatedSearches() {
       log.info("【屏蔽】相关搜索");
@@ -36755,52 +39921,62 @@
       );
     },
   };
-  var DouYinRouterChangeData = {
-    beforeURL: void 0,
-    currentURL: globalThis.location.href,
-  };
   var DouYinSearch = {
     init() {
-      DouYinSearchBlock.init();
-      Panel.execMenu("dy-search-setSearchResultType", (option) => {
-        if (utils.isNull(option.value)) return;
-        if (DouYinRouterChangeData.beforeURL == null || !DouYinRouter.isSearch(DouYinRouterChangeData.beforeURL))
-          this.setSearchResultType(option.value);
-      });
-      Panel.execMenuOnce("dy-search-allowContextMenu", () => {
-        return this.allowContextMenu();
-      });
-      DouYinLifecycle.register("dy-search-mobile-mode", "route", () => {
-        let cleanupMobileMode;
-        const syncMobileMode = (enabled) => {
-          cleanupMobileMode?.();
-          cleanupMobileMode = void 0;
-          if (enabled) cleanupMobileMode = this.mobileMode();
-        };
-        syncMobileMode(Boolean(Panel.getValue("mobileMode")));
-        const listenerId = Panel.addValueChangeListener("mobileMode", (_key, newValue) => {
-          syncMobileMode(Boolean(newValue));
-        });
-        return () => {
-          Panel.removeValueChangeListener(listenerId);
-          cleanupMobileMode?.();
-          cleanupMobileMode = void 0;
-        };
-      });
-      Panel.execMenuOnce(
-        "dy-search-disableClickToEnterFullScreen",
-        () => {
-          if (!DouYinRouter.isSearch()) return;
-          return this.disableClickToEnterFullScreen();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce("dy-search-setSearchResultFilterWithVideoStyle", (option) => {
-        return this.setSearchResultFilterWithVideoStyle(option.value);
+      douYinFeatureRuntime.batch(() => {
+        DouYinSearchBlock.init();
+        douYinFeatureRuntime.registerMany([
+          defineMenuFeature({
+            id: "dy-search-set-result-type",
+            scope: "route",
+            keys: "dy-search-setSearchResultType",
+            matchRoute: (route) => route.isSearch,
+            remountOnRouteChange: true,
+            isEnabled: ({ settings }) => {
+              if (settings.isDisabled("dy-search-setSearchResultType")) return false;
+              const value = settings.get("dy-search-setSearchResultType");
+              return !utils.isNull(value) && Boolean(value);
+            },
+            mount: ({ value, beforeUrl, signal }) => {
+              if (beforeUrl == null || !DouYinRouter.isSearch(beforeUrl))
+                return this.setSearchResultType(value, signal);
+            },
+          }),
+          defineMenuFeature({
+            id: "dy-search-allow-context-menu",
+            scope: "route",
+            keys: "dy-search-allowContextMenu",
+            matchRoute: (route) => route.isSearch,
+            trackValues: false,
+            mount: () => this.allowContextMenu(),
+          }),
+          defineMenuFeature({
+            id: "dy-search-mobile-mode",
+            scope: "route",
+            keys: "mobileMode",
+            matchRoute: (route) => route.isSearch,
+            trackValues: false,
+            mount: () => this.mobileMode(),
+          }),
+          defineMenuFeature({
+            id: "dy-search-disable-click-fullscreen",
+            scope: "route",
+            keys: "dy-search-disableClickToEnterFullScreen",
+            matchRoute: (route) => route.isSearch,
+            trackValues: false,
+            mount: () => this.disableClickToEnterFullScreen(),
+          }),
+          defineMenuFeature({
+            id: "dy-search-result-filter-video-style",
+            scope: "route",
+            keys: "dy-search-setSearchResultFilterWithVideoStyle",
+            matchRoute: (route) => route.isSearch,
+            mount: ({ value }) => this.setSearchResultFilterWithVideoStyle(value),
+          }),
+        ]);
       });
     },
-    setSearchResultType(value) {
+    setSearchResultType(value, signal) {
       log.info(`设置搜索结果类型: ${value}`);
       const typeSelectors = {
         general: '#search-toolbar-container span[data-key="general"]',
@@ -36809,16 +39985,14 @@
         live: '#search-toolbar-container span[data-key="live"]',
       };
       if (!(value in typeSelectors)) throw new Error(`搜索结果类型错误：${value}`);
-      DouYinLifecycle.register("dy-search-set-result-type", "route", () => {
-        let cleaned = false;
-        domUtils.waitNode(typeSelectors[value], 1e4).then(($el) => {
-          if (cleaned || !$el || !DouYinRouter.isSearch()) return;
-          $el.click();
-        });
-        return () => {
-          cleaned = true;
-        };
+      let cleaned = false;
+      domUtils.waitNode(typeSelectors[value], 1e4).then(($el) => {
+        if (cleaned || signal?.aborted || !$el || !DouYinRouter.isSearch()) return;
+        $el.click();
       });
+      return () => {
+        cleaned = true;
+      };
     },
     mobileMode() {
       log.info("搜索-手机模式");
@@ -36881,11 +40055,17 @@
       domUtils.waitNode("#relatedVideoCard", 1e4).then(($relatedVideoCard) => {
         if (cleaned || !$relatedVideoCard) return;
         log.info("评论区展开的className：" + $relatedVideoCard.className);
+        const escapedClassName = $relatedVideoCard.className
+          .replace(/\\/g, "\\\\")
+          .replace(/"/g, '\\"')
+          .replace(/\r/g, "\\d ")
+          .replace(/\n/g, "\\a ")
+          .replace(/\f/g, "\\c ");
         styleElements.push(
           addStyle(`
 					html[data-vertical-screen]
 						#sliderVideo[data-e2e="feed-active-video"]
-						#videoSideBar:has(#relatedVideoCard[class="${$relatedVideoCard.className}"]) {
+						#videoSideBar:has(#relatedVideoCard[class="${escapedClassName}"]) {
 							width: 100vw !important;
 					}`)
         );
@@ -36907,7 +40087,7 @@
         (event, selectorTarget) => {
           if (!DouYinRouter.isSearch()) return;
           domUtils.preventEvent(event);
-          const $video = (selectorTarget.parentElement?.parentElement).querySelector("video");
+          const $video = selectorTarget.parentElement?.parentElement?.querySelector("video");
           if ($video)
             if ($video.paused) {
               $video.play();
@@ -36999,42 +40179,31 @@
     '/* 资料右边的 下载桌面客户端，桌面快捷访问 */\ndiv[data-e2e="user-detail"] div:has(> div > a[href*="douyin-pc"]) {\n  display: none !important;\n}\n';
   var DouYinUserBlockInfo = {
     init() {
-      Panel.execMenuOnce("dy-user-block-name", () => {
-        return this.blockName();
-      });
-      Panel.execMenuOnce("dy-user-block-follow", () => {
-        return this.blockFollow();
-      });
-      Panel.execMenuOnce("dy-user-block-fans", () => {
-        return this.blockFans();
-      });
-      Panel.execMenuOnce("dy-user-block-likes", () => {
-        return this.blockLikes();
-      });
-      Panel.execMenuOnce("dy-user-block-id", () => {
-        return this.blockId();
-      });
-      Panel.execMenuOnce("dy-user-block-ip", () => {
-        return this.blockIp();
-      });
-      Panel.execMenuOnce("dy-user-block-age", () => {
-        return this.blockAge();
-      });
-      Panel.execMenuOnce("dy-user-block-intro", () => {
-        return this.blockIntro();
-      });
-      Panel.execMenuOnce("dy-user-block-shareHomeButton", () => {
-        return this.shareHomeButton();
-      });
-      Panel.execMenuOnce("dy-user-block-moreButton", () => {
-        return this.moreButton();
-      });
-      Panel.execMenuOnce("dy-user-block-followButton", () => {
-        return this.followButton();
-      });
-      Panel.execMenuOnce("dy-user-block-messageButton", () => {
-        return this.messageButton();
-      });
+      douYinFeatureRuntime.registerMany(
+        [
+          ["dy-user-block-name", () => this.blockName()],
+          ["dy-user-block-follow", () => this.blockFollow()],
+          ["dy-user-block-fans", () => this.blockFans()],
+          ["dy-user-block-likes", () => this.blockLikes()],
+          ["dy-user-block-id", () => this.blockId()],
+          ["dy-user-block-ip", () => this.blockIp()],
+          ["dy-user-block-age", () => this.blockAge()],
+          ["dy-user-block-intro", () => this.blockIntro()],
+          ["dy-user-block-shareHomeButton", () => this.shareHomeButton()],
+          ["dy-user-block-moreButton", () => this.moreButton()],
+          ["dy-user-block-followButton", () => this.followButton()],
+          ["dy-user-block-messageButton", () => this.messageButton()],
+        ].map(([key, mountFn]) =>
+          defineMenuFeature({
+            id: `dy-user-block-info:${key}`,
+            scope: "route",
+            keys: key,
+            matchRoute: (route) => route.isUser && !route.isSearch,
+            trackValues: false,
+            mount: mountFn,
+          })
+        )
+      );
     },
     blockName() {
       log.info(`【屏蔽】用户名`);
@@ -37066,7 +40235,7 @@
     },
     blockIntro() {
       log.info(`【屏蔽】介绍`);
-      return addBlockCSS('[data-e2e="user-detail"] [data-e2e="user-info"] ');
+      return addBlockCSS('[data-e2e="user-detail"] [data-e2e="user-info"] > div.t_m2gjO6');
     },
     shareHomeButton() {
       log.info(`【屏蔽】分享主页`);
@@ -37090,16 +40259,27 @@
   };
   var DouYinUserBlockWork = {
     init() {
-      Panel.execMoreMenuOnce(
-        [
-          ["dy-user-works-block-works", () => this.blockWorks()],
-          ["dy-user-works-block-recommend", () => this.blockRecommend()],
-          ["dy-user-works-block-likes", () => this.blockLikes()],
-        ],
-        () => {
-          return addBlockCSS("#user-tabbar");
-        }
-      );
+      const keys = ["dy-user-works-block-works", "dy-user-works-block-recommend", "dy-user-works-block-likes"];
+      douYinFeatureRuntime.register({
+        id: "dy-user-works-block",
+        scope: "route",
+        settings: keys,
+        matchRoute: (route) => route.isUser && !route.isSearch,
+        resolveStateKey: ({ settings }) => {
+          const flags = keys.map((key) => settings.isEnabled(key));
+          if (flags.every((flag) => !flag)) return null;
+          return flags.every(Boolean) ? "all" : flags.map((flag) => (flag ? "1" : "0")).join("");
+        },
+        mount: ({ settings }) => {
+          const [works, recommend, likes] = keys.map((key) => settings.isEnabled(key));
+          if (works && recommend && likes) return addBlockCSS("#user-tabbar");
+          const results = [];
+          if (works) results.push(this.blockWorks());
+          if (recommend) results.push(this.blockRecommend());
+          if (likes) results.push(this.blockLikes());
+          return results;
+        },
+      });
     },
     blockWorks() {
       log.info(`【屏蔽】作品`);
@@ -37122,61 +40302,92 @@
   };
   var DouYinUser = {
     init() {
-      DouYinLifecycle.register("dy-user-block-css", "route", () => addStyle(block_default$6));
-      DouYinUserBlock.init();
-      domUtils.onReady(() => {
-        if (!DouYinRouter.isUser()) return;
-        Panel.execMenu("dy-user-addShowUserUID", () => {
-          return this.addShowUserUID();
-        });
+      douYinFeatureRuntime.batch(() => {
+        DouYinUserBlock.init();
+        douYinFeatureRuntime.registerMany([
+          defineActionFeature({
+            id: "dy-user-block-css",
+            scope: "route",
+            matchRoute: (route) => route.isUser && !route.isSearch,
+            mount: () => addStyle(block_default$6),
+          }),
+          defineMenuFeature({
+            id: "dy-user-add-show-uid",
+            scope: "route",
+            keys: "dy-user-addShowUserUID",
+            matchRoute: (route) => route.isUser && !route.isSearch,
+            remountOnRouteChange: true,
+            waitDomReady: true,
+            trackValues: false,
+            mount: ({ signal }) => this.addShowUserUID(signal),
+          }),
+        ]);
       });
     },
-    addShowUserUID() {
+    addShowUserUID(signal) {
       const nodeClassName = "gm-user-uid";
-      ReactUtils.waitReactPropsToSet(`[data-e2e="user-detail"] [data-e2e="user-info"]`, "reactFiber", {
-        msg: "显示UID",
-        check(reactInstance) {
-          return typeof reactInstance?.return?.memoizedProps?.userInfo?.uid === "string";
+      let clickOff;
+      ReactUtils.waitReactPropsToSet(
+        `[data-e2e="user-detail"] [data-e2e="user-info"]`,
+        "reactFiber",
+        {
+          msg: "显示UID",
+          check(reactInstance) {
+            return typeof reactInstance?.return?.memoizedProps?.userInfo?.uid === "string";
+          },
+          set(reactInstance, $target) {
+            if (signal?.aborted || !DouYinRouter.isUser()) return;
+            const uid = reactInstance?.return?.memoizedProps?.userInfo?.uid;
+            clickOff?.();
+            clickOff = void 0;
+            domUtils.remove($target.querySelectorAll(`.${nodeClassName}`));
+            const $userUID = domUtils.createElement(
+              "p",
+              { className: nodeClassName },
+              {
+                style:
+                  "color: var(--color-text-t3);margin-right: 20px;font-size: 12px;line-height: 20px;cursor: pointer;",
+              }
+            );
+            const $uidSpan = document.createElement("span");
+            $uidSpan.textContent = `UID：${uid}`;
+            $userUID.appendChild($uidSpan);
+            clickOff = domUtils.on($userUID, "click", (event) => {
+              domUtils.preventEvent(event);
+              utils.copy(uid);
+              qmsg.success("复制成功");
+            }).off;
+            $target.appendChild($userUID);
+          },
         },
-        set(reactInstance, $target) {
-          if (!DouYinRouter.isUser()) return;
-          const uid = reactInstance?.return?.memoizedProps?.userInfo?.uid;
-          domUtils.remove($target.querySelectorAll(`.${nodeClassName}`));
-          const $userUID = domUtils.createElement(
-            "p",
-            {
-              className: nodeClassName,
-              innerHTML: `
-							<span>UID：${uid}</span>
-						`,
-            },
-            {
-              style:
-                "color: var(--color-text-t3);margin-right: 20px;font-size: 12px;line-height: 20px;cursor: pointer;",
-            }
-          );
-          domUtils.on($userUID, "click", (event) => {
-            domUtils.preventEvent(event);
-            utils.copy(uid);
-            qmsg.success("复制成功");
-          });
-          $target.appendChild($userUID);
-        },
-      });
+        { signal }
+      );
+      return () => {
+        clickOff?.();
+        clickOff = void 0;
+        domUtils.remove(`.${nodeClassName}`);
+      };
     },
   };
   var block_default$5 =
     '/* 单个视频页面右侧的 下载客户端，桌面快捷访问 */\ndiv[data-e2e="video-detail"] div > :has(> div:last-child > a[href*="douyin-pc-web"]) {\n  display: none !important;\n}\n';
   var DouYinVideo = {
     init() {
-      DouYinLifecycle.register("dy-video-block-css", "route", () => addStyle(block_default$5));
+      douYinFeatureRuntime.register(
+        defineActionFeature({
+          id: "dy-video-block-css",
+          scope: "route",
+          matchRoute: (route) => route.isVideo,
+          mount: () => addStyle(block_default$5),
+        })
+      );
     },
   };
   function addVideoFilterParseButton(options) {
     const { state, getFilterRules, getRuleViewInstance, getTemplateData, showView } = options;
     const filterBase = state.filterBase;
     const onClick = async ($container) => {
-      const awemeInfo = extractAwemeInfoFromElement($container);
+      const { awemeInfo } = douYinPlayerRuntime.resolveAwemeIdentity($container);
       if (awemeInfo == null) {
         qmsg.error("未获取到awemeInfo信息");
         return;
@@ -37186,6 +40397,7 @@
         return;
       }
       let transformAwemeInfo;
+      let sourceAwemeInfo = awemeInfo;
       let isFromNetWork = false;
       log.info("DOM上的的awemeInfo: ", awemeInfo);
       const transformAwemeInfoWithDOM = filterBase.parseAwemeInfoDictData(awemeInfo, "dom", false);
@@ -37195,14 +40407,21 @@
       if (hotNetworkEntry) {
         isFromNetWork = true;
         transformAwemeInfo = hotNetworkEntry.transformAwemeInfo;
+        sourceAwemeInfo = hotNetworkEntry.awemeInfo;
         log.info(`网络请求的awemeInfo: `, hotNetworkEntry.awemeInfo);
         log.info(`网络请求解析出的transformAwemeInfo: `, hotNetworkEntry.transformAwemeInfo);
       } else if (typeof domAwemeId === "string" && state.networkAwemeInfoMap.has(domAwemeId)) {
         isFromNetWork = true;
         const awemeInfoMapData = state.networkAwemeInfoMap.get(domAwemeId);
-        transformAwemeInfo = filterBase.parseAwemeInfoDictData(awemeInfoMapData.awemeInfo, "network", false);
-        log.info(`网络请求的awemeInfo: `, awemeInfoMapData.awemeInfo);
-        log.info(`网络请求解析出的transformAwemeInfo: `, transformAwemeInfo);
+        if (awemeInfoMapData) {
+          transformAwemeInfo = awemeInfoMapData.transformAwemeInfo;
+          sourceAwemeInfo = awemeInfoMapData.awemeInfo;
+          log.info(`网络请求的awemeInfo: `, awemeInfoMapData.awemeInfo);
+          log.info(`网络请求解析出的transformAwemeInfo: `, transformAwemeInfo);
+        } else {
+          transformAwemeInfo = transformAwemeInfoWithDOM;
+          isFromNetWork = false;
+        }
       } else transformAwemeInfo = transformAwemeInfoWithDOM;
       let targetFilterOption = [];
       let isHasMatchedRules = false;
@@ -37217,7 +40436,14 @@
         targetFilterOption = targetFilterOption.concat(matchedFilterOption);
       } else {
         const filterRules = getFilterRules();
-        const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "dom", true, "dom");
+        const sourceType = isFromNetWork ? "network" : "dom";
+        const filterResult = await filterBase.checkAwemeInfoIsFilter(
+          filterRules,
+          sourceAwemeInfo,
+          sourceType,
+          true,
+          sourceType
+        );
         if (filterResult.matchedFilterRule.length) {
           isHasMatchedRules = true;
           targetFilterOption = targetFilterOption.concat(filterResult.matchedFilterRule);
@@ -37326,26 +40552,30 @@
       order: 20,
       targetKinds: ["video", "live"],
       mount({ controlsRoot, isDyPlayer, targetKind }) {
-        let $btn = controlsRoot.querySelector(".gm-video-filter-parse-btn");
-        if (!$btn) {
-          $btn = createButton(targetKind === "live" ? false : isDyPlayer);
-          domUtils.on($btn, "click", async (event) => {
-            domUtils.preventEvent(event);
-            const containerSelector = targetKind === "live" ? '[data-e2e="feed-live"]' : ".basePlayerContainer";
-            const $targetContainer = controlsRoot.closest(containerSelector);
-            if (!$targetContainer) {
-              qmsg.error(`未找到${containerSelector}`);
-              return;
-            }
-            try {
-              await onClick($targetContainer);
-            } catch (error) {
-              log.error("视频过滤器解析信息失败", error);
-              qmsg.error(`解析视频信息失败：${error instanceof Error ? error.message : String(error)}`);
-            }
-          });
-        }
-        return $btn;
+        controlsRoot.querySelector(".gm-video-filter-parse-btn")?.remove();
+        const $btn = createButton(targetKind === "live" ? false : isDyPlayer);
+        const listener = domUtils.on($btn, "click", async (event) => {
+          domUtils.preventEvent(event);
+          const containerSelector = targetKind === "live" ? '[data-e2e="feed-live"]' : ".basePlayerContainer";
+          const $targetContainer = controlsRoot.closest(containerSelector);
+          if (!$targetContainer) {
+            qmsg.error(`未找到${containerSelector}`);
+            return;
+          }
+          try {
+            await onClick($targetContainer);
+          } catch (error) {
+            log.error("视频过滤器解析信息失败", error);
+            qmsg.error(`解析视频信息失败：${error instanceof Error ? error.message : String(error)}`);
+          }
+        });
+        return {
+          element: $btn,
+          cleanup() {
+            listener.off();
+            $btn.remove();
+          },
+        };
       },
       unmount() {
         domUtils.remove(".gm-video-filter-parse-btn");
@@ -37353,7 +40583,7 @@
     });
     return [
       addStyle(`
-      xg-icon .xg-tips,
+      xg-icon.gm-video-filter-parse-btn .xg-tips,
       [data-e2e="living-container"] .gm-video-filter-parse-btn{
         display: none;
       }
@@ -38450,11 +41680,18 @@
       },
     };
   };
+  var preserveNonFormRuleOptionFields = (target, source) => {
+    if (!source) return target;
+    if (source.matchMode != null) target.matchMode = source.matchMode;
+    if (Array.isArray(source.requiredFields)) target.requiredFields = [...source.requiredFields];
+    return target;
+  };
   function createVideoFilterRuleView(
     state = DouYinVideoFilterState,
     getTemplateData = createVideoFilterRuleTemplateData
   ) {
     const panelHandlerComponents = __pops__.fn.PanelHandlerComponents();
+    const dynamicOptionSourceMap = new WeakMap();
     const ruleViewOption = {
       title: "视频过滤器",
       data: () => {
@@ -38650,6 +41887,7 @@
 									<ul class="dynamic-forms"></ul>
 								`,
               });
+              dynamicOptionSourceMap.set($dynamicUListContainer, dynamicData);
               const $dynamicDelete = $dynamicUListContainer.querySelector(".dynamic-control-delete");
               domUtils.on($dynamicDelete, "click", (event) => {
                 domUtils.preventEvent(event);
@@ -38679,7 +41917,10 @@
           onsubmit: async ($form, isEdit, editData) => {
             const $ulist_li = $form.querySelectorAll(".rule-form-ulist > li");
             const data = getTemplateData();
-            if (isEdit) data.uuid = editData.uuid;
+            if (isEdit && editData) {
+              data.uuid = editData.uuid;
+              preserveNonFormRuleOptionFields(data.data, editData.data);
+            }
             $ulist_li.forEach(($li) => {
               const viewConfig = Reflect.get($li, panelHandlerComponents.$data.nodeStoreConfigKey);
               if (!viewConfig) return;
@@ -38706,6 +41947,7 @@
                 const value = storageApi.get(key, defaultValue);
                 Reflect.set(dynamicData, key, value);
               });
+              preserveNonFormRuleOptionFields(dynamicData, dynamicOptionSourceMap.get($inner));
               data.dynamicData.push(dynamicData);
             });
             if (data.name.trim() === "") {
@@ -38962,34 +42204,47 @@
     $key: { ENABLE_KEY: DOUYIN_VIDEO_FILTER_ENABLE_KEY },
     $data: DouYinVideoFilterState,
     init() {
-      if (DouYinRouter.isLive()) {
-        DouYinLifecycle.cleanup("dy-video-filter-network-hook", "feature");
-        DouYinLifecycle.cleanup("dy-video-filter-parse-button", "feature");
-        Panel.deleteExecMenuOnce(this.$key.ENABLE_KEY);
-        Panel.deleteExecMenuOnce(DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key);
-        this.destroyDynamicValues();
-        return;
-      }
-      this.ensureDynamicValues();
-      this.execFilter();
-      domUtils.onReady(() => {
-        if (DouYinRouter.isLive()) return;
-        Panel.execMenuOnce(DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key, () => {
-          return this.registerFeatureLifecycle("dy-video-filter-parse-button", () => this.addParseButton());
-        });
-      });
+      douYinFeatureRuntime.registerMany([
+        defineActionFeature({
+          id: "dy-video-filter-dynamic-values",
+          scope: "route",
+          order: -20,
+          matchRoute: isDouYinNonLiveIndexRoute,
+          mount: () => {
+            this.ensureDynamicValues();
+            return () => {
+              this.destroyDynamicValues();
+            };
+          },
+        }),
+        defineMenuFeature({
+          id: "dy-video-filter-network-hook",
+          scope: "route",
+          order: -10,
+          keys: this.$key.ENABLE_KEY,
+          matchRoute: isDouYinNonLiveIndexRoute,
+          trackValues: false,
+          mount: () => {
+            log.info(`执行视频过滤器`);
+            return registerVideoFilterNetworkHook(this.$data);
+          },
+        }),
+        defineMenuFeature({
+          id: "dy-video-filter-parse-button",
+          scope: "route",
+          keys: DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key,
+          matchRoute: isDouYinNonLiveIndexRoute,
+          waitDomReady: true,
+          trackValues: false,
+          mount: () => this.addParseButton(),
+        }),
+      ]);
     },
     ensureDynamicValues() {
       this.$data.ensureDynamicValues();
     },
     destroyDynamicValues() {
       this.$data.destroyDynamicValues();
-    },
-    registerFeatureLifecycle(id, run) {
-      DouYinLifecycle.register(id, "feature", run);
-      return () => {
-        DouYinLifecycle.cleanup(id, "feature");
-      };
     },
     trimNetworkAwemeInfoMap(maxLength) {
       return this.$data.trimNetworkAwemeInfoMap(maxLength);
@@ -39001,12 +42256,20 @@
       return this.$data.getFilterRules(scopeName, useEnableRule);
     },
     execFilter() {
-      Panel.execMenuOnce(this.$key.ENABLE_KEY, () => {
-        log.info(`执行视频过滤器`);
-        return this.registerFeatureLifecycle("dy-video-filter-network-hook", () => {
-          return registerVideoFilterNetworkHook(this.$data);
-        });
-      });
+      douYinFeatureRuntime.register(
+        defineMenuFeature({
+          id: "dy-video-filter-network-hook",
+          scope: "route",
+          order: -10,
+          keys: this.$key.ENABLE_KEY,
+          matchRoute: isDouYinNonLiveIndexRoute,
+          trackValues: false,
+          mount: () => {
+            log.info(`执行视频过滤器`);
+            return registerVideoFilterNetworkHook(this.$data);
+          },
+        })
+      );
     },
     addParseButton() {
       return addVideoFilterParseButton({
@@ -39050,10 +42313,102 @@
       return "https://www.douyin.com/search/" + encodeURIComponent(searchText);
     },
   };
+  var DouYinRouterChangeData = {
+    beforeURL: void 0,
+    currentURL: globalThis.location.href,
+  };
+  var abortableSleep = (ms, signal, shouldAbort) => {
+    if (signal?.aborted || shouldAbort?.()) return Promise.resolve();
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timerId);
+        signal?.removeEventListener("abort", finish);
+        window.removeEventListener("wb_url_change", onRouteChange);
+        window.removeEventListener("popstate", onRouteChange);
+        resolve();
+      };
+      const onRouteChange = () => {
+        if (shouldAbort?.()) finish();
+      };
+      const timerId = setTimeout(finish, ms);
+      signal?.addEventListener("abort", finish, { once: true });
+      if (shouldAbort) {
+        window.addEventListener("wb_url_change", onRouteChange);
+        window.addEventListener("popstate", onRouteChange);
+      }
+    });
+  };
+  var waitNodeAbortable = async (selector, timeoutMs, signal, shouldAbort) => {
+    if (signal?.aborted || shouldAbort?.()) return null;
+    const existing = $(selector);
+    if (existing) return existing;
+    return new Promise((resolve) => {
+      let settled = false;
+      let stopObserver;
+      let timerId;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        if (timerId != null) {
+          clearTimeout(timerId);
+          timerId = void 0;
+        }
+        signal?.removeEventListener("abort", onAbort);
+        window.removeEventListener("wb_url_change", onRouteChange);
+        window.removeEventListener("popstate", onRouteChange);
+        stopObserver?.();
+        stopObserver = void 0;
+        resolve(value);
+      };
+      const onAbort = () => {
+        finish(null);
+      };
+      const onRouteChange = () => {
+        if (shouldAbort?.()) finish(null);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (shouldAbort) {
+        window.addEventListener("wb_url_change", onRouteChange);
+        window.addEventListener("popstate", onRouteChange);
+      }
+      stopObserver = DouYinMutationScheduler.register({
+        id: "chat.waitConversationList",
+        scope: "common",
+        target: document,
+        config: {
+          childList: true,
+          subtree: true,
+        },
+        mutationSelectors: [selector, ".conversationConversationListwrapper"],
+        immediate: true,
+        minIntervalMs: 150,
+        priority: "idle",
+        run: () => {
+          if (signal?.aborted || shouldAbort?.()) {
+            finish(null);
+            return;
+          }
+          const $found = $(selector);
+          if ($found) finish($found);
+        },
+      });
+      if (settled) {
+        stopObserver();
+        stopObserver = void 0;
+        return;
+      }
+      timerId = setTimeout(() => {
+        finish(null);
+      }, timeoutMs);
+    });
+  };
   var DyChat = {
     init() {},
-    async autoKeepTheSparkAlive() {
-      if (!CommonUtil.isTopWindow()) return;
+    async autoKeepTheSparkAlive(signal) {
+      if (!CommonUtil.isTopWindow() || signal?.aborted) return;
       const execTimeKey = "dy-chat-autoKeepTheSparkAlive-latestRunTimeStamp";
       const latestRunTime = Panel.getValue(execTimeKey);
       if (
@@ -39077,8 +42432,23 @@
         })
         .filter((it) => it != null);
       if (needRunUserList.length !== 0) {
-        await domUtils.onReady();
-        if (!DouYinRouter.isChat()) return;
+        const isCancelled = () => Boolean(signal?.aborted || !DouYinRouter.isChat());
+        await new Promise((resolve) => {
+          if (isCancelled()) {
+            resolve();
+            return;
+          }
+          let done = false;
+          const finishReady = () => {
+            if (done) return;
+            done = true;
+            signal?.removeEventListener("abort", finishReady);
+            resolve();
+          };
+          signal?.addEventListener("abort", finishReady, { once: true });
+          onDomReady(finishReady, signal);
+        });
+        if (isCancelled()) return;
         const getFireTip = (text) => {
           const message = `
             <div style="text-align: center;">「续火花」</div>
@@ -39093,186 +42463,190 @@
           log.info(message);
           return message;
         };
-        let abortedByRoute = false;
-        const $loading = qmsg.loading(getFireTip("正在获取消息列表中，请稍后..."), {
-          onClose() {
-            if (!abortedByRoute) Panel.setValue(execTimeKey, Date.now());
-          },
-        });
-        await domUtils.waitNode('.conversationConversationListwrapper [data-e2e="conversation-item"]', 6e4);
-        if (!DouYinRouter.isChat()) {
-          abortedByRoute = true;
+        const $loading = qmsg.loading(getFireTip("正在获取消息列表中，请稍后..."));
+        const onAbort = () => {
           $loading.close();
-          return;
-        }
-        log.info(`自动续火花`);
-        const chatUserList = [];
-        $$('[data-e2e="conversation-item"]').forEach(($item) => {
-          const reactFiber = utils.getReactInstance($item).reactFiber;
-          if (!reactFiber) return;
-          const conversation = reactFiber?.return?.memoizedProps?.conversation;
-          if (!conversation) return;
-          const uid = conversation?.toParticipantUserId;
-          const userId = conversation?.toParticipantSecUserId;
-          const latestChatTime =
-            conversation?.myLastVisibleMessage?.createdAt || conversation?.myLastMessage?.createdAt;
-          chatUserList.push({
-            $el: $item,
-            itemInfo: conversation,
-            userInfo: {
-              uid,
-              userId,
-              latestChatTime,
-              latestChatTimeStr: utils.formatTime(latestChatTime),
-            },
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
+        let completedAll = false;
+        try {
+          await waitNodeAbortable(
+            '.conversationConversationListwrapper [data-e2e="conversation-item"]',
+            6e4,
+            signal,
+            isCancelled
+          );
+          if (isCancelled()) return;
+          log.info(`自动续火花`);
+          const chatUserList = [];
+          $$('[data-e2e="conversation-item"]').forEach(($item) => {
+            const reactFiber = utils.getReactInstance($item).reactFiber;
+            if (!reactFiber) return;
+            const conversation = reactFiber?.return?.memoizedProps?.conversation;
+            if (!conversation) return;
+            const uid = conversation?.toParticipantUserId;
+            const userId = conversation?.toParticipantSecUserId;
+            const latestChatTime =
+              conversation?.myLastVisibleMessage?.createdAt ?? conversation?.myLastMessage?.createdAt;
+            const hasLatestChatTime = latestChatTime != null && latestChatTime !== "";
+            chatUserList.push({
+              $el: $item,
+              itemInfo: conversation,
+              userInfo: {
+                uid,
+                userId,
+                latestChatTime: hasLatestChatTime ? latestChatTime : void 0,
+                latestChatTimeStr: hasLatestChatTime ? utils.formatTime(latestChatTime) : "暂无记录",
+              },
+            });
           });
-        });
-        if (!chatUserList.length) {
-          $loading.close();
-          qmsg.error("获取消息列表失败");
-          return;
-        }
-        const sendText = Panel.getValue("dy-chat-autoKeepTheSparkAlive-sendText", "续火花");
-        let isRunCount = 0;
-        let successCount = 0;
-        let failCount = 0;
-        for (const runUserItem of needRunUserList) {
-          if (!DouYinRouter.isChat()) {
-            abortedByRoute = true;
-            $loading.close();
+          if (!chatUserList.length) {
+            qmsg.error("获取消息列表失败");
             return;
           }
-          isRunCount++;
-          const userItem = chatUserList.find((it) => it.userInfo.uid.toString() === runUserItem.toString());
-          if (!userItem) {
-            failCount++;
+          const sendText = Panel.getValue("dy-chat-autoKeepTheSparkAlive-sendText", "续火花");
+          let isRunCount = 0;
+          let successCount = 0;
+          let failCount = 0;
+          const esc = DouYinUtils.escapeHtml;
+          for (const runUserItem of needRunUserList) {
+            if (isCancelled()) return;
+            isRunCount++;
+            const userItem = chatUserList.find(
+              (it) => it.userInfo.uid != null && String(it.userInfo.uid) === String(runUserItem)
+            );
+            if (!userItem) {
+              failCount++;
+              $loading.setHTML(
+                getFireTip(`
+          <div style="text-align: left;">
+            <p>进度：${isRunCount}/${needRunUserList.length}</p>
+            <p>成功：${successCount} 失败：${failCount}</p>
+            <p>用户id：${esc(runUserItem)}</p>
+            <p>日志：未找到该用户，3s后执行下一个</p>
+          </div>
+        `)
+              );
+              log.error(`消息列表中未找到用户id为${runUserItem}的用户`);
+              await abortableSleep(3e3, signal, isCancelled);
+              continue;
+            }
+            if (
+              userItem.userInfo.latestChatTime != null &&
+              utils.formatTime(userItem.userInfo.latestChatTime, "yyyy-MM-dd") ===
+                utils.formatTime(new Date(), "yyyy-MM-dd")
+            ) {
+              successCount++;
+              $loading.setHTML(
+                getFireTip(`
+          <div style="text-align: left;">
+            <p>进度：${isRunCount}/${needRunUserList.length}</p>
+            <p>成功：${successCount} 失败：${failCount}</p>
+            <p>用户id：${esc(runUserItem)}</p>
+            <p>日志：该用户今日已发送消息，3s后执行下一个</p>
+          </div>
+        `)
+              );
+              await abortableSleep(3e3, signal, isCancelled);
+              continue;
+            }
             $loading.setHTML(
               getFireTip(`
           <div style="text-align: left;">
             <p>进度：${isRunCount}/${needRunUserList.length}</p>
             <p>成功：${successCount} 失败：${failCount}</p>
-            <p>用户id：${runUserItem}</p>
-            <p>日志：未找到该用户，3s后执行下一个</p>
+            <p>用户id：${esc(userItem.userInfo.uid)}</p>
+            <p>最后聊天时间：${esc(userItem.userInfo.latestChatTimeStr)}</p>
+            <p>日志：正在等待进入聊天窗口，请稍后...</p>
           </div>
         `)
             );
-            log.error(`消息列表中未找到用户id为${runUserItem}的用户`);
-            await utils.sleep(3e3);
-            continue;
-          }
-          if (
-            utils.formatTime(userItem.userInfo.latestChatTime, "yyyy-MM-dd") ===
-            utils.formatTime(new Date(), "yyyy-MM-dd")
-          ) {
+            DouYinUtils.simulateClick(userItem.$el);
+            if (!$(".componentsRightPanelwrapper")) {
+              failCount++;
+              qmsg.error("获取聊天窗口失败");
+              continue;
+            }
+            await abortableSleep(3e3, signal, isCancelled);
+            if (isCancelled()) return;
+            $loading.setHTML(
+              getFireTip(`
+          <div style="text-align: left;">
+            <p>进度：${isRunCount}/${needRunUserList.length}</p>
+            <p>成功：${successCount} 失败：${failCount}</p>
+            <p>用户id：${esc(userItem.userInfo.uid)}</p>
+            <p>最后聊天时间：${esc(userItem.userInfo.latestChatTimeStr)}</p>
+            <p>日志：发送消息中，请稍后...</p>
+          </div>
+        `)
+            );
+            const $editor = $(".editor-kit-container");
+            if (!$editor) {
+              failCount++;
+              qmsg.error("获取editor元素失败");
+              continue;
+            }
+            const editor = utils.getReactInstance($editor).reactFiber?.return?.memoizedProps?.editor;
+            if (!editor) {
+              failCount++;
+              qmsg.error("获取editor实例失败");
+              continue;
+            }
+            if (typeof editor?.setHTML !== "function") {
+              failCount++;
+              qmsg.error("获取editor实例的setHTML函数失败");
+              continue;
+            }
+            editor?.setHTML(sendText);
+            const $sendBtn = $(".messageMsgInputpublishBtn");
+            if (!$sendBtn) {
+              failCount++;
+              qmsg.error("获取发送按钮失败");
+              continue;
+            }
+            await abortableSleep(1e3, signal, isCancelled);
+            if (isCancelled()) return;
+            DouYinUtils.simulateClick($sendBtn);
             successCount++;
             $loading.setHTML(
               getFireTip(`
           <div style="text-align: left;">
             <p>进度：${isRunCount}/${needRunUserList.length}</p>
             <p>成功：${successCount} 失败：${failCount}</p>
-            <p>用户id：${runUserItem}</p>
-            <p>日志：该用户今日已发送消息，3s后执行下一个</p>
-          </div>
-        `)
-            );
-            await utils.sleep(3e3);
-            continue;
-          }
-          $loading.setHTML(
-            getFireTip(`
-          <div style="text-align: left;">
-            <p>进度：${isRunCount}/${needRunUserList.length}</p>
-            <p>成功：${successCount} 失败：${failCount}</p>
-            <p>用户id：${userItem.userInfo.uid}</p>
-            <p>最后聊天时间：${userItem.userInfo.latestChatTimeStr}</p>
-            <p>日志：正在等待进入聊天窗口，请稍后...</p>
-          </div>
-        `)
-          );
-          DouYinUtils.simulateClick(userItem.$el);
-          if (!$(".componentsRightPanelwrapper")) {
-            qmsg.error("获取聊天窗口失败");
-            $loading.close();
-            return;
-          }
-          await utils.sleep(3e3);
-          if (!DouYinRouter.isChat()) {
-            abortedByRoute = true;
-            $loading.close();
-            return;
-          }
-          $loading.setHTML(
-            getFireTip(`
-          <div style="text-align: left;">
-            <p>进度：${isRunCount}/${needRunUserList.length}</p>
-            <p>成功：${successCount} 失败：${failCount}</p>
-            <p>用户id：${userItem.userInfo.uid}</p>
-            <p>最后聊天时间：${userItem.userInfo.latestChatTimeStr}</p>
-            <p>日志：发送消息中，请稍后...</p>
-          </div>
-        `)
-          );
-          const $editor = $(".editor-kit-container");
-          if (!$editor) {
-            qmsg.error("获取editor元素失败");
-            $loading.close();
-            return;
-          }
-          const editor = utils.getReactInstance($editor).reactFiber?.return?.memoizedProps?.editor;
-          if (!editor) {
-            qmsg.error("获取editor实例失败");
-            $loading.close();
-            return;
-          }
-          if (typeof editor?.setHTML !== "function") {
-            qmsg.error("获取editor实例的setHTML函数失败");
-            $loading.close();
-            return;
-          }
-          editor?.setHTML(sendText);
-          const $sendBtn = $(".messageMsgInputpublishBtn");
-          if (!$sendBtn) {
-            qmsg.error("获取发送按钮失败");
-            $loading.close();
-            return;
-          }
-          await utils.sleep(1e3);
-          if (!DouYinRouter.isChat()) {
-            abortedByRoute = true;
-            $loading.close();
-            return;
-          }
-          DouYinUtils.simulateClick($sendBtn);
-          successCount++;
-          $loading.setHTML(
-            getFireTip(`
-          <div style="text-align: left;">
-            <p>进度：${isRunCount}/${needRunUserList.length}</p>
-            <p>成功：${successCount} 失败：${failCount}</p>
-            <p>用户id：${userItem.userInfo.uid}</p>
-            <p>最后聊天时间：${userItem.userInfo.latestChatTimeStr}</p>
+            <p>用户id：${esc(userItem.userInfo.uid)}</p>
+            <p>最后聊天时间：${esc(userItem.userInfo.latestChatTimeStr)}</p>
             <p>日志：已发送消息，3s后执行下一个</p>
           </div>
         `)
-          );
-          await utils.sleep(3e3);
-        }
-        qmsg.info("续火花执行完毕");
-        $loading.setHTML(
-          getFireTip(`
+            );
+            await abortableSleep(3e3, signal, isCancelled);
+          }
+          if (isCancelled()) return;
+          if (successCount > 0) {
+            completedAll = true;
+            Panel.setValue(execTimeKey, Date.now());
+            qmsg.info("续火花执行完毕");
+            $loading.setHTML(
+              getFireTip(`
           <div style="text-align: left;">
             <p>进度：${isRunCount}/${needRunUserList.length}</p>
             <p>成功：${successCount} 失败：${failCount}</p>
             <p>日志：已全部执行完毕，5s后自动关闭该消息提示</p>
           </div>
         `)
-        );
-        await utils.sleep(5e3);
-        $loading.close();
+            );
+            await abortableSleep(5e3, signal, isCancelled);
+          } else log.warn("自动续火花：本次未成功处理任何目标用户，不记录今日完成状态");
+        } finally {
+          signal?.removeEventListener("abort", onAbort);
+          $loading.close();
+          if (!completedAll && signal?.aborted) log.info("自动续火花：已中止执行");
+        }
       }
     },
   };
   var DouYin = {
+    __featuresRegistered: false,
     init() {
       if (!(DouYinRouter.isIndex() || DouYinRouter.isLive()) || DouYinRouter.isLiveUCenter()) {
         if (!CommonUtil.isTopWindow()) {
@@ -39282,109 +42656,141 @@
         log.error("当前仅主站和直播页面支持");
         return;
       }
-      DouYinLifecycle.register(
-        "douyin-global-init",
-        "global",
-        () => {
-          DouYinPerformance.measure("douyin.global.init", () => this.initGlobalScope());
-        },
-        { singleton: true }
-      );
-      DouYinLifecycle.register("douyin-route-init", "route", () => {
-        DouYinPerformance.measure("douyin.route.init", () => this.initRouteScope());
+      const route = DouYinRouter.getSnapshot();
+      const beforeUrl = DouYinRouterChangeData.beforeURL ?? null;
+      if (!this.__featuresRegistered) {
+        this.__featuresRegistered = true;
+        DouYinPerformance.measure("douyin.global.init", () => {
+          douYinFeatureRuntime.batch(() => {
+            douYinFeatureRuntime.start({
+              route,
+              beforeUrl,
+            });
+            this.initGlobalScope();
+            this.registerRouteFeatures();
+            DouYinPerformance.measure("douyin.global.hook.init", () => DouYinHook.init());
+          });
+        });
+        return;
+      }
+      DouYinPerformance.measure("douyin.route.init", () => {
+        douYinFeatureRuntime.commitRouteTransition(route, beforeUrl);
       });
-      DouYinLifecycle.register(
-        "douyin-global-hook-init",
-        "global",
-        () => {
-          DouYinPerformance.measure("douyin.global.hook.init", () => DouYinHook.init());
-        },
-        { singleton: true }
-      );
     },
     initGlobalScope() {
-      Panel.onceExec("dy-global-block-css", () => {
-        return this.removeAds();
-      });
-      DouYinGestureBackClearHash();
+      douYinFeatureRuntime.registerMany([
+        defineActionFeature({
+          id: "dy-global-block-css",
+          scope: "global",
+          order: -100,
+          mount: () => this.removeAds(),
+        }),
+        defineActionFeature({
+          id: "dy-global-gesture-back-clear-hash",
+          scope: "global",
+          order: -90,
+          mount: () => {
+            DouYinGestureBackClearHash();
+          },
+        }),
+        defineActionFeature({
+          id: "dy-global-short-cut",
+          scope: "global",
+          order: 50,
+          mount: () => DouYinShortCut.init(),
+        }),
+        defineMenuFeature({
+          id: "dy-global-watch-login-dialog",
+          scope: "global",
+          keys: ["watchLoginDialogToClose", "disguiseLogin"],
+          mode: "or",
+          matchRoute: (route) => !route.isLiveUCenter,
+          trackValues: false,
+          mount: () => DouYinAccount.watchLoginDialogToClose(),
+        }),
+        {
+          id: "dy-global-disguise-login",
+          scope: "route",
+          settings: ["disguiseLogin"],
+          matchRoute: (route) => !route.isLiveUCenter,
+          resolveStateKey: ({ route, settings }) => {
+            if (!settings.isEnabled("disguiseLogin")) return null;
+            if (route.isLive) return "live";
+            if (route.isSearch) return "search";
+            if (route.isUser || route.isVideo || route.isNote || route.isChat) return "other";
+            return "feed";
+          },
+          mount: () => DouYinAccount.disguiseLogin(),
+        },
+        defineMenuFeature({
+          id: "dy-global-initial-scale",
+          scope: "global",
+          keys: "dy-initialScale",
+          waitDomReady: true,
+          trackValues: false,
+          mount: ({ signal }) => this.initialScale(signal),
+        }),
+        defineMenuFeature({
+          id: "dy-global-remove-meta-apple-itunes-app",
+          scope: "global",
+          keys: "dy-apple-removeMetaAppleItunesApp",
+          trackValues: false,
+          mount: () => {
+            this.removeMetaAppleItunesApp();
+          },
+        }),
+        defineMenuFeature({
+          id: "dy-global-listen-router-change",
+          scope: "global",
+          keys: "dy-common-listenRouterChange",
+          trackValues: false,
+          mount: () => this.listenRouterChange(),
+        }),
+        defineMenuFeature({
+          id: "dy-global-nav-search-click-to-new-tab",
+          scope: "global",
+          keys: "dy-search-click-to-new-tab",
+          trackValues: false,
+          mount: () => this.navSearchClickToNewTab(),
+        }),
+        defineMenuFeature({
+          id: "dy-global-chat-auto-keep-spark",
+          scope: "global",
+          keys: "dy-chat-autoKeepTheSparkAlive",
+          trackValues: false,
+          mount: ({ signal }) => {
+            DyChat.autoKeepTheSparkAlive(signal);
+          },
+        }),
+      ]);
       DouYinNetWorkHook.init();
       DouYinBlock.init();
-      DouYinShortCut.init();
-      Panel.execMenuOnce("watchLoginDialogToClose", () => {
-        return DouYinAccount.watchLoginDialogToClose();
-      });
-      Panel.execMenuOnce(
-        "disguiseLogin",
-        () => {
-          return DouYinAccount.disguiseLogin();
-        },
-        void 0,
-        true
-      );
-      Panel.execMenuOnce("dy-initialScale", () => {
-        return this.initialScale();
-      });
-      Panel.execMenu("dy-apple-removeMetaAppleItunesApp", () => {
-        this.removeMetaAppleItunesApp();
-      });
-      Panel.execMenuOnce(
-        "dy-common-listenRouterChange",
-        () => {
-          return this.listenRouterChange();
-        },
-        void 0,
-        false
-      );
-      Panel.execMenuOnce("dy-search-click-to-new-tab", () => {
-        return this.navSearchClickToNewTab();
-      });
-      Panel.execMenuOnce("dy-chat-autoKeepTheSparkAlive", () => {
-        return DyChat.autoKeepTheSparkAlive();
-      });
     },
-    initRouteScope() {
+    registerRouteFeatures() {
       this.initRouteModule("videoFilter", () => DouYinVideoFilter.init());
       this.initRouteModule("redirect", () => DouYinRedirect.init());
-      if (DouYinRouter.isLive()) {
-        log.info("Router: 直播");
-        this.initRouteModule("live", () => DouYinLive.init());
-      } else if (DouYinRouter.isIndex()) {
-        this.initRouteModule("videoPlayer", () => DouYinVideoPlayer.init());
-        if (DouYinRouter.isRecommend()) {
-          log.info(`Router: 推荐`);
-          this.initRouteModule("recommend", () => DouYinRecommend.init());
-        } else if (DouYinRouter.isSearch()) {
-          log.info("Router: 搜索");
-          this.initRouteModule("search", () => DouYinSearch.init());
-        } else if (DouYinRouter.isUser()) {
-          log.info(`Router: 用户页面`);
-          this.initRouteModule("user", () => DouYinUser.init());
-        } else if (DouYinRouter.isVideo()) {
-          log.info(`Router: 单个视频页面`);
-          this.initRouteModule("video", () => DouYinVideo.init());
-        } else if (DouYinRouter.isChannel()) {
-          log.info(`Router: Channel页面`);
-          this.initRouteModule("channel", () => DouYinChannel.init());
-        } else if (DouYinRouter.isNote()) {
-          log.info(`Router:  笔记页面`);
-          this.initRouteModule("note", () => DouYinNote.init());
-        } else if (DouYinRouter.isFollow()) {
-          log.info(`Router: 关注页面`);
-          this.initRouteModule("follow", () => DouYinFollow.init());
-        } else if (DouYinRouter.isHot()) {
-          log.info(`Router: 热点榜`);
-          this.initRouteModule("hot", () => DouYinHot.init());
-        } else if (DouYinRouter.isChat()) {
-          log.info(`Router: 聊天页面`);
-          this.initRouteModule("chat", () => DyChat.init());
-        } else log.warn("子router: " + window.location.href);
-      } else if (window.location.hostname.startsWith("lf-zt.douyin.com")) {
-      } else log.error("未适配router: " + window.location.href);
+      this.initRouteModule("live", () => DouYinLive.init());
+      this.initRouteModule("videoPlayer", () => DouYinVideoPlayer.init());
+      this.initRouteModule("recommend", () => DouYinRecommend.init());
+      this.initRouteModule("search", () => DouYinSearch.init());
+      this.initRouteModule("user", () => DouYinUser.init());
+      this.initRouteModule("video", () => DouYinVideo.init());
+      this.initRouteModule("channel", () => DouYinChannel.init());
+      this.initRouteModule("note", () => DouYinNote.init());
+      this.initRouteModule("follow", () => DouYinFollow.init());
+      this.initRouteModule("hot", () => DouYinHot.init());
+      this.initRouteModule("chat", () => DyChat.init());
+    },
+    initRouteScope() {
+      if (!this.__featuresRegistered) this.registerRouteFeatures();
+      douYinFeatureRuntime.reconcileRoute(DouYinRouter.getSnapshot(), DouYinRouterChangeData.beforeURL ?? null);
     },
     initRouteModule(name, run) {
       return DouYinPerformance.measure(`douyin.route.module.${name}.init`, run, { pathname: window.location.pathname });
     },
     removeAds() {
+      const GLOBAL_BANNER_ATTR = "data-dy-block-global-banner";
+      let cleaned = false;
       cookieManager.update(
         {
           name: "JXEntranceNegative",
@@ -39403,26 +42809,69 @@
           1e4
         )
         .then(($el) => {
-          if (!$el) return;
+          if (cleaned || !$el) return;
           domUtils.remove($el);
         });
-      return [addStyle(block_default$8)];
-    },
-    async initialScale() {
-      log.info("设置<meta>的viewport固定缩放倍率为1并移除页面原有的<meta>");
-      await domUtils.onReady();
-      const $meta = domUtils.createElement(
-        "meta",
-        {},
-        {
-          name: "viewport",
-          content: "width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover",
+      const markGlobalBanners = () => {
+        if (cleaned) return;
+        const nextMarked = new Set();
+        const wallpaperModals = Array.from($$("#wallpaper-modal"));
+        for (let index = 0; index < wallpaperModals.length; index++) {
+          const prev = wallpaperModals[index].previousElementSibling;
+          if (prev && prev.tagName === "DIV") nextMarked.add(prev);
         }
-      );
-      domUtils.remove("meta[name='viewport']");
-      await domUtils.waitNode("head");
-      document.head.appendChild($meta);
-      return $meta;
+        const downloadLinks = Array.from($$('a[download*="douyin-downloade"]'));
+        for (let index = 0; index < downloadLinks.length; index++) {
+          const $parent = downloadLinks[index].parentElement;
+          if (!$parent || $parent.tagName !== "DIV") continue;
+          const $next = $parent.nextElementSibling;
+          if (!$next) continue;
+          const hasDirectListDlg =
+            $next.tagName === "DIV" &&
+            Array.from($next.children).some(($child) => $child.matches('[data-e2e="listDlgTest-container"]'));
+          if ($next.matches(".popShadowAnimation, .userMenuPanelShadowAnimation") || hasDirectListDlg)
+            nextMarked.add($parent);
+        }
+        $$(`[${GLOBAL_BANNER_ATTR}]`).forEach(($el) => {
+          if (!nextMarked.has($el)) $el.removeAttribute(GLOBAL_BANNER_ATTR);
+        });
+        nextMarked.forEach(($el) => {
+          if (!$el.hasAttribute(GLOBAL_BANNER_ATTR)) $el.setAttribute(GLOBAL_BANNER_ATTR, "true");
+        });
+      };
+      const stopBannerObserver = DouYinMutationScheduler.register({
+        id: "common.globalBlockBanners",
+        scope: "common",
+        target: document,
+        config: {
+          childList: true,
+          subtree: true,
+        },
+        mutationSelectors: [
+          "#wallpaper-modal",
+          'a[download*="douyin-downloade"]',
+          ".popShadowAnimation",
+          ".userMenuPanelShadowAnimation",
+          '[data-e2e="listDlgTest-container"]',
+        ],
+        immediate: true,
+        minIntervalMs: 150,
+        priority: "idle",
+        run: markGlobalBanners,
+      });
+      return [
+        addStyle(block_default$8),
+        () => {
+          cleaned = true;
+          stopBannerObserver();
+          $$(`[${GLOBAL_BANNER_ATTR}]`).forEach(($el) => {
+            $el.removeAttribute(GLOBAL_BANNER_ATTR);
+          });
+        },
+      ];
+    },
+    initialScale(signal) {
+      return ViewportMetaManager.acquire("dy-initialScale", signal);
     },
     async removeMetaAppleItunesApp() {
       const $metaList = await domUtils.waitNodeList('meta[name="apple-itunes-app"]', document, 1e4);
@@ -39432,59 +42881,78 @@
     listenRouterChange() {
       log.info(`监听Router重载`);
       let url = window.location.href;
-      let routeTransitionGeneration = 0;
-      let routeTransitionChain = Promise.resolve();
+      const getSafePathname = (targetUrl) => {
+        try {
+          return new URL(targetUrl, window.location.origin).pathname;
+        } catch {
+          return targetUrl;
+        }
+      };
+      const coordinator = createRouteTransitionCoordinator({
+        cleanupRoute: ({ beforeUrl, url: currentUrl }) => {
+          DouYinPerformance.measure(
+            "douyin.route.cleanup",
+            () => {
+              douYinFeatureRuntime.prepareRouteTransition(DouYinRouter.getSnapshot(currentUrl), beforeUrl);
+              DouYinLifecycle.cleanupScope("route");
+            },
+            {
+              beforePathname: getSafePathname(beforeUrl),
+              currentPathname: getSafePathname(currentUrl),
+            }
+          );
+        },
+        emitUrlChange: ({ beforeUrl, url: currentUrl, generation, signal, callbackTimeoutMs }) => {
+          if (Panel.$data.urlChangeReloadMenuExecOnce.size() === 0) return;
+          return Panel.emitUrlChangeWithExecMenuOnceEvent({
+            url: currentUrl,
+            beforeUrl,
+            generation,
+            signal,
+            callbackTimeoutMs,
+          });
+        },
+        initRoute: ({ beforeUrl, url: currentUrl }) => {
+          const nextRoute = DouYinRouter.getSnapshot(currentUrl);
+          if (!(nextRoute.isIndex || nextRoute.isLive) || nextRoute.isLiveUCenter) return;
+          if (!this.__featuresRegistered) {
+            this.init();
+            return;
+          }
+          DouYinPerformance.measure(
+            "douyin.route.init",
+            () => {
+              douYinFeatureRuntime.commitRouteTransition(nextRoute, beforeUrl);
+            },
+            {
+              pathname: getSafePathname(currentUrl),
+              kind: nextRoute.kind,
+            }
+          );
+        },
+        onError: ({ beforeUrl, url: currentUrl }, error) => {
+          log.error("[DouYin] route transition failed", {
+            beforeUrl,
+            currentUrl,
+            error,
+          });
+        },
+      });
       const callback = () => {
         const beforeUrl = url;
         const currentUrl = window.location.href;
         url = currentUrl;
-        const currentGeneration = ++routeTransitionGeneration;
         DouYinRouterChangeData.beforeURL = beforeUrl;
         DouYinRouterChangeData.currentURL = currentUrl;
         DouYinRouter.refreshSnapshot(currentUrl);
         log.success(`Router Change Before: ` + beforeUrl);
         log.success(`Router Change Now: ` + currentUrl);
-        const getSafePathname = (targetUrl) => {
-          try {
-            return new URL(targetUrl, window.location.origin).pathname;
-          } catch {
-            return targetUrl;
-          }
-        };
-        const routeMeta = {
-          beforePathname: getSafePathname(beforeUrl),
-          currentPathname: getSafePathname(currentUrl),
-        };
-        DouYinPerformance.measure(
-          "douyin.route.cleanup",
-          () => {
-            DouYinLifecycle.cleanupScope("route");
-          },
-          routeMeta
-        );
-        routeTransitionChain = routeTransitionChain.then(async () => {
-          if (currentGeneration !== routeTransitionGeneration) return;
-          try {
-            await Panel.emitUrlChangeWithExecMenuOnceEvent({
-              url: currentUrl,
-              beforeUrl,
-            });
-            if (currentGeneration !== routeTransitionGeneration) return;
-            DouYinLifecycle.cleanupScope("route");
-            this.init();
-          } catch (error) {
-            log.error("[DouYin] route transition failed", {
-              beforeUrl,
-              currentUrl,
-              error,
-            });
-          }
-        });
+        coordinator.transition(beforeUrl, currentUrl);
       };
       const listener = domUtils.on(window, "wb_url_change", callback);
       return [
         () => {
-          routeTransitionGeneration++;
+          coordinator.dispose();
           listener.off();
         },
       ];
@@ -39592,13 +43060,28 @@
     "/* 顶部 打开看看 登录 */\n.adapt-login-header,\n/* 上面屏蔽后的空白区域 */\n.user-card .nav-bar-placeholder,\n/* 视频区域底部的【打开抖音App看更多内容】 */\n.select-list .img-button {\n  display: none !important;\n}\n";
   var MDouYinShareUser = {
     init() {
-      addStyle(block_default$4);
-      Panel.execMenuOnce("m-dy-share-user-coverPlayletList", () => {
-        return this.coverPlayletList();
-      });
-      Panel.execMenuOnce("m-dy-share-user-coverPostListContainer", () => {
-        return this.coverPostListContainer();
-      });
+      mDouYinFeatureRuntime.registerMany([
+        defineActionFeature({
+          id: "m-dy-share-user:css",
+          scope: "global",
+          order: -10,
+          mount: () => addStyle(block_default$4),
+        }),
+        defineMenuFeature({
+          id: "m-dy-share-user-cover-playlet-list",
+          scope: "global",
+          keys: "m-dy-share-user-coverPlayletList",
+          trackValues: false,
+          mount: () => this.coverPlayletList(),
+        }),
+        defineMenuFeature({
+          id: "m-dy-share-user-cover-post-list",
+          scope: "global",
+          keys: "m-dy-share-user-coverPostListContainer",
+          trackValues: false,
+          mount: () => this.coverPostListContainer(),
+        }),
+      ]);
     },
     coverPlayletList() {
       return [
@@ -39619,13 +43102,17 @@
               return;
             }
             const playletList = reactFiber?.return?.return?.pendingProps?.playletList;
-            if (playletList == null) {
+            if (!Array.isArray(playletList)) {
               qmsg.error("获取视频合集playletList失败");
               return;
             }
-            const currentPlaylet = playletList[index];
-            const url = DouYinUrlHandler.getCollectionUrl(currentPlaylet["mix_id"]);
-            window.open(url, "_blank");
+            const mixId = (typeof index === "number" ? playletList[index] : null)?.mix_id;
+            if (!mixId) {
+              qmsg.error("获取视频合集mix_id失败");
+              return;
+            }
+            const url = DouYinUrlHandler.getCollectionUrl(String(mixId));
+            window.open(url, "_blank", "noopener,noreferrer");
           },
           { capture: true }
         ).off,
@@ -39639,11 +43126,20 @@
           ".post-list-container .user-post-cover",
           (event, $click) => {
             domUtils.preventEvent(event);
-            const reactFiber = utils.getReactInstance($click)?.reactFiber;
-            if (reactFiber?.return?.memoizedProps?.productionUrl) {
-              const url = reactFiber?.return?.memoizedProps?.productionUrl;
-              window.open(url, "_blank");
-            } else qmsg.error("获取视频链接失败");
+            const rawUrl = utils.getReactInstance($click)?.reactFiber?.return?.memoizedProps?.productionUrl;
+            let candidateUrl = rawUrl;
+            if (typeof rawUrl === "string") {
+              const trimmed = rawUrl.trim();
+              if (trimmed.startsWith("/") && !trimmed.startsWith("//"))
+                try {
+                  candidateUrl = new URL(trimmed, window.location.origin).href;
+                } catch {
+                  candidateUrl = "";
+                }
+            }
+            const safeUrl = DouYinUtils.sanitizeHttpUrl(candidateUrl);
+            if (safeUrl && /^https?:\/\//i.test(safeUrl)) window.open(safeUrl, "_blank", "noopener,noreferrer");
+            else qmsg.error("获取视频链接失败");
           },
           { capture: true }
         ).off,
@@ -39656,20 +43152,30 @@
     ".video-container {\n  height: 100% !important;\n  margin-top: 0 !important;\n}\n.footer {\n  bottom: 50px !important;\n}\n.mix-info {\n  bottom: 0px !important;\n}\n";
   var MDouYinShareVideo = {
     init() {
-      addStyle(block_default$3);
-      addStyle(beautify_default);
-      Panel.execMenuOnce("m-dy-share-video-coverGlobalClick", () => {
-        return this.coverGlobalClick();
-      });
+      mDouYinFeatureRuntime.registerMany([
+        defineActionFeature({
+          id: "m-dy-share-video:css",
+          scope: "global",
+          order: -10,
+          mount: () => [addStyle(block_default$3), addStyle(beautify_default)],
+        }),
+        defineMenuFeature({
+          id: "m-dy-share-video-cover-global-click",
+          scope: "global",
+          keys: "m-dy-share-video-coverGlobalClick",
+          trackValues: false,
+          mount: () => this.coverGlobalClick(),
+        }),
+      ]);
     },
     coverGlobalClick() {
       return [
-        domUtils$2.on(
+        domUtils.on(
           document,
           "click",
           [".right-con", ".footer", ".mix-info"],
           (event) => {
-            return domUtils$2.preventEvent(event);
+            return domUtils.preventEvent(event);
           },
           { capture: true }
         ).off,
@@ -39680,31 +43186,32 @@
     "/* 顶部 打开看看 登录 */\n.container .adapt-login-header,\n/* 底部中间的 App内打开 */\n.container .float-button-con {\n  display: none !important;\n}\n\n.gallery-container {\n  margin-top: 10px !important;\n}\n";
   var MDouYinShareNote = {
     init() {
-      addStyle(block_default$2);
-      Panel.execMenuOnce("m-dy-share-note-blockRecommend", () => {
-        return this.blockRecommend();
-      });
-      Panel.execMenuOnce("m-dy-share-note-blockComment", () => {
-        return this.blockComment();
-      });
-      Panel.execMenuOnce("m-dy-share-note-blockFooterToobar", () => {
-        return this.blockFooterToobar();
-      });
-      Panel.execMenuOnce("m-dy-share-note-coverUser", () => {
-        return this.coverUser();
-      });
-      Panel.execMenuOnce("m-dy-share-note-coverHashTag", () => {
-        return this.coverHashTag();
-      });
-      Panel.execMenuOnce("m-dy-share-note-coverMusic", () => {
-        return this.coverMusic();
-      });
-      Panel.execMenuOnce("m-dy-share-note-coverRecommend", () => {
-        return this.coverRecommend();
-      });
-      Panel.execMenuOnce("m-dy-share-note-coverExcitingGraphicsAndText", () => {
-        return this.coverExcitingGraphicsAndText();
-      });
+      mDouYinFeatureRuntime.registerMany([
+        defineActionFeature({
+          id: "m-dy-share-note:css",
+          scope: "global",
+          order: -10,
+          mount: () => addStyle(block_default$2),
+        }),
+        ...[
+          ["m-dy-share-note-blockRecommend", () => this.blockRecommend()],
+          ["m-dy-share-note-blockComment", () => this.blockComment()],
+          ["m-dy-share-note-blockFooterToobar", () => this.blockFooterToobar()],
+          ["m-dy-share-note-coverUser", () => this.coverUser()],
+          ["m-dy-share-note-coverHashTag", () => this.coverHashTag()],
+          ["m-dy-share-note-coverMusic", () => this.coverMusic()],
+          ["m-dy-share-note-coverRecommend", () => this.coverRecommend()],
+          ["m-dy-share-note-coverExcitingGraphicsAndText", () => this.coverExcitingGraphicsAndText()],
+        ].map(([key, mountFn]) =>
+          defineMenuFeature({
+            id: `m-dy-share-note:${key}`,
+            scope: "global",
+            keys: key,
+            trackValues: false,
+            mount: mountFn,
+          })
+        ),
+      ]);
     },
     blockRecommend() {
       log.info("【屏蔽】相关推荐");
@@ -39733,9 +43240,14 @@
               qmsg.error("获取reactFiber失败");
               return;
             }
-            const awemeId = rectFiber?.return?.memoizedProps.awemeId;
+            const awemeId = rectFiber?.return?.memoizedProps?.awemeId;
+            if (!awemeId) {
+              log.error("获取笔记awemeId失败");
+              qmsg.error("获取笔记awemeId失败");
+              return;
+            }
             const url = DouYinUrlHandler.getNoteUrl(awemeId);
-            window.open(url, "_blank");
+            window.open(url, "_blank", "noopener,noreferrer");
           },
           {
             capture: true,
@@ -39755,8 +43267,13 @@
           return;
         }
         const sec_id = rectFiber?.return?.return?.memoizedProps?.video?.authorInfo?.sec_uid;
-        const url = DouYinUrlHandler.getUserHomeUrl(sec_id);
-        window.open(url, "_blank");
+        if (!sec_id) {
+          log.error("获取用户sec_uid失败");
+          qmsg.error("获取用户sec_uid失败");
+          return;
+        }
+        const url = DouYinUrlHandler.getUserHomeUrl(String(sec_id));
+        window.open(url, "_blank", "noopener,noreferrer");
       };
       return [domUtils.on(document, "click", ".message-con__top", callback, { capture: true }).off];
     },
@@ -39769,11 +43286,17 @@
           qmsg.error("获取reactFiber失败");
           return;
         }
-        const index = rectFiber.index;
-        const hashtagId =
-          (rectFiber?.return?.return?.return?.return?.memoizedProps?.video?.splitStrArr)[index]["hashtagId"];
+        const index = rectFiber?.index;
+        const splitStrArr = rectFiber?.return?.return?.return?.return?.memoizedProps?.video?.splitStrArr;
+        const hashtagId = (Array.isArray(splitStrArr) && typeof index === "number" ? splitStrArr[index] : null)
+          ?.hashtagId;
+        if (!hashtagId) {
+          log.error("获取话题hashtagId失败");
+          qmsg.error("获取话题hashtagId失败");
+          return;
+        }
         const url = DouYinUrlHandler.getHashTagUrl(hashtagId);
-        window.open(url, "_blank");
+        window.open(url, "_blank", "noopener,noreferrer");
       };
       return [
         domUtils.on(document, "click", ".message-con__content__body .message-con__content__body-text", callback, {
@@ -39797,8 +43320,13 @@
               return;
             }
             const musicId = rectFiber?.return?.return?.memoizedProps?.video?.musicId;
+            if (!musicId) {
+              log.error("获取音乐musicId失败");
+              qmsg.error("获取音乐musicId失败");
+              return;
+            }
             const url = DouYinUrlHandler.getMusicUrl(musicId);
-            window.open(url, "_blank");
+            window.open(url, "_blank", "noopener,noreferrer");
           },
           { capture: true }
         ).off,
@@ -39818,9 +43346,14 @@
             qmsg.error("获取reactFiber失败");
             return;
           }
-          const awemeId = (rectFiber?.return?.memoizedProps?.itemData)["awemeId"];
+          const awemeId = rectFiber?.return?.memoizedProps?.itemData?.awemeId;
+          if (!awemeId) {
+            log.error("获取图文awemeId失败");
+            qmsg.error("获取图文awemeId失败");
+            return;
+          }
           const url = DouYinUrlHandler.getNoteUrl(awemeId);
-          window.open(url, "_blank");
+          window.open(url, "_blank", "noopener,noreferrer");
         },
         { capture: true }
       );
@@ -39834,13 +43367,28 @@
     "/* 顶部 打开看看 登录 */\n.page-reflow-challenge .header,\n/* 底部的 打开抖音App看更多内容 */\n.page-reflow-challenge .bottom-btn__con {\n  display: none !important;\n}\n\n.page-reflow-challenge {\n  padding-top: 0 !important;\n}\n";
   var MDouYinShareChallenge = {
     init() {
-      addStyle(block_default$1);
-      Panel.execMenuOnce("m-dy-share-challenge-coverTopJump", () => {
-        return this.coverTopJump();
-      });
-      Panel.execMenuOnce("m-dy-share-challenge-coverVideoCard", () => {
-        return this.coverVideoCard();
-      });
+      mDouYinFeatureRuntime.registerMany([
+        defineActionFeature({
+          id: "m-dy-share-challenge:css",
+          scope: "global",
+          order: -10,
+          mount: () => addStyle(block_default$1),
+        }),
+        defineMenuFeature({
+          id: "m-dy-share-challenge-cover-top-jump",
+          scope: "global",
+          keys: "m-dy-share-challenge-coverTopJump",
+          trackValues: false,
+          mount: () => this.coverTopJump(),
+        }),
+        defineMenuFeature({
+          id: "m-dy-share-challenge-cover-video-card",
+          scope: "global",
+          keys: "m-dy-share-challenge-coverVideoCard",
+          trackValues: false,
+          mount: () => this.coverVideoCard(),
+        }),
+      ]);
     },
     coverTopJump() {
       log.info("阻止上面区域点击跳转至下载页面");
@@ -39869,9 +43417,16 @@
           qmsg.error("获取reactFiber失败");
           return;
         }
-        const currentList = (rectFiber?.return?.return?.return?.memoizedProps.listData)[rectFiber.index];
-        const url = DouYinUrlHandler.getVideoUrl(currentList["aweme_id"]);
-        window.open(url, "_blank");
+        const listData = rectFiber?.return?.return?.return?.memoizedProps?.listData;
+        const index = rectFiber?.index;
+        const awemeId = (Array.isArray(listData) && typeof index === "number" ? listData[index] : null)?.aweme_id;
+        if (!awemeId) {
+          log.error("获取视频aweme_id失败");
+          qmsg.error("获取视频aweme_id失败");
+          return;
+        }
+        const url = DouYinUrlHandler.getVideoUrl(String(awemeId));
+        window.open(url, "_blank", "noopener,noreferrer");
       };
       return [
         domUtils.on(document, "click", "#pagelet-worklist li.item", callback, {
@@ -39885,10 +43440,21 @@
     "/* 顶部 打开App，发现更多内容 */\n.page-reflow-music .header,\n/* ↑屏蔽后的 顶部空白区域 */\n.page-reflow-music .banner-placeholder ,\n/* 底部 打开抖音App看更多内容 */\n.page-reflow-music .bottom-btn__con {\n  display: none !important;\n}\n";
   var MDouYinShareMusic = {
     init() {
-      addStyle(block_default);
-      Panel.execMenuOnce("m-dy-share-music-coverVideoCard", () => {
-        return this.coverVideoCard();
-      });
+      mDouYinFeatureRuntime.registerMany([
+        defineActionFeature({
+          id: "m-dy-share-music:css",
+          scope: "global",
+          order: -10,
+          mount: () => addStyle(block_default),
+        }),
+        defineMenuFeature({
+          id: "m-dy-share-music-cover-video-card",
+          scope: "global",
+          keys: "m-dy-share-music-coverVideoCard",
+          trackValues: false,
+          mount: () => this.coverVideoCard(),
+        }),
+      ]);
     },
     coverVideoCard() {
       log.info("覆盖视频卡片点击事件");
@@ -39900,9 +43466,16 @@
           qmsg.error("获取reactFiber失败");
           return;
         }
-        const currentList = (rectFiber?.return?.return?.return?.memoizedProps.listData)[rectFiber.index];
-        const url = DouYinUrlHandler.getVideoUrl(currentList["aweme_id"]);
-        window.open(url, "_blank");
+        const listData = rectFiber?.return?.return?.return?.memoizedProps?.listData;
+        const index = rectFiber?.index;
+        const awemeId = (Array.isArray(listData) && typeof index === "number" ? listData[index] : null)?.aweme_id;
+        if (!awemeId) {
+          log.error("获取视频aweme_id失败");
+          qmsg.error("获取视频aweme_id失败");
+          return;
+        }
+        const url = DouYinUrlHandler.getVideoUrl(String(awemeId));
+        window.open(url, "_blank", "noopener,noreferrer");
       };
       return [
         domUtils.on(document, "click", "#pagelet-worklist li.item", callback, {
