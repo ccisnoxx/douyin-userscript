@@ -8,7 +8,7 @@ export const DouYinShortCut = {
   shortCut: new ShortCut("general-short-cut"),
   $data: {},
   init() {
-    this.shortCut.initGlobalKeyboardListener(this.shorCutMapOption(), {
+    return this.shortCut.initGlobalKeyboardListener(this.shorCutMapOption(), {
       capture: true,
       beforeCallBack() {
         if (DouYinRouter.isLiveUCenter() || DouYinUtils.isIgnoreKeyboardTarget()) {

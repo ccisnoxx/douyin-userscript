@@ -2,7 +2,7 @@ import { $, addStyle, DOMUtils, log, utils } from "@/env";
 import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { addBlockCSS } from "@components/env.base";
-import { Panel } from "@components/setting/panel";
+import { PatchScope } from "@/utils/PatchScope";
 import { DouYinElementUtil } from "../utils/DouYinElementUtil";
 
 export const DouYinAccount = {
@@ -20,7 +20,6 @@ export const DouYinAccount = {
         ".login-tooltip-slot"
       ),
     ];
-    // DouYinNetWorkHook.hookUserNoLoginResponse();
     const WAIT_TIME = 20000;
     const uid = parseInt((Math.random() * 1e5).toString());
     // const uid = 114514;
@@ -140,7 +139,16 @@ export const DouYinAccount = {
         }
       });
     };
-    result.push(DouYinElementUtil.watchFeedVideoListChange(setLogin));
+    const isFeedOrSearchRoute =
+      DouYinRouter.isSearch() ||
+      (!DouYinRouter.isLive() &&
+        !DouYinRouter.isUser() &&
+        !DouYinRouter.isVideo() &&
+        !DouYinRouter.isNote() &&
+        !DouYinRouter.isChat());
+    if (isFeedOrSearchRoute) {
+      result.push(DouYinElementUtil.watchFeedVideoListChange(setLogin));
+    }
     {
       // Observer is created after async DOM readiness; cleanup may run before the node appears.
       let cleaned = false;
@@ -160,8 +168,8 @@ export const DouYinAccount = {
             },
             mutationSelectors: ["#root div[class*='-os']", "#douyin-right-container"],
             immediate: true,
-            minIntervalMs: 100,
-            priority: "frame",
+            minIntervalMs: 250,
+            priority: "idle",
             run: () => {
               const $os = DouYinElementUtil.selectorRootOSNode();
               if (!$os) {
@@ -258,8 +266,8 @@ export const DouYinAccount = {
           },
           mutationSelectors: ["#root > div"],
           immediate: true,
-          minIntervalMs: 100,
-          priority: "frame",
+          minIntervalMs: 250,
+          priority: "idle",
           run: () => {
             if (!$currentRootDiv?.isConnected) {
               $currentRootDiv = $<HTMLDivElement>("#root > div");
@@ -279,23 +287,30 @@ export const DouYinAccount = {
         stopObserver?.();
       });
     }
-    if (!Panel.getValue("watchLoginDialogToClose")) {
-      // 避免重复
-      result = result.concat(this.watchLoginDialogToClose());
-    }
     result = result.concat(this.watchCommentDialogToClose());
 
-    // 清除localStorage的key
-    window.localStorage.removeItem("UNLOGIN_CLARITY_NEW");
-    window.localStorage.setItem("HasUserLogin", "1");
-    window.localStorage.setItem(
+    const storageScope = new PatchScope({
+      owner: "account-disguise-login",
+      onError: (error) => {
+        log.error("伪装登录 Storage 还原失败", error);
+      },
+    });
+    const now = Date.now();
+    // 使用 PatchScope CAS 写入并在关闭伪装登录时按需还原
+    storageScope.patchStorage(window.localStorage, "UNLOGIN_CLARITY_NEW", null);
+    storageScope.patchStorage(window.localStorage, "HasUserLogin", "1");
+    storageScope.patchStorage(
+      window.localStorage,
       "has_login_show",
       JSON.stringify({
         count: 1,
-        lastTime: Date.now() - 1000 * 60 * 60 * 12,
-        firstTime: Date.now() - 1000 * 60 * 60 * 12,
+        lastTime: now - 1000 * 60 * 60 * 12,
+        firstTime: now - 1000 * 60 * 60 * 12,
       })
     );
+    result.push(() => {
+      storageScope.restore();
+    });
     return result;
   },
   /**
@@ -303,8 +318,6 @@ export const DouYinAccount = {
    */
   watchLoginDialogToClose() {
     log.info("监听登录弹窗并关闭");
-    const watchLoginDialogToClose = Panel.getDynamicValue("watchLoginDialogToClose");
-    const disguiseLogin = Panel.getDynamicValue("disguiseLogin");
     const otherDialogKeyword = "为保障更好的访问体验，请在登录后继续使用抖音";
     const closeLoginPanel = ($loginDialog: HTMLElement) => {
       if (!$loginDialog.children.length) {
@@ -344,10 +357,6 @@ export const DouYinAccount = {
       }
     };
     const scanLoginDialogs = (batch: DouYinMutationBatch) => {
-      if (!watchLoginDialogToClose.value && !disguiseLogin.value) {
-        // 当伪装登录和屏蔽登录弹窗都关闭时，则取消监听
-        return;
-      }
       if (batch.isFullScan) {
         DOMUtils.remove(".douyin_login_iframe:has(iframe)");
         const $loginDialog = $<HTMLElement>('div[id^="login-full-panel-"]');
@@ -426,8 +435,6 @@ export const DouYinAccount = {
       () => {
         stopObserver();
       },
-      watchLoginDialogToClose.destory,
-      disguiseLogin.destory,
     ];
   },
   /**

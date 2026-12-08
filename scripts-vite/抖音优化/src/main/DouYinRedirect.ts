@@ -1,11 +1,21 @@
 import { log } from "@/env";
-import { Panel } from "@components/setting/panel";
+import { defineMenuFeature, douYinFeatureRuntime } from "@/runtime/FeatureRuntime";
 
 export const DouYinRedirect = {
   init() {
-    Panel.execMenu("douyin-redirect-url-home-to-root", () => {
-      this.redirectUrlHomeToRoot();
-    });
+    douYinFeatureRuntime.register(
+      defineMenuFeature({
+        id: "douyin-redirect-url-home-to-root",
+        scope: "route",
+        order: -95,
+        keys: "douyin-redirect-url-home-to-root",
+        remountOnRouteChange: true,
+        trackValues: false,
+        mount: () => {
+          this.redirectUrlHomeToRoot();
+        },
+      })
+    );
   },
   /**
    * 从首页到根目录

@@ -1,9 +1,16 @@
 import { addStyle } from "@/env";
-import { DouYinLifecycle } from "@/lifecycle/DouYinLifecycle";
+import { defineActionFeature, douYinFeatureRuntime } from "@/runtime/FeatureRuntime";
 import blockCSS from "./css/block.css?raw";
 
 export const DouYinNote = {
   init() {
-    DouYinLifecycle.register("dy-note-block-css", "route", () => addStyle(blockCSS));
+    douYinFeatureRuntime.register(
+      defineActionFeature({
+        id: "dy-note-block-css",
+        scope: "route",
+        matchRoute: (route) => route.isNote,
+        mount: () => addStyle(blockCSS),
+      })
+    );
   },
 };

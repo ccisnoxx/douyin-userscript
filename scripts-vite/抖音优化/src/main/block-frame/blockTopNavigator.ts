@@ -1,109 +1,57 @@
 import { addStyle, DOMUtils, log } from "@/env";
 import { DouYinRouter } from "@/router/DouYinRouter";
+import { defineMenuFeature, douYinFeatureRuntime, type FeatureSyncCleanupResult } from "@/runtime/FeatureRuntime";
 import { addBlockCSS } from "@components/env.base";
-import { Panel } from "@components/setting/panel";
 
 export const BlockTopNavigator = {
   init() {
-    // Panel.exec(
-    //   ["shieldTopNavigator", "search-shieldTopNavigator"],
-    //   () => {
-    //     return this.shieldTopNavigator();
-    //   },
-    //   (keyList) => {
-    //     const [mainKey, childKey] = keyList;
-    //     const mainValue = Panel.getValue<boolean>(mainKey);
-    //     const childValue = Panel.getValue<number>(childKey);
-    //     if (DouYinRouter.isSearch()) {
-    //       if (childValue == 1) {
-    //         // 开
-    //         return true;
-    //       } else if (childValue == 0) {
-    //         // 关
-    //         return false;
-    //       } else {
-    //         // 跟随主设置
-    //       }
-    //     }
-    //     return mainValue;
-    //   }
-    // );
-    Panel.execMenuOnce(
-      "shieldClientTip",
-      () => {
-        return this.shieldClientTip();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldFillingBricksAndStones",
-      () => {
-        return this.shieldFillingBricksAndStones();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldClient",
-      () => {
-        return this.shieldClient();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldQuickAccess",
-      () => {
-        return this.shieldQuickAccess();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldNotifitation",
-      () => {
-        return this.shieldNotifitation();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldPrivateMessage",
-      () => {
-        return this.shieldPrivateMessage();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldSubmission",
-      () => {
-        return this.shieldSubmission();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldWallpaper",
-      () => {
-        return this.shieldWallpaper();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce("shield-topNav-rightMenu", () => {
-      return this.shieldRightMenu();
-    });
-    Panel.execMenuOnce("shield-topNav-rightMenu-more", () => {
-      return this.shieldRightMenuMore();
-    });
-    Panel.execMenuOnce("shield-topNav-rightMenu-loginAvatar", () => {
-      return this.shieldRightMenuLoginAvatar();
-    });
-    Panel.execMenuOnce("shield-topNav-ai-search", () => {
-      return this.shieldAISearch();
-    });
+    const routeVariantBindings: [string, () => FeatureSyncCleanupResult][] = [
+      ["shieldClientTip", () => this.shieldClientTip()],
+      ["shieldFillingBricksAndStones", () => this.shieldFillingBricksAndStones()],
+      ["shieldClient", () => this.shieldClient()],
+      ["shieldQuickAccess", () => this.shieldQuickAccess()],
+      ["shieldNotifitation", () => this.shieldNotifitation()],
+      ["shieldPrivateMessage", () => this.shieldPrivateMessage()],
+      ["shieldSubmission", () => this.shieldSubmission()],
+      ["shieldWallpaper", () => this.shieldWallpaper()],
+    ];
+    const staticBindings: [string, () => FeatureSyncCleanupResult][] = [
+      ["shield-topNav-rightMenu", () => this.shieldRightMenu()],
+      ["shield-topNav-rightMenu-more", () => this.shieldRightMenuMore()],
+      ["shield-topNav-rightMenu-loginAvatar", () => this.shieldRightMenuLoginAvatar()],
+      ["shield-topNav-ai-search", () => this.shieldAISearch()],
+    ];
+    douYinFeatureRuntime.registerMany([
+      ...routeVariantBindings.map(([key, mountFn]) => ({
+        id: `dy-block-top-nav:${key}`,
+        scope: "route" as const,
+        order: -50,
+        settings: [key],
+        resolveStateKey: ({
+          route,
+          settings,
+        }: {
+          route: ReturnType<typeof DouYinRouter.getSnapshot>;
+          settings: { isEnabled: (k: string) => boolean };
+        }) => {
+          if (!settings.isEnabled(key)) {
+            return null;
+          }
+          return route.isSearch ? "search" : route.isLive ? "live" : "index";
+        },
+        mount: mountFn,
+      })),
+      ...staticBindings.map(([key, mountFn]) =>
+        defineMenuFeature({
+          id: `dy-block-top-nav:${key}`,
+          scope: "global",
+          order: -50,
+          keys: key,
+          trackValues: false,
+          mount: mountFn,
+        })
+      ),
+    ]);
   },
   /**
    * 【屏蔽】顶部导航栏
@@ -215,7 +163,7 @@ export const BlockTopNavigator = {
       // 搜索页面
       result.push(
         addBlockCSS(
-          'div:has(> div[data-e2e="something-button"] path[d="M18.404 19.018h-12v-1.5h12v1.5zM11.654 13.457v-8.19h1.5v8.19l3.22-3.22 1.06 1.061-4.5 4.5a.75.75 0 01-1.06 0l-4.5-4.5 1.06-1.06 3.22 3.22z"])',
+          'header div:has(> div[data-e2e="something-button"] path[d="M18.404 19.018h-12v-1.5h12v1.5zM11.654 13.457v-8.19h1.5v8.19l3.22-3.22 1.06 1.061-4.5 4.5a.75.75 0 01-1.06 0l-4.5-4.5 1.06-1.06 3.22 3.22z"])',
           // 2024.7.15
           'div[id^="douyin-header-menu"] >  div > div > div:has(a[download^="douyin-downloader"])'
         )
@@ -253,7 +201,7 @@ export const BlockTopNavigator = {
     if (DouYinRouter.isSearch()) {
       // 搜索页面
       let cleaned = false;
-      result.push(addBlockCSS("div:has(>div>div>.quick-access-nav-icon)"), () => {
+      result.push(addBlockCSS("header div:has(>div>div>.quick-access-nav-icon)"), () => {
         cleaned = true;
       });
       DOMUtils.waitNode('li.semi-dropdown-item[role="menuitem"]:contains("快捷访问")', 10000).then(($semi) => {

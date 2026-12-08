@@ -1,84 +1,60 @@
 import { addStyle, log } from "@/env";
-import { DouYinRouter } from "@/router/DouYinRouter";
+import { defineMenuFeature, douYinFeatureRuntime } from "@/runtime/FeatureRuntime";
 import { addBlockCSS } from "@components/env.base";
-import { Panel } from "@components/setting/panel";
 
 export const BlockLeftNavigator = {
   init() {
-    Panel.exec(
-      ["shieldLeftNavigator", "search-shieldLeftNavigator"],
-      () => {
-        return this.shieldLeftNavigator();
-      },
-      (keyList) => {
-        const [mainKey, childKey] = keyList;
-        const mainValue = Panel.getValue<boolean>(mainKey);
-        const childValue = Panel.getValue<number>(childKey);
-        if (DouYinRouter.isSearch()) {
-          if (childValue == 1) {
-            // 开
-            return true;
-          } else if (childValue == 0) {
-            // 关
-            return false;
-          } else {
-            // 跟随主设置
+    const simpleBindings: [string, () => HTMLStyleElement | undefined][] = [
+      ["shieldLeftNavigator-tab-home", () => this.block_tab_home()],
+      ["shieldLeftNavigator-tab-recommend", () => this.block_tab_recommend()],
+      ["shieldLeftNavigator-tab-follow", () => this.block_tab_follow()],
+      ["shieldLeftNavigator-tab-friend", () => this.block_tab_friend()],
+      ["shieldLeftNavigator-tab-user_self", () => this.block_tab_user_self()],
+      ["shieldLeftNavigator-tab-live", () => this.block_tab_live()],
+      ["shieldLeftNavigator-tab-vs", () => this.block_tab_vs()],
+      ["shieldLeftNavigator-tab-series", () => this.block_tab_series()],
+      ["shieldLeftNavigator-tab-microgame", () => this.block_tab_microgame()],
+      ["shieldLeftNavigator-tab-ai-search", () => this.block_tab_ai_search()],
+      ["shieldLeftNavigator-tab-activity", () => this.block_tab_activity()],
+      ["shieldLeftNavigator-panel-menu-setting", () => this.block_panel_menu_setting()],
+      ["shieldLeftNavigator-panel-menu-about", () => this.block_panel_menu_about()],
+      ["shieldLeftNavigator-panel-menu-q_a", () => this.block_panel_menu_q_a()],
+      ["shieldLeftNavigator-panel-menu-survey", () => this.block_panel_menu_survey()],
+    ];
+    douYinFeatureRuntime.registerMany([
+      defineMenuFeature({
+        id: "dy-block-left-navigator",
+        scope: "global",
+        order: -50,
+        keys: ["shieldLeftNavigator", "search-shieldLeftNavigator"],
+        reconcileOnRouteChange: true,
+        trackValues: false,
+        isEnabled: ({ route, settings }) => {
+          const mainValue = settings.isEnabled("shieldLeftNavigator");
+          const childValue = settings.get<number>("search-shieldLeftNavigator");
+          if (route.isSearch) {
+            if (childValue == 1) {
+              return true;
+            }
+            if (childValue == 0) {
+              return false;
+            }
           }
-        }
-        return mainValue;
-      }
-    ).then((result) => {
-      if (result) {
-        Panel.addUrlChangeWithExecMenuOnceListener(result.keyList, () => {
-          return result.reload();
-        });
-      }
-    });
-    Panel.execMenuOnce("shieldLeftNavigator-tab-home", () => {
-      return this.block_tab_home();
-    });
-    Panel.execMenuOnce("shieldLeftNavigator-tab-recommend", () => {
-      return this.block_tab_recommend();
-    });
-    Panel.execMenuOnce("shieldLeftNavigator-tab-follow", () => {
-      return this.block_tab_follow();
-    });
-    Panel.execMenuOnce("shieldLeftNavigator-tab-friend", () => {
-      return this.block_tab_friend();
-    });
-    Panel.execMenuOnce("shieldLeftNavigator-tab-user_self", () => {
-      return this.block_tab_user_self();
-    });
-    Panel.execMenuOnce("shieldLeftNavigator-tab-live", () => {
-      return this.block_tab_live();
-    });
-    Panel.execMenuOnce("shieldLeftNavigator-tab-vs", () => {
-      return this.block_tab_vs();
-    });
-    Panel.execMenuOnce("shieldLeftNavigator-tab-series", () => {
-      return this.block_tab_series();
-    });
-    Panel.execMenuOnce("shieldLeftNavigator-tab-microgame", () => {
-      return this.block_tab_microgame();
-    });
-    Panel.execMenuOnce("shieldLeftNavigator-tab-ai-search", () => {
-      return this.block_tab_ai_search();
-    });
-    Panel.execMenuOnce("shieldLeftNavigator-tab-activity", () => {
-      return this.block_tab_activity();
-    });
-    Panel.execMenuOnce("shieldLeftNavigator-panel-menu-setting", () => {
-      return this.block_panel_menu_setting();
-    });
-    Panel.execMenuOnce("shieldLeftNavigator-panel-menu-about", () => {
-      return this.block_panel_menu_about();
-    });
-    Panel.execMenuOnce("shieldLeftNavigator-panel-menu-q_a", () => {
-      return this.block_panel_menu_q_a();
-    });
-    Panel.execMenuOnce("shieldLeftNavigator-panel-menu-survey", () => {
-      return this.block_panel_menu_survey();
-    });
+          return mainValue;
+        },
+        mount: () => this.shieldLeftNavigator(),
+      }),
+      ...simpleBindings.map(([key, mountFn]) =>
+        defineMenuFeature({
+          id: `dy-block-left-nav:${key}`,
+          scope: "global",
+          order: -50,
+          keys: key,
+          trackValues: false,
+          mount: mountFn,
+        })
+      ),
+    ]);
   },
   /**
    * 【屏蔽】左侧导航栏

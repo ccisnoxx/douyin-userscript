@@ -1,20 +1,29 @@
+import { defineMenuFeature, douYinFeatureRuntime } from "@/runtime/FeatureRuntime";
 import { addBlockCSS, log } from "@components/env.base";
 import { BlockLeftNavigator } from "./blockLeftNavigator";
 import { blockLeftNavigatorOther } from "./blockLeftNavigatorOther";
 import { BlockSearchFrame } from "./blockSearchFrame";
 import { BlockTopNavigator } from "./blockTopNavigator";
-import { Panel } from "@components/setting/panel";
 import { DouYinBlockAdaptation } from "./DouYinBlockAdaptation";
 
 export const DouYinBlock = {
   init() {
-    BlockLeftNavigator.init();
-    blockLeftNavigatorOther.init();
-    BlockTopNavigator.init();
-    BlockSearchFrame.init();
-    DouYinBlockAdaptation.init();
-    Panel.execMenuOnce("block-continue-watching-phone-watching-live", () => {
-      return this.continueWatchingPhoneWatchingLive();
+    douYinFeatureRuntime.batch(() => {
+      BlockLeftNavigator.init();
+      blockLeftNavigatorOther.init();
+      BlockTopNavigator.init();
+      BlockSearchFrame.init();
+      DouYinBlockAdaptation.init();
+      douYinFeatureRuntime.register(
+        defineMenuFeature({
+          id: "dy-block-continue-watching-phone-live",
+          scope: "global",
+          order: -50,
+          keys: "block-continue-watching-phone-watching-live",
+          trackValues: false,
+          mount: () => this.continueWatchingPhoneWatchingLive(),
+        })
+      );
     });
   },
   /**

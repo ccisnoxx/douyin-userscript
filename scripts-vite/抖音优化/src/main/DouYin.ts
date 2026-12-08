@@ -1,8 +1,12 @@
-import { addStyle, cookieManager, DOMUtils, log } from "@/env";
+import { $$, addStyle, cookieManager, DOMUtils, log } from "@/env";
 import { DouYinNetWorkHook } from "@/hook/DouYinNetWorkHook";
+import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinRouter } from "@/router/DouYinRouter";
+import { createRouteTransitionCoordinator } from "@/router/DouYinRouteCoordinator";
 import { DouYinLifecycle } from "@/lifecycle/DouYinLifecycle";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
+import { defineActionFeature, defineMenuFeature, douYinFeatureRuntime } from "@/runtime/FeatureRuntime";
+import { ViewportMetaManager } from "@/utils/ViewportMetaManager";
 import { Panel } from "@components/setting/panel";
 import { CommonUtil } from "@components/utils/CommonUtil";
 import Qmsg from "qmsg";
@@ -29,6 +33,7 @@ import { DouYinShortCut } from "./DouYinShortCut";
 import { DyChat } from "./chat/DyChat";
 
 export const DouYin = {
+  __featuresRegistered: false,
   init() {
     if (!(DouYinRouter.isIndex() || DouYinRouter.isLive()) || DouYinRouter.isLiveUCenter()) {
       // 抖音会加载多个同域 iframe；非目标 iframe 跳过初始化即可，不应制造 error 噪音。
@@ -40,125 +45,151 @@ export const DouYin = {
       log.error("当前仅主站和直播页面支持");
       return;
     }
-    DouYinLifecycle.register(
-      "douyin-global-init",
-      "global",
-      () => {
-        DouYinPerformance.measure("douyin.global.init", () => this.initGlobalScope());
-      },
-      {
-        singleton: true,
-      }
-    );
-    DouYinLifecycle.register("douyin-route-init", "route", () => {
-      DouYinPerformance.measure("douyin.route.init", () => this.initRouteScope());
+    const route = DouYinRouter.getSnapshot();
+    const beforeUrl = DouYinRouterChangeData.beforeURL ?? null;
+    if (!this.__featuresRegistered) {
+      this.__featuresRegistered = true;
+      DouYinPerformance.measure("douyin.global.init", () => {
+        douYinFeatureRuntime.batch(() => {
+          douYinFeatureRuntime.start({ route, beforeUrl });
+          this.initGlobalScope();
+          this.registerRouteFeatures();
+          // 快捷键劫持放到最后（order: 1000），避免自定义快捷键也被劫持。
+          DouYinPerformance.measure("douyin.global.hook.init", () => DouYinHook.init());
+        });
+      });
+      return;
+    }
+    DouYinPerformance.measure("douyin.route.init", () => {
+      douYinFeatureRuntime.commitRouteTransition(route, beforeUrl);
     });
-    // 快捷键劫持放到最后，避免自定义快捷键也被劫持。
-    DouYinLifecycle.register(
-      "douyin-global-hook-init",
-      "global",
-      () => {
-        DouYinPerformance.measure("douyin.global.hook.init", () => DouYinHook.init());
-      },
-      {
-        singleton: true,
-      }
-    );
   },
   /**
-   * 初始化整个脚本生命周期内只需要注册一次的全局能力。
+   * 注册整个脚本生命周期内只需要注册一次的全局能力。
    */
   initGlobalScope() {
-    Panel.onceExec("dy-global-block-css", () => {
-      return this.removeAds();
-    });
-    DouYinGestureBackClearHash();
+    douYinFeatureRuntime.registerMany([
+      defineActionFeature({
+        id: "dy-global-block-css",
+        scope: "global",
+        order: -100,
+        mount: () => this.removeAds(),
+      }),
+      defineActionFeature({
+        id: "dy-global-gesture-back-clear-hash",
+        scope: "global",
+        order: -90,
+        mount: () => {
+          DouYinGestureBackClearHash();
+        },
+      }),
+      defineActionFeature({
+        id: "dy-global-short-cut",
+        scope: "global",
+        order: 50,
+        mount: () => DouYinShortCut.init(),
+      }),
+      defineMenuFeature({
+        id: "dy-global-watch-login-dialog",
+        scope: "global",
+        keys: ["watchLoginDialogToClose", "disguiseLogin"],
+        mode: "or",
+        matchRoute: (route) => !route.isLiveUCenter,
+        trackValues: false,
+        mount: () => DouYinAccount.watchLoginDialogToClose(),
+      }),
+      {
+        id: "dy-global-disguise-login",
+        scope: "route",
+        settings: ["disguiseLogin"],
+        matchRoute: (route) => !route.isLiveUCenter,
+        resolveStateKey: ({ route, settings }) => {
+          if (!settings.isEnabled("disguiseLogin")) {
+            return null;
+          }
+          if (route.isLive) {
+            return "live";
+          }
+          if (route.isSearch) {
+            return "search";
+          }
+          if (route.isUser || route.isVideo || route.isNote || route.isChat) {
+            return "other";
+          }
+          return "feed";
+        },
+        mount: () => DouYinAccount.disguiseLogin(),
+      },
+      defineMenuFeature({
+        id: "dy-global-initial-scale",
+        scope: "global",
+        keys: "dy-initialScale",
+        waitDomReady: true,
+        trackValues: false,
+        mount: ({ signal }) => this.initialScale(signal),
+      }),
+      defineMenuFeature({
+        id: "dy-global-remove-meta-apple-itunes-app",
+        scope: "global",
+        keys: "dy-apple-removeMetaAppleItunesApp",
+        trackValues: false,
+        mount: () => {
+          void this.removeMetaAppleItunesApp();
+        },
+      }),
+      defineMenuFeature({
+        id: "dy-global-listen-router-change",
+        scope: "global",
+        keys: "dy-common-listenRouterChange",
+        trackValues: false,
+        mount: () => this.listenRouterChange(),
+      }),
+      defineMenuFeature({
+        id: "dy-global-nav-search-click-to-new-tab",
+        scope: "global",
+        keys: "dy-search-click-to-new-tab",
+        trackValues: false,
+        mount: () => this.navSearchClickToNewTab(),
+      }),
+      defineMenuFeature({
+        id: "dy-global-chat-auto-keep-spark",
+        scope: "global",
+        keys: "dy-chat-autoKeepTheSparkAlive",
+        trackValues: false,
+        mount: ({ signal }) => {
+          void DyChat.autoKeepTheSparkAlive(signal);
+        },
+      }),
+    ]);
     DouYinNetWorkHook.init();
     DouYinBlock.init();
-    DouYinShortCut.init();
-    Panel.execMenuOnce("watchLoginDialogToClose", () => {
-      return DouYinAccount.watchLoginDialogToClose();
-    });
-    Panel.execMenuOnce(
-      "disguiseLogin",
-      () => {
-        return DouYinAccount.disguiseLogin();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce("dy-initialScale", () => {
-      return this.initialScale();
-    });
-    Panel.execMenu("dy-apple-removeMetaAppleItunesApp", () => {
-      this.removeMetaAppleItunesApp();
-    });
-
-    Panel.execMenuOnce(
-      "dy-common-listenRouterChange",
-      () => {
-        return this.listenRouterChange();
-      },
-      void 0,
-      false
-    );
-
-    Panel.execMenuOnce("dy-search-click-to-new-tab", () => {
-      return this.navSearchClickToNewTab();
-    });
-
-    Panel.execMenuOnce("dy-chat-autoKeepTheSparkAlive", () => {
-      return DyChat.autoKeepTheSparkAlive();
-    });
   },
   /**
-   * 初始化随 SPA 路由变化重载的页面模块。
+   * 注册所有随 SPA 路由按 matchRoute 差量启停的页面模块。
    */
-  initRouteScope() {
+  registerRouteFeatures() {
     this.initRouteModule("videoFilter", () => DouYinVideoFilter.init());
     this.initRouteModule("redirect", () => DouYinRedirect.init());
-
-    if (DouYinRouter.isLive()) {
-      log.info("Router: 直播");
-      this.initRouteModule("live", () => DouYinLive.init());
-    } else if (DouYinRouter.isIndex()) {
-      this.initRouteModule("videoPlayer", () => DouYinVideoPlayer.init());
-
-      if (DouYinRouter.isRecommend()) {
-        log.info(`Router: 推荐`);
-        this.initRouteModule("recommend", () => DouYinRecommend.init());
-      } else if (DouYinRouter.isSearch()) {
-        log.info("Router: 搜索");
-        this.initRouteModule("search", () => DouYinSearch.init());
-      } else if (DouYinRouter.isUser()) {
-        log.info(`Router: 用户页面`);
-        this.initRouteModule("user", () => DouYinUser.init());
-      } else if (DouYinRouter.isVideo()) {
-        log.info(`Router: 单个视频页面`);
-        this.initRouteModule("video", () => DouYinVideo.init());
-      } else if (DouYinRouter.isChannel()) {
-        log.info(`Router: Channel页面`);
-        this.initRouteModule("channel", () => DouYinChannel.init());
-      } else if (DouYinRouter.isNote()) {
-        log.info(`Router:  笔记页面`);
-        this.initRouteModule("note", () => DouYinNote.init());
-      } else if (DouYinRouter.isFollow()) {
-        log.info(`Router: 关注页面`);
-        this.initRouteModule("follow", () => DouYinFollow.init());
-      } else if (DouYinRouter.isHot()) {
-        log.info(`Router: 热点榜`);
-        this.initRouteModule("hot", () => DouYinHot.init());
-      } else if (DouYinRouter.isChat()) {
-        log.info(`Router: 聊天页面`);
-        this.initRouteModule("chat", () => DyChat.init());
-      } else {
-        log.warn("子router: " + window.location.href);
-      }
-    } else if (window.location.hostname.startsWith("lf-zt.douyin.com")) {
-      // ignore
-    } else {
-      log.error("未适配router: " + window.location.href);
+    this.initRouteModule("live", () => DouYinLive.init());
+    this.initRouteModule("videoPlayer", () => DouYinVideoPlayer.init());
+    this.initRouteModule("recommend", () => DouYinRecommend.init());
+    this.initRouteModule("search", () => DouYinSearch.init());
+    this.initRouteModule("user", () => DouYinUser.init());
+    this.initRouteModule("video", () => DouYinVideo.init());
+    this.initRouteModule("channel", () => DouYinChannel.init());
+    this.initRouteModule("note", () => DouYinNote.init());
+    this.initRouteModule("follow", () => DouYinFollow.init());
+    this.initRouteModule("hot", () => DouYinHot.init());
+    this.initRouteModule("chat", () => DyChat.init());
+  },
+  /**
+   * 兼容保留：按当前路由协调所有路由模块。
+   */
+  initRouteScope() {
+    if (!this.__featuresRegistered) {
+      this.registerRouteFeatures();
     }
+    douYinFeatureRuntime.reconcileRoute(DouYinRouter.getSnapshot(), DouYinRouterChangeData.beforeURL ?? null);
   },
   initRouteModule(name: string, run: () => void) {
     return DouYinPerformance.measure(`douyin.route.module.${name}.init`, run, {
@@ -169,6 +200,8 @@ export const DouYin = {
    * 移除ads
    */
   removeAds() {
+    const GLOBAL_BANNER_ATTR = "data-dy-block-global-banner";
+    let cleaned = false;
     // 左侧导航栏的下面的抖音精选
     cookieManager.update(
       {
@@ -186,31 +219,87 @@ export const DouYin = {
         ),
       10000
     ).then(($el) => {
-      if (!$el) {
+      if (cleaned || !$el) {
         return;
       }
       DOMUtils.remove($el);
     });
-    return [addStyle(blockCSS)];
+    const markGlobalBanners = () => {
+      if (cleaned) {
+        return;
+      }
+      const nextMarked = new Set<Element>();
+      const wallpaperModals = Array.from($$<HTMLElement>("#wallpaper-modal"));
+      for (let index = 0; index < wallpaperModals.length; index++) {
+        const prev = wallpaperModals[index].previousElementSibling;
+        if (prev && prev.tagName === "DIV") {
+          nextMarked.add(prev);
+        }
+      }
+      const downloadLinks = Array.from($$<HTMLElement>('a[download*="douyin-downloade"]'));
+      for (let index = 0; index < downloadLinks.length; index++) {
+        const $parent = downloadLinks[index].parentElement;
+        if (!$parent || $parent.tagName !== "DIV") {
+          continue;
+        }
+        const $next = $parent.nextElementSibling;
+        if (!$next) {
+          continue;
+        }
+        const hasDirectListDlg =
+          $next.tagName === "DIV" &&
+          Array.from($next.children).some(($child) => $child.matches('[data-e2e="listDlgTest-container"]'));
+        if ($next.matches(".popShadowAnimation, .userMenuPanelShadowAnimation") || hasDirectListDlg) {
+          nextMarked.add($parent);
+        }
+      }
+      $$<HTMLElement>(`[${GLOBAL_BANNER_ATTR}]`).forEach(($el) => {
+        if (!nextMarked.has($el)) {
+          $el.removeAttribute(GLOBAL_BANNER_ATTR);
+        }
+      });
+      nextMarked.forEach(($el) => {
+        if (!$el.hasAttribute(GLOBAL_BANNER_ATTR)) {
+          $el.setAttribute(GLOBAL_BANNER_ATTR, "true");
+        }
+      });
+    };
+    const stopBannerObserver = DouYinMutationScheduler.register({
+      id: "common.globalBlockBanners",
+      scope: "common",
+      target: document,
+      config: {
+        childList: true,
+        subtree: true,
+      },
+      mutationSelectors: [
+        "#wallpaper-modal",
+        'a[download*="douyin-downloade"]',
+        ".popShadowAnimation",
+        ".userMenuPanelShadowAnimation",
+        '[data-e2e="listDlgTest-container"]',
+      ],
+      immediate: true,
+      minIntervalMs: 150,
+      priority: "idle",
+      run: markGlobalBanners,
+    });
+    return [
+      addStyle(blockCSS),
+      () => {
+        cleaned = true;
+        stopBannerObserver();
+        $$<HTMLElement>(`[${GLOBAL_BANNER_ATTR}]`).forEach(($el) => {
+          $el.removeAttribute(GLOBAL_BANNER_ATTR);
+        });
+      },
+    ];
   },
   /**
-   * 固定meta viewport缩放倍率为1
+   * 固定meta viewport缩放倍率为1（统一由 ViewportMetaManager 协调所有权，避免与手机模式互相移除）
    */
-  async initialScale() {
-    log.info("设置<meta>的viewport固定缩放倍率为1并移除页面原有的<meta>");
-    await DOMUtils.onReady();
-    const $meta = DOMUtils.createElement(
-      "meta",
-      {},
-      {
-        name: "viewport",
-        content: "width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover",
-      }
-    );
-    DOMUtils.remove("meta[name='viewport']");
-    await DOMUtils.waitNode("head");
-    document.head.appendChild($meta);
-    return $meta;
+  initialScale(signal?: AbortSignal) {
+    return ViewportMetaManager.acquire("dy-initialScale", signal);
   },
   /**
    * 移除<meta>标签name="apple-itunes-app"
@@ -232,64 +321,82 @@ export const DouYin = {
   listenRouterChange() {
     log.info(`监听Router重载`);
     let url = window.location.href;
-    let routeTransitionGeneration = 0;
-    let routeTransitionChain: Promise<void> = Promise.resolve();
+    const getSafePathname = (targetUrl: string) => {
+      try {
+        return new URL(targetUrl, window.location.origin).pathname;
+      } catch {
+        return targetUrl;
+      }
+    };
+    const coordinator = createRouteTransitionCoordinator({
+      cleanupRoute: ({ beforeUrl, url: currentUrl }) => {
+        DouYinPerformance.measure(
+          "douyin.route.cleanup",
+          () => {
+            douYinFeatureRuntime.prepareRouteTransition(DouYinRouter.getSnapshot(currentUrl), beforeUrl);
+            DouYinLifecycle.cleanupScope("route");
+          },
+          {
+            beforePathname: getSafePathname(beforeUrl),
+            currentPathname: getSafePathname(currentUrl),
+          }
+        );
+      },
+      emitUrlChange: ({ beforeUrl, url: currentUrl, generation, signal, callbackTimeoutMs }) => {
+        if (Panel.$data.urlChangeReloadMenuExecOnce.size() === 0) {
+          return;
+        }
+        return Panel.emitUrlChangeWithExecMenuOnceEvent({
+          url: currentUrl,
+          beforeUrl,
+          generation,
+          signal,
+          callbackTimeoutMs,
+        });
+      },
+      initRoute: ({ beforeUrl, url: currentUrl }) => {
+        const nextRoute = DouYinRouter.getSnapshot(currentUrl);
+        if (!(nextRoute.isIndex || nextRoute.isLive) || nextRoute.isLiveUCenter) {
+          return;
+        }
+        if (!this.__featuresRegistered) {
+          this.init();
+          return;
+        }
+        DouYinPerformance.measure(
+          "douyin.route.init",
+          () => {
+            douYinFeatureRuntime.commitRouteTransition(nextRoute, beforeUrl);
+          },
+          {
+            pathname: getSafePathname(currentUrl),
+            kind: nextRoute.kind,
+          }
+        );
+      },
+      onError: ({ beforeUrl, url: currentUrl }, error) => {
+        log.error("[DouYin] route transition failed", {
+          beforeUrl,
+          currentUrl,
+          error,
+        });
+      },
+    });
     const callback = () => {
       const beforeUrl = url;
       const currentUrl = window.location.href;
       url = currentUrl;
-      const currentGeneration = ++routeTransitionGeneration;
       DouYinRouterChangeData.beforeURL = beforeUrl;
       DouYinRouterChangeData.currentURL = currentUrl;
       DouYinRouter.refreshSnapshot(currentUrl);
       log.success(`Router Change Before: ` + beforeUrl);
       log.success(`Router Change Now: ` + currentUrl);
-      const getSafePathname = (targetUrl: string) => {
-        try {
-          return new URL(targetUrl, window.location.origin).pathname;
-        } catch {
-          return targetUrl;
-        }
-      };
-      const routeMeta = {
-        beforePathname: getSafePathname(beforeUrl),
-        currentPathname: getSafePathname(currentUrl),
-      };
-      // Abort in-flight old-route async tasks immediately before waiting for Panel reloads.
-      DouYinPerformance.measure(
-        "douyin.route.cleanup",
-        () => {
-          DouYinLifecycle.cleanupScope("route");
-        },
-        routeMeta
-      );
-      routeTransitionChain = routeTransitionChain.then(async () => {
-        if (currentGeneration !== routeTransitionGeneration) {
-          return;
-        }
-        try {
-          await Panel.emitUrlChangeWithExecMenuOnceEvent({
-            url: currentUrl,
-            beforeUrl: beforeUrl,
-          });
-          if (currentGeneration !== routeTransitionGeneration) {
-            return;
-          }
-          DouYinLifecycle.cleanupScope("route");
-          this.init();
-        } catch (error) {
-          log.error("[DouYin] route transition failed", {
-            beforeUrl,
-            currentUrl,
-            error,
-          });
-        }
-      });
+      void coordinator.transition(beforeUrl, currentUrl);
     };
     const listener = DOMUtils.on(window, "wb_url_change", callback);
     return [
       () => {
-        routeTransitionGeneration++;
+        coordinator.dispose();
         listener.off();
       },
     ];

@@ -1,12 +1,19 @@
 import { log } from "@/env";
+import { defineMenuFeature, douYinFeatureRuntime } from "@/runtime/FeatureRuntime";
 import { addBlockCSS } from "@components/env.base";
-import { Panel } from "@components/setting/panel";
 
 export const blockLeftNavigatorOther = {
   init() {
-    Panel.execMenuOnce("shieldLeftNavigator-tab-follow-red-dot", () => {
-      return this.tabFollowRedHot();
-    });
+    douYinFeatureRuntime.register(
+      defineMenuFeature({
+        id: "dy-block-left-nav:shieldLeftNavigator-tab-follow-red-dot",
+        scope: "global",
+        order: -50,
+        keys: "shieldLeftNavigator-tab-follow-red-dot",
+        trackValues: false,
+        mount: () => this.tabFollowRedHot(),
+      })
+    );
   },
   /**
    * 【屏蔽】左侧导航栏关注右边的小红点

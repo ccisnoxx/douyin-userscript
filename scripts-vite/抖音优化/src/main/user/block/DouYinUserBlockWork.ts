@@ -1,19 +1,40 @@
 import { log } from "@/env";
+import { douYinFeatureRuntime } from "@/runtime/FeatureRuntime";
 import { addBlockCSS } from "@components/env.base";
-import { Panel } from "@components/setting/panel";
 
 export const DouYinUserBlockWork = {
   init() {
-    Panel.execMoreMenuOnce(
-      [
-        ["dy-user-works-block-works", () => this.blockWorks()],
-        ["dy-user-works-block-recommend", () => this.blockRecommend()],
-        ["dy-user-works-block-likes", () => this.blockLikes()],
-      ],
-      () => {
-        return addBlockCSS("#user-tabbar");
-      }
-    );
+    const keys = ["dy-user-works-block-works", "dy-user-works-block-recommend", "dy-user-works-block-likes"] as const;
+    douYinFeatureRuntime.register({
+      id: "dy-user-works-block",
+      scope: "route",
+      settings: keys,
+      matchRoute: (route) => route.isUser && !route.isSearch,
+      resolveStateKey: ({ settings }) => {
+        const flags = keys.map((key) => settings.isEnabled(key));
+        if (flags.every((flag) => !flag)) {
+          return null;
+        }
+        return flags.every(Boolean) ? "all" : flags.map((flag) => (flag ? "1" : "0")).join("");
+      },
+      mount: ({ settings }) => {
+        const [works, recommend, likes] = keys.map((key) => settings.isEnabled(key));
+        if (works && recommend && likes) {
+          return addBlockCSS("#user-tabbar");
+        }
+        const results: (HTMLStyleElement | undefined)[] = [];
+        if (works) {
+          results.push(this.blockWorks());
+        }
+        if (recommend) {
+          results.push(this.blockRecommend());
+        }
+        if (likes) {
+          results.push(this.blockLikes());
+        }
+        return results;
+      },
+    });
   },
   /**
    * 【屏蔽】作品

@@ -1,46 +1,35 @@
 import { log } from "@/env";
+import { defineMenuFeature, douYinFeatureRuntime, type FeatureSyncCleanupResult } from "@/runtime/FeatureRuntime";
 import { addBlockCSS } from "@components/env.base";
-import { Panel } from "@components/setting/panel";
 
 export const DouYinUserBlockInfo = {
   init() {
-    Panel.execMenuOnce("dy-user-block-name", () => {
-      return this.blockName();
-    });
-    Panel.execMenuOnce("dy-user-block-follow", () => {
-      return this.blockFollow();
-    });
-    Panel.execMenuOnce("dy-user-block-fans", () => {
-      return this.blockFans();
-    });
-    Panel.execMenuOnce("dy-user-block-likes", () => {
-      return this.blockLikes();
-    });
-    Panel.execMenuOnce("dy-user-block-id", () => {
-      return this.blockId();
-    });
-    Panel.execMenuOnce("dy-user-block-ip", () => {
-      return this.blockIp();
-    });
-    Panel.execMenuOnce("dy-user-block-age", () => {
-      return this.blockAge();
-    });
-    Panel.execMenuOnce("dy-user-block-intro", () => {
-      return this.blockIntro();
-    });
-
-    Panel.execMenuOnce("dy-user-block-shareHomeButton", () => {
-      return this.shareHomeButton();
-    });
-    Panel.execMenuOnce("dy-user-block-moreButton", () => {
-      return this.moreButton();
-    });
-    Panel.execMenuOnce("dy-user-block-followButton", () => {
-      return this.followButton();
-    });
-    Panel.execMenuOnce("dy-user-block-messageButton", () => {
-      return this.messageButton();
-    });
+    const bindings: [string, () => FeatureSyncCleanupResult][] = [
+      ["dy-user-block-name", () => this.blockName()],
+      ["dy-user-block-follow", () => this.blockFollow()],
+      ["dy-user-block-fans", () => this.blockFans()],
+      ["dy-user-block-likes", () => this.blockLikes()],
+      ["dy-user-block-id", () => this.blockId()],
+      ["dy-user-block-ip", () => this.blockIp()],
+      ["dy-user-block-age", () => this.blockAge()],
+      ["dy-user-block-intro", () => this.blockIntro()],
+      ["dy-user-block-shareHomeButton", () => this.shareHomeButton()],
+      ["dy-user-block-moreButton", () => this.moreButton()],
+      ["dy-user-block-followButton", () => this.followButton()],
+      ["dy-user-block-messageButton", () => this.messageButton()],
+    ];
+    douYinFeatureRuntime.registerMany(
+      bindings.map(([key, mountFn]) =>
+        defineMenuFeature({
+          id: `dy-user-block-info:${key}`,
+          scope: "route",
+          keys: key,
+          matchRoute: (route) => route.isUser && !route.isSearch,
+          trackValues: false,
+          mount: mountFn,
+        })
+      )
+    );
   },
   /**
    * 【屏蔽】用户名
@@ -93,10 +82,14 @@ export const DouYinUserBlockInfo = {
   },
   /**
    * 【屏蔽】介绍
+   *
+   * 实测 `[data-e2e="user-info"]` 直接子节点在无简介主页中 `p + div` 可能是群聊容器，
+   * 避免使用 `p + div` / `:nth-child(4)` 误伤群聊或 `.gm-user-uid`；
+   * `t_m2gjO6` 为当前抖音前端构建的个人简介容器类名。
    */
   blockIntro() {
     log.info(`【屏蔽】介绍`);
-    return addBlockCSS('[data-e2e="user-detail"] [data-e2e="user-info"] ');
+    return addBlockCSS('[data-e2e="user-detail"] [data-e2e="user-info"] > div.t_m2gjO6');
   },
   /**
    * 【屏蔽】分享主页

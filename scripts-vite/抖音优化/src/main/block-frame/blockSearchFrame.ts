@@ -1,28 +1,29 @@
-import { Panel } from "@components/setting/panel";
 import { addStyle, log } from "@/env";
-import { CommonUtil } from "@components/utils/CommonUtil";
+import { defineMenuFeature, douYinFeatureRuntime, type FeatureSyncCleanupResult } from "@/runtime/FeatureRuntime";
 import { addBlockCSS } from "@components/env.base";
 
 export const BlockSearchFrame = {
   init() {
-    Panel.execMenuOnce("shieldSearch", () => {
-      return this.shieldSearch();
-    });
-    Panel.execMenuOnce("blockSearchButton", () => {
-      return this.blockSearchButton();
-    });
-    Panel.execMenuOnce("blockSearchSuggestion", () => {
-      return this.blockSearchSuggestion();
-    });
-    Panel.execMenuOnce("shieldSearchPlaceholder", () => {
-      return this.shieldSearchPlaceholder();
-    });
-    Panel.execMenuOnce("shieldSearchGuessYouWantToSearch", () => {
-      return this.shieldSearchGuessYouWantToSearch();
-    });
-    Panel.execMenuOnce("shieldSearchTiktokHotspot", () => {
-      return this.shieldSearchTiktokHotspot();
-    });
+    const bindings: [string, () => FeatureSyncCleanupResult][] = [
+      ["shieldSearch", () => this.shieldSearch()],
+      ["blockSearchButton", () => this.blockSearchButton()],
+      ["blockSearchSuggestion", () => this.blockSearchSuggestion()],
+      ["shieldSearchPlaceholder", () => this.shieldSearchPlaceholder()],
+      ["shieldSearchGuessYouWantToSearch", () => this.shieldSearchGuessYouWantToSearch()],
+      ["shieldSearchTiktokHotspot", () => this.shieldSearchTiktokHotspot()],
+    ];
+    douYinFeatureRuntime.registerMany(
+      bindings.map(([key, mountFn]) =>
+        defineMenuFeature({
+          id: `dy-block-search-frame:${key}`,
+          scope: "global",
+          order: -50,
+          keys: key,
+          trackValues: false,
+          mount: mountFn,
+        })
+      )
+    );
   },
   /**
    * 【屏蔽】搜索框
@@ -40,7 +41,7 @@ export const BlockSearchFrame = {
     log.info(`【屏蔽】搜索按钮`);
     return addBlockCSS(
       // 按钮左边的竖线
-      'div:empty:has(+button[data-e2e="searchbar-button"])',
+      '#douyin-header div:empty:has(+button[data-e2e="searchbar-button"])',
       // 按钮
       'button[data-e2e="searchbar-button"]'
     );

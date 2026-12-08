@@ -1,18 +1,33 @@
 import { DOMUtils, addStyle, log, utils } from "@/env";
+import { defineActionFeature, defineMenuFeature, mDouYinFeatureRuntime } from "@/runtime/FeatureRuntime";
 import blockCSS from "./block.css?raw";
-import { Panel } from "@components/setting/panel";
 import Qmsg from "qmsg";
 import { DouYinUrlHandler } from "@/router/DouYinUrlHandler";
 
 export const MDouYinShareChallenge = {
   init() {
-    addStyle(blockCSS);
-    Panel.execMenuOnce("m-dy-share-challenge-coverTopJump", () => {
-      return this.coverTopJump();
-    });
-    Panel.execMenuOnce("m-dy-share-challenge-coverVideoCard", () => {
-      return this.coverVideoCard();
-    });
+    mDouYinFeatureRuntime.registerMany([
+      defineActionFeature({
+        id: "m-dy-share-challenge:css",
+        scope: "global",
+        order: -10,
+        mount: () => addStyle(blockCSS),
+      }),
+      defineMenuFeature({
+        id: "m-dy-share-challenge-cover-top-jump",
+        scope: "global",
+        keys: "m-dy-share-challenge-coverTopJump",
+        trackValues: false,
+        mount: () => this.coverTopJump(),
+      }),
+      defineMenuFeature({
+        id: "m-dy-share-challenge-cover-video-card",
+        scope: "global",
+        keys: "m-dy-share-challenge-coverVideoCard",
+        trackValues: false,
+        mount: () => this.coverVideoCard(),
+      }),
+    ]);
   },
   /**
    * 阻止上面区域点击跳转至下载页面
@@ -46,11 +61,17 @@ export const MDouYinShareChallenge = {
         Qmsg.error("获取reactFiber失败");
         return;
       }
-      const listData = rectFiber?.return?.return?.return?.memoizedProps.listData;
-      const index = rectFiber.index;
-      const currentList = listData[index];
-      const url = DouYinUrlHandler.getVideoUrl(currentList["aweme_id"]);
-      window.open(url, "_blank");
+      const listData = rectFiber?.return?.return?.return?.memoizedProps?.listData;
+      const index = rectFiber?.index;
+      const currentList = Array.isArray(listData) && typeof index === "number" ? listData[index] : null;
+      const awemeId = currentList?.aweme_id;
+      if (!awemeId) {
+        log.error("获取视频aweme_id失败");
+        Qmsg.error("获取视频aweme_id失败");
+        return;
+      }
+      const url = DouYinUrlHandler.getVideoUrl(String(awemeId));
+      window.open(url, "_blank", "noopener,noreferrer");
     };
     const result = DOMUtils.on(document, "click", "#pagelet-worklist li.item", callback, {
       capture: true,

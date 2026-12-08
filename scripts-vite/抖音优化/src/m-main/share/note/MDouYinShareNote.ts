@@ -1,37 +1,44 @@
 import { DOMUtils, addStyle, log, utils } from "@/env";
 import { DouYinUrlHandler } from "@/router/DouYinUrlHandler";
+import {
+  defineActionFeature,
+  defineMenuFeature,
+  mDouYinFeatureRuntime,
+  type FeatureSyncCleanupResult,
+} from "@/runtime/FeatureRuntime";
 import { addBlockCSS } from "@components/env.base";
-import { Panel } from "@components/setting/panel";
 import Qmsg from "qmsg";
 import blockCSS from "./block.css?raw";
 
 export const MDouYinShareNote = {
   init() {
-    addStyle(blockCSS);
-    Panel.execMenuOnce("m-dy-share-note-blockRecommend", () => {
-      return this.blockRecommend();
-    });
-    Panel.execMenuOnce("m-dy-share-note-blockComment", () => {
-      return this.blockComment();
-    });
-    Panel.execMenuOnce("m-dy-share-note-blockFooterToobar", () => {
-      return this.blockFooterToobar();
-    });
-    Panel.execMenuOnce("m-dy-share-note-coverUser", () => {
-      return this.coverUser();
-    });
-    Panel.execMenuOnce("m-dy-share-note-coverHashTag", () => {
-      return this.coverHashTag();
-    });
-    Panel.execMenuOnce("m-dy-share-note-coverMusic", () => {
-      return this.coverMusic();
-    });
-    Panel.execMenuOnce("m-dy-share-note-coverRecommend", () => {
-      return this.coverRecommend();
-    });
-    Panel.execMenuOnce("m-dy-share-note-coverExcitingGraphicsAndText", () => {
-      return this.coverExcitingGraphicsAndText();
-    });
+    const bindings: [string, () => FeatureSyncCleanupResult][] = [
+      ["m-dy-share-note-blockRecommend", () => this.blockRecommend()],
+      ["m-dy-share-note-blockComment", () => this.blockComment()],
+      ["m-dy-share-note-blockFooterToobar", () => this.blockFooterToobar()],
+      ["m-dy-share-note-coverUser", () => this.coverUser()],
+      ["m-dy-share-note-coverHashTag", () => this.coverHashTag()],
+      ["m-dy-share-note-coverMusic", () => this.coverMusic()],
+      ["m-dy-share-note-coverRecommend", () => this.coverRecommend()],
+      ["m-dy-share-note-coverExcitingGraphicsAndText", () => this.coverExcitingGraphicsAndText()],
+    ];
+    mDouYinFeatureRuntime.registerMany([
+      defineActionFeature({
+        id: "m-dy-share-note:css",
+        scope: "global",
+        order: -10,
+        mount: () => addStyle(blockCSS),
+      }),
+      ...bindings.map(([key, mountFn]) =>
+        defineMenuFeature({
+          id: `m-dy-share-note:${key}`,
+          scope: "global",
+          keys: key,
+          trackValues: false,
+          mount: mountFn,
+        })
+      ),
+    ]);
   },
   /**
    * 【屏蔽】相关推荐
@@ -71,9 +78,14 @@ export const MDouYinShareNote = {
           Qmsg.error("获取reactFiber失败");
           return;
         }
-        const awemeId = rectFiber?.return?.memoizedProps.awemeId;
+        const awemeId = rectFiber?.return?.memoizedProps?.awemeId;
+        if (!awemeId) {
+          log.error("获取笔记awemeId失败");
+          Qmsg.error("获取笔记awemeId失败");
+          return;
+        }
         const url = DouYinUrlHandler.getNoteUrl(awemeId);
-        window.open(url, "_blank");
+        window.open(url, "_blank", "noopener,noreferrer");
       },
       { capture: true, overrideTarget: false }
     );
@@ -93,8 +105,13 @@ export const MDouYinShareNote = {
         return;
       }
       const sec_id = rectFiber?.return?.return?.memoizedProps?.video?.authorInfo?.sec_uid;
-      const url = DouYinUrlHandler.getUserHomeUrl(sec_id);
-      window.open(url, "_blank");
+      if (!sec_id) {
+        log.error("获取用户sec_uid失败");
+        Qmsg.error("获取用户sec_uid失败");
+        return;
+      }
+      const url = DouYinUrlHandler.getUserHomeUrl(String(sec_id));
+      window.open(url, "_blank", "noopener,noreferrer");
     };
     const result = DOMUtils.on(document, "click", ".message-con__top", callback, { capture: true });
     return [result.off];
@@ -111,12 +128,17 @@ export const MDouYinShareNote = {
         Qmsg.error("获取reactFiber失败");
         return;
       }
-      const index = rectFiber.index;
+      const index = rectFiber?.index;
       const splitStrArr = rectFiber?.return?.return?.return?.return?.memoizedProps?.video?.splitStrArr;
-      const currentSplitStr = splitStrArr[index];
-      const hashtagId = currentSplitStr["hashtagId"];
+      const currentSplitStr = Array.isArray(splitStrArr) && typeof index === "number" ? splitStrArr[index] : null;
+      const hashtagId = currentSplitStr?.hashtagId;
+      if (!hashtagId) {
+        log.error("获取话题hashtagId失败");
+        Qmsg.error("获取话题hashtagId失败");
+        return;
+      }
       const url = DouYinUrlHandler.getHashTagUrl(hashtagId);
-      window.open(url, "_blank");
+      window.open(url, "_blank", "noopener,noreferrer");
     };
     const result = DOMUtils.on(
       document,
@@ -148,8 +170,13 @@ export const MDouYinShareNote = {
           return;
         }
         const musicId = rectFiber?.return?.return?.memoizedProps?.video?.musicId;
+        if (!musicId) {
+          log.error("获取音乐musicId失败");
+          Qmsg.error("获取音乐musicId失败");
+          return;
+        }
         const url = DouYinUrlHandler.getMusicUrl(musicId);
-        window.open(url, "_blank");
+        window.open(url, "_blank", "noopener,noreferrer");
       },
       { capture: true }
     );
@@ -174,9 +201,14 @@ export const MDouYinShareNote = {
           return;
         }
         const itemData = rectFiber?.return?.memoizedProps?.itemData;
-        const awemeId = itemData["awemeId"];
+        const awemeId = itemData?.awemeId;
+        if (!awemeId) {
+          log.error("获取图文awemeId失败");
+          Qmsg.error("获取图文awemeId失败");
+          return;
+        }
         const url = DouYinUrlHandler.getNoteUrl(awemeId);
-        window.open(url, "_blank");
+        window.open(url, "_blank", "noopener,noreferrer");
       },
       { capture: true }
     );

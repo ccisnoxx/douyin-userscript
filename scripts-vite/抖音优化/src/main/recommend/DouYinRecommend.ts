@@ -1,8 +1,8 @@
 import { $, $$, DOMUtils, log, utils } from "@/env";
-import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
-import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
+import { defineMenuFeature, douYinFeatureRuntime } from "@/runtime/FeatureRuntime";
 import { DouYinUtils } from "@/utils/DouYinUtils";
+import { PatchScope } from "@/utils/PatchScope";
 import { Panel } from "@components/setting/panel";
 import { CommonUtil } from "@components/utils/CommonUtil";
 import Qmsg from "qmsg";
@@ -10,26 +10,36 @@ import { unsafeWindow } from "ViteGM";
 
 export const DouYinRecommend = {
   init() {
-    Panel.execMenuOnce(
-      "dy-recommend-pauseVideo",
-      () => {
-        if (!DouYinRouter.isRecommend()) {
-          return;
-        }
-        return this.pauseVideo();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce("dy-recommend-disableVideoSatisfaction", () => {
-      this.disableVideoSatisfaction();
-    });
-    DOMUtils.onReady(() => {
-      Panel.execMenuOnce("dy-recommend-automaticContinuousPlayback", (option) => {
-        const isPlayCollection = option.value === "Sequence+Collection";
-        return this.automaticContinuousPlayback(isPlayCollection);
-      });
-    });
+    douYinFeatureRuntime.registerMany([
+      defineMenuFeature({
+        id: "dy-recommend-pause-video",
+        scope: "route",
+        keys: "dy-recommend-pauseVideo",
+        matchRoute: (route) => route.isRecommend,
+        remountOnRouteChange: true,
+        trackValues: false,
+        mount: () => this.pauseVideo(),
+      }),
+      defineMenuFeature({
+        id: "dy-recommend-disable-video-satisfaction",
+        scope: "route",
+        keys: "dy-recommend-disableVideoSatisfaction",
+        matchRoute: (route) => route.isRecommend,
+        trackValues: false,
+        mount: () => this.disableVideoSatisfaction(),
+      }),
+      defineMenuFeature<string>({
+        id: "dy-recommend-automatic-continuous-playback",
+        scope: "route",
+        keys: "dy-recommend-automaticContinuousPlayback",
+        matchRoute: (route) => route.isRecommend,
+        waitDomReady: true,
+        mount: ({ value }) => {
+          const isPlayCollection = value === "Sequence+Collection";
+          return this.automaticContinuousPlayback(isPlayCollection);
+        },
+      }),
+    ]);
   },
   /**
    * 禁止自动播放
@@ -128,7 +138,6 @@ export const DouYinRecommend = {
         },
         {
           capture: true,
-          once: true,
         }
       );
       const timeId = setTimeout(offAllListener, timeout);
@@ -147,23 +156,30 @@ export const DouYinRecommend = {
    */
   automaticContinuousPlayback(isPlayCollection: boolean) {
     log.info(`自动连播`);
-    const attrFlagName = "data-automaticContinuousPlayback";
+    const isLiveSlideContainer = ($container: Element): boolean => {
+      return (
+        $container.matches('[data-e2e="feed-live"]') ||
+        Boolean($container.closest('[data-e2e="feed-live"]')) ||
+        Boolean($container.querySelector('[data-e2e="feed-live"]'))
+      );
+    };
     /**
-     * 获取当前播放的视频
+     * 查找当前推荐页中非直播的活跃视频元素（无 :has() 查询，且直播检测收敛到当前滑块容器）
      */
-    const queryActiveVideo = <T extends boolean = false>(
-      /**
-       * @default false
-       */
-      withAttr: boolean = false,
-      isAll: T = false as T
-    ): T extends true ? HTMLVideoElement[] : HTMLVideoElement => {
-      const selector = `.page-recommend-container:not(:has([data-e2e="feed-live"])) [data-e2e="feed-active-video"] video${
-        withAttr ? `:not([${attrFlagName}])` : ""
-      }`;
-      return isAll ? ($$<HTMLVideoElement>(selector) as any) : ($<HTMLVideoElement>(selector) as any);
+    const queryActiveVideo = (): HTMLVideoElement | null => {
+      const $videos = $$<HTMLVideoElement>('.page-recommend-container [data-e2e="feed-active-video"] video');
+      for (let index = 0; index < $videos.length; index++) {
+        const $video = $videos[index];
+        const $activeContainer = $video.closest<HTMLElement>('[data-e2e="feed-active-video"]');
+        if ($activeContainer && !isLiveSlideContainer($activeContainer)) {
+          return $video;
+        }
+      }
+      return null;
     };
     const keyboardHookPageUpAndDown = Panel.getDynamicValue("dy-keyboard-hook-pageUpAndDown");
+    let cleaned = false;
+    let switchGeneration = 0;
     /**
      * 切换视频
      */
@@ -210,178 +226,128 @@ export const DouYinRecommend = {
         $currentRelated: $relatedList[currentRelatedPlayIndex],
       };
     };
-    const activeVideoContainerSelector =
-      '.page-recommend-container:not(:has([data-e2e="feed-live"])) [data-e2e="feed-active-video"]';
-    const collectActiveVideos = (batch: DouYinMutationBatch): HTMLVideoElement[] => {
-      if (batch.isFullScan) {
-        return queryActiveVideo(false, true);
-      }
-      const activeContainers = DouYinMutationScheduler.collectElements<HTMLElement>(
-        batch,
-        activeVideoContainerSelector
-      );
-      const videos = new Set<HTMLVideoElement>();
-      activeContainers.forEach(($container) => {
-        const $video = $container.querySelector<HTMLVideoElement>("video");
-        if ($video) {
-          videos.add($video);
+    // Single document-level capture `ended` delegation avoids per-frame MutationScheduler scans,
+    // `:has([data-e2e="feed-live"])` selectors, and unbounded detached-<video> closure retention.
+    const endedListener = DOMUtils.on(
+      document,
+      "ended",
+      async (evt) => {
+        if (cleaned || !DouYinRouter.isRecommend()) {
+          return;
         }
-      });
-      if (videos.size === 0) {
-        // Pre-rendered slide switched to feed-active-video via attribute reuse while
-        // sibling/ancestor nodes mutated; check only for an unattached active video.
-        const $unattachedActiveVideo = queryActiveVideo(true, false);
-        if ($unattachedActiveVideo) {
-          videos.add($unattachedActiveVideo);
+        const target = evt.target;
+        if (!(target instanceof Element) || target.tagName !== "VIDEO") {
+          return;
         }
-      }
-      return Array.from(videos);
-    };
-    const scanAutoPlayVideo = (batch: DouYinMutationBatch) => {
-      let activeVideoCount = 0;
-      let didAttachListener = false;
-      DouYinPerformance.measure(
-        "dom.observer.recommend.autoPlay.scan",
-        () => {
-          if (!DouYinRouter.isRecommend()) {
-            // 必须在推荐页面
-            return;
-          }
-          const activeVideos = collectActiveVideos(batch);
-          activeVideoCount = activeVideos.length;
-          const $activeVideo = activeVideos[0];
-          if (!$activeVideo) {
-            return;
-          }
-          if ($activeVideo.hasAttribute(attrFlagName)) {
-            return;
-          }
-          $activeVideo.setAttribute(attrFlagName, "true");
-          didAttachListener = true;
-          let currentVideoSrc = $activeVideo.src;
-          DOMUtils.on(
-            $activeVideo,
-            "ended",
-            async (evt) => {
-              log.success(`视频播放完毕，准备切换至下一个视频`);
-              DOMUtils.preventEvent(evt);
-              currentVideoSrc = $activeVideo.src;
-              const $recommend = $activeVideo.closest<HTMLElement>(".page-recommend-container");
-              if (isPlayCollection && $recommend) {
-                // 是否存在合集
-                const $collectionNextEpisode = $(
-                  `xpath:.//div[contains(@class,'under-title-tag')]/descendant::span[contains(text(),"合集")]`,
-                  $recommend
-                );
-                if ($collectionNextEpisode) {
-                  const key = utils.getReactInstance($collectionNextEpisode)?.reactFiber?.return?.key;
-                  const isSeries =
-                    key === "series" || key === "mix" || $collectionNextEpisode.textContent.trim().startsWith("合集：");
-                  if (isSeries) {
-                    const isLatestSeries = $collectionNextEpisode.parentElement?.parentElement?.textContent
-                      .trim()
-                      .includes("已是最新集");
-                    if (!isLatestSeries) {
-                      log.success(`点击 合集`);
-                      $collectionNextEpisode.click();
-                      // 等待合集页面加载完成
-                      await DOMUtils.waitNode("#slideMode", 3000);
-                      log.success(`合集容器加载完成`);
-                      await utils.sleep(1500);
-                    }
-                  }
+        const $activeVideo = target as HTMLVideoElement;
+        const $activeContainer = $activeVideo.closest<HTMLElement>('[data-e2e="feed-active-video"]');
+        if (!$activeContainer || isLiveSlideContainer($activeContainer)) {
+          return;
+        }
+        const $recommend = $activeContainer.closest<HTMLElement>(".page-recommend-container");
+        if (!$recommend) {
+          return;
+        }
+        log.success(`视频播放完毕，准备切换至下一个视频`);
+        DOMUtils.preventEvent(evt);
+        const currentGeneration = ++switchGeneration;
+        const isStale = () => cleaned || currentGeneration !== switchGeneration || !DouYinRouter.isRecommend();
+        const currentVideoSrc = $activeVideo.src;
+        const alreadyInSlideMode = Boolean($activeVideo.closest("#slideMode"));
+        if (isPlayCollection && !alreadyInSlideMode) {
+          // 仅在当前活跃滑块内查找合集入口，避免命中预加载邻近滑块或背景 DOM
+          const $collectionNextEpisode = $(
+            `xpath:.//div[contains(@class,'under-title-tag')]/descendant::span[contains(text(),"合集")]`,
+            $activeContainer
+          );
+          if ($collectionNextEpisode) {
+            const key = utils.getReactInstance($collectionNextEpisode)?.reactFiber?.return?.key;
+            const isSeries =
+              key === "series" || key === "mix" || $collectionNextEpisode.textContent.trim().startsWith("合集：");
+            if (isSeries) {
+              const isLatestSeries = $collectionNextEpisode.parentElement?.parentElement?.textContent
+                .trim()
+                .includes("已是最新集");
+              if (!isLatestSeries) {
+                log.success(`点击 合集`);
+                $collectionNextEpisode.click();
+                // 等待合集页面加载完成
+                await DOMUtils.waitNode("#slideMode", 3000);
+                if (isStale()) {
+                  return;
+                }
+                log.success(`合集容器加载完成`);
+                await utils.sleep(1500);
+                if (isStale()) {
+                  return;
                 }
               }
-              CommonUtil.interval(
-                async (isTimeout) => {
-                  /**
-                   * 当前是否是合集播放
-                   */
-                  const isSlideMode = Boolean($activeVideo.closest("#slideMode"));
-                  if (isTimeout) {
-                    // 用超时来处理合集内播放到最后一个视频
-                    const { $exit } = queryRelatedModeInfo();
-                    if (isSlideMode) {
-                      log.success(`当前视频为合集中的最后一个视频，退出合集并播放下一个视频`);
-                      // 退出合集
-                      if ($exit) {
-                        $exit.click();
-                        log.info(`点击退出合集按钮`);
-                        await utils.sleep(1500);
-                      } else {
-                        log.error(`退出合集失败，未找到退出合集按钮`);
-                      }
-                    } else {
-                      log.error(`切换视频超时，切换失败`);
-                    }
-                    return true;
-                  }
-                  const $playingVideo = queryActiveVideo();
-                  const playingSrc = $playingVideo?.src!;
-                  // 不是同一video元素
-                  // 是同一video元素,但是src不同(这个时候是在合集页面里播放的)
-                  if (isSlideMode) {
-                    // 当前为合集
-                    // 合集里的视频播放完后会自动往下切换
-                    if (playingSrc && $activeVideo === $playingVideo && currentVideoSrc !== playingSrc) {
-                      // 在合集里，这时候播放视频使用的是同一个video元素
-                      log.success("合集-切换视频成功");
-                      return true;
-                    }
-                  } else {
-                    if ($activeVideo !== $playingVideo) {
-                      log.success("切换视频成功");
-                      return true;
-                    }
-                  }
-                  // 切换失败
-                  // 继续切换
-                  switchActiveVideo();
-                },
-                500,
-                5000
-              );
-            },
-            { capture: true }
-          );
-        },
-        () => ({
-          pathname: window.location.pathname,
-          isPlayCollection,
-          activeVideoCount,
-          didAttachListener,
-          isFullScan: batch.isFullScan,
-        })
-      );
-    };
-    const stopObserver = DouYinMutationScheduler.register({
-      id: "recommend.automaticContinuousPlayback",
-      scope: "recommend",
-      target: document,
-      config: {
-        subtree: true,
-        childList: true,
+            }
+          }
+        }
+        if (isStale()) {
+          return;
+        }
+        CommonUtil.interval(
+          async (isTimeout) => {
+            if (isStale()) {
+              return true;
+            }
+            /**
+             * 当前是否是合集播放
+             */
+            const isSlideMode = Boolean($activeVideo.closest("#slideMode"));
+            if (isTimeout) {
+              // 用超时来处理合集内播放到最后一个视频
+              const { $exit } = queryRelatedModeInfo();
+              if (isSlideMode) {
+                log.success(`当前视频为合集中的最后一个视频，退出合集并播放下一个视频`);
+                // 退出合集
+                if ($exit) {
+                  $exit.click();
+                  log.info(`点击退出合集按钮`);
+                  await utils.sleep(1500);
+                } else {
+                  log.error(`退出合集失败，未找到退出合集按钮`);
+                }
+              } else {
+                log.error(`切换视频超时，切换失败`);
+              }
+              return true;
+            }
+            const $playingVideo = queryActiveVideo();
+            const playingSrc = $playingVideo?.src;
+            // 不是同一video元素
+            // 是同一video元素,但是src不同(这个时候是在合集页面里播放的)
+            if (isSlideMode) {
+              // 当前为合集
+              // 合集里的视频播放完后会自动往下切换
+              if (playingSrc && $activeVideo === $playingVideo && currentVideoSrc !== playingSrc) {
+                // 在合集里，这时候播放视频使用的是同一个video元素
+                log.success("合集-切换视频成功");
+                return true;
+              }
+            } else {
+              if ($activeVideo !== $playingVideo) {
+                log.success("切换视频成功");
+                return true;
+              }
+            }
+            // 切换失败
+            // 继续切换
+            switchActiveVideo();
+          },
+          500,
+          5000
+        );
       },
-      mutationSelectors: ['.page-recommend-container [data-e2e="feed-active-video"]'],
-      immediate: true,
-      minIntervalMs: 100,
-      priority: "frame",
-      run: scanAutoPlayVideo,
-      meta: () => ({
-        pathname: window.location.pathname,
-        isPlayCollection,
-      }),
-    });
+      { capture: true }
+    );
     return [
       () => {
-        stopObserver();
-
-        const $videos = queryActiveVideo(void 0, true);
-        DOMUtils.off($videos, "ended");
-        $$<HTMLVideoElement>(`video[${attrFlagName}]`).forEach(($video) => {
-          DOMUtils.off($video, "ended");
-          $video.removeAttribute(attrFlagName);
-        });
+        cleaned = true;
+        switchGeneration++;
+        endedListener.off();
       },
       keyboardHookPageUpAndDown.destory,
     ];
@@ -391,6 +357,15 @@ export const DouYinRecommend = {
    */
   disableVideoSatisfaction() {
     log.info(`禁用视频满意评价`);
-    unsafeWindow.localStorage.setItem("questionV1", String(Date.now() + 1000 * 60 * 60 * 24 * 365));
+    const storageScope = new PatchScope({
+      owner: "recommend-disable-satisfaction",
+      onError: (error) => {
+        log.error("禁用视频满意评价 Storage 还原失败", error);
+      },
+    });
+    storageScope.patchStorage(unsafeWindow.localStorage, "questionV1", String(Date.now() + 1000 * 60 * 60 * 24 * 365));
+    return () => {
+      storageScope.restore();
+    };
   },
 };

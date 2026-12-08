@@ -1,12 +1,19 @@
 import { log } from "@/env";
+import { defineMenuFeature, douYinFeatureRuntime } from "@/runtime/FeatureRuntime";
 import { addBlockCSS } from "@components/env.base";
-import { Panel } from "@components/setting/panel";
 
 export const DouYinHotBlock = {
   init() {
-    Panel.execMenuOnce("dy-hot-blockRightHotList", () => {
-      return this.blockRightHotList();
-    });
+    douYinFeatureRuntime.register(
+      defineMenuFeature({
+        id: "dy-hot-block-right-hot-list",
+        scope: "route",
+        keys: "dy-hot-blockRightHotList",
+        matchRoute: (route) => route.isHot,
+        trackValues: false,
+        mount: () => this.blockRightHotList(),
+      })
+    );
   },
   /**
    * 【屏蔽】右侧抖音热榜

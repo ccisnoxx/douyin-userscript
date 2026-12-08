@@ -1,11 +1,18 @@
 import { addStyle, log } from "@/env";
-import { Panel } from "@components/setting/panel";
+import { defineMenuFeature, douYinFeatureRuntime } from "@/runtime/FeatureRuntime";
 
 export const DouYinFollowBlock = {
   init() {
-    Panel.execMenuOnce("dy-follow-blockUserLiveFlashingAvatar", () => {
-      return this.blockUserLiveFlashingAvatar();
-    });
+    douYinFeatureRuntime.register(
+      defineMenuFeature({
+        id: "dy-follow-block-live-flashing-avatar",
+        scope: "route",
+        keys: "dy-follow-blockUserLiveFlashingAvatar",
+        matchRoute: (route) => route.isFollow && !route.isLive,
+        trackValues: false,
+        mount: () => this.blockUserLiveFlashingAvatar(),
+      })
+    );
   },
   /**
    * 【屏蔽】用户直播时闪烁的头像
