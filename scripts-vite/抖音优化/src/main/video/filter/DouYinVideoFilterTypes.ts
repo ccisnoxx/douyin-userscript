@@ -33,6 +33,17 @@ export type FilterProjection = Partial<DouYinVideoConversionInfo> & {
 
 export type FilterRuleStringMatchMode = "regexp" | "includes" | "equals";
 
+export type FilterRuleTrustLevel = "declarative" | "sandboxed-function" | "privileged-local-function";
+
+export type FilterRuleProvenance = {
+  source?: "local" | "file" | "network" | "clipboard" | "legacy";
+  sourceUrl?: string;
+  contentHash?: string;
+  authorizedAt?: number;
+  importedAt?: number;
+  trustLevel?: FilterRuleTrustLevel;
+};
+
 /** 过滤器规则-动态属性 */
 export type DouYinVideoFilterRuleDynamicOption = {
   /** 属性名 */
@@ -66,6 +77,10 @@ export type DouYinVideoFilterRule = {
   } & DouYinVideoFilterRuleDynamicOption;
   /** 动态添加的数据 */
   dynamicData?: DouYinVideoFilterRuleDynamicOption[];
+  /** 安全信任级别（导入的函数规则强制以 sandboxed-function 进入，不具备特权 API） */
+  trustLevel?: FilterRuleTrustLevel;
+  /** 规则来源与授权审计信息 */
+  provenance?: FilterRuleProvenance;
 };
 
 export type DouYinVideoFilterNetworkAwemeInfo = {

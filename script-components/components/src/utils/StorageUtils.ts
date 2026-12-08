@@ -1,5 +1,5 @@
 import utils from "@whitesev/utils";
-import type { UtilsDictionary } from "@whitesev/utils/dist/types/src/Dictionary.js";
+import type { UtilsDictionary } from "../types/compat";
 import {
   GM_addValueChangeListener,
   GM_deleteValue,

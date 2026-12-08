@@ -64,6 +64,7 @@
     "vite-plugin-monkey": "^8.0.6",
     "vue-tsc": "^3.3.5"
   },
+  "packageManager": "pnpm@10.17.1",
   "engines": {
     "node": ">=22.13.0",
     "npm": ">=10.9.2",

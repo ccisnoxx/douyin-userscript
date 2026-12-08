@@ -20,16 +20,16 @@ type ReactCheckPropOption = {
    */
   check(reactPropInst: any, $el: HTMLElement): boolean;
   /**
-   * 进行设置
+   * 进行设置（支持同步或异步回调）
    * @param reactPropInst react实例的目标属性实例
    * @param $el 目标元素
    */
-  set(reactPropInst: any, $el: HTMLElement): void;
+  set(reactPropInst: any, $el: HTMLElement): void | Promise<void>;
   /**
    * 当检测失败/超时触发该回调
    */
   failWait?: (
-    /** 是否是检测超时 true超时，false未检测到vue实例 */
+    /** 是否是检测超时 true超时，false未检测到react实例 */
     isTimeout: boolean
   ) => void;
 };
@@ -38,6 +38,8 @@ type ReactWaitOptions = {
   signal?: AbortSignal;
   intervalMs?: number;
   timeoutMs?: number;
+  /** Explicitly control attribute observation when waiting on a string selector. */
+  observeAttributes?: boolean;
 };
 
 type ReactWaitResult = {
@@ -47,19 +49,39 @@ type ReactWaitResult = {
   inst: any;
 };
 
-const waitNodeWithAbort = (selector: string, timeoutMs: number, signal?: AbortSignal): Promise<HTMLElement | null> => {
+const selectorDependsOnAttributes = (selector: string): boolean => {
+  return /\[[^\]]+\]/.test(selector);
+};
+
+const querySelectorCandidates = (selector: string): HTMLElement[] => {
+  const list =
+    typeof DOMUtils.selectorAll === "function" ? Array.from(DOMUtils.selectorAll<HTMLElement>(selector) ?? []) : [];
+  if (list.length > 0) {
+    return list;
+  }
+  const single = typeof DOMUtils.selector === "function" ? DOMUtils.selector<HTMLElement>(selector) : null;
+  return single ? [single] : [];
+};
+
+const waitNodeWithAbort = (
+  selector: string,
+  timeoutMs: number,
+  signal?: AbortSignal,
+  observeAttributes?: boolean
+): Promise<HTMLElement[] | null> => {
   if (signal?.aborted) {
     return Promise.resolve(null);
   }
-  const existing = DOMUtils.selector<HTMLElement>(selector);
-  if (existing) {
+  const existing = querySelectorCandidates(selector);
+  if (existing.length > 0) {
     return Promise.resolve(existing);
   }
   if (timeoutMs <= 0 || typeof MutationObserver === "undefined" || typeof document === "undefined") {
     return Promise.resolve(null);
   }
   const observeRoot = document.documentElement || document;
-  return new Promise<HTMLElement | null>((resolve) => {
+  const shouldObserveAttributes = observeAttributes ?? selectorDependsOnAttributes(selector);
+  return new Promise<HTMLElement[] | null>((resolve) => {
     let settled = false;
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
     let rafId: number | undefined;
@@ -77,7 +99,7 @@ const waitNodeWithAbort = (selector: string, timeoutMs: number, signal?: AbortSi
       }
     };
 
-    const finish = (value: HTMLElement | null) => {
+    const finish = (value: HTMLElement[] | null) => {
       if (settled) {
         return;
       }
@@ -105,8 +127,8 @@ const waitNodeWithAbort = (selector: string, timeoutMs: number, signal?: AbortSi
         finish(null);
         return;
       }
-      const found = DOMUtils.selector<HTMLElement>(selector);
-      if (found) {
+      const found = querySelectorCandidates(selector);
+      if (found.length > 0) {
         finish(found);
       }
     };
@@ -146,32 +168,59 @@ const waitNodeWithAbort = (selector: string, timeoutMs: number, signal?: AbortSi
     signal?.addEventListener("abort", onAbort, { once: true });
     observer = new MutationObserver(scheduleCheck);
     try {
-      observer.observe(observeRoot, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-      });
+      const observeConfig: MutationObserverInit = shouldObserveAttributes
+        ? { childList: true, subtree: true, attributes: true }
+        : { childList: true, subtree: true };
+      observer.observe(observeRoot, observeConfig);
     } catch {
-      finish(DOMUtils.selector<HTMLElement>(selector) ?? null);
+      const fallback = querySelectorCandidates(selector);
+      finish(fallback.length > 0 ? fallback : null);
       return;
     }
     timeoutId = setTimeout(() => {
-      finish(DOMUtils.selector<HTMLElement>(selector) ?? null);
+      const finalMatches = querySelectorCandidates(selector);
+      finish(finalMatches.length > 0 ? finalMatches : null);
     }, timeoutMs);
     checkSelector();
+  });
+};
+
+const sleepAbortable = (delayMs: number, signal?: AbortSignal): Promise<void> => {
+  if (signal?.aborted || delayMs <= 0) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timerId);
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timerId = setTimeout(finish, delayMs);
+    signal?.addEventListener("abort", finish, { once: true });
   });
 };
 
 const ReactUtils = {
   /**
    * 等待react某个属性并进行设置
-   * @param $el 需要检测的元素对象
+   *
+   * 改进特性：
+   * - 字符串 selector 支持多候选匹配（`querySelectorAll`），首个元素缺少目标 Fiber 时自动检查后续候选元素；
+   * - 所有 `checkOption` 共享单次采样循环与单次 `getReactInstance` 读取，避免为每个 option 重复创建定时器与重复读 Fiber；
+   * - 支持同步与异步 `option.set`。
+   *
+   * @param $el 需要检测的元素对象、元素获取函数或 CSS 选择器
    * @param reactPropNameOrNameList react属性的名称
    * @param checkOption 检测的配置项
    * @param waitOptions 可选的取消信号与轮询配置
    */
   async waitReactPropsToSet(
-    $el: HTMLElement | (() => HTMLElement | null | undefined) | string,
+    $el: HTMLElement | (() => HTMLElement | HTMLElement[] | NodeListOf<HTMLElement> | null | undefined) | string,
     reactPropNameOrNameList: keyof ReactInst | (keyof ReactInst)[],
     checkOption: ReactCheckPropOption[] | ReactCheckPropOption,
     waitOptions?: ReactWaitOptions
@@ -192,23 +241,31 @@ const ReactUtils = {
       }));
     }
 
-    /**
-     * 获取检测的元素对象
-     */
-    function getTarget() {
-      let __target__: HTMLElement | null | undefined = null;
+    const resolveCandidates = (): HTMLElement[] => {
       if (typeof $el === "string") {
-        __target__ = DOMUtils.selector<HTMLElement>($el);
-      } else if (typeof $el === "function") {
-        __target__ = $el();
-      } else if ($el instanceof HTMLElement) {
-        __target__ = $el;
+        return querySelectorCandidates($el);
       }
-      return __target__;
-    }
+      if (typeof $el === "function") {
+        const res = $el();
+        if (!res) {
+          return [];
+        }
+        if (Array.isArray(res)) {
+          return res.filter((item): item is HTMLElement => item != null);
+        }
+        if (typeof NodeList !== "undefined" && res instanceof NodeList) {
+          return Array.from(res);
+        }
+        return [res as HTMLElement];
+      }
+      if ($el && typeof $el === "object") {
+        return [$el];
+      }
+      return [];
+    };
 
     if (typeof $el === "string") {
-      const __$el = await waitNodeWithAbort($el, timeoutMs, signal);
+      const initialCandidates = await waitNodeWithAbort($el, timeoutMs, signal, waitOptions?.observeAttributes);
       if (signal?.aborted) {
         return optionList.map((option) => ({
           status: "aborted",
@@ -217,7 +274,7 @@ const ReactUtils = {
           inst: null,
         }));
       }
-      if (!__$el) {
+      if (!initialCandidates || initialCandidates.length === 0) {
         return optionList.map((option) => {
           if (typeof option.failWait === "function") {
             try {
@@ -236,199 +293,121 @@ const ReactUtils = {
       }
     }
 
-    const batchController = new AbortController();
-    const batchSignal = batchController.signal;
-    const onExternalAbort = () => {
-      if (!batchController.signal.aborted) {
-        batchController.abort();
-      }
-    };
-    signal?.addEventListener("abort", onExternalAbort, { once: true });
-
-    const waitOneOption = (option: ReactCheckPropOption): Promise<ReactWaitResult> => {
-      if (signal?.aborted || batchSignal.aborted) {
-        return Promise.resolve({
-          status: "aborted",
-          option,
-          $el: null,
-          inst: null,
-        });
-      }
+    for (let index = 0; index < optionList.length; index++) {
+      const option = optionList[index];
       if (typeof option.msg === "string") {
         log.info(option.msg);
       }
-      /**
-       * 检测react实例的属性
-       */
-      const checkTarget = (): {
-        /** 是否成功检测到目标属性 */
-        status: boolean;
-        /** 是否检测超时 */
-        isTimeout: boolean;
-        /** 实例 */
-        inst: any;
-        /** 目标元素 */
-        $el: HTMLElement | null | undefined;
-      } => {
-        const $target = getTarget();
-        if ($target == null) {
-          return {
-            status: false,
-            isTimeout: true,
-            inst: null,
-            $el: $target,
-          };
-        }
-        const reactInst = utils.getReactInstance($target);
-        if (reactInst == null) {
-          return {
-            status: false,
-            isTimeout: false,
-            inst: null,
-            $el: $target,
-          };
-        }
-        const findPropNameIndex = propNameList.findIndex((__propName__) => {
-          const reactPropInst = reactInst[__propName__ as keyof typeof reactInst];
-          if (!reactPropInst) {
-            // 属性不存在
-            return false;
-          }
-          return Boolean(option.check(reactPropInst, $target));
-        });
-        const reactPropName = propNameList[findPropNameIndex] as keyof typeof reactInst;
-        const reactPropInst = reactInst[reactPropName];
-        return {
-          status: findPropNameIndex !== -1,
-          isTimeout: false,
-          inst: reactPropInst,
-          $el: $target,
-        };
-      };
+    }
 
-      const remainingTimeoutMs = Math.max(0, deadline - Date.now());
+    const results: (ReactWaitResult | undefined)[] = new Array(optionList.length);
+    const pendingIndices = new Set<number>(optionList.map((_, idx) => idx));
 
-      return new Promise<ReactWaitResult>((resolve, reject) => {
-        let settled = false;
-        let intervalId: ReturnType<typeof setInterval> | undefined;
-        let timeoutId: ReturnType<typeof setTimeout> | undefined;
-
-        const clearTimers = () => {
-          if (intervalId !== undefined) {
-            clearInterval(intervalId);
-            intervalId = undefined;
-          }
-          if (timeoutId !== undefined) {
-            clearTimeout(timeoutId);
-            timeoutId = undefined;
-          }
-          batchSignal.removeEventListener("abort", onAbort);
-        };
-
-        const finishResolve = (result: ReactWaitResult) => {
-          if (settled) {
-            return;
-          }
-          settled = true;
-          clearTimers();
-          resolve(result);
-        };
-
-        const finishReject = (error: unknown) => {
-          if (settled) {
-            return;
-          }
-          settled = true;
-          clearTimers();
-          reject(error);
-        };
-
-        const onAbort = () => {
-          finishResolve({
+    const evaluateOnce = async (isFinalCheck: boolean): Promise<boolean> => {
+      if (signal?.aborted) {
+        for (const index of pendingIndices) {
+          results[index] = {
             status: "aborted",
-            option,
+            option: optionList[index],
             $el: null,
             inst: null,
-          });
-        };
+          };
+        }
+        pendingIndices.clear();
+        return true;
+      }
 
-        const tryMatch = (isFinalCheck: boolean) => {
-          if (settled) {
-            return;
-          }
-          if (signal?.aborted || batchSignal.aborted) {
-            onAbort();
-            return;
-          }
-          let result;
-          try {
-            result = checkTarget();
-          } catch (error) {
-            finishReject(error);
-            return;
-          }
-          if (result.status) {
-            settled = true;
-            clearTimers();
-            try {
-              option.set(result.inst, result.$el!);
-            } catch (error) {
-              reject(error);
-              return;
-            }
-            resolve({
-              status: "matched",
-              option,
-              $el: result.$el,
-              inst: result.inst,
-            });
-            return;
-          }
-          if (isFinalCheck) {
-            settled = true;
-            clearTimers();
-            try {
-              if (typeof option.failWait === "function") {
-                option.failWait(result.isTimeout);
-              }
-            } catch (error) {
-              reject(error);
-              return;
-            }
-            resolve({
-              status: result.isTimeout ? "timeout" : "no-react",
-              option,
-              $el: result.$el,
-              inst: result.inst,
-            });
-          }
-        };
+      const candidates = resolveCandidates();
+      // Read React instance at most once per candidate element across all pending options.
+      const reactInstances: { element: HTMLElement; reactInst: ReactInst | null }[] = candidates.map((element) => ({
+        element,
+        reactInst: utils.getReactInstance(element) ?? null,
+      }));
 
-        tryMatch(remainingTimeoutMs === 0);
-        if (settled) {
-          return;
+      for (const index of Array.from(pendingIndices)) {
+        if (signal?.aborted) {
+          results[index] = {
+            status: "aborted",
+            option: optionList[index],
+            $el: null,
+            inst: null,
+          };
+          pendingIndices.delete(index);
+          continue;
+        }
+        const option = optionList[index];
+        let matchedElement: HTMLElement | null = null;
+        let matchedPropInst: any = null;
+
+        for (let candIdx = 0; candIdx < reactInstances.length; candIdx++) {
+          const { element, reactInst } = reactInstances[candIdx];
+          if (!reactInst) {
+            continue;
+          }
+          for (let propIdx = 0; propIdx < propNameList.length; propIdx++) {
+            const propName = propNameList[propIdx];
+            const reactPropInst = reactInst[propName as keyof typeof reactInst];
+            if (!reactPropInst) {
+              continue;
+            }
+            if (Boolean(option.check(reactPropInst, element))) {
+              matchedElement = element;
+              matchedPropInst = reactPropInst;
+              break;
+            }
+          }
+          if (matchedElement) {
+            break;
+          }
         }
 
-        batchSignal.addEventListener("abort", onAbort, { once: true });
-        intervalId = setInterval(() => {
-          tryMatch(false);
-        }, intervalMs);
-        timeoutId = setTimeout(() => {
-          tryMatch(true);
-        }, remainingTimeoutMs);
-      });
+        if (matchedElement) {
+          pendingIndices.delete(index);
+          await option.set(matchedPropInst, matchedElement);
+          results[index] = {
+            status: "matched",
+            option,
+            $el: matchedElement,
+            inst: matchedPropInst,
+          };
+        } else if (isFinalCheck) {
+          pendingIndices.delete(index);
+          const isTimeout = candidates.length === 0;
+          if (typeof option.failWait === "function") {
+            option.failWait(isTimeout);
+          }
+          results[index] = {
+            status: isTimeout ? "timeout" : "no-react",
+            option,
+            $el: candidates[0] ?? null,
+            inst: null,
+          };
+        }
+      }
+
+      return pendingIndices.size === 0;
     };
 
-    try {
-      return await Promise.all(optionList.map((option) => waitOneOption(option)));
-    } catch (error) {
-      if (!batchController.signal.aborted) {
-        batchController.abort();
+    while (pendingIndices.size > 0) {
+      const remaining = deadline - Date.now();
+      const isFinalCheck = remaining <= 0;
+      const done = await evaluateOnce(isFinalCheck);
+      if (done || isFinalCheck) {
+        break;
       }
-      throw error;
-    } finally {
-      signal?.removeEventListener("abort", onExternalAbort);
+      const nextDelay = Math.min(intervalMs, Math.max(1, deadline - Date.now()));
+      await sleepAbortable(nextDelay, signal);
     }
+
+    return results.map(
+      (res, idx) =>
+        res ?? {
+          status: signal?.aborted ? "aborted" : "timeout",
+          option: optionList[idx],
+          $el: null,
+          inst: null,
+        }
+    );
   },
 };
 

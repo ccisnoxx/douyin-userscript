@@ -707,7 +707,10 @@ const GenerateUserConfig = async (option: {
     defaultMonkeyOption = viteUtils.assign(defaultMonkeyOption, VueMonkeyOption, true);
   }
 
-  if (defaultSuperMonkeyOption.disableExternalGlobals && typeof defaultMonkeyOption.build?.externalGlobals === "object") {
+  if (
+    defaultSuperMonkeyOption.disableExternalGlobals &&
+    typeof defaultMonkeyOption.build?.externalGlobals === "object"
+  ) {
     defaultMonkeyOption.build.externalGlobals = {};
   }
 

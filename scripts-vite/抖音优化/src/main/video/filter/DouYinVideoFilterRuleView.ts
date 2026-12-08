@@ -9,7 +9,7 @@ import { UITextArea } from "@components/setting/components/ui-textarea";
 import { Panel } from "@components/setting/panel";
 import { ATTRIBUTE_DEFAULT_VALUE, ATTRIBUTE_KEY, PROPS_STORAGE_API } from "@components/setting/panel-config";
 import { RuleView, type RuleViewOption } from "@components/utils/RuleView";
-import type { PopsPanelSelectMultipleConfig } from "@whitesev/pops/dist/types/src/components/panel/types/components-selectMultiple.js";
+import type { PopsPanelSelectMultipleConfig } from "@components/types/compat";
 import Qmsg from "qmsg";
 import type { DouYinVideoConversionInfo } from "../../../../types/DouYinVideoType";
 import { DouYinVideoFilterState } from "./DouYinVideoFilterState";

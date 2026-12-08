@@ -19,7 +19,7 @@ type AnyFn = (...args: any[]) => any;
 type MethodPatchEntry = {
   id: symbol;
   owner: string;
-  factory: (previous: AnyFn) => AnyFn;
+  wrapper: AnyFn;
 };
 
 type MethodPatchSlot = {
@@ -108,30 +108,23 @@ const descriptorsMatch = (
   );
 };
 
-const rebuildMethodSlot = (slot: MethodPatchSlot): boolean => {
+const finalizeEmptyMethodSlot = (slot: MethodPatchSlot): boolean => {
   const { target, key, hadOwn, originalDescriptor, originalFn, entries } = slot;
-  if (entries.length === 0) {
-    const current = Reflect.get(target, key);
-    // CAS: only restore original if no external code replaced our installed wrapper.
-    if (current === slot.installedFn) {
-      restoreOriginalProperty(target, key, hadOwn, originalDescriptor, originalFn);
-    }
-    const targetMap = methodStacksByTarget.get(target);
-    if (targetMap?.get(key) === slot) {
-      targetMap.delete(key);
-      if (targetMap.size === 0) {
-        methodStacksByTarget.delete(target);
-      }
-    }
+  if (entries.length > 0) {
     return true;
   }
-
-  let composed: AnyFn = originalFn;
-  for (let index = 0; index < entries.length; index++) {
-    composed = entries[index].factory(composed);
+  const current = Reflect.get(target, key);
+  // CAS: only restore original if no external code replaced our installed dispatcher.
+  if (current === slot.installedFn) {
+    restoreOriginalProperty(target, key, hadOwn, originalDescriptor, originalFn);
   }
-  writePropertyValue(target, key, composed, hadOwn, originalDescriptor);
-  slot.installedFn = composed;
+  const targetMap = methodStacksByTarget.get(target);
+  if (targetMap?.get(key) === slot) {
+    targetMap.delete(key);
+    if (targetMap.size === 0) {
+      methodStacksByTarget.delete(target);
+    }
+  }
   return true;
 };
 
@@ -202,6 +195,10 @@ export const PatchManager = {
   /**
    * Composable method patch. Returns an idempotent unpatch function or `null`
    * if the target property is not a patchable function.
+   *
+   * `factory` is invoked strictly once at registration time and receives a
+   * dynamic `previous` delegate so removing any middle patch never re-runs
+   * sibling factories or resets their closure state.
    */
   patchMethod<TTarget extends object, TKey extends keyof TTarget>(options: {
     target: TTarget | null | undefined;
@@ -218,12 +215,13 @@ export const PatchManager = {
     let slot = targetMap?.get(key);
     const currentValue = Reflect.get(target, key);
 
-    // If an external script replaced our installed wrapper, start a fresh base on top of it
+    // If an external script replaced our installed dispatcher, start a fresh base on top of it
     // instead of clobbering external behavior.
     if (slot && currentValue !== slot.installedFn) {
       slot = undefined;
     }
 
+    let createdSlot = false;
     if (!slot) {
       if (typeof currentValue !== "function") {
         return null;
@@ -233,7 +231,7 @@ export const PatchManager = {
       if (hadOwn && originalDescriptor && !originalDescriptor.configurable && !originalDescriptor.writable) {
         return null;
       }
-      slot = {
+      const nextSlot: MethodPatchSlot = {
         target,
         key,
         hadOwn,
@@ -242,45 +240,70 @@ export const PatchManager = {
         entries: [],
         installedFn: currentValue as AnyFn,
       };
-      if (!targetMap) {
-        targetMap = new Map<PropertyKey, MethodPatchSlot>();
-        methodStacksByTarget.set(target, targetMap);
-      }
-      targetMap.set(key, slot);
+      nextSlot.installedFn = function (this: unknown, ...args: unknown[]) {
+        if (nextSlot.entries.length === 0) {
+          return nextSlot.originalFn.apply(this, args);
+        }
+        return nextSlot.entries[nextSlot.entries.length - 1].wrapper.apply(this, args);
+      };
+      slot = nextSlot;
+      createdSlot = true;
     }
 
-    const entry: MethodPatchEntry = {
-      id: Symbol(owner),
-      owner,
-      factory: factory as unknown as (previous: AnyFn) => AnyFn,
+    const activeSlot = slot;
+    const entryId = Symbol(owner);
+    let entry!: MethodPatchEntry;
+    const dynamicPrevious: AnyFn = function (this: unknown, ...args: unknown[]) {
+      const myIndex = activeSlot.entries.indexOf(entry);
+      if (myIndex > 0) {
+        return activeSlot.entries[myIndex - 1].wrapper.apply(this, args);
+      }
+      return activeSlot.originalFn.apply(this, args);
     };
-    slot.entries.push(entry);
 
     try {
-      rebuildMethodSlot(slot);
-    } catch (error) {
-      const idx = slot.entries.indexOf(entry);
-      if (idx >= 0) {
-        slot.entries.splice(idx, 1);
+      const wrapper = factory(dynamicPrevious as Extract<TTarget[TKey], AnyFn>);
+      if (typeof wrapper !== "function") {
+        throw new TypeError(`[PatchManager] method patch factory for "${String(key)}" must return a function`);
       }
-      if (slot.entries.length === 0) {
-        targetMap?.delete(key);
-        if (targetMap?.size === 0) {
-          methodStacksByTarget.delete(target);
+      entry = {
+        id: entryId,
+        owner,
+        wrapper,
+      };
+      activeSlot.entries.push(entry);
+      if (createdSlot) {
+        writePropertyValue(target, key, activeSlot.installedFn, activeSlot.hadOwn, activeSlot.originalDescriptor);
+        if (!targetMap) {
+          targetMap = new Map<PropertyKey, MethodPatchSlot>();
+          methodStacksByTarget.set(target, targetMap);
+        }
+        targetMap.set(key, activeSlot);
+      }
+    } catch (error) {
+      const idx = entry ? activeSlot.entries.indexOf(entry) : -1;
+      if (idx >= 0) {
+        activeSlot.entries.splice(idx, 1);
+      }
+      if (createdSlot && activeSlot.entries.length === 0) {
+        if (targetMap?.get(key) === activeSlot) {
+          targetMap.delete(key);
+          if (targetMap.size === 0) {
+            methodStacksByTarget.delete(target);
+          }
         }
       }
       onError?.(error);
       return null;
     }
 
-    const activeSlot = slot;
     let unpatched = false;
     return () => {
       if (unpatched) {
         return;
       }
       unpatched = true;
-      const entryIndex = activeSlot.entries.findIndex((item) => item.id === entry.id);
+      const entryIndex = activeSlot.entries.findIndex((item) => item.id === entryId);
       if (entryIndex === -1) {
         return;
       }
@@ -300,7 +323,7 @@ export const PatchManager = {
         return;
       }
       try {
-        rebuildMethodSlot(activeSlot);
+        finalizeEmptyMethodSlot(activeSlot);
       } catch (error) {
         onError?.(error);
       }
@@ -308,7 +331,7 @@ export const PatchManager = {
   },
 
   /**
-   * Composable descriptor patch with CAS restore semantics.
+   * Composable descriptor patch with CAS restore semantics and unified initial error boundary.
    */
   patchDescriptor<TTarget extends object>(options: {
     target: TTarget | null | undefined;
@@ -323,7 +346,13 @@ export const PatchManager = {
     }
     let targetMap = descriptorStacksByTarget.get(target);
     let slot = targetMap?.get(key);
-    const currentDescriptor = Object.getOwnPropertyDescriptor(target, key);
+    let currentDescriptor: PropertyDescriptor | undefined;
+    try {
+      currentDescriptor = Object.getOwnPropertyDescriptor(target, key);
+    } catch (error) {
+      onError?.(error);
+      return null;
+    }
 
     if (slot && !descriptorsMatch(currentDescriptor, slot.installedDescriptor)) {
       slot = undefined;
@@ -334,25 +363,33 @@ export const PatchManager = {
       ...descriptor,
     };
 
-    if (!slot) {
-      const hadOwn = Object.prototype.hasOwnProperty.call(target, key);
-      Object.defineProperty(target, key, nextDescriptor);
-      slot = {
-        target,
-        key,
-        hadOwn,
-        originalDescriptor: currentDescriptor,
-        entries: [],
-        installedDescriptor: Object.getOwnPropertyDescriptor(target, key) ?? nextDescriptor,
-      };
-      if (!targetMap) {
-        targetMap = new Map<PropertyKey, DescriptorPatchSlot>();
-        descriptorStacksByTarget.set(target, targetMap);
+    try {
+      if (!slot) {
+        const hadOwn = Object.prototype.hasOwnProperty.call(target, key);
+        if (hadOwn && currentDescriptor && !currentDescriptor.configurable) {
+          throw new TypeError(`Cannot redefine non-configurable property: ${String(key)}`);
+        }
+        Object.defineProperty(target, key, nextDescriptor);
+        slot = {
+          target,
+          key,
+          hadOwn,
+          originalDescriptor: currentDescriptor,
+          entries: [],
+          installedDescriptor: Object.getOwnPropertyDescriptor(target, key) ?? nextDescriptor,
+        };
+        if (!targetMap) {
+          targetMap = new Map<PropertyKey, DescriptorPatchSlot>();
+          descriptorStacksByTarget.set(target, targetMap);
+        }
+        targetMap.set(key, slot);
+      } else {
+        Object.defineProperty(target, key, nextDescriptor);
+        slot.installedDescriptor = Object.getOwnPropertyDescriptor(target, key) ?? nextDescriptor;
       }
-      targetMap.set(key, slot);
-    } else {
-      Object.defineProperty(target, key, nextDescriptor);
-      slot.installedDescriptor = Object.getOwnPropertyDescriptor(target, key) ?? nextDescriptor;
+    } catch (error) {
+      onError?.(error);
+      return null;
     }
 
     const entry: DescriptorPatchEntry = {
@@ -391,16 +428,23 @@ export const PatchManager = {
     storage: StorageLike | null | undefined;
     key: string;
     newValue: string | null;
+    onError?: PatchErrorHandler;
   }): (() => void) | null {
-    const { storage, key, newValue } = options;
+    const { storage, key, newValue, onError } = options;
     if (storage == null) {
       return null;
     }
-    const previousValue = storage.getItem(key);
-    if (newValue === null) {
-      storage.removeItem(key);
-    } else {
-      storage.setItem(key, newValue);
+    let previousValue: string | null;
+    try {
+      previousValue = storage.getItem(key);
+      if (newValue === null) {
+        storage.removeItem(key);
+      } else {
+        storage.setItem(key, newValue);
+      }
+    } catch (error) {
+      onError?.(error);
+      return null;
     }
 
     let unpatched = false;
@@ -409,13 +453,17 @@ export const PatchManager = {
         return;
       }
       unpatched = true;
-      if (storage.getItem(key) !== newValue) {
-        return;
-      }
-      if (previousValue === null) {
-        storage.removeItem(key);
-      } else {
-        storage.setItem(key, previousValue);
+      try {
+        if (storage.getItem(key) !== newValue) {
+          return;
+        }
+        if (previousValue === null) {
+          storage.removeItem(key);
+        } else {
+          storage.setItem(key, previousValue);
+        }
+      } catch (error) {
+        onError?.(error);
       }
     };
   },
@@ -430,12 +478,19 @@ export const PatchManager = {
     key: string;
     containerPath: readonly string[];
     fields: Record<string, unknown>;
+    onError?: PatchErrorHandler;
   }): (() => void) | null {
-    const { storage, key, containerPath, fields } = options;
+    const { storage, key, containerPath, fields, onError } = options;
     if (storage == null) {
       return null;
     }
-    const raw = storage.getItem(key);
+    let raw: string | null;
+    try {
+      raw = storage.getItem(key);
+    } catch (error) {
+      onError?.(error);
+      return null;
+    }
     if (typeof raw !== "string" || raw.trim() === "") {
       return null;
     }
@@ -457,19 +512,24 @@ export const PatchManager = {
       writtenSerialized: string | undefined;
     };
     const savedRecords: SavedFieldRecord[] = [];
-    for (const [fieldKey, nextValue] of Object.entries(fields)) {
-      const existed = Object.prototype.hasOwnProperty.call(container, fieldKey);
-      const previousValue = existed ? safeClone(container[fieldKey]) : undefined;
-      const clonedNext = safeClone(nextValue);
-      container[fieldKey] = clonedNext;
-      savedRecords.push({
-        fieldKey,
-        existed,
-        previousValue,
-        writtenSerialized: safeSerialize(clonedNext),
-      });
+    try {
+      for (const [fieldKey, nextValue] of Object.entries(fields)) {
+        const existed = Object.prototype.hasOwnProperty.call(container, fieldKey);
+        const previousValue = existed ? safeClone(container[fieldKey]) : undefined;
+        const clonedNext = safeClone(nextValue);
+        container[fieldKey] = clonedNext;
+        savedRecords.push({
+          fieldKey,
+          existed,
+          previousValue,
+          writtenSerialized: safeSerialize(clonedNext),
+        });
+      }
+      storage.setItem(key, JSON.stringify(parsed));
+    } catch (error) {
+      onError?.(error);
+      return null;
     }
-    storage.setItem(key, JSON.stringify(parsed));
 
     let unpatched = false;
     return () => {
@@ -477,39 +537,43 @@ export const PatchManager = {
         return;
       }
       unpatched = true;
-      const currentRaw = storage.getItem(key);
-      if (typeof currentRaw !== "string" || currentRaw.trim() === "") {
-        return;
-      }
-      let currentParsed: unknown;
       try {
-        currentParsed = JSON.parse(currentRaw);
-      } catch {
-        return;
-      }
-      const currentContainer = resolveContainerObject(currentParsed, containerPath);
-      if (!currentContainer) {
-        return;
-      }
-      let mutated = false;
-      for (let index = savedRecords.length - 1; index >= 0; index--) {
-        const record = savedRecords[index];
-        if (!Object.prototype.hasOwnProperty.call(currentContainer, record.fieldKey)) {
-          continue;
+        const currentRaw = storage.getItem(key);
+        if (typeof currentRaw !== "string" || currentRaw.trim() === "") {
+          return;
         }
-        // CAS per sub-field: only restore if the field still equals what this patch wrote.
-        if (safeSerialize(currentContainer[record.fieldKey]) !== record.writtenSerialized) {
-          continue;
+        let currentParsed: unknown;
+        try {
+          currentParsed = JSON.parse(currentRaw);
+        } catch {
+          return;
         }
-        if (record.existed) {
-          currentContainer[record.fieldKey] = safeClone(record.previousValue);
-        } else {
-          delete currentContainer[record.fieldKey];
+        const currentContainer = resolveContainerObject(currentParsed, containerPath);
+        if (!currentContainer) {
+          return;
         }
-        mutated = true;
-      }
-      if (mutated) {
-        storage.setItem(key, JSON.stringify(currentParsed));
+        let mutated = false;
+        for (let index = savedRecords.length - 1; index >= 0; index--) {
+          const record = savedRecords[index];
+          if (!Object.prototype.hasOwnProperty.call(currentContainer, record.fieldKey)) {
+            continue;
+          }
+          // CAS per sub-field: only restore if the field still equals what this patch wrote.
+          if (safeSerialize(currentContainer[record.fieldKey]) !== record.writtenSerialized) {
+            continue;
+          }
+          if (record.existed) {
+            currentContainer[record.fieldKey] = safeClone(record.previousValue);
+          } else {
+            delete currentContainer[record.fieldKey];
+          }
+          mutated = true;
+        }
+        if (mutated) {
+          storage.setItem(key, JSON.stringify(currentParsed));
+        }
+      } catch (error) {
+        onError?.(error);
       }
     };
   },
@@ -590,6 +654,7 @@ export class PatchScope {
       storage,
       key,
       newValue,
+      onError: this.onError,
     });
     if (!unpatch) {
       return false;
@@ -612,6 +677,7 @@ export class PatchScope {
       key,
       containerPath,
       fields,
+      onError: this.onError,
     });
     if (!unpatch) {
       return false;

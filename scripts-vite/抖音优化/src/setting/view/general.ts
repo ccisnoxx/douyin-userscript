@@ -5,7 +5,7 @@ import { UIOwn } from "@components/setting/components/ui-own";
 import { UISelect } from "@components/setting/components/ui-select";
 import { UISwitch } from "@components/setting/components/ui-switch";
 import { UIButton, UIButtonShortCut } from "@components/setting/panel-components";
-import type { PopsPanelContentConfig } from "@whitesev/pops/dist/types/src/components/panel/types/index.js";
+import type { PopsPanelContentConfig } from "@components/types/compat";
 import Qmsg from "qmsg";
 import { AutoOpenOrClose } from "../all-open-or-close";
 

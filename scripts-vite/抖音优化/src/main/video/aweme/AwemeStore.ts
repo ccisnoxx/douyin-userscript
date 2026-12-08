@@ -20,14 +20,14 @@ export type AwemeStatsProjection = {
 };
 
 export type AwemeResourceProjection = {
-  videoBitRateList: DouYinVideoConversionInfo["videoBitRateList"];
-  pictureList: DouYinVideoConversionInfo["pictureList"];
-  musicUrl?: string;
-  musicBackUrlList: string[];
-  musicAlbum?: string;
-  musicAuthor?: string;
-  musicTitle?: string;
-  musicDuration?: number;
+  readonly videoBitRateList: readonly DouYinVideoConversionInfo["videoBitRateList"][number][];
+  readonly pictureList: readonly DouYinVideoConversionInfo["pictureList"][number][];
+  readonly musicUrl?: string;
+  readonly musicBackUrlList: readonly string[];
+  readonly musicAlbum?: string;
+  readonly musicAuthor?: string;
+  readonly musicTitle?: string;
+  readonly musicDuration?: number;
 };
 
 export type AwemeHotEntry = {
@@ -70,23 +70,133 @@ export type AwemeStoreTrimResult = {
   coldRemoved: number;
 };
 
+export type AwemeSummaryEntry = Readonly<{
+  awemeId: string;
+  index: number;
+  statsProjection: Readonly<AwemeStatsProjection>;
+  nickname?: string;
+  desc?: string;
+  isLive: boolean;
+  isAds: boolean;
+  isPicture: boolean;
+  isMixInfo: boolean;
+  isSeriesInfo: boolean;
+  isProduct: boolean;
+}>;
+
+export interface ReadonlyAwemeRepository {
+  readonly hotSize: number;
+  readonly coldSize: number;
+  has(awemeId: string): boolean;
+  hasHot(awemeId: string): boolean;
+  getHotIds(): string[];
+  getRawSnapshot(
+    awemeId: string,
+    options?: AwemeStoreReadOptions
+  ): Readonly<DouYinVideoAwemeInfoWithNetWork> | undefined;
+  getStats(awemeId: string, options?: AwemeStoreReadOptions): Readonly<AwemeStatsProjection> | undefined;
+  getResources(awemeId: string, options?: AwemeStoreReadOptions): Readonly<AwemeResourceProjection> | undefined;
+  getColdRecord(awemeId: string, options?: AwemeStoreReadOptions): Readonly<ColdAwemeRecord> | undefined;
+  getSummary(awemeId: string, options?: AwemeStoreReadOptions): AwemeSummaryEntry | undefined;
+  materializeFull(awemeId: string, options?: AwemeStoreReadOptions): Readonly<DouYinVideoConversionInfo> | undefined;
+}
+
+export interface AwemeRepositoryWriter {
+  recordNetworkAweme(
+    rawAweme: DouYinVideoAwemeInfoWithNetWork,
+    options?: {
+      awemeId?: string;
+      projection?: Partial<DouYinVideoConversionInfo>;
+      isFullProjection?: boolean;
+      fullConversion?: DouYinVideoConversionInfo;
+      recordMode?: "hot" | "cold";
+    }
+  ): boolean;
+  touch(awemeId: string): boolean;
+  pin(awemeId: string): boolean;
+  unpin(awemeId: string): boolean;
+  setPinnedIds(awemeIds: Iterable<string>): void;
+  trim(coldMaxLength?: number, hotMaxLength?: number): AwemeStoreTrimResult;
+}
+
+export interface AwemeRepositoryAdmin {
+  delete(awemeId: string): boolean;
+  clearAll(): void;
+}
+
 export type AwemeLegacyDictionaryAdapter = {
   readonly length: number;
   has(awemeId: string): boolean;
-  get(awemeId: string): AwemeLegacyEntry | undefined;
+  get(awemeId: string): Readonly<AwemeLegacyEntry> | undefined;
+  materializeFull(awemeId: string): Readonly<DouYinVideoConversionInfo> | undefined;
   set(awemeId: string, value: Omit<AwemeLegacyEntry, "index"> & { index?: number }): void;
   delete(awemeId: string): boolean;
-  clear(): void;
   keys(): string[];
-  values(): AwemeLegacyEntry[];
-  entries(): [string, AwemeLegacyEntry][];
-  forEach(callback: (value: AwemeLegacyEntry, key: string) => void): void;
-  getItems(): Map<string, AwemeLegacyEntry>;
+  /** Lightweight summaries only — does NOT eagerly materialize full conversions. */
+  values(): AwemeSummaryEntry[];
+  entries(): [string, AwemeSummaryEntry][];
+  forEach(callback: (value: AwemeSummaryEntry, key: string) => void): void;
+  getItems(): Map<string, AwemeSummaryEntry>;
 };
 
 export const DEFAULT_HOT_AWEME_CACHE_MAX = 64;
 export const DEFAULT_COLD_AWEME_CACHE_MAX_DESKTOP = 500;
 export const DEFAULT_COLD_AWEME_CACHE_MAX_MOBILE = 250;
+
+const cloneAndOptionallyFreeze = <T>(input: T, freeze: boolean, maxDepth: number = 10): T => {
+  const seen = new WeakMap<object, unknown>();
+  const visit = (value: unknown, depth: number): unknown => {
+    if (value === null || value === undefined || typeof value !== "object") {
+      return value;
+    }
+    if (depth >= maxDepth) {
+      return value;
+    }
+    const obj = value as object;
+    if (seen.has(obj)) {
+      return seen.get(obj);
+    }
+    if (value instanceof Date) {
+      return new Date(value.getTime());
+    }
+    if (Array.isArray(value)) {
+      const cloned = new Array(value.length);
+      seen.set(obj, cloned);
+      for (let index = 0; index < value.length; index++) {
+        cloned[index] = visit(value[index], depth + 1);
+      }
+      return freeze ? Object.freeze(cloned) : cloned;
+    }
+    const out: Record<string, unknown> = {};
+    seen.set(obj, out);
+    for (const key of Object.keys(value as Record<string, unknown>)) {
+      out[key] = visit((value as Record<string, unknown>)[key], depth + 1);
+    }
+    return freeze ? Object.freeze(out) : out;
+  };
+  return visit(input, 0) as T;
+};
+
+const cloneConversionReadView = (
+  conversion: DouYinVideoConversionInfo,
+  deepFreeze: boolean
+): DouYinVideoConversionInfo => {
+  const cloned = cloneAndOptionallyFreeze(conversion, deepFreeze);
+  if (!deepFreeze) {
+    // Even in production mode, keep resource arrays frozen so external mutations fail fast.
+    if (Array.isArray(cloned.videoBitRateList)) {
+      Object.freeze(cloned.videoBitRateList);
+    }
+    if (Array.isArray(cloned.pictureList)) {
+      Object.freeze(cloned.pictureList);
+    }
+    if (Array.isArray(cloned.musicBackUrlList)) {
+      Object.freeze(cloned.musicBackUrlList);
+    }
+    Object.freeze(cloned);
+  }
+  return cloned;
+};
 
 const extractStatsProjection = (
   rawAweme: DouYinVideoAwemeInfoWithNetWork,
@@ -129,7 +239,7 @@ const extractColdRecord = (
       typeof rawAweme?.entertainment_product_info?.buy_panel_schema === "string"),
 });
 
-export class AwemeStore {
+export class AwemeStore implements ReadonlyAwemeRepository, AwemeRepositoryWriter, AwemeRepositoryAdmin {
   private readonly hotCache = new Map<string, HotAwemeRecord>();
   private readonly coldCache = new Map<string, ColdAwemeRecord>();
   private readonly pinnedAwemeIds = new Set<string>();
@@ -342,7 +452,14 @@ export class AwemeStore {
     if (options?.touch) {
       this.touchHotRecord(awemeId, hot);
     }
-    return hot.rawAweme;
+    return cloneAndOptionallyFreeze(hot.rawAweme, Boolean(import.meta.env.DEV));
+  }
+
+  getRawSnapshot(
+    awemeId: string,
+    options?: AwemeStoreReadOptions
+  ): Readonly<DouYinVideoAwemeInfoWithNetWork> | undefined {
+    return this.getRawAweme(awemeId, options);
   }
 
   getStatsProjection(awemeId: string, options?: AwemeStoreReadOptions): AwemeStatsProjection | undefined {
@@ -355,15 +472,19 @@ export class AwemeStore {
           this.touchHotRecord(awemeId, hot);
         }
       }
-      return cold.statsProjection;
+      return Object.freeze({ ...cold.statsProjection });
     }
     if (hot) {
       if (options?.touch) {
         this.touchHotRecord(awemeId, hot);
       }
-      return hot.statsProjection;
+      return Object.freeze({ ...hot.statsProjection });
     }
     return undefined;
+  }
+
+  getStats(awemeId: string, options?: AwemeStoreReadOptions): Readonly<AwemeStatsProjection> | undefined {
+    return this.getStatsProjection(awemeId, options);
   }
 
   getColdRecord(awemeId: string, options?: AwemeStoreReadOptions): ColdAwemeRecord | undefined {
@@ -374,7 +495,47 @@ export class AwemeStore {
     if (options?.touch) {
       this.touchColdRecord(awemeId, cold);
     }
-    return cold;
+    return Object.freeze({
+      ...cold,
+      statsProjection: Object.freeze({ ...cold.statsProjection }),
+    });
+  }
+
+  getSummary(awemeId: string, options?: AwemeStoreReadOptions): AwemeSummaryEntry | undefined {
+    const hot = this.hotCache.get(awemeId);
+    const cold = this.coldCache.get(awemeId);
+    if (!hot && !cold) {
+      return undefined;
+    }
+    if (options?.touch) {
+      if (hot) {
+        this.touchHotRecord(awemeId, hot);
+      }
+      if (cold) {
+        this.touchColdRecord(awemeId, cold);
+      }
+    }
+    const baseCold = cold ?? extractColdRecord(awemeId, hot!.rawAweme, hot!.statsProjection, hot!.fullConversion);
+    return Object.freeze({
+      awemeId,
+      index: hot?.seq ?? 0,
+      statsProjection: Object.freeze({ ...baseCold.statsProjection }),
+      nickname: baseCold.nickname,
+      desc: baseCold.desc,
+      isLive: baseCold.isLive,
+      isAds: baseCold.isAds,
+      isPicture: baseCold.isPicture,
+      isMixInfo: baseCold.isMixInfo,
+      isSeriesInfo: baseCold.isSeriesInfo,
+      isProduct: baseCold.isProduct,
+    });
+  }
+
+  private ensureFullConversionInternal(hot: HotAwemeRecord): DouYinVideoConversionInfo {
+    if (!hot.fullConversion) {
+      hot.fullConversion = this.transformer.parseAwemeInfoDictData(hot.rawAweme, "network", false);
+    }
+    return hot.fullConversion;
   }
 
   getFullConversionInfo(awemeId: string, options?: AwemeStoreReadOptions): DouYinVideoConversionInfo | undefined {
@@ -385,27 +546,41 @@ export class AwemeStore {
     if (options?.touch !== false) {
       this.touchHotRecord(awemeId, hot);
     }
-    if (!hot.fullConversion) {
-      hot.fullConversion = this.transformer.parseAwemeInfoDictData(hot.rawAweme, "network", false);
-    }
-    return hot.fullConversion;
+    const conversion = this.ensureFullConversionInternal(hot);
+    return cloneConversionReadView(conversion, Boolean(import.meta.env.DEV));
+  }
+
+  materializeFull(awemeId: string, options?: AwemeStoreReadOptions): Readonly<DouYinVideoConversionInfo> | undefined {
+    return this.getFullConversionInfo(awemeId, options);
   }
 
   getResourceProjection(awemeId: string, options?: AwemeStoreReadOptions): AwemeResourceProjection | undefined {
-    const conversion = this.getFullConversionInfo(awemeId, options);
-    if (!conversion) {
+    const hot = this.hotCache.get(awemeId);
+    if (!hot) {
       return undefined;
     }
-    return {
-      videoBitRateList: conversion.videoBitRateList,
-      pictureList: conversion.pictureList,
+    if (options?.touch !== false) {
+      this.touchHotRecord(awemeId, hot);
+    }
+    const conversion = this.ensureFullConversionInternal(hot);
+    const freezeDeep = Boolean(import.meta.env.DEV);
+    const videoBitRateList = cloneAndOptionallyFreeze(conversion.videoBitRateList ?? [], freezeDeep);
+    const pictureList = cloneAndOptionallyFreeze(conversion.pictureList ?? [], freezeDeep);
+    const musicBackUrlList = [...(conversion.musicBackUrlList ?? [])];
+    return Object.freeze({
+      videoBitRateList: Object.freeze(videoBitRateList),
+      pictureList: Object.freeze(pictureList),
       musicUrl: conversion.musicUrl,
-      musicBackUrlList: conversion.musicBackUrlList,
+      musicBackUrlList: Object.freeze(musicBackUrlList),
       musicAlbum: conversion.musicAlbum,
       musicAuthor: conversion.musicAuthor,
       musicTitle: conversion.musicTitle,
       musicDuration: conversion.musicDuration,
-    };
+    });
+  }
+
+  getResources(awemeId: string, options?: AwemeStoreReadOptions): Readonly<AwemeResourceProjection> | undefined {
+    return this.getResourceProjection(awemeId, options);
   }
 
   getHotEntry(awemeId: string, options?: AwemeStoreReadOptions): AwemeHotEntry | undefined {
@@ -414,14 +589,15 @@ export class AwemeStore {
       return undefined;
     }
     const transformAwemeInfo = this.getFullConversionInfo(awemeId, options)!;
-    return {
-      awemeInfo: hot.rawAweme,
+    const awemeInfo = cloneAndOptionallyFreeze(hot.rawAweme, Boolean(import.meta.env.DEV));
+    return Object.freeze({
+      awemeInfo,
       transformAwemeInfo,
-    };
+    });
   }
 
   /**
-   * Read-only compatibility view returning a lazily materialized full conversion
+   * Read-only compatibility view returning a lazily materialized cloned conversion
    * entry for legacy `networkAwemeInfoMap` consumers without storing a second cache.
    */
   getLegacyView(awemeId: string, options?: AwemeStoreReadOptions): AwemeLegacyEntry | undefined {
@@ -430,11 +606,12 @@ export class AwemeStore {
       return undefined;
     }
     const transformAwemeInfo = this.getFullConversionInfo(awemeId, options)!;
-    return {
-      awemeInfo: hot.rawAweme,
+    const awemeInfo = cloneAndOptionallyFreeze(hot.rawAweme, Boolean(import.meta.env.DEV));
+    return Object.freeze({
+      awemeInfo,
       transformAwemeInfo,
       index: hot.seq,
-    };
+    });
   }
 
   get hotSize(): number {
@@ -445,17 +622,25 @@ export class AwemeStore {
     return this.coldCache.size;
   }
 
-  clear() {
+  clearAll() {
     this.hotCache.clear();
     this.coldCache.clear();
     this.pinnedAwemeIds.clear();
     this.recordSeq = 0;
   }
+
+  clear() {
+    this.clearAll();
+  }
 }
 
 /**
  * Compatibility adapter backing the legacy `DouYinVideoFilterState.networkAwemeInfoMap`
- * surface directly with `AwemeStore` (no duplicate storage, always full conversion on read).
+ * surface directly with `AwemeStore`:
+ * - Does NOT expose global `clear()` so compatibility consumers cannot wipe shared store data.
+ * - Enumeration (`values` / `entries` / `forEach` / `getItems`) returns lightweight summaries
+ *   without triggering full conversion materialization across the hot cache.
+ * - Full conversion requires explicit `materializeFull(id)` or single-item `get(id)`.
  */
 export const createAwemeStoreLegacyAdapter = (store: AwemeStore): AwemeLegacyDictionaryAdapter => ({
   get length() {
@@ -467,6 +652,9 @@ export const createAwemeStoreLegacyAdapter = (store: AwemeStore): AwemeLegacyDic
   get(awemeId: string) {
     return store.getLegacyView(awemeId);
   },
+  materializeFull(awemeId: string) {
+    return store.materializeFull(awemeId);
+  },
   set(awemeId: string, value: Omit<AwemeLegacyEntry, "index"> & { index?: number }) {
     store.recordNetworkAweme(value.awemeInfo, {
       awemeId,
@@ -475,46 +663,43 @@ export const createAwemeStoreLegacyAdapter = (store: AwemeStore): AwemeLegacyDic
   delete(awemeId: string) {
     return store.delete(awemeId);
   },
-  clear() {
-    store.clear();
-  },
   keys() {
     return store.getHotIds();
   },
   values() {
-    const out: AwemeLegacyEntry[] = [];
+    const out: AwemeSummaryEntry[] = [];
     for (const id of store.getHotIds()) {
-      const entry = store.getLegacyView(id, { touch: false });
-      if (entry) {
-        out.push(entry);
+      const summary = store.getSummary(id, { touch: false });
+      if (summary) {
+        out.push(summary);
       }
     }
     return out;
   },
   entries() {
-    const out: [string, AwemeLegacyEntry][] = [];
+    const out: [string, AwemeSummaryEntry][] = [];
     for (const id of store.getHotIds()) {
-      const entry = store.getLegacyView(id, { touch: false });
-      if (entry) {
-        out.push([id, entry]);
+      const summary = store.getSummary(id, { touch: false });
+      if (summary) {
+        out.push([id, summary]);
       }
     }
     return out;
   },
-  forEach(callback: (value: AwemeLegacyEntry, key: string) => void) {
+  forEach(callback: (value: AwemeSummaryEntry, key: string) => void) {
     for (const id of store.getHotIds()) {
-      const entry = store.getLegacyView(id, { touch: false });
-      if (entry) {
-        callback(entry, id);
+      const summary = store.getSummary(id, { touch: false });
+      if (summary) {
+        callback(summary, id);
       }
     }
   },
   getItems() {
-    const snapshot = new Map<string, AwemeLegacyEntry>();
+    const snapshot = new Map<string, AwemeSummaryEntry>();
     for (const id of store.getHotIds()) {
-      const entry = store.getLegacyView(id, { touch: false });
-      if (entry) {
-        snapshot.set(id, entry);
+      const summary = store.getSummary(id, { touch: false });
+      if (summary) {
+        snapshot.set(id, summary);
       }
     }
     return snapshot;

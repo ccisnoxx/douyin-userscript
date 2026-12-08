@@ -1,5 +1,4 @@
-import type { PopsPanelRightAsideContainerConfig } from "@whitesev/pops/dist/types/src/components/panel/types/components-common.js";
-import type { PopsPanelOwnConfig } from "@whitesev/pops/dist/types/src/components/panel/types/components-own.js";
+import type { PopsPanelOwnConfig, PopsPanelRightAsideContainerConfig } from "../../types/compat";
 import { ATTRIBUTE_INIT, ATTRIBUTE_INIT_MORE_VALUE, ATTRIBUTE_PLUGIN_SEARCH_CONFIG } from "../panel-config";
 
 /**

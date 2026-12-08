@@ -1,4 +1,4 @@
-import type { PopsPanelContentConfig } from "@whitesev/pops/dist/types/src/components/panel/types/index.js";
+import type { PopsPanelContentConfig } from "@components/types/compat";
 import { UISwitch } from "@components/setting/components/ui-switch";
 
 export const PanelHotConfig: PopsPanelContentConfig = {

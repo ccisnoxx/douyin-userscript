@@ -18,7 +18,21 @@ export type RouteChangeContext = {
 
 export type RouteCoordinatorOptions = {
   callbackTimeoutMs?: number;
-  cleanupRoute: (context: RouteChangeContext) => void;
+  /**
+   * Invoked once synchronously when a new route arrives to abort and tear down
+   * leaving features immediately.
+   */
+  abortOldRoute?: (context: RouteChangeContext) => void;
+  /**
+   * Optional second-phase cleanup invoked once after `emitUrlChange` completes
+   * and immediately before `initRoute` (only if this generation is still active).
+   */
+  finalizeOldRoute?: (context: RouteChangeContext) => void;
+  /**
+   * @deprecated Prefer explicit `abortOldRoute` / `finalizeOldRoute` phases.
+   * When provided without `abortOldRoute`, invoked once on transition entry.
+   */
+  cleanupRoute?: (context: RouteChangeContext) => void;
   emitUrlChange: (context: RouteChangeContext & { callbackTimeoutMs: number }) => Promise<void> | void;
   initRoute: (context: RouteChangeContext) => void;
   onError?: (context: RouteChangeContext, error: unknown) => void;
@@ -46,9 +60,10 @@ export const createRouteTransitionCoordinator = (options: RouteCoordinatorOption
       signal: controller.signal,
     };
 
-    // Abort in-flight old-route async tasks immediately before waiting for URL-change reloads.
+    // Phase 1: Abort in-flight old-route async tasks immediately (invoked strictly once).
+    const abortOldRoute = options.abortOldRoute ?? options.cleanupRoute;
     try {
-      options.cleanupRoute(context);
+      abortOldRoute?.(context);
     } catch (error) {
       options.onError?.(context, error);
     }
@@ -120,7 +135,10 @@ export const createRouteTransitionCoordinator = (options: RouteCoordinatorOption
       }
 
       try {
-        options.cleanupRoute(context);
+        // Phase 2: Optional post-reload finalization (invoked strictly once before init).
+        if (options.finalizeOldRoute) {
+          options.finalizeOldRoute(context);
+        }
         if (generation !== currentGeneration || controller.signal.aborted) {
           return false;
         }

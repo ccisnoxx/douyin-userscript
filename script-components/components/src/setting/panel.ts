@@ -1,11 +1,11 @@
-import type { PopsPanelContainerConfig } from "@whitesev/pops/dist/types/src/components/panel/types/components-container.js";
-import type { PopsPanelDeepViewConfig } from "@whitesev/pops/dist/types/src/components/panel/types/components-deepMenu.js";
 import type {
   PopsPanelConfig,
+  PopsPanelContainerConfig,
   PopsPanelContentConfig,
+  PopsPanelDeepViewConfig,
   PopsPanelViewConfig,
-} from "@whitesev/pops/dist/types/src/components/panel/types/index.js";
-import type { UtilsDictionary } from "@whitesev/utils/dist/types/src/Dictionary.js";
+  UtilsDictionary,
+} from "../types/compat";
 import Qmsg from "qmsg";
 import { unsafeWindow } from "ViteGM";
 import { DOMUtils, log, pops, SCRIPT_NAME, utils } from "../env.base";

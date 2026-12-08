@@ -1,7 +1,9 @@
-import type { PopsPanelButtonConfig } from "@whitesev/pops/dist/types/src/components/panel/types/components-button.js";
-import type { PopsPanelRightAsideContainerConfig } from "@whitesev/pops/dist/types/src/components/panel/types/components-common.js";
-import type { PopsButtonStyleType } from "@whitesev/pops/dist/types/src/types/button.js";
-import type { PopsIconType } from "@whitesev/pops/dist/types/src/types/icon.js";
+import type {
+  PopsButtonStyleType,
+  PopsIconType,
+  PopsPanelButtonConfig,
+  PopsPanelRightAsideContainerConfig,
+} from "../../types/compat";
 import { ATTRIBUTE_INIT } from "../panel-config";
 
 /**

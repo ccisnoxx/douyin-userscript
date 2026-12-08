@@ -1,4 +1,4 @@
-import type { PopsPanelContentConfig } from "@whitesev/pops/dist/types/src/components/panel/types/index.js";
+import type { PopsPanelContentConfig } from "../types/compat";
 import Qmsg from "qmsg";
 import { DOMUtils, log, pops, utils } from "../env.base";
 import { PanelUISize } from "../setting/panel-ui-size";

@@ -1,4 +1,4 @@
-import type { QmsgPosition } from "qmsg/dist/src/types/config.js";
+import type { QmsgPosition } from "../types/compat";
 
 const PanelSettingConfig = {
   /** Toast位置 */

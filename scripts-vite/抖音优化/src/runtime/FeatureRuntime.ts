@@ -17,7 +17,15 @@ import { DouYinRouter, type DouYinRouteSnapshot } from "@/router/DouYinRouter";
 import { Panel } from "@components/setting/panel";
 import { unsafeWindow } from "ViteGM";
 
-export type FeatureScope = "global" | "route";
+export type FeatureScope = "global" | "route" | "route-family" | "route-instance";
+
+export type FeatureLease = {
+  readonly token: symbol;
+  readonly featureId: string;
+  release(): void;
+};
+
+export type FeatureUnregister = (() => void) & FeatureLease;
 
 export type FeatureCleanup = () => void;
 
@@ -60,6 +68,19 @@ export type FeatureContext = {
   readonly generation: number;
   readonly signal: AbortSignal;
   readonly settings: FeatureSettingSnapshot;
+  /** Returns the latest active route snapshot (prefer over capturing `ctx.route` in surviving features). */
+  getRoute(): DouYinRouteSnapshot;
+  /** Subscribes to route transitions while this feature instance remains mounted. */
+  onRouteChange(callback: (nextRoute: DouYinRouteSnapshot, beforeUrl: string | null) => void): FeatureCleanup;
+  /** Runs an abort-bound async task with structured error capture. */
+  runAsync<T>(task: (signal: AbortSignal) => Promise<T>, onError?: (error: unknown) => void): Promise<T | undefined>;
+  /** Schedules a timeout automatically cancelled when this feature unmounts. */
+  setTimeout(callback: () => void, delayMs: number): FeatureCleanup;
+  /** Waits for a DOM element with automatic cancellation when `ctx.signal` aborts. */
+  waitNode<T extends Element = HTMLElement>(
+    selectorOrFinder: string | (() => T | null | undefined),
+    timeoutMs?: number
+  ): Promise<T | null>;
   onCleanup(fn: FeatureCleanup): void;
   adopt(resource: FeatureSyncCleanupResult): void;
 };
@@ -107,6 +128,7 @@ export type FeatureDiagnostic = {
   waitingDomReady: boolean;
   stateKey: string | null;
   generation: number;
+  leaseCount: number;
   mountCount: number;
   unmountCount: number;
   activeCleanupCount: number;
@@ -138,10 +160,15 @@ export type FeatureRuntimeOptions = {
    * return a cancel function.
    */
   waitDomReady?: (signal: AbortSignal, onReady: () => void) => void | (() => void);
+  /**
+   * When true, registering a different definition under an already-active feature ID
+   * without `{ replace: true }` throws immediately instead of only logging a warning.
+   */
+  strictDuplicateCheck?: boolean;
 };
 
 export type FeatureRuntime = {
-  register(definition: FeatureDefinition, options?: RegisterFeatureOptions): () => void;
+  register(definition: FeatureDefinition, options?: RegisterFeatureOptions): FeatureUnregister;
   registerMany(definitions: readonly FeatureDefinition[], options?: RegisterFeatureOptions): () => void;
   has(id: string): boolean;
   unregister(id: string): void;
@@ -164,7 +191,9 @@ type FeatureEntry = {
   id: string;
   seq: number;
   definition: FeatureDefinition;
+  leases: Set<symbol>;
   subscribedKeys: Set<string>;
+  routeChangeListeners: Set<(nextRoute: DouYinRouteSnapshot, beforeUrl: string | null) => void>;
   active: boolean;
   waitingDomReady: boolean;
   stateKey: string | null;
@@ -174,6 +203,192 @@ type FeatureEntry = {
   mountCount: number;
   unmountCount: number;
   lastError?: unknown;
+};
+
+/**
+ * Abortable DOM node waiter bound to an `AbortSignal`.
+ * Disconnects its `MutationObserver` and clears its timeout immediately on abort.
+ */
+export const waitNodeWithSignal = <T extends Element = HTMLElement>(
+  selectorOrFinder: string | (() => T | null | undefined),
+  options?: {
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    root?: ParentNode;
+  }
+): Promise<T | null> => {
+  const signal = options?.signal;
+  const timeoutMs = options?.timeoutMs ?? 10000;
+  const query = (): T | null => {
+    if (typeof selectorOrFinder === "function") {
+      return selectorOrFinder() ?? null;
+    }
+    const root = options?.root ?? (typeof document !== "undefined" ? document : null);
+    if (!root || typeof root.querySelector !== "function") {
+      return null;
+    }
+    return root.querySelector<T>(selectorOrFinder);
+  };
+
+  if (signal?.aborted) {
+    return Promise.resolve(null);
+  }
+  const existing = query();
+  if (existing) {
+    return Promise.resolve(existing);
+  }
+  if (timeoutMs <= 0 || typeof MutationObserver === "undefined" || typeof document === "undefined") {
+    return Promise.resolve(null);
+  }
+
+  return new Promise<T | null>((resolve) => {
+    let settled = false;
+    let observer: MutationObserver | null = null;
+    let timerId: ReturnType<typeof setTimeout> | undefined;
+
+    const finish = (value: T | null) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (timerId !== undefined) {
+        clearTimeout(timerId);
+        timerId = undefined;
+      }
+      if (observer) {
+        observer.disconnect();
+        observer = null;
+      }
+      signal?.removeEventListener("abort", onAbort);
+      resolve(value);
+    };
+
+    const onAbort = () => finish(null);
+    const check = () => {
+      if (settled) {
+        return;
+      }
+      if (signal?.aborted) {
+        finish(null);
+        return;
+      }
+      const found = query();
+      if (found) {
+        finish(found);
+      }
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const observeTarget = (options?.root as Node | undefined) ?? document.documentElement ?? document;
+    observer = new MutationObserver(check);
+    try {
+      observer.observe(observeTarget, {
+        childList: true,
+        subtree: true,
+      });
+    } catch {
+      finish(query());
+      return;
+    }
+    if (Number.isFinite(timeoutMs)) {
+      timerId = setTimeout(() => {
+        finish(query());
+      }, timeoutMs);
+    }
+    check();
+  });
+};
+
+/**
+ * Abortable DOM node-list waiter bound to an `AbortSignal`.
+ */
+export const waitNodeListWithSignal = <T extends Element = HTMLElement>(
+  selector: string,
+  options?: {
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    root?: ParentNode;
+  }
+): Promise<T[] | null> => {
+  const signal = options?.signal;
+  const timeoutMs = options?.timeoutMs ?? 10000;
+  const queryAll = (): T[] => {
+    const root = options?.root ?? (typeof document !== "undefined" ? document : null);
+    if (!root || typeof root.querySelectorAll !== "function") {
+      return [];
+    }
+    return Array.from(root.querySelectorAll<T>(selector));
+  };
+
+  if (signal?.aborted) {
+    return Promise.resolve(null);
+  }
+  const existing = queryAll();
+  if (existing.length > 0) {
+    return Promise.resolve(existing);
+  }
+  if (timeoutMs <= 0 || typeof MutationObserver === "undefined" || typeof document === "undefined") {
+    return Promise.resolve(null);
+  }
+
+  return new Promise<T[] | null>((resolve) => {
+    let settled = false;
+    let observer: MutationObserver | null = null;
+    let timerId: ReturnType<typeof setTimeout> | undefined;
+
+    const finish = (value: T[] | null) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (timerId !== undefined) {
+        clearTimeout(timerId);
+        timerId = undefined;
+      }
+      if (observer) {
+        observer.disconnect();
+        observer = null;
+      }
+      signal?.removeEventListener("abort", onAbort);
+      resolve(value);
+    };
+
+    const onAbort = () => finish(null);
+    const check = () => {
+      if (settled) {
+        return;
+      }
+      if (signal?.aborted) {
+        finish(null);
+        return;
+      }
+      const found = queryAll();
+      if (found.length > 0) {
+        finish(found);
+      }
+    };
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const observeTarget = (options?.root as Node | undefined) ?? document.documentElement ?? document;
+    observer = new MutationObserver(check);
+    try {
+      observer.observe(observeTarget, {
+        childList: true,
+        subtree: true,
+      });
+    } catch {
+      const fallback = queryAll();
+      finish(fallback.length > 0 ? fallback : null);
+      return;
+    }
+    if (Number.isFinite(timeoutMs)) {
+      timerId = setTimeout(() => {
+        const finalMatches = queryAll();
+        finish(finalMatches.length > 0 ? finalMatches : null);
+      }, timeoutMs);
+    }
+    check();
+  });
 };
 
 /**
@@ -402,6 +617,7 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
 
     const pendingCleanups = entry.cleanups;
     entry.cleanups = [];
+    entry.routeChangeListeners.clear();
 
     const controller = entry.abortController;
     entry.abortController = null;
@@ -491,6 +707,94 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
         generation: currentGeneration,
         signal: controller.signal,
         settings: settingsSnapshot,
+        getRoute() {
+          return getCurrentRoute();
+        },
+        onRouteChange(callback) {
+          if (typeof callback !== "function") {
+            return () => {};
+          }
+          if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
+            return () => {};
+          }
+          entry.routeChangeListeners.add(callback);
+          let removed = false;
+          const unsubscribe = () => {
+            if (removed) {
+              return;
+            }
+            removed = true;
+            entry.routeChangeListeners.delete(callback);
+          };
+          entry.cleanups.push(unsubscribe);
+          return unsubscribe;
+        },
+        async runAsync<T>(
+          task: (signal: AbortSignal) => Promise<T>,
+          onError?: (error: unknown) => void
+        ): Promise<T | undefined> {
+          if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
+            return undefined;
+          }
+          try {
+            return await task(controller.signal);
+          } catch (error) {
+            if (controller.signal.aborted) {
+              return undefined;
+            }
+            entry.lastError = error;
+            if (onError) {
+              onError(error);
+            } else {
+              log.error(`[FeatureRuntime:${runtimeName}] runAsync failed`, {
+                id: entry.id,
+                scope: entry.definition.scope,
+                error,
+              });
+            }
+            return undefined;
+          }
+        },
+        setTimeout(callback: () => void, delayMs: number): FeatureCleanup {
+          if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
+            return () => {};
+          }
+          let cleared = false;
+          const timerId = globalThis.setTimeout(() => {
+            if (cleared || !entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
+              return;
+            }
+            cleared = true;
+            try {
+              callback();
+            } catch (error) {
+              entry.lastError = error;
+              log.error(`[FeatureRuntime:${runtimeName}] setTimeout callback failed`, {
+                id: entry.id,
+                scope: entry.definition.scope,
+                error,
+              });
+            }
+          }, delayMs);
+          const cancel = () => {
+            if (cleared) {
+              return;
+            }
+            cleared = true;
+            clearTimeout(timerId);
+          };
+          entry.cleanups.push(cancel);
+          return cancel;
+        },
+        waitNode<T extends Element = HTMLElement>(
+          selectorOrFinder: string | (() => T | null | undefined),
+          timeoutMs?: number
+        ): Promise<T | null> {
+          return waitNodeWithSignal(selectorOrFinder, {
+            timeoutMs,
+            signal: controller.signal,
+          });
+        },
         onCleanup(fn: FeatureCleanup) {
           if (typeof fn !== "function") {
             return;
@@ -774,28 +1078,67 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
     });
   };
 
+  const isRouteScope = (scope: FeatureScope) =>
+    scope === "route" || scope === "route-family" || scope === "route-instance";
+
   const isRouteAffectedEntry = (entry: FeatureEntry) => {
     return (
-      entry.definition.scope === "route" ||
+      isRouteScope(entry.definition.scope) ||
       Boolean(entry.definition.matchRoute) ||
       Boolean(entry.definition.reconcileOnRouteChange)
     );
   };
 
+  const createLeaseCleanup = (entry: FeatureEntry, token: symbol): FeatureUnregister => {
+    let released = false;
+    const release = () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      if (!entry.leases.delete(token)) {
+        return;
+      }
+      if (entry.leases.size === 0 && entries.get(entry.id) === entry) {
+        runtime.unregister(entry.id);
+      }
+    };
+    return Object.assign(release, {
+      token,
+      featureId: entry.id,
+      release,
+    });
+  };
+
   const runtime: FeatureRuntime = {
     register(definition: FeatureDefinition, registerOptions: RegisterFeatureOptions = {}) {
+      const token = Symbol(definition.id);
       const existing = entries.get(definition.id);
       if (existing) {
         if (registerOptions.replace) {
           unmountEntry(existing);
+          existing.leases.clear();
+          existing.leases.add(token);
           existing.definition = definition;
           syncEntrySubscriptions(existing, definition.settings);
         } else if (!existing.active) {
+          existing.leases.add(token);
           existing.definition = definition;
           syncEntrySubscriptions(existing, definition.settings);
         } else {
-          // Already active: keep existing definition to avoid flicker on repeated init(),
-          // while still triggering a diff check below.
+          if (existing.definition !== definition) {
+            if (options.strictDuplicateCheck) {
+              throw new Error(
+                `[FeatureRuntime:${runtimeName}] duplicate registration with different definition for active feature "${definition.id}"`
+              );
+            }
+            if (import.meta.env.DEV) {
+              log.warn(`[FeatureRuntime:${runtimeName}] duplicate registration kept active definition`, {
+                id: definition.id,
+              });
+            }
+          }
+          existing.leases.add(token);
         }
         if (!started && autoStart) {
           started = true;
@@ -803,16 +1146,16 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
         if (started) {
           markDirty([existing.id]);
         }
-        return () => {
-          runtime.unregister(definition.id);
-        };
+        return createLeaseCleanup(existing, token);
       }
 
       const entry: FeatureEntry = {
         id: definition.id,
         seq: ++nextSeq,
         definition,
+        leases: new Set<symbol>([token]),
         subscribedKeys: new Set<string>(),
+        routeChangeListeners: new Set(),
         active: false,
         waitingDomReady: false,
         stateKey: null,
@@ -832,9 +1175,7 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
         markDirty([entry.id]);
       }
 
-      return () => {
-        runtime.unregister(definition.id);
-      };
+      return createLeaseCleanup(entry, token);
     },
 
     registerMany(definitions: readonly FeatureDefinition[], registerOptions: RegisterFeatureOptions = {}) {
@@ -860,6 +1201,7 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
       if (!entry) {
         return;
       }
+      entry.leases.clear();
       dirtyIds.delete(id);
       unmountEntry(entry);
       unsubscribeAllKeysForEntry(entry);
@@ -897,7 +1239,9 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
       // Unmount in reverse order (LIFO) any feature that will not survive this transition.
       for (let index = routeAffected.length - 1; index >= 0; index--) {
         const entry = routeAffected[index];
-        const mustRemount = entry.definition.scope === "route" && Boolean(entry.definition.remountOnRouteChange);
+        const mustRemount =
+          entry.definition.scope === "route-instance" ||
+          (isRouteScope(entry.definition.scope) && Boolean(entry.definition.remountOnRouteChange));
         if (mustRemount) {
           unmountEntry(entry);
           continue;
@@ -912,8 +1256,12 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
     commitRouteTransition(nextRoute: DouYinRouteSnapshot, beforeUrl: string | null = null) {
       currentBeforeUrl = beforeUrl;
       started = true;
+      const survivingGenerationById = new Map<string, number>();
       const affectedIds: string[] = [];
       entries.forEach((entry) => {
+        if (entry.active && entry.routeChangeListeners.size > 0) {
+          survivingGenerationById.set(entry.id, entry.generation);
+        }
         if (isRouteAffectedEntry(entry)) {
           affectedIds.push(entry.id);
         }
@@ -922,6 +1270,28 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
       activeRouteOverride = nextRoute;
       try {
         markDirty(affectedIds);
+        // Notify surviving mounted features (whose generation did not change during commit).
+        survivingGenerationById.forEach((prevGen, id) => {
+          const entry = entries.get(id);
+          if (!entry || !entry.active || entry.generation !== prevGen || entry.routeChangeListeners.size === 0) {
+            return;
+          }
+          for (const listener of Array.from(entry.routeChangeListeners)) {
+            if (!entry.active || entry.generation !== prevGen) {
+              break;
+            }
+            try {
+              listener(nextRoute, beforeUrl);
+            } catch (error) {
+              entry.lastError = error;
+              log.error(`[FeatureRuntime:${runtimeName}] onRouteChange failed`, {
+                id: entry.id,
+                scope: entry.definition.scope,
+                error,
+              });
+            }
+          }
+        });
       } finally {
         if (batchDepth === 0) {
           activeRouteOverride = previousOverride;
@@ -969,7 +1339,9 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
 
     cleanupScope(scope: FeatureScope) {
       const scopedEntries = Array.from(entries.values())
-        .filter((entry) => entry.definition.scope === scope)
+        .filter((entry) =>
+          scope === "route" ? isRouteScope(entry.definition.scope) : entry.definition.scope === scope
+        )
         .sort(compareEntriesAsc);
       for (let index = scopedEntries.length - 1; index >= 0; index--) {
         dirtyIds.delete(scopedEntries[index].id);
@@ -1008,6 +1380,7 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
           waitingDomReady: entry.waitingDomReady,
           stateKey: entry.stateKey,
           generation: entry.generation,
+          leaseCount: entry.leases.size,
           mountCount: entry.mountCount,
           unmountCount: entry.unmountCount,
           activeCleanupCount: entry.cleanups.length,

@@ -3,9 +3,14 @@ import { DouYinNetWorkHook } from "@/hook/DouYinNetWorkHook";
 import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { createRouteTransitionCoordinator } from "@/router/DouYinRouteCoordinator";
-import { DouYinLifecycle } from "@/lifecycle/DouYinLifecycle";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
-import { defineActionFeature, defineMenuFeature, douYinFeatureRuntime } from "@/runtime/FeatureRuntime";
+import {
+  defineActionFeature,
+  defineMenuFeature,
+  douYinFeatureRuntime,
+  waitNodeListWithSignal,
+  waitNodeWithSignal,
+} from "@/runtime/FeatureRuntime";
 import { ViewportMetaManager } from "@/utils/ViewportMetaManager";
 import { Panel } from "@components/setting/panel";
 import { CommonUtil } from "@components/utils/CommonUtil";
@@ -73,7 +78,7 @@ export const DouYin = {
         id: "dy-global-block-css",
         scope: "global",
         order: -100,
-        mount: () => this.removeAds(),
+        mount: ({ signal }) => this.removeAds(signal),
       }),
       defineActionFeature({
         id: "dy-global-gesture-back-clear-hash",
@@ -133,9 +138,7 @@ export const DouYin = {
         scope: "global",
         keys: "dy-apple-removeMetaAppleItunesApp",
         trackValues: false,
-        mount: () => {
-          void this.removeMetaAppleItunesApp();
-        },
+        mount: ({ signal }) => this.removeMetaAppleItunesApp(signal),
       }),
       defineMenuFeature({
         id: "dy-global-listen-router-change",
@@ -199,9 +202,20 @@ export const DouYin = {
   /**
    * 移除ads
    */
-  removeAds() {
+  removeAds(signal?: AbortSignal) {
     const GLOBAL_BANNER_ATTR = "data-dy-block-global-banner";
     let cleaned = false;
+    const localAbortController = new AbortController();
+    const onOuterAbort = () => {
+      if (!localAbortController.signal.aborted) {
+        localAbortController.abort();
+      }
+    };
+    if (signal?.aborted) {
+      localAbortController.abort();
+    } else {
+      signal?.addEventListener("abort", onOuterAbort, { once: true });
+    }
     // 左侧导航栏的下面的抖音精选
     cookieManager.update(
       {
@@ -212,14 +226,17 @@ export const DouYin = {
         log.info("添加Cookie清除左侧导航栏的下面的 抖音精选");
       }
     );
-    DOMUtils.waitNode<HTMLElement>(
+    void waitNodeWithSignal<HTMLElement>(
       () =>
         DOMUtils.selector<HTMLElement>(
           '#douyin-navigation [data-e2e="douyin-navigation"] > div > div > div:regexp("下载抖音精选|条条都是宝藏视频")'
         ),
-      10000
+      {
+        timeoutMs: 10000,
+        signal: localAbortController.signal,
+      }
     ).then(($el) => {
-      if (cleaned || !$el) {
+      if (cleaned || localAbortController.signal.aborted || !$el) {
         return;
       }
       DOMUtils.remove($el);
@@ -288,6 +305,10 @@ export const DouYin = {
       addStyle(blockCSS),
       () => {
         cleaned = true;
+        signal?.removeEventListener("abort", onOuterAbort);
+        if (!localAbortController.signal.aborted) {
+          localAbortController.abort();
+        }
         stopBannerObserver();
         $$<HTMLElement>(`[${GLOBAL_BANNER_ATTR}]`).forEach(($el) => {
           $el.removeAttribute(GLOBAL_BANNER_ATTR);
@@ -304,13 +325,15 @@ export const DouYin = {
   /**
    * 移除<meta>标签name="apple-itunes-app"
    */
-  async removeMetaAppleItunesApp() {
-    const $metaList = await DOMUtils.waitNodeList<NodeListOf<HTMLMetaElement>>(
-      'meta[name="apple-itunes-app"]',
-      document,
-      10000
-    );
-    if (!$metaList) {
+  async removeMetaAppleItunesApp(signal?: AbortSignal) {
+    if (signal?.aborted) {
+      return;
+    }
+    const $metaList = await waitNodeListWithSignal<HTMLMetaElement>('meta[name="apple-itunes-app"]', {
+      timeoutMs: 10000,
+      signal,
+    });
+    if (signal?.aborted || !$metaList || $metaList.length === 0) {
       return;
     }
     DOMUtils.remove($metaList);
@@ -329,12 +352,11 @@ export const DouYin = {
       }
     };
     const coordinator = createRouteTransitionCoordinator({
-      cleanupRoute: ({ beforeUrl, url: currentUrl }) => {
+      abortOldRoute: ({ beforeUrl, url: currentUrl }) => {
         DouYinPerformance.measure(
           "douyin.route.cleanup",
           () => {
             douYinFeatureRuntime.prepareRouteTransition(DouYinRouter.getSnapshot(currentUrl), beforeUrl);
-            DouYinLifecycle.cleanupScope("route");
           },
           {
             beforePathname: getSafePathname(beforeUrl),

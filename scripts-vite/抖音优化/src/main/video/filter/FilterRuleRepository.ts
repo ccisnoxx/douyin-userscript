@@ -10,8 +10,16 @@ import { DouYinUtils } from "@/utils/DouYinUtils";
 import { PanelUISize } from "@components/setting/panel-ui-size";
 import { RuleStorage } from "@components/utils/RuleStorage";
 import Qmsg from "qmsg";
-import type { DouYinVideoFilterRule, DouYinVideoFilterRuleDynamicOption } from "./DouYinVideoFilterTypes";
+import type {
+  DouYinVideoFilterRule,
+  DouYinVideoFilterRuleDynamicOption,
+  FilterRuleProvenance,
+  FilterRuleTrustLevel,
+} from "./DouYinVideoFilterTypes";
 import { validateDeclarativeRulePattern } from "./FilterRuleEngine";
+import { computeRuleContentHash, isFunctionHandlerRule, resolveRuleTrustLevel } from "./FilterRuleSandbox";
+
+export { computeRuleContentHash, isFunctionHandlerRule, resolveRuleTrustLevel };
 
 type FilterRuleRepositoryOption = {
   onRulesChanged?: (ruleUuid?: string) => void;
@@ -139,28 +147,32 @@ const validateImportRule = (value: unknown): value is DouYinVideoFilterRule => {
   return true;
 };
 
-export const isFunctionHandlerRule = (rule: DouYinVideoFilterRule): boolean => {
-  if (rule.data.isFunctionHandler) {
-    return true;
-  }
-  return Array.isArray(rule.dynamicData) && rule.dynamicData.some((item) => Boolean(item.isFunctionHandler));
-};
-
 export const applyImportedFunctionRulePolicy = (
   rules: DouYinVideoFilterRule[],
-  policy: "enable" | "disable"
-): DouYinVideoFilterRule[] => {
-  if (policy === "enable") {
-    return rules;
+  policy: "enable" | "disable",
+  importMeta?: {
+    source?: FilterRuleProvenance["source"];
+    sourceUrl?: string;
+    importedAt?: number;
   }
+): DouYinVideoFilterRule[] => {
+  const importedAt = importMeta?.importedAt ?? Date.now();
   return rules.map((rule) => {
-    if (!rule.enable || !isFunctionHandlerRule(rule)) {
-      return rule;
-    }
-    return {
+    const hasFn = isFunctionHandlerRule(rule);
+    const trustLevel: FilterRuleTrustLevel = hasFn ? "sandboxed-function" : "declarative";
+    const nextRule: DouYinVideoFilterRule = {
       ...rule,
-      enable: false,
+      enable: policy === "disable" && hasFn ? false : rule.enable,
+      trustLevel,
+      provenance: {
+        source: importMeta?.source ?? rule.provenance?.source ?? "file",
+        ...(importMeta?.sourceUrl ? { sourceUrl: importMeta.sourceUrl } : {}),
+        contentHash: hasFn ? computeRuleContentHash(rule) : undefined,
+        importedAt,
+        trustLevel,
+      },
     };
+    return nextRule;
   });
 };
 
@@ -323,7 +335,10 @@ export class FilterRuleRepository {
     const $network = $alert.$shadowRoot.querySelector<HTMLElement>(".btn-control[data-mode='network']")!;
     const $clipboard = $alert.$shadowRoot.querySelector<HTMLElement>(".btn-control[data-mode='clipboard']")!;
 
-    const updateRuleToStorage = async (data: unknown[]) => {
+    const updateRuleToStorage = async (
+      data: unknown[],
+      importMeta?: { source: FilterRuleProvenance["source"]; sourceUrl?: string }
+    ) => {
       const { validRules, skippedRules } = validateImportRules(data);
       if (!validRules.length) {
         Qmsg.error(`导入失败，${data.length} 条规则均未通过校验`);
@@ -364,7 +379,7 @@ export class FilterRuleRepository {
             content: {
               text: /*html*/ `
                 <div style="line-height: 1.6; word-break: break-all;">
-                  <p>检测到 <strong>${enabledFunctionRules.length}</strong> 条处于启用状态的自定义函数规则。此类规则会在命中视频时执行外部 JavaScript 代码，并具备脚本网络请求权限。</p>
+                  <p>检测到 <strong>${enabledFunctionRules.length}</strong> 条处于启用状态的自定义函数规则。导入的函数规则默认仅运行在受限沙箱模式（无网络请求和页面特权），仍建议先以禁用状态导入并审查代码。</p>
                   <ul style="margin: 8px 0 0 18px; padding: 0;">${previewItems}</ul>
                   ${moreTip}
                 </div>
@@ -422,10 +437,12 @@ export class FilterRuleRepository {
           Qmsg.info("已取消导入");
           return false;
         }
-        rulesToImport = applyImportedFunctionRulePolicy(validRules, functionRuleDecision);
+        rulesToImport = applyImportedFunctionRulePolicy(validRules, functionRuleDecision, importMeta);
         if (functionRuleDecision === "disable") {
           disabledFunctionRuleCount = enabledFunctionRules.length;
         }
+      } else {
+        rulesToImport = applyImportedFunctionRulePolicy(validRules, "enable", importMeta);
       }
 
       let allData = this.getAllRule();
@@ -526,7 +543,10 @@ export class FilterRuleRepository {
       return true;
     };
 
-    const importFile = (subscribeText: string) => {
+    const importFile = (
+      subscribeText: string,
+      importMeta?: { source: FilterRuleProvenance["source"]; sourceUrl?: string }
+    ) => {
       return new Promise<boolean>(async (resolve) => {
         const data = utils.toJSON(subscribeText);
         if (!Array.isArray(data)) {
@@ -544,7 +564,7 @@ export class FilterRuleRepository {
           resolve(false);
           return;
         }
-        const updateFlag = await updateRuleToStorage(data);
+        const updateFlag = await updateRuleToStorage(data, importMeta);
         resolve(updateFlag);
       });
     };
@@ -563,7 +583,7 @@ export class FilterRuleRepository {
         const uploadFile = $input.files![0];
         const fileReader = new FileReader();
         fileReader.onload = () => {
-          importFile(fileReader.result as string);
+          importFile(fileReader.result as string, { source: "file" });
         };
         fileReader.readAsText(uploadFile, "UTF-8");
       });
@@ -616,7 +636,10 @@ export class FilterRuleRepository {
                 Qmsg.error("获取配置失败", { consoleLogContent: true });
                 return;
               }
-              const flag = await importFile(response.data.responseText);
+              const flag = await importFile(response.data.responseText, {
+                source: "network",
+                sourceUrl: url,
+              });
               if (!flag) {
                 return;
               }
@@ -665,7 +688,7 @@ export class FilterRuleRepository {
         Qmsg.warning("获取到的剪贴板内容为空");
         return;
       }
-      const flag = await importFile(clipboardInfo.content);
+      const flag = await importFile(clipboardInfo.content, { source: "clipboard" });
       if (!flag) {
         return;
       }

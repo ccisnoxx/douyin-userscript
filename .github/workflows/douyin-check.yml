@@ -6,6 +6,7 @@ on:
       - "scripts-vite/抖音优化/**"
       - "script-components/components/**"
       - "package.json"
+      - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - "tsconfig.json"
       - ".oxfmtrc.jsonc"
@@ -17,6 +18,7 @@ on:
       - "scripts-vite/抖音优化/**"
       - "script-components/components/**"
       - "package.json"
+      - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - "tsconfig.json"
       - ".oxfmtrc.jsonc"
@@ -25,7 +27,7 @@ on:
       - ".github/workflows/douyin-check.yml"
 
 jobs:
-  check:
+  format:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -33,29 +35,102 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: "10.17.1"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+          cache: "pnpm"
 
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
-      - name: Format check (DouYin + shared Panel)
+      - name: Format check (DouYin + shared components)
         run: |
           pnpm --filter douyin run format:check
-          pnpm exec oxfmt script-components/components/src/setting/panel.ts --check --config ./.oxfmtrc.jsonc
+          pnpm exec oxfmt script-components/components --check --config ./.oxfmtrc.jsonc
+
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Typecheck
         run: pnpm --filter douyin run typecheck
 
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
       - name: Regression tests & architecture guards
         run: pnpm --filter douyin run test
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Vite production build check
         env:
           npm_config_argv: '{"remain":[],"cooked":["run","build"],"original":["run","build"]}'
         run: pnpm --filter douyin exec vite build --outDir "${RUNNER_TEMP}/douyin-build"
+
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    needs: [format, typecheck, test, build]
+    if: always()
+    steps:
+      - name: Verify all quality gates passed
+        run: |
+          if [ "${{ needs.format.result }}" != "success" ] || \
+             [ "${{ needs.typecheck.result }}" != "success" ] || \
+             [ "${{ needs.test.result }}" != "success" ] || \
+             [ "${{ needs.build.result }}" != "success" ]; then
+            echo "One or more quality gates failed:"
+            echo "  format: ${{ needs.format.result }}"
+            echo "  typecheck: ${{ needs.typecheck.result }}"
+            echo "  test: ${{ needs.test.result }}"
+            echo "  build: ${{ needs.build.result }}"
+            exit 1
+          fi

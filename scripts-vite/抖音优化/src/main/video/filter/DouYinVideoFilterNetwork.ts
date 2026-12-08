@@ -9,7 +9,7 @@ import { log, utils } from "@/env";
 import { DouYinNetWorkHook } from "@/hook/DouYinNetWorkHook";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { CommonUtil } from "@components/utils/CommonUtil";
-import type { UtilsAjaxHookRequestOptions } from "@whitesev/utils/dist/types/src/types/ajaxHooker.js";
+import type { UtilsAjaxHookRequestOptions } from "@components/types/compat";
 import type { DouYinVideoAwemeInfoWithNetWork, DouYinVideoConversionInfo } from "../../../../types/DouYinVideoType";
 import { DouYinVideoFilterBase } from "./DouYinVideoFilterBase";
 import { DouYinVideoFilterState } from "./DouYinVideoFilterState";
@@ -23,6 +23,7 @@ import {
 import {
   createFilterBatchPerfMetrics,
   flushFilterBatchPerfMetrics,
+  type CompiledRulePlan,
   type FilterBatchPerfMetrics,
 } from "./FilterRuleEngine";
 import type {
@@ -183,15 +184,30 @@ type AjaxHookerLike = Pick<typeof DouYinNetWorkHook.ajaxHooker, "hook">;
 
 export type NetworkAwemeConsumerNeed = "raw" | "stats" | "resources";
 
+export const DEFAULT_RESPONSE_FILTER_BUDGET_MS = 250;
+
 type NetworkAwemeConsumerRecord = {
+  token: symbol;
   consumerId: string;
+  generation: number;
+  controller: AbortController;
   filterState?: typeof DouYinVideoFilterState;
+  responseBudgetMs?: number;
   needs: ReadonlySet<NetworkAwemeConsumerNeed>;
+};
+
+type NetworkFilterEpoch = {
+  generation: number;
+  signal: AbortSignal;
+  responseBudgetMs: number;
 };
 
 type NetworkAwemePipelineHost = {
   consumers: Map<symbol, NetworkAwemeConsumerRecord>;
   filterState: typeof DouYinVideoFilterState | null;
+  filterGeneration: number;
+  filterAbortController: AbortController | null;
+  responseBudgetMs: number;
   readonly awemeStore: AwemeStore;
   hookResult: { remove: () => void } | null;
 };
@@ -428,6 +444,21 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
     flushNetworkAwemeInfoBatch(batch);
   };
 
+  const getActiveFilterEpoch = (): NetworkFilterEpoch | null => {
+    if (!host.filterState || !host.filterAbortController || host.filterAbortController.signal.aborted) {
+      return null;
+    }
+    return {
+      generation: host.filterGeneration,
+      signal: host.filterAbortController.signal,
+      responseBudgetMs: host.responseBudgetMs,
+    };
+  };
+
+  const isFilterEpochStale = (epoch: NetworkFilterEpoch): boolean => {
+    return epoch.signal.aborted || epoch.generation !== host.filterGeneration || host.filterState == null;
+  };
+
   const processAdapterResponse = (
     filterState: typeof DouYinVideoFilterState,
     adapter: FilterResponseAdapter,
@@ -435,7 +466,9 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
     response: { responseText: string },
     data: unknown,
     entries: any[],
-    filterRules: DouYinVideoFilterRule[]
+    filterRules: DouYinVideoFilterRule[],
+    compiledPlan: CompiledRulePlan,
+    epoch: NetworkFilterEpoch
   ): void | Promise<void> => {
     const filterBase = filterState.filterBase;
     const batch = createNetworkAwemeInfoBatch();
@@ -446,7 +479,7 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
     const batchPerfMetrics = DouYinPerformance.isEnabled()
       ? createFilterBatchPerfMetrics(scopeName, filterRules.length, entries.length)
       : undefined;
-    const hasAsyncRules = filterBase.hasAsyncHandler(filterRules);
+    const hasAsyncRules = compiledPlan.hasAsyncHandler;
     const logPrefix = adapter.mutateResponse ? adapter.id : undefined;
 
     if (!hasAsyncRules) {
@@ -460,8 +493,8 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
             let removeEntry = false;
             if (spec.kind === "aweme") {
               filterInfo.count++;
-              const filterResult = filterBase.checkAwemeInfoIsFilterSync(
-                filterRules,
+              const filterResult = filterBase.evaluateAwemeWithPlanSync(
+                compiledPlan,
                 spec.aweme,
                 "network",
                 false,
@@ -485,8 +518,8 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
                   continue;
                 }
                 filterInfo.count++;
-                const filterResult = filterBase.checkAwemeInfoIsFilterSync(
-                  filterRules,
+                const filterResult = filterBase.evaluateAwemeWithPlanSync(
+                  compiledPlan,
                   mixItem,
                   "network",
                   false,
@@ -535,11 +568,32 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
     }
 
     return (async () => {
+      const budgetMs = epoch.responseBudgetMs;
+      const deadlineMs = Number.isFinite(budgetMs) && budgetMs > 0 ? performance.now() + budgetMs : undefined;
+      const isBudgetExceeded = () => deadlineMs !== undefined && performance.now() >= deadlineMs;
+      let aborted = false;
+      let budgetExceeded = false;
+
+      // Buffer entry/mix mutations until async evaluation finishes without cancellation or budget exhaustion,
+      // guaranteeing strict fail-open semantics and preventing partial mutation on consumer teardown.
+      const keptEntries: any[] = [];
+      const pendingMixCompactions: {
+        mixItems: DouYinVideoAwemeInfoWithNetWork[];
+        kept: DouYinVideoAwemeInfoWithNetWork[];
+      }[] = [];
+
       await DouYinPerformance.measure(
         `filter.response.${scopeName}.awemeLoop`,
         async () => {
-          let write = 0;
           for (let read = 0; read < entries.length; read++) {
+            if (isFilterEpochStale(epoch)) {
+              aborted = true;
+              return;
+            }
+            if (isBudgetExceeded()) {
+              budgetExceeded = true;
+              return;
+            }
             const entry = entries[read];
             const spec = adapter.inspectEntry(entry, scopeName);
             let removeEntry = false;
@@ -549,14 +603,26 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
                 batchPerfMetrics.itemAwaitCount++;
                 batchPerfMetrics.awaitCount++;
               }
-              const filterResult = await filterBase.checkAwemeInfoIsFilter(
-                filterRules,
+              const filterResult = await filterBase.evaluateAwemeWithPlan(
+                compiledPlan,
                 spec.aweme,
                 "network",
                 false,
                 scopeName,
-                batchPerfMetrics
+                batchPerfMetrics,
+                {
+                  signal: epoch.signal,
+                  deadlineMs,
+                }
               );
+              if (isFilterEpochStale(epoch)) {
+                aborted = true;
+                return;
+              }
+              if (isBudgetExceeded()) {
+                budgetExceeded = true;
+                return;
+              }
               checkFilterCallBack(filterState, spec.aweme, filterResult, batch);
               if (filterResult.isFilter) {
                 filterInfo.filter++;
@@ -565,12 +631,20 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
               }
             } else if (spec.kind === "mix") {
               const mixItems = spec.mixItems;
-              let mixWrite = 0;
+              const keptMixItems: DouYinVideoAwemeInfoWithNetWork[] = [];
               let mixFilteredCount = 0;
               for (let mixRead = 0; mixRead < mixItems.length; mixRead++) {
+                if (isFilterEpochStale(epoch)) {
+                  aborted = true;
+                  return;
+                }
+                if (isBudgetExceeded()) {
+                  budgetExceeded = true;
+                  return;
+                }
                 const mixItem = mixItems[mixRead];
                 if (!isObjectRecord(mixItem)) {
-                  mixItems[mixWrite++] = mixItem;
+                  keptMixItems.push(mixItem);
                   continue;
                 }
                 filterInfo.count++;
@@ -578,42 +652,90 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
                   batchPerfMetrics.itemAwaitCount++;
                   batchPerfMetrics.awaitCount++;
                 }
-                const filterResult = await filterBase.checkAwemeInfoIsFilter(
-                  filterRules,
+                const filterResult = await filterBase.evaluateAwemeWithPlan(
+                  compiledPlan,
                   mixItem,
                   "network",
                   false,
                   scopeName,
-                  batchPerfMetrics
+                  batchPerfMetrics,
+                  {
+                    signal: epoch.signal,
+                    deadlineMs,
+                  }
                 );
+                if (isFilterEpochStale(epoch)) {
+                  aborted = true;
+                  return;
+                }
+                if (isBudgetExceeded()) {
+                  budgetExceeded = true;
+                  return;
+                }
                 checkFilterCallBack(filterState, mixItem, filterResult, batch);
                 if (filterResult.isFilter) {
                   mixFilteredCount++;
                   filterInfo.filter++;
                   filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, mixItem);
                 } else {
-                  mixItems[mixWrite++] = mixItem;
+                  keptMixItems.push(mixItem);
                 }
               }
               if (adapter.mutateResponse) {
-                mixItems.length = mixWrite;
-                if (mixFilteredCount > 0 && mixItems.length === 0) {
+                pendingMixCompactions.push({ mixItems, kept: keptMixItems });
+                if (mixFilteredCount > 0 && keptMixItems.length === 0) {
                   removeEntry = true;
                 }
               }
             }
             if (!removeEntry) {
-              entries[write++] = entry;
+              keptEntries.push(entry);
             }
-          }
-          if (adapter.mutateResponse) {
-            entries.length = write;
           }
         },
         () => ({
           count: filterInfo.count,
         })
       );
+
+      if (aborted || isFilterEpochStale(epoch)) {
+        DouYinPerformance.increment(`filter.response.${scopeName}.aborted`, 1, {
+          processedCount: filterInfo.count,
+          totalEntries: entries.length,
+        });
+        return;
+      }
+
+      if (budgetExceeded) {
+        // Fail-open: preserve original response entries without rewriting responseText.
+        flushFilterBatchPerfMetrics(batchPerfMetrics);
+        flushNetworkAwemeInfoBatch(batch);
+        DouYinPerformance.increment(`filter.response.${scopeName}.budgetExceeded`, 1, {
+          budgetMs,
+          processedCount: filterInfo.count,
+          totalEntries: entries.length,
+        });
+        log.warn(`视频过滤器 ${scopeName}: 响应级过滤预算(${budgetMs}ms)已耗尽，fail-open 保留原始响应`, {
+          processedCount: filterInfo.count,
+          totalEntries: entries.length,
+        });
+        return;
+      }
+
+      if (adapter.mutateResponse) {
+        for (let index = 0; index < pendingMixCompactions.length; index++) {
+          const item = pendingMixCompactions[index];
+          item.mixItems.length = 0;
+          for (let keepIndex = 0; keepIndex < item.kept.length; keepIndex++) {
+            item.mixItems.push(item.kept[keepIndex]);
+          }
+        }
+        entries.length = 0;
+        for (let index = 0; index < keptEntries.length; index++) {
+          entries.push(keptEntries[index]);
+        }
+      }
+
       finalizeResponseBatch(
         scopeName,
         response,
@@ -648,7 +770,8 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
           `filter.response.${scopeName}.total`,
           () => {
             const filterState = host.filterState;
-            const filterRules = filterState ? filterState.getFilterRules(scopeName) : [];
+            const filterEpoch = getActiveFilterEpoch();
+            const filterRules = filterState && filterEpoch ? filterState.getFilterRules(scopeName) : [];
             const shouldCollectOnly = filterRules.length === 0 && hasNonFilterConsumers();
             if (!filterRules.length && !shouldCollectOnly) {
               return;
@@ -658,8 +781,24 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
             if (!entries) {
               return;
             }
-            if (filterState && filterRules.length > 0) {
-              return processAdapterResponse(filterState, adapter, scopeName, response, data, entries, filterRules);
+            if (filterState && filterEpoch && filterRules.length > 0) {
+              const compiledPlan =
+                typeof filterState.getCompiledPlan === "function"
+                  ? filterState.getCompiledPlan(scopeName)
+                  : filterState.filterBase.compileRulePlan(filterRules);
+              if (compiledPlan) {
+                return processAdapterResponse(
+                  filterState,
+                  adapter,
+                  scopeName,
+                  response,
+                  data,
+                  entries,
+                  filterRules,
+                  compiledPlan,
+                  filterEpoch
+                );
+              }
             }
             collectEntriesToAwemeStore(adapter, scopeName, entries);
           },
@@ -706,6 +845,7 @@ export function registerNetworkAwemeConsumer(
     awemeStore?: AwemeStore;
     ajaxHooker?: AjaxHookerLike;
     needs?: readonly NetworkAwemeConsumerNeed[];
+    responseBudgetMs?: number;
   }
 ) {
   const ajaxHooker = options?.ajaxHooker ?? DouYinNetWorkHook.ajaxHooker;
@@ -714,6 +854,9 @@ export function registerNetworkAwemeConsumer(
     host = {
       consumers: new Map<symbol, NetworkAwemeConsumerRecord>(),
       filterState: null,
+      filterGeneration: 0,
+      filterAbortController: null,
+      responseBudgetMs: options?.responseBudgetMs ?? DEFAULT_RESPONSE_FILTER_BUDGET_MS,
       awemeStore: options?.awemeStore ?? douYinAwemeStore,
       hookResult: null,
     };
@@ -740,13 +883,27 @@ export function registerNetworkAwemeConsumer(
   } else if (options?.awemeStore && options.awemeStore !== host.awemeStore) {
     throw new Error(`NetworkAwemePipelineHost already bound to a different AwemeStore (consumer: ${consumerId})`);
   }
-  if (options?.filterState) {
-    host.filterState = options.filterState;
-  }
+
+  const consumerController = new AbortController();
   const token = Symbol(consumerId);
+  const nextGeneration = ++host.filterGeneration;
+  if (options?.filterState) {
+    if (host.filterAbortController && !host.filterAbortController.signal.aborted) {
+      host.filterAbortController.abort();
+    }
+    host.filterState = options.filterState;
+    host.filterAbortController = consumerController;
+    if (options.responseBudgetMs !== undefined) {
+      host.responseBudgetMs = options.responseBudgetMs;
+    }
+  }
   host.consumers.set(token, {
+    token,
     consumerId,
+    generation: nextGeneration,
+    controller: consumerController,
     filterState: options?.filterState,
+    responseBudgetMs: options?.responseBudgetMs,
     needs: resolveDefaultConsumerNeeds(consumerId, options?.needs),
   });
 
@@ -756,15 +913,32 @@ export function registerNetworkAwemeConsumer(
       return;
     }
     cleaned = true;
+    const removedRecord = host!.consumers.get(token);
     host!.consumers.delete(token);
-    if (consumerId === "filter") {
-      let nextFilterState: typeof DouYinVideoFilterState | null = null;
+    if (!consumerController.signal.aborted) {
+      consumerController.abort();
+    }
+    if (consumerId === "filter" || removedRecord?.filterState) {
+      host!.filterGeneration++;
+      if (host!.filterAbortController && !host!.filterAbortController.signal.aborted) {
+        host!.filterAbortController.abort();
+      }
+      let nextFilterRecord: NetworkAwemeConsumerRecord | null = null;
       host!.consumers.forEach((record) => {
-        if (record.consumerId === "filter" && record.filterState) {
-          nextFilterState = record.filterState;
+        if ((record.consumerId === "filter" || record.filterState) && record.filterState) {
+          nextFilterRecord = record;
         }
       });
-      host!.filterState = nextFilterState;
+      if (nextFilterRecord) {
+        host!.filterState = (nextFilterRecord as NetworkAwemeConsumerRecord).filterState!;
+        host!.filterAbortController = (nextFilterRecord as NetworkAwemeConsumerRecord).controller;
+        host!.responseBudgetMs =
+          (nextFilterRecord as NetworkAwemeConsumerRecord).responseBudgetMs ?? DEFAULT_RESPONSE_FILTER_BUDGET_MS;
+      } else {
+        host!.filterState = null;
+        host!.filterAbortController = null;
+        host!.responseBudgetMs = DEFAULT_RESPONSE_FILTER_BUDGET_MS;
+      }
     }
     if (host!.consumers.size === 0) {
       host!.hookResult?.remove();
@@ -777,11 +951,13 @@ export function registerNetworkAwemeConsumer(
 export function registerVideoFilterNetworkHook(
   state: typeof DouYinVideoFilterState = DouYinVideoFilterState,
   ajaxHooker: AjaxHookerLike = DouYinNetWorkHook.ajaxHooker,
-  awemeStore: AwemeStore = douYinAwemeStore
+  awemeStore: AwemeStore = douYinAwemeStore,
+  options?: { responseBudgetMs?: number }
 ) {
   return registerNetworkAwemeConsumer("filter", {
     filterState: state,
     ajaxHooker,
     awemeStore,
+    responseBudgetMs: options?.responseBudgetMs,
   });
 }

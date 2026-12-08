@@ -221,7 +221,8 @@ describe("AwemeStore two-tier cache, lazy resources, and decoupled collector", (
     assert.equal(adapter.length, 1);
     assert.equal(adapter.has("901"), true);
     const view = adapter.get("901");
-    assert.equal(view?.awemeInfo, rich);
+    assert.deepEqual(view?.awemeInfo, rich);
+    assert.notEqual(view?.awemeInfo, rich);
     // Legacy view always returns full materialized conversion (never sparse false/empty defaults).
     assert.equal(view?.transformAwemeInfo.isAds, true);
     assert.equal(view?.transformAwemeInfo.videoBitRateList.length, 1);

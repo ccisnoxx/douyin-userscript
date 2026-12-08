@@ -15,6 +15,7 @@ import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { createAwemeStoreLegacyAdapter, DEFAULT_HOT_AWEME_CACHE_MAX, douYinAwemeStore } from "../aweme/AwemeStore";
 import { DouYinVideoFilterBase } from "./DouYinVideoFilterBase";
 import { DouYinVideoFilterSettingRegistry } from "./DouYinVideoFilterSettingsRegistry";
+import { getFilterRuleCostRank, type CompiledRulePlan } from "./FilterRuleEngine";
 import { FilterRuleRepository } from "./FilterRuleRepository";
 import type {
   DouYinVideoFilterNetworkAwemeInfo,
@@ -52,6 +53,7 @@ export const DouYinVideoFilterState = {
     version: number;
     sortedRules: DouYinVideoFilterRule[];
     filteredRulesByCacheKey: Map<string, DouYinVideoFilterRule[]>;
+    compiledPlanByCacheKey: Map<string, CompiledRulePlan>;
   },
   get videoFilterRuleStorage() {
     if (this.__videoFilterRuleStorage == null) {
@@ -145,10 +147,37 @@ export const DouYinVideoFilterState = {
     this.trimOnlyShowFilteredMap(maxLength);
     return douYinAwemeStore.trim(maxLength, DEFAULT_HOT_AWEME_CACHE_MAX).hotRemoved;
   },
-  resetDiagnosticsAndCaches() {
+  resetDiagnosticsAndCaches(options?: { clearSharedStore?: boolean }) {
     this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.clear();
-    douYinAwemeStore.clear();
+    if (options?.clearSharedStore) {
+      douYinAwemeStore.clear();
+    }
     this.__filterBase?.clearRuleDiagnostics();
+  },
+  /**
+   * 获取按版本与作用域缓存的编译后规则计划（单次响应 O(1) 获取，避免逐视频 fingerprint）。
+   */
+  getCompiledPlan(
+    scopeName?: DouYinVideoFilterRuleOptionScope,
+    useEnableRule: boolean = true
+  ): CompiledRulePlan | null {
+    const rules = this.getFilterRules(scopeName, useEnableRule);
+    if (!rules.length) {
+      return null;
+    }
+    const scopeKey = scopeName ?? "all";
+    const ruleCacheKey = `${useEnableRule ? "enabled" : "all"}:${scopeKey}`;
+    const ruleCache = this.__filterRuleCache;
+    if (ruleCache && ruleCache.version === this.__filterRuleVersion) {
+      const cachedPlan = ruleCache.compiledPlanByCacheKey.get(ruleCacheKey);
+      if (cachedPlan) {
+        return cachedPlan;
+      }
+      const plan = this.filterBase.compileRulePlan(rules, `v${this.__filterRuleVersion}:${ruleCacheKey}`);
+      ruleCache.compiledPlanByCacheKey.set(ruleCacheKey, plan);
+      return plan;
+    }
+    return this.filterBase.compileRulePlan(rules, `v${this.__filterRuleVersion}:${ruleCacheKey}`);
   },
   /**
    * 获取过滤规则（启用状态）
@@ -164,21 +193,14 @@ export const DouYinVideoFilterState = {
       let ruleCache = this.__filterRuleCache;
       if (!ruleCache || ruleCache.version !== this.__filterRuleVersion) {
         const videoFilterRules = this.videoFilterRuleStorage.getAllRule();
-        // Use one cached sorted working copy so each response does not sort the
-        // same rule array again or mutate storage/UI order as a side effect.
-        const sortedRules = [...videoFilterRules].sort((a, b) => {
-          if (a.data.isFunctionHandler && !b.data.isFunctionHandler) {
-            return 1;
-          }
-          if (!a.data.isFunctionHandler && b.data.isFunctionHandler) {
-            return -1;
-          }
-          return 0;
-        });
+        // Sort rules by execution cost (boolean -> number -> equals/includes -> regexp -> function),
+        // checking both primary and dynamic conditions via `isFunctionHandlerRule`.
+        const sortedRules = [...videoFilterRules].sort((a, b) => getFilterRuleCostRank(a) - getFilterRuleCostRank(b));
         ruleCache = {
           version: this.__filterRuleVersion,
           sortedRules,
           filteredRulesByCacheKey: new Map(),
+          compiledPlanByCacheKey: new Map(),
         };
         this.__filterRuleCache = ruleCache;
       }
@@ -230,5 +252,5 @@ export const DouYinVideoFilterState = {
 };
 
 DouYinPerformance.registerBenchmarkReset("videoFilterState", () => {
-  DouYinVideoFilterState.resetDiagnosticsAndCaches();
+  DouYinVideoFilterState.resetDiagnosticsAndCaches({ clearSharedStore: true });
 });

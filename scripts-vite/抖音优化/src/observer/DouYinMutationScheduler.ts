@@ -9,6 +9,7 @@
  * backward-compatible with zero-argument callbacks. Incremental node lists are
  * extracted lazily so legacy callers pay no extraction overhead.
  */
+import { log } from "@/env";
 import { DouYinPerformance, type DouYinPerformanceMeta } from "@/performance/DouYinPerformance";
 
 export type DouYinMutationSchedulerScope = "player" | "filter" | "live" | "recommend" | "search" | "account" | "common";
@@ -18,6 +19,20 @@ export type DouYinMutationSchedulerPriority = "frame" | "idle";
 export type DouYinMutationBatchReason = "immediate" | "mutation" | "dirty" | "overflow";
 
 export type DouYinMutationGateBypassReason = "recordCount" | "timeBudget";
+
+export type DouYinMutationSchedulerErrorPolicy = "log" | "disable-task" | "retry-with-backoff" | "rethrow-dev-only";
+
+export type DouYinMutationSchedulerTaskDiagnostic = {
+  id: string;
+  scope: DouYinMutationSchedulerScope;
+  active: boolean;
+  disabled: boolean;
+  disabledReason?: string;
+  consecutiveErrorCount: number;
+  totalErrorCount: number;
+  lastError?: unknown;
+  lastSuccessfulRun?: number;
+};
 
 export type DouYinMutationBatch = {
   /**
@@ -96,6 +111,11 @@ export type DouYinMutationSchedulerTask = {
    * - `"idle"`: runs in `requestIdleCallback` with a bounded timeout fallback
    */
   priority?: DouYinMutationSchedulerPriority;
+  /** Structured failure policy (default `"disable-task"` — never pollutes `window.onerror`). */
+  errorPolicy?: DouYinMutationSchedulerErrorPolicy;
+  /** Consecutive error threshold before circuit-breaking under `"disable-task"`. Default: 3. */
+  maxConsecutiveErrors?: number;
+  onError?: (error: unknown, diagnostic: DouYinMutationSchedulerTaskDiagnostic) => void;
   run: (batch: DouYinMutationBatch) => void | Promise<void>;
   meta?: () => DouYinPerformanceMeta | undefined;
 };
@@ -118,10 +138,20 @@ type QueueFlushState = {
 };
 
 type ScheduledTask = DouYinMutationSchedulerTask & {
+  token: symbol;
   group: ObserverGroup;
   cleanup: DouYinMutationSchedulerCleanup;
   effectiveWakeSelectors: readonly string[] | undefined;
+  errorPolicy: DouYinMutationSchedulerErrorPolicy;
+  maxConsecutiveErrors: number;
   cleaned: boolean;
+  disabled: boolean;
+  disabledReason?: string;
+  consecutiveErrorCount: number;
+  totalErrorCount: number;
+  lastError?: unknown;
+  lastSuccessfulRun?: number;
+  backoffUntil: number;
   pending: boolean;
   running: boolean;
   dirty: boolean;
@@ -174,6 +204,9 @@ type SchedulerCounterAggregate = {
 
 const DEFAULT_MIN_INTERVAL_MS = 100;
 const DEFAULT_PRIORITY: DouYinMutationSchedulerPriority = "frame";
+const DEFAULT_ERROR_POLICY: DouYinMutationSchedulerErrorPolicy = "disable-task";
+const DEFAULT_MAX_CONSECUTIVE_ERRORS = 3;
+const MAX_RETRY_BACKOFF_MS = 30000;
 // Selector checks can be more expensive than a coalesced UI scan during large
 // Douyin DOM bursts, especially for player selectors containing :has().
 const MAX_SELECTOR_GATE_MUTATION_RECORDS = 40;
@@ -426,7 +459,7 @@ const takeTaskBatch = (task: ScheduledTask): DouYinMutationBatch => {
 };
 
 const markTaskQueued = (task: ScheduledTask, reason: "immediate" | "mutation") => {
-  if (task.cleaned) {
+  if (task.cleaned || task.disabled) {
     return false;
   }
   if (task.running) {
@@ -564,18 +597,90 @@ const cancelFlush = (group: ObserverGroup) => {
 
 const hasPendingTasks = (group: ObserverGroup, priority: DouYinMutationSchedulerPriority) => {
   for (const task of group.tasks.values()) {
-    if (task.priority === priority && task.pending && !task.cleaned && !task.running) {
+    if (task.priority === priority && task.pending && !task.cleaned && !task.disabled && !task.running) {
       return true;
     }
   }
   return false;
 };
 
-const reportTaskError = (error: unknown) => {
-  // Keep sibling tasks isolated while still surfacing the original failure.
-  setTimeout(() => {
-    throw error;
-  }, 0);
+const toTaskDiagnostic = (task: ScheduledTask): DouYinMutationSchedulerTaskDiagnostic => ({
+  id: task.id,
+  scope: task.scope,
+  active: !task.cleaned && !task.disabled,
+  disabled: task.disabled,
+  disabledReason: task.disabledReason,
+  consecutiveErrorCount: task.consecutiveErrorCount,
+  totalErrorCount: task.totalErrorCount,
+  lastError: task.lastError,
+  lastSuccessfulRun: task.lastSuccessfulRun,
+});
+
+const handleTaskSuccess = (task: ScheduledTask) => {
+  task.consecutiveErrorCount = 0;
+  task.backoffUntil = 0;
+  task.lastSuccessfulRun = Date.now();
+};
+
+const reportTaskError = (task: ScheduledTask, error: unknown) => {
+  task.consecutiveErrorCount++;
+  task.totalErrorCount++;
+  task.lastError = error;
+
+  DouYinPerformance.increment(`observer.scheduler.${task.scope}.taskError`, 1, {
+    taskId: task.id,
+    consecutiveErrorCount: task.consecutiveErrorCount,
+    errorPolicy: task.errorPolicy,
+  });
+
+  const policy = task.errorPolicy;
+  if (policy === "disable-task" && task.consecutiveErrorCount >= task.maxConsecutiveErrors) {
+    task.disabled = true;
+    task.disabledReason = `连续失败 ${task.consecutiveErrorCount} 次，已熔断暂停`;
+    task.pending = false;
+    task.dirty = false;
+    clearTaskBatch(task);
+    log.warn(`[DouYinMutationScheduler] task "${task.id}" circuit-broken`, {
+      scope: task.scope,
+      consecutiveErrorCount: task.consecutiveErrorCount,
+      reason: task.disabledReason,
+      error,
+    });
+  } else if (policy === "retry-with-backoff") {
+    const baseMs = Math.max(task.minIntervalMs, 100);
+    const delayMs = Math.min(MAX_RETRY_BACKOFF_MS, baseMs * 2 ** (task.consecutiveErrorCount - 1));
+    task.backoffUntil = performance.now() + delayMs;
+    if (task.consecutiveErrorCount >= task.maxConsecutiveErrors * 2) {
+      task.disabled = true;
+      task.disabledReason = `退避重试连续失败 ${task.consecutiveErrorCount} 次，已熔断暂停`;
+      task.pending = false;
+      task.dirty = false;
+      clearTaskBatch(task);
+    }
+    log.error(`[DouYinMutationScheduler] task "${task.id}" failed (backoff ${delayMs}ms)`, {
+      scope: task.scope,
+      consecutiveErrorCount: task.consecutiveErrorCount,
+      error,
+    });
+  } else {
+    log.error(`[DouYinMutationScheduler] task "${task.id}" failed`, {
+      scope: task.scope,
+      consecutiveErrorCount: task.consecutiveErrorCount,
+      error,
+    });
+  }
+
+  try {
+    task.onError?.(error, toTaskDiagnostic(task));
+  } catch (callbackError) {
+    log.error(`[DouYinMutationScheduler] task "${task.id}" onError handler failed`, callbackError);
+  }
+
+  if (policy === "rethrow-dev-only" && import.meta.env.DEV) {
+    setTimeout(() => {
+      throw error;
+    }, 0);
+  }
 };
 
 const getTaskRunMeta = (
@@ -815,8 +920,9 @@ const scheduleFlush = (group: ObserverGroup, priority: DouYinMutationSchedulerPr
 
 const finishTaskRun = (task: ScheduledTask) => {
   task.running = false;
-  if (task.cleaned) {
+  if (task.cleaned || task.disabled) {
     task.dirty = false;
+    task.pending = false;
     clearTaskBatch(task);
     return;
   }
@@ -828,7 +934,10 @@ const finishTaskRun = (task: ScheduledTask) => {
   if (task.pendingReason == null) {
     task.pendingReason = task.pendingFullScan ? "overflow" : "dirty";
   }
-  const remainingWaitMs = task.lastRunAt + task.minIntervalMs - performance.now();
+  const now = performance.now();
+  const minIntervalWait = task.lastRunAt + task.minIntervalMs - now;
+  const backoffWait = task.backoffUntil - now;
+  const remainingWaitMs = Math.max(minIntervalWait, backoffWait);
   scheduleFlush(task.group, task.priority, remainingWaitMs > 0 ? Math.ceil(remainingWaitMs) : 0);
 };
 
@@ -847,18 +956,20 @@ const executeTask = (task: ScheduledTask, pendingTaskCount: number) => {
     if (isThenable(result)) {
       result.then(
         () => {
+          handleTaskSuccess(task);
           finishTaskRun(task);
         },
         (error) => {
-          reportTaskError(error);
+          reportTaskError(task, error);
           finishTaskRun(task);
         }
       );
       return;
     }
+    handleTaskSuccess(task);
     finishTaskRun(task);
   } catch (error) {
-    reportTaskError(error);
+    reportTaskError(task, error);
     finishTaskRun(task);
   }
 };
@@ -882,10 +993,10 @@ const rescheduleQueueAfterFlush = (
   const now = performance.now();
   let minWaitMs: number | undefined;
   for (const task of group.tasks.values()) {
-    if (task.priority !== priority || !task.pending || task.cleaned || task.running) {
+    if (task.priority !== priority || !task.pending || task.cleaned || task.disabled || task.running) {
       continue;
     }
-    const waitMs = task.lastRunAt + task.minIntervalMs - now;
+    const waitMs = Math.max(task.lastRunAt + task.minIntervalMs - now, task.backoffUntil - now);
     if (waitMs <= 0) {
       scheduleFlush(group, priority, 0);
       return;
@@ -905,7 +1016,7 @@ const flushQueue = (group: ObserverGroup, priority: DouYinMutationSchedulerPrior
   let pendingTaskCount = 0;
   for (let index = 0; index < taskCount; index++) {
     const task = tasksSnapshot[index];
-    if (task.priority === priority && task.pending && !task.cleaned && !task.running) {
+    if (task.priority === priority && task.pending && !task.cleaned && !task.disabled && !task.running) {
       pendingTaskCount++;
     }
   }
@@ -921,11 +1032,11 @@ const flushQueue = (group: ObserverGroup, priority: DouYinMutationSchedulerPrior
   for (let offset = 0; offset < taskCount; offset++) {
     const index = (startCursor + offset) % taskCount;
     const task = tasksSnapshot[index];
-    if (task.priority !== priority || !task.pending || task.cleaned || task.running) {
+    if (task.priority !== priority || !task.pending || task.cleaned || task.disabled || task.running) {
       continue;
     }
     const now = performance.now();
-    const waitMs = task.lastRunAt + task.minIntervalMs - now;
+    const waitMs = Math.max(task.lastRunAt + task.minIntervalMs - now, task.backoffUntil - now);
     if (waitMs > 0) {
       DouYinPerformance.increment(`observer.scheduler.${task.scope}.skipped`, 1, {
         taskId: task.id,
@@ -1000,6 +1111,9 @@ const handleMutationRecords = (group: ObserverGroup, mutations: MutationRecord[]
       for (let offset = 0; offset < taskCount; offset++) {
         const taskIndex = (gateStartIndex + offset) % taskCount;
         const task = tasks[taskIndex];
+        if (task.cleaned || task.disabled) {
+          continue;
+        }
         let taskMutations: readonly MutationRecord[];
         const selectors = task.effectiveWakeSelectors;
         const hasSelectorGate = Boolean(selectors?.length);
@@ -1235,7 +1349,9 @@ const removeTask = (task: ScheduledTask) => {
     tasksById.delete(task.id);
   }
   const group = task.group;
-  group.tasks.delete(task.id);
+  if (group.tasks.get(task.id) === task) {
+    group.tasks.delete(task.id);
+  }
   refreshGroupCache(group);
   updateActiveTaskGauge(group);
 
@@ -1262,12 +1378,23 @@ const register = (task: DouYinMutationSchedulerTask): DouYinMutationSchedulerCle
   tasksById.get(task.id)?.cleanup();
   const group = getOrCreateGroup(task.target, task.config);
   const priority = task.priority ?? DEFAULT_PRIORITY;
+  const token = Symbol(task.id);
   const scheduledTask: ScheduledTask = {
     ...task,
+    token,
     group,
     effectiveWakeSelectors,
+    errorPolicy: task.errorPolicy ?? DEFAULT_ERROR_POLICY,
+    maxConsecutiveErrors: Math.max(1, task.maxConsecutiveErrors ?? DEFAULT_MAX_CONSECUTIVE_ERRORS),
     priority,
     cleaned: false,
+    disabled: false,
+    disabledReason: undefined,
+    consecutiveErrorCount: 0,
+    totalErrorCount: 0,
+    lastError: undefined,
+    lastSuccessfulRun: undefined,
+    backoffUntil: 0,
     pending: false,
     running: false,
     dirty: false,
@@ -1278,7 +1405,11 @@ const register = (task: DouYinMutationSchedulerTask): DouYinMutationSchedulerCle
     pendingChunks: [],
     pendingChunkRecordTotal: 0,
     pendingRecordCount: 0,
-    cleanup: () => removeTask(scheduledTask),
+    cleanup: () => {
+      if (scheduledTask.token === token) {
+        removeTask(scheduledTask);
+      }
+    },
   };
 
   group.tasks.set(task.id, scheduledTask);
@@ -1417,7 +1548,16 @@ const collectElements = <T extends Element = Element>(
   return Array.from(matched);
 };
 
+const getTaskDiagnostics = (taskId?: string): DouYinMutationSchedulerTaskDiagnostic[] => {
+  if (taskId) {
+    const found = tasksById.get(taskId);
+    return found ? [toTaskDiagnostic(found)] : [];
+  }
+  return Array.from(tasksById.values()).map(toTaskDiagnostic);
+};
+
 export const DouYinMutationScheduler = {
   register,
   collectElements,
+  getTaskDiagnostics,
 };

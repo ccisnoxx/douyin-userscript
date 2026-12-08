@@ -12,7 +12,7 @@ import {
   unsafeWindow,
 } from "ViteGM";
 import Qmsg from "qmsg";
-import type { QmsgPosition } from "qmsg/dist/src/types/config.js";
+import type { QmsgPosition } from "./types/compat";
 import { createApp } from "vue";
 import { GM_RESOURCE_MAPPING } from "./GM_Resource_Mapping";
 import { Panel } from "./setting/panel";
@@ -128,7 +128,6 @@ const MenuRegister = new utils.GM_Menu({
 
 const httpx = new utils.Httpx({
   xmlHttpRequest: GM_xmlhttpRequest,
-  logDetails: false,
 });
 
 // 添加请求拦截器
@@ -157,7 +156,11 @@ httpx.interceptors.response.use(
       if (typeof errorString === "string" && utils.isNotNull(errorString)) {
         if (errorString.includes("@connect list")) {
           // Refused to connect to "xxx": This domain is not a part of the @connect list
-          Qmsg.error("请将该域名添加至@connect: " + (data.details?.url ?? ""), {
+          const detailsUrl =
+            "details" in data && typeof (data as { details?: { url?: unknown } }).details?.url === "string"
+              ? ((data as { details?: { url?: string } }).details?.url ?? "")
+              : "";
+          Qmsg.error("请将该域名添加至@connect: " + detailsUrl, {
             ...toastConfig,
             timeout: 5000,
           });

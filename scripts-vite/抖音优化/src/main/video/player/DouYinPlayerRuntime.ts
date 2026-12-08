@@ -5,11 +5,30 @@
  */
 import { utils } from "@/env";
 import { DouYinUtils } from "@/utils/DouYinUtils";
-import type { ReactFiberNode } from "@whitesev/utils/dist/types/src/types/React.js";
+import type { ReactFiberNode } from "@components/types/compat";
 import type { DouYinVideoAwemeInfoWithDOM } from "../../../../types/DouYinVideoType";
 import { AwemeStore, douYinAwemeStore } from "../aweme/AwemeStore";
 
-export type PlayerContext = {
+export type PlayerContextView = Readonly<{
+  readonly generation: number;
+  readonly identityKey?: string;
+  readonly root: HTMLElement;
+  readonly video: HTMLVideoElement | null;
+  readonly controls: HTMLElement | null;
+  readonly awemeId?: string;
+  readonly signal: AbortSignal;
+  /**
+   * Read-only signal facade preserved for existing callers reading `ctx.abortController.signal`.
+   * External consumers cannot abort or replace the runtime-owned controller.
+   */
+  readonly abortController: Readonly<{
+    readonly signal: AbortSignal;
+  }>;
+}>;
+
+export type PlayerContext = PlayerContextView;
+
+type InternalPlayerRecord = {
   generation: number;
   identityKey?: string;
   root: HTMLElement;
@@ -17,6 +36,7 @@ export type PlayerContext = {
   controls: HTMLElement | null;
   awemeId?: string;
   abortController: AbortController;
+  snapshot: PlayerContextView;
 };
 
 export type PlayerRuntimeEventDetail = {
@@ -158,6 +178,104 @@ const resolvePlayerRootFromElement = ($el: Element | null | undefined): HTMLElem
   return $el.querySelector<HTMLElement>(PLAYER_ROOT_SELECTOR);
 };
 
+const belongsToRoot = (root: HTMLElement, element: Element | null | undefined): boolean => {
+  if (!element || !element.isConnected) {
+    return false;
+  }
+  if (typeof root.contains === "function" && !root.contains(element)) {
+    return false;
+  }
+  const resolved = resolvePlayerRootFromElement(element);
+  return resolved === null ? true : resolved === root;
+};
+
+const queryOwnedElement = <T extends Element>(root: HTMLElement, selector: string): T | null => {
+  if (typeof root.querySelectorAll === "function") {
+    const candidates = root.querySelectorAll<T>(selector);
+    for (let index = 0; index < candidates.length; index++) {
+      if (belongsToRoot(root, candidates[index])) {
+        return candidates[index];
+      }
+    }
+  }
+  const single = root.querySelector<T>(selector);
+  return single && belongsToRoot(root, single) ? single : null;
+};
+
+const createPlayerContextSnapshot = (record: Omit<InternalPlayerRecord, "snapshot">): PlayerContextView => {
+  const signal = record.abortController.signal;
+  return Object.freeze({
+    generation: record.generation,
+    identityKey: record.identityKey,
+    root: record.root,
+    video: record.video,
+    controls: record.controls,
+    awemeId: record.awemeId,
+    signal,
+    abortController: Object.freeze({
+      signal,
+    }),
+  });
+};
+
+const compareDomOrder = (a: HTMLElement, b: HTMLElement): number => {
+  if (a === b) {
+    return 0;
+  }
+  if (typeof a.compareDocumentPosition === "function") {
+    const pos = a.compareDocumentPosition(b);
+    if (pos & 4) {
+      // b follows a
+      return -1;
+    }
+    if (pos & 2) {
+      // b precedes a
+      return 1;
+    }
+  }
+  // Fallback for mock DOMs without compareDocumentPosition: compare paths from shared ancestor.
+  const ancestorsA: Element[] = [];
+  let cursor: Element | null = a;
+  while (cursor) {
+    ancestorsA.push(cursor);
+    cursor = cursor.parentElement;
+  }
+  const ancestorSetA = new Set<Element>(ancestorsA);
+  const ancestorsB: Element[] = [];
+  cursor = b;
+  while (cursor && !ancestorSetA.has(cursor)) {
+    ancestorsB.push(cursor);
+    cursor = cursor.parentElement;
+  }
+  if (cursor && ancestorsB.length > 0) {
+    const idxInA = ancestorsA.indexOf(cursor);
+    if (idxInA > 0) {
+      const childA = ancestorsA[idxInA - 1];
+      const childB = ancestorsB[ancestorsB.length - 1];
+      const siblings = Array.from(cursor.children ?? []);
+      const posA = siblings.indexOf(childA);
+      const posB = siblings.indexOf(childB);
+      if (posA !== -1 && posB !== -1 && posA !== posB) {
+        return posA - posB;
+      }
+    }
+  }
+  return 0;
+};
+
+const computeGeometricDistance = (a: HTMLElement, b: HTMLElement): number => {
+  if (typeof a.getBoundingClientRect === "function" && typeof b.getBoundingClientRect === "function") {
+    const rectA = a.getBoundingClientRect();
+    const rectB = b.getBoundingClientRect();
+    const centerAX = rectA.left + rectA.width / 2;
+    const centerAY = rectA.top + rectA.height / 2;
+    const centerBX = rectB.left + rectB.width / 2;
+    const centerBY = rectB.top + rectB.height / 2;
+    return Math.hypot(centerAX - centerBX, centerAY - centerBY);
+  }
+  return Number.POSITIVE_INFINITY;
+};
+
 const getVideoMediaSrc = (video: HTMLVideoElement | null | undefined): string | undefined => {
   if (!video) {
     return undefined;
@@ -199,9 +317,10 @@ const createRuntimeEvent = (type: string, detail: PlayerRuntimeEventDetail): Eve
 };
 
 export class DouYinPlayerRuntime extends EventTarget {
-  current: PlayerContext | null = null;
+  private currentRecord: InternalPlayerRecord | null = null;
   readonly instances = new WeakMap<HTMLElement, PlayerContext>();
 
+  private readonly internalInstances = new WeakMap<HTMLElement, InternalPlayerRecord>();
   private readonly trackedRoots = new Set<HTMLElement>();
   private readonly identityCache = new WeakMap<HTMLElement, CachedRootIdentity>();
   private readonly awemeStore: AwemeStore | null;
@@ -216,6 +335,10 @@ export class DouYinPlayerRuntime extends EventTarget {
   private interObserver: IntersectionObserver | null = null;
   private stopMediaListeners: (() => void) | null = null;
   private activeRefCount = 0;
+
+  get current(): PlayerContext | null {
+    return this.currentRecord?.snapshot ?? null;
+  }
 
   constructor(options?: { awemeStore?: AwemeStore | null }) {
     super();
@@ -368,29 +491,81 @@ export class DouYinPlayerRuntime extends EventTarget {
       return;
     }
     const pinned: string[] = [];
-    const currentId = this.current?.awemeId;
+    const currentId = this.currentRecord?.awemeId;
     if (currentId) {
       pinned.push(currentId);
     }
-    if (this.previousActiveAwemeId && this.previousActiveAwemeId !== currentId) {
-      pinned.push(this.previousActiveAwemeId);
-    }
-    // Pin up to one adjacent tracked connected root (e.g., preloaded next slide in virtual list).
-    if (this.current?.root) {
+
+    // Select up to one immediate preceding and one immediate following connected root
+    // by DOM document position (with geometric distance and visibility ratio tie-breaking)
+    // instead of arbitrary Set insertion order.
+    const currentRoot = this.currentRecord?.root;
+    if (currentRoot && currentRoot.isConnected) {
+      const candidates: {
+        root: HTMLElement;
+        awemeId: string;
+        distance: number;
+        ratio: number;
+        domRel: number;
+      }[] = [];
+
       for (const root of this.trackedRoots) {
-        if (root === this.current.root || !root.isConnected) {
+        if (root === currentRoot || !root.isConnected) {
           continue;
         }
-        const siblingCtx = this.instances.get(root);
-        if (siblingCtx?.awemeId && !pinned.includes(siblingCtx.awemeId)) {
-          pinned.push(siblingCtx.awemeId);
-          if (pinned.length >= 3) {
-            break;
+        const siblingRecord = this.internalInstances.get(root);
+        if (!siblingRecord?.awemeId || siblingRecord.awemeId === currentId) {
+          continue;
+        }
+        candidates.push({
+          root,
+          awemeId: siblingRecord.awemeId,
+          distance: computeGeometricDistance(currentRoot, root),
+          ratio: this.visibleRatios.get(root) ?? 0,
+          domRel: compareDomOrder(currentRoot, root),
+        });
+      }
+
+      if (candidates.length > 0) {
+        // Preceding candidates (`domRel > 0` means currentRoot comes AFTER candidate):
+        // pick the LAST preceding root in document order (closest before currentRoot).
+        const preceding = candidates.filter((item) => item.domRel > 0);
+        if (preceding.length > 0) {
+          preceding.sort((a, b) => compareDomOrder(b.root, a.root) || a.distance - b.distance || b.ratio - a.ratio);
+          if (!pinned.includes(preceding[0].awemeId)) {
+            pinned.push(preceding[0].awemeId);
+          }
+        }
+        // Following candidates (`domRel < 0` means currentRoot comes BEFORE candidate):
+        // pick the FIRST following root in document order (closest after currentRoot).
+        const following = candidates.filter((item) => item.domRel < 0);
+        if (following.length > 0) {
+          following.sort((a, b) => compareDomOrder(a.root, b.root) || a.distance - b.distance || b.ratio - a.ratio);
+          if (!pinned.includes(following[0].awemeId)) {
+            pinned.push(following[0].awemeId);
+          }
+        }
+        // Unordered roots (e.g. separate subtrees without DOM order): pick nearest by geometry / visibility.
+        if (pinned.length < 3) {
+          const unordered = candidates
+            .filter((item) => item.domRel === 0 && !pinned.includes(item.awemeId))
+            .sort((a, b) => a.distance - b.distance || b.ratio - a.ratio);
+          for (let index = 0; index < unordered.length && pinned.length < 3; index++) {
+            pinned.push(unordered[index].awemeId);
           }
         }
       }
     }
+
+    if (pinned.length < 3 && this.previousActiveAwemeId && !pinned.includes(this.previousActiveAwemeId)) {
+      pinned.push(this.previousActiveAwemeId);
+    }
+
     this.awemeStore.setPinnedIds(pinned);
+  }
+
+  acquire(): () => void {
+    return this.start();
   }
 
   start(): () => void {
@@ -467,7 +642,9 @@ export class DouYinPlayerRuntime extends EventTarget {
           }
           if (
             changed &&
-            (!this.current || !this.current.root.isConnected || !this.visibleRatios.has(this.current.root))
+            (!this.currentRecord ||
+              !this.currentRecord.root.isConnected ||
+              !this.visibleRatios.has(this.currentRecord.root))
           ) {
             this.resolveCurrent();
           }
@@ -477,6 +654,12 @@ export class DouYinPlayerRuntime extends EventTarget {
           threshold: [0.25, 0.6, 0.85],
         }
       );
+      // Re-observe contexts that were created before `start()` / `acquire()` was invoked.
+      this.trackedRoots.forEach((root) => {
+        if (root.isConnected) {
+          this.interObserver?.observe(root);
+        }
+      });
     }
   }
 
@@ -497,11 +680,11 @@ export class DouYinPlayerRuntime extends EventTarget {
     for (let index = 0; index < roots.length; index++) {
       this.disposeContext(roots[index]);
     }
-    if (this.current) {
-      if (!this.current.abortController.signal.aborted) {
-        this.current.abortController.abort();
+    if (this.currentRecord) {
+      if (!this.currentRecord.abortController.signal.aborted) {
+        this.currentRecord.abortController.abort();
       }
-      this.current = null;
+      this.currentRecord = null;
     }
     this.awemeStore?.setPinnedIds([]);
   }
@@ -514,23 +697,24 @@ export class DouYinPlayerRuntime extends EventTarget {
   }
 
   disposeContext(root: HTMLElement): boolean {
-    const context = this.instances.get(root);
+    const record = this.internalInstances.get(root);
     this.trackedRoots.delete(root);
     this.visibleRatios.delete(root);
     this.identityCache.delete(root);
     this.interObserver?.unobserve(root);
-    if (!context) {
+    if (!record) {
       return false;
     }
+    this.internalInstances.delete(root);
     this.instances.delete(root);
-    const previousAwemeId = context.awemeId;
-    const previousIdentityKey = context.identityKey;
-    const previousGeneration = context.generation;
-    if (!context.abortController.signal.aborted) {
-      context.abortController.abort();
+    const previousAwemeId = record.awemeId;
+    const previousIdentityKey = record.identityKey;
+    const previousGeneration = record.generation;
+    if (!record.abortController.signal.aborted) {
+      record.abortController.abort();
     }
-    if (this.current === context) {
-      this.current = null;
+    if (this.currentRecord === record) {
+      this.currentRecord = null;
       this.lastDispatchedRoot = null;
       this.lastDispatchedGeneration = -1;
       this.lastDispatchedAwemeId = undefined;
@@ -538,7 +722,7 @@ export class DouYinPlayerRuntime extends EventTarget {
       this.lastDispatchedVideo = null;
     }
     this.emitRuntimeEvent("player:disposed", {
-      context,
+      context: record.snapshot,
       previousAwemeId,
       previousIdentityKey,
       previousGeneration,
@@ -572,88 +756,98 @@ export class DouYinPlayerRuntime extends EventTarget {
     this.pruneDisconnectedContexts();
     const contexts: PlayerContext[] = [];
     this.trackedRoots.forEach((root) => {
-      const ctx = this.instances.get(root);
-      if (ctx && !ctx.abortController.signal.aborted) {
-        contexts.push(ctx);
+      const record = this.internalInstances.get(root);
+      if (record && !record.abortController.signal.aborted) {
+        contexts.push(record.snapshot);
       }
     });
     return contexts;
   }
 
   getOrCreateContext(root: HTMLElement, videoHint?: HTMLVideoElement | null): PlayerContext {
-    let context = this.instances.get(root);
-    if (!context || context.abortController.signal.aborted) {
-      const video = videoHint ?? root.querySelector<HTMLVideoElement>("video");
-      const controls = root.querySelector<HTMLElement>(PLAYER_CONTROLS_SELECTOR);
+    let record = this.internalInstances.get(root);
+    if (!record || record.abortController.signal.aborted) {
+      const video =
+        videoHint && belongsToRoot(root, videoHint) ? videoHint : queryOwnedElement<HTMLVideoElement>(root, "video");
+      const controls = queryOwnedElement<HTMLElement>(root, PLAYER_CONTROLS_SELECTOR);
       const { awemeId } = this.readRootAwemeIdentity(root);
       const identityKey = computeIdentityKey(awemeId, video, root);
-      context = {
+      const abortController = new AbortController();
+      const baseRecord = {
         generation: 1,
         identityKey,
         root,
         video,
         controls,
         awemeId,
-        abortController: new AbortController(),
+        abortController,
       };
-      this.instances.set(root, context);
+      record = {
+        ...baseRecord,
+        snapshot: createPlayerContextSnapshot(baseRecord),
+      };
+      this.internalInstances.set(root, record);
+      this.instances.set(root, record.snapshot);
       this.trackedRoots.add(root);
       // Populate identity cache bound to generation 1.
-      this.readRootAwemeIdentity(root, context.generation);
+      this.readRootAwemeIdentity(root, record.generation);
       this.observeRoot(root);
-      this.emitRuntimeEvent("player:mounted", { context });
-      return context;
+      this.emitRuntimeEvent("player:mounted", { context: record.snapshot });
+      return record.snapshot;
     }
 
-    const previousVideo = context.video;
-    const previousAwemeId = context.awemeId;
-    const previousIdentityKey = context.identityKey;
-    const previousGeneration = context.generation;
+    const previousVideo = record.video;
+    const previousControls = record.controls;
+    const previousAwemeId = record.awemeId;
+    const previousIdentityKey = record.identityKey;
+    const previousGeneration = record.generation;
+    const previousVideoLostOwnership = previousVideo != null && !belongsToRoot(root, previousVideo);
 
-    if (videoHint && videoHint.isConnected) {
-      context.video = videoHint;
-    } else if (!context.video || !context.video.isConnected) {
-      context.video = root.querySelector<HTMLVideoElement>("video");
+    if (videoHint && belongsToRoot(root, videoHint)) {
+      record.video = videoHint;
+    } else if (!belongsToRoot(root, record.video)) {
+      record.video = queryOwnedElement<HTMLVideoElement>(root, "video");
     }
-    if (!context.controls || !context.controls.isConnected) {
-      context.controls = root.querySelector<HTMLElement>(PLAYER_CONTROLS_SELECTOR);
+    if (!belongsToRoot(root, record.controls)) {
+      record.controls = queryOwnedElement<HTMLElement>(root, PLAYER_CONTROLS_SELECTOR);
     }
 
-    const { awemeId: nextAwemeId } = this.readRootAwemeIdentity(root, context.generation);
-    const nextIdentityKey = computeIdentityKey(nextAwemeId, context.video, root);
-    const videoReplacedWithoutAweme =
-      nextAwemeId === undefined && previousVideo != null && context.video != null && context.video !== previousVideo;
+    const { awemeId: nextAwemeId } = this.readRootAwemeIdentity(root, record.generation);
+    const nextIdentityKey = computeIdentityKey(nextAwemeId, record.video, root);
+    const videoRebound = previousVideoLostOwnership || (previousVideo != null && record.video !== previousVideo);
     const awemeCleared = previousAwemeId !== undefined && nextAwemeId === undefined;
     const identityChanged =
-      nextAwemeId !== previousAwemeId ||
-      nextIdentityKey !== previousIdentityKey ||
-      awemeCleared ||
-      videoReplacedWithoutAweme;
+      nextAwemeId !== previousAwemeId || nextIdentityKey !== previousIdentityKey || awemeCleared || videoRebound;
 
     if (identityChanged) {
-      if (!context.abortController.signal.aborted) {
-        context.abortController.abort();
+      if (!record.abortController.signal.aborted) {
+        record.abortController.abort();
       }
-      context.generation++;
-      context.abortController = new AbortController();
-      context.awemeId = nextAwemeId;
-      context.identityKey = nextIdentityKey;
+      record.generation++;
+      record.abortController = new AbortController();
+      record.awemeId = nextAwemeId;
+      record.identityKey = nextIdentityKey;
+      record.snapshot = createPlayerContextSnapshot(record);
+      this.instances.set(root, record.snapshot);
       this.identityCache.delete(root);
-      this.readRootAwemeIdentity(root, context.generation);
+      this.readRootAwemeIdentity(root, record.generation);
       this.emitRuntimeEvent("player:identitychange", {
-        context,
+        context: record.snapshot,
         previousAwemeId,
         previousIdentityKey,
         previousGeneration,
       });
-      if (this.current === context) {
+      if (this.currentRecord === record) {
         if (previousAwemeId && previousAwemeId !== nextAwemeId) {
           this.previousActiveAwemeId = previousAwemeId;
         }
         this.syncPinnedAwemes();
       }
+    } else if (record.video !== previousVideo || record.controls !== previousControls) {
+      record.snapshot = createPlayerContextSnapshot(record);
+      this.instances.set(root, record.snapshot);
     }
-    return context;
+    return record.snapshot;
   }
 
   getContextForElement($el: Element | null | undefined): PlayerContext | null {
@@ -705,8 +899,9 @@ export class DouYinPlayerRuntime extends EventTarget {
     if (!nextContext) {
       return null;
     }
+    const nextRecord = this.internalInstances.get(nextContext.root) ?? null;
     const unchanged =
-      this.current != null &&
+      this.currentRecord != null &&
       this.lastDispatchedRoot === nextContext.root &&
       this.lastDispatchedGeneration === nextContext.generation &&
       this.lastDispatchedAwemeId === nextContext.awemeId &&
@@ -714,7 +909,7 @@ export class DouYinPlayerRuntime extends EventTarget {
     const previousAwemeId = this.lastDispatchedAwemeId;
     const previousIdentityKey = this.lastDispatchedIdentityKey;
     const previousGeneration = this.lastDispatchedGeneration;
-    this.current = nextContext;
+    this.currentRecord = nextRecord;
     if (unchanged) {
       return nextContext;
     }
@@ -833,10 +1028,10 @@ export class DouYinPlayerRuntime extends EventTarget {
       return this.promoteCurrent(this.getOrCreateContext(bestRoot));
     }
 
-    if (this.current && this.current.root.isConnected && this.isElementVisible(this.current.root)) {
-      return this.promoteCurrent(this.getOrCreateContext(this.current.root));
+    if (this.currentRecord && this.currentRecord.root.isConnected && this.isElementVisible(this.currentRecord.root)) {
+      return this.promoteCurrent(this.getOrCreateContext(this.currentRecord.root));
     }
-    this.current = null;
+    this.currentRecord = null;
     this.syncPinnedAwemes();
     return null;
   }

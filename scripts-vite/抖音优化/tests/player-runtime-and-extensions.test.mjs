@@ -225,7 +225,11 @@ const getMockDomElementClass = () => {
 
 const makeMockDomElement = (tagName, attrs = {}, classes = []) => {
   const Cls = getMockDomElementClass();
-  return new Cls(tagName, attrs, classes);
+  const el = new Cls(tagName, attrs, classes);
+  el.ownerDocument = {
+    createElement: (tag) => makeMockDomElement(tag),
+  };
+  return el;
 };
 
 before(async () => {
@@ -779,10 +783,13 @@ describe("PlayerControlExtensionRegistry", () => {
       PlayerControlExtensionRegistry.reconcileNow();
 
       assert.equal(schedulerRegisterCount, 1);
-      assert.equal(controlsRoot.children.length, 3);
-      assert.equal(controlsRoot.children[0].matches(".ext-download"), true);
-      assert.equal(controlsRoot.children[1].matches(".ext-parse"), true);
-      assert.equal(controlsRoot.children[2], existingControl);
+      assert.equal(controlsRoot.children.length, 2);
+      const slot = controlsRoot.children[0];
+      assert.equal(slot.getAttribute("data-dy-extension-slot"), "true");
+      assert.equal(slot.children.length, 2);
+      assert.equal(slot.children[0].matches(".ext-download"), true);
+      assert.equal(slot.children[1].matches(".ext-parse"), true);
+      assert.equal(controlsRoot.children[1], existingControl);
 
       stopParse();
       assert.equal(unmountParse, 1);
@@ -830,7 +837,10 @@ describe("PlayerControlExtensionRegistry", () => {
         PlayerControlExtensionRegistry.reconcileNow();
       });
       assert.equal(controlsRoot.children.length, 1);
-      assert.equal(controlsRoot.children[0].matches(".healthy-btn"), true);
+      const slot = controlsRoot.children[0];
+      assert.equal(slot.getAttribute("data-dy-extension-slot"), "true");
+      assert.equal(slot.children.length, 1);
+      assert.equal(slot.children[0].matches(".healthy-btn"), true);
     } finally {
       PlayerControlExtensionRegistry.clearAll();
       DouYinMutationScheduler.register = originalRegister;
@@ -912,8 +922,12 @@ describe("PlayerControlExtensionRegistry", () => {
 
       PlayerControlExtensionRegistry.reconcileNow();
       assert.equal(PlayerControlExtensionRegistry.getMountedInstanceCount(), 4);
-      assert.equal(controlsRoot1.children.length, 2);
-      assert.equal(controlsRoot2.children.length, 2);
+      const slot1 = controlsRoot1.querySelector('[data-dy-extension-slot="true"]');
+      const slot2 = controlsRoot2.querySelector('[data-dy-extension-slot="true"]');
+      assert.ok(slot1);
+      assert.ok(slot2);
+      assert.equal(slot1.children.length, 2);
+      assert.equal(slot2.children.length, 2);
       assert.equal(remountCount, 2);
 
       // Virtual list reuse on playerRoot1 -> triggers player:identitychange
@@ -923,15 +937,15 @@ describe("PlayerControlExtensionRegistry", () => {
       assert.equal(identityUpdates[0].root, playerRoot1);
       assert.equal(identityUpdates[0].generation, 2);
       assert.equal(remountCount, 3, "remountOnIdentityChange extension must remount for playerRoot1 only");
-      assert.equal(controlsRoot1.children[0].matches(".ext-in-place"), true);
-      assert.equal(controlsRoot1.children[1].matches(".ext-remount"), true);
-      assert.equal(controlsRoot1.children[1].getAttribute("data-gen"), "2");
+      assert.equal(slot1.children[0].matches(".ext-in-place"), true);
+      assert.equal(slot1.children[1].matches(".ext-remount"), true);
+      assert.equal(slot1.children[1].getAttribute("data-gen"), "2");
 
-      // Disposing playerRoot1 cleans up ONLY playerRoot1 instances, leaving playerRoot2 untouched
+      // Disposing playerRoot1 cleans up ONLY playerRoot1 instances and removes its empty slot, leaving playerRoot2 untouched
       douYinPlayerRuntime.disposeContext(playerRoot1);
       assert.deepEqual(cleanedRoots, [playerRoot1]);
       assert.equal(controlsRoot1.children.length, 0);
-      assert.equal(controlsRoot2.children.length, 2);
+      assert.equal(slot2.children.length, 2);
       assert.equal(PlayerControlExtensionRegistry.getMountedInstanceCount(), 2);
     } finally {
       PlayerControlExtensionRegistry.clearAll();
@@ -996,7 +1010,10 @@ describe("PlayerControlExtensionRegistry", () => {
       PlayerControlExtensionRegistry.reconcileNow();
       assert.deepEqual(mountedKinds, ["parse:live"]);
       assert.equal(liveControlsRoot.children.length, 1);
-      assert.equal(liveControlsRoot.children[0].matches(".ext-parse"), true);
+      const liveSlot = liveControlsRoot.children[0];
+      assert.equal(liveSlot.getAttribute("data-dy-extension-slot"), "true");
+      assert.equal(liveSlot.children.length, 1);
+      assert.equal(liveSlot.children[0].matches(".ext-parse"), true);
     } finally {
       PlayerControlExtensionRegistry.clearAll();
       DouYinMutationScheduler.register = originalRegister;

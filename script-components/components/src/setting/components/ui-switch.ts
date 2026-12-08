@@ -1,5 +1,4 @@
-import type { PopsPanelRightAsideContainerConfig } from "@whitesev/pops/dist/types/src/components/panel/types/components-common.js";
-import type { PopsPanelSwitchConfig } from "@whitesev/pops/dist/types/src/components/panel/types/components-switch.js";
+import type { PopsPanelRightAsideContainerConfig, PopsPanelSwitchConfig } from "../../types/compat";
 import Qmsg from "qmsg";
 import { DOMUtils, log, pops } from "../../env.base";
 import { Panel } from "../panel";

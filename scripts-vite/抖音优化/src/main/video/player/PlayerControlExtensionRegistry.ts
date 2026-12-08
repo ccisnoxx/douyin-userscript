@@ -58,9 +58,12 @@ const CONTROL_WAKE_SELECTORS = [
   ".douyin-player-controls-right",
 ];
 
+export const PLAYER_EXTENSION_SLOT_ATTR = "data-dy-extension-slot";
+
 type MountedExtensionRecord = {
   extension: PlayerControlExtension;
   controlsRoot: HTMLElement;
+  slotElement: HTMLElement;
   playerRoot: HTMLElement | null;
   targetKind: PlayerControlTargetKind;
   element: HTMLElement;
@@ -71,12 +74,100 @@ type MountedExtensionRecord = {
 
 const extensions = new Map<string, PlayerControlExtension>();
 const mountedByControlsRoot = new Map<HTMLElement, Map<string, MountedExtensionRecord>>();
+const slotByControlsRoot = new Map<HTMLElement, HTMLElement>();
 const pendingHiddenLiveGrids = new Set<HTMLElement>();
 let sortedExtensionsCache: PlayerControlExtension[] = [];
 let hasLiveExtensionCache = false;
 let stopObserver: (() => void) | null = null;
 let stopRuntimeListeners: (() => void) | null = null;
+let releasePlayerRuntime: (() => void) | null = null;
 let liveVisibilityObserver: IntersectionObserver | null = null;
+
+const createExtensionSlotElement = (controlsRoot: HTMLElement): HTMLElement => {
+  const doc = controlsRoot.ownerDocument ?? (typeof document !== "undefined" ? document : null);
+  const $slot = doc ? doc.createElement("div") : null;
+  if (!$slot) {
+    return controlsRoot;
+  }
+  $slot.setAttribute(PLAYER_EXTENSION_SLOT_ATTR, "true");
+  if ($slot.style) {
+    $slot.style.display = "contents";
+  }
+  return $slot;
+};
+
+const ensureExtensionSlot = (controlsRoot: HTMLElement): HTMLElement => {
+  const existing = slotByControlsRoot.get(controlsRoot);
+  if (existing && existing.isConnected && existing.parentElement === controlsRoot) {
+    return existing;
+  }
+  const queried =
+    typeof controlsRoot.querySelector === "function"
+      ? controlsRoot.querySelector<HTMLElement>(`[${PLAYER_EXTENSION_SLOT_ATTR}="true"]`)
+      : null;
+  if (queried && queried.parentElement === controlsRoot) {
+    slotByControlsRoot.set(controlsRoot, queried);
+    return queried;
+  }
+  const $slot = createExtensionSlotElement(controlsRoot);
+  if ($slot !== controlsRoot) {
+    if (typeof controlsRoot.prepend === "function") {
+      controlsRoot.prepend($slot);
+    } else if (typeof controlsRoot.insertBefore === "function") {
+      controlsRoot.insertBefore($slot, controlsRoot.firstElementChild ?? null);
+    } else {
+      controlsRoot.appendChild($slot);
+    }
+    slotByControlsRoot.set(controlsRoot, $slot);
+  }
+  return $slot;
+};
+
+const removeExtensionSlotIfEmpty = (controlsRoot: HTMLElement) => {
+  const $slot = slotByControlsRoot.get(controlsRoot);
+  if (!$slot) {
+    return;
+  }
+  const records = mountedByControlsRoot.get(controlsRoot);
+  if (records && records.size > 0) {
+    return;
+  }
+  slotByControlsRoot.delete(controlsRoot);
+  if ($slot !== controlsRoot && $slot.parentElement === controlsRoot) {
+    try {
+      $slot.remove();
+    } catch {
+      // ignore
+    }
+  }
+};
+
+const orderElementsInContainer = (container: HTMLElement, elements: HTMLElement[]) => {
+  let previous: HTMLElement | null = null;
+  for (let index = 0; index < elements.length; index++) {
+    const $el = elements[index];
+    if (previous == null) {
+      if (container.firstElementChild !== $el) {
+        if (typeof container.prepend === "function") {
+          container.prepend($el);
+        } else if (typeof container.insertBefore === "function") {
+          container.insertBefore($el, container.firstElementChild ?? null);
+        } else {
+          container.appendChild($el);
+        }
+      }
+    } else if (previous.nextElementSibling !== $el) {
+      if (typeof previous.after === "function") {
+        previous.after($el);
+      } else if (typeof container.insertBefore === "function") {
+        container.insertBefore($el, previous.nextElementSibling ?? null);
+      } else {
+        container.appendChild($el);
+      }
+    }
+    previous = $el;
+  }
+};
 
 const isMountedHandle = (value: unknown): value is PlayerControlMountedHandle => {
   return (
@@ -89,19 +180,17 @@ const isMountedHandle = (value: unknown): value is PlayerControlMountedHandle =>
 };
 
 const cleanupMountedRecord = (record: MountedExtensionRecord) => {
-  if (record.cleanup) {
-    try {
-      record.cleanup();
-    } catch (error) {
-      log.error(`[PlayerControlExtensionRegistry] extension "${record.extension.id}" instance cleanup failed`, error);
-    }
-    return;
-  }
-  if (record.element.parentElement === record.controlsRoot) {
-    try {
-      record.element.remove();
-    } catch (error) {
-      log.error(`[PlayerControlExtensionRegistry] extension "${record.extension.id}" element removal failed`, error);
+  try {
+    record.cleanup?.();
+  } catch (error) {
+    log.error(`[PlayerControlExtensionRegistry] extension "${record.extension.id}" instance cleanup failed`, error);
+  } finally {
+    if (record.element.parentElement === record.slotElement || record.element.parentElement === record.controlsRoot) {
+      try {
+        record.element.remove();
+      } catch (error) {
+        log.error(`[PlayerControlExtensionRegistry] extension "${record.extension.id}" element removal failed`, error);
+      }
     }
   }
 };
@@ -109,12 +198,14 @@ const cleanupMountedRecord = (record: MountedExtensionRecord) => {
 const cleanupMountedRoot = (controlsRoot: HTMLElement) => {
   const records = mountedByControlsRoot.get(controlsRoot);
   if (!records) {
+    removeExtensionSlotIfEmpty(controlsRoot);
     return;
   }
   mountedByControlsRoot.delete(controlsRoot);
   records.forEach((record) => {
     cleanupMountedRecord(record);
   });
+  removeExtensionSlotIfEmpty(controlsRoot);
 };
 
 const cleanupMountedInstancesForExtension = (extensionId: string) => {
@@ -127,6 +218,7 @@ const cleanupMountedInstancesForExtension = (extensionId: string) => {
     cleanupMountedRecord(record);
     if (records.size === 0) {
       mountedByControlsRoot.delete(controlsRoot);
+      removeExtensionSlotIfEmpty(controlsRoot);
     }
   });
 };
@@ -141,16 +233,20 @@ const pruneDisconnectedMountedRoots = () => {
       records.forEach((record) => {
         cleanupMountedRecord(record);
       });
+      removeExtensionSlotIfEmpty(controlsRoot);
       return;
     }
     records.forEach((record, extensionId) => {
-      if (!record.element.isConnected || record.element.parentElement !== controlsRoot) {
+      const inExpectedContainer =
+        record.element.parentElement === record.slotElement || record.element.parentElement === controlsRoot;
+      if (!record.element.isConnected || !inExpectedContainer) {
         records.delete(extensionId);
         cleanupMountedRecord(record);
       }
     });
     if (records.size === 0) {
       mountedByControlsRoot.delete(controlsRoot);
+      removeExtensionSlotIfEmpty(controlsRoot);
     }
   });
 };
@@ -185,14 +281,18 @@ const handlePlayerIdentityChange = (context: PlayerContext) => {
         return;
       }
       if (record.onIdentityChange) {
-        record.generation = context.generation;
         try {
           record.onIdentityChange(context);
+          record.generation = context.generation;
         } catch (error) {
           log.error(
-            `[PlayerControlExtensionRegistry] extension "${record.extension.id}" onIdentityChange failed`,
+            `[PlayerControlExtensionRegistry] extension "${record.extension.id}" onIdentityChange failed; remounting`,
             error
           );
+          records.delete(extensionId);
+          cleanupMountedRecord(record);
+          needsRemount = true;
+          remountKind = record.targetKind;
         }
         return;
       }
@@ -239,6 +339,9 @@ const handlePlayerDisposed = (context: PlayerContext) => {
 };
 
 const ensureRuntimeListenersActive = () => {
+  if (!releasePlayerRuntime) {
+    releasePlayerRuntime = douYinPlayerRuntime.acquire();
+  }
   if (stopRuntimeListeners) {
     return;
   }
@@ -265,6 +368,8 @@ const ensureRuntimeListenersActive = () => {
 const stopAllRuntimeListeners = () => {
   stopRuntimeListeners?.();
   stopRuntimeListeners = null;
+  releasePlayerRuntime?.();
+  releasePlayerRuntime = null;
 };
 
 const clearPendingHiddenLiveGrids = () => {
@@ -364,6 +469,7 @@ const mountExtensionsOnRoot = (controlsRoot: HTMLElement, targetKind: PlayerCont
     mountedByControlsRoot.set(controlsRoot, rootRecords);
   }
 
+  const slotElement = ensureExtensionSlot(controlsRoot);
   const mountedElements: HTMLElement[] = [];
   for (let index = 0; index < sortedExtensionsCache.length; index++) {
     const ext = sortedExtensionsCache[index];
@@ -378,20 +484,25 @@ const mountExtensionsOnRoot = (controlsRoot: HTMLElement, targetKind: PlayerCont
       existingRecord.extension === ext &&
       existingRecord.targetKind === targetKind &&
       existingRecord.element.isConnected &&
-      existingRecord.element.parentElement === controlsRoot
+      (existingRecord.element.parentElement === slotElement || existingRecord.element.parentElement === controlsRoot)
     ) {
+      existingRecord.slotElement = slotElement;
       if (playerContext && existingRecord.generation !== currentGeneration) {
         if (existingRecord.onIdentityChange) {
-          existingRecord.generation = currentGeneration;
           try {
             existingRecord.onIdentityChange(playerContext);
+            existingRecord.generation = currentGeneration;
+            mountedElements.push(existingRecord.element);
+            continue;
           } catch (error) {
-            log.error(`[PlayerControlExtensionRegistry] extension "${ext.id}" onIdentityChange failed`, error);
+            log.error(
+              `[PlayerControlExtensionRegistry] extension "${ext.id}" onIdentityChange failed; remounting`,
+              error
+            );
+            rootRecords.delete(ext.id);
+            cleanupMountedRecord(existingRecord);
           }
-          mountedElements.push(existingRecord.element);
-          continue;
-        }
-        if (ext.remountOnIdentityChange) {
+        } else if (ext.remountOnIdentityChange) {
           rootRecords.delete(ext.id);
           cleanupMountedRecord(existingRecord);
         } else {
@@ -415,6 +526,7 @@ const mountExtensionsOnRoot = (controlsRoot: HTMLElement, targetKind: PlayerCont
           rootRecords.set(ext.id, {
             extension: ext,
             controlsRoot,
+            slotElement,
             playerRoot,
             targetKind,
             element: mounted.element,
@@ -427,6 +539,7 @@ const mountExtensionsOnRoot = (controlsRoot: HTMLElement, targetKind: PlayerCont
           rootRecords.set(ext.id, {
             extension: ext,
             controlsRoot,
+            slotElement,
             playerRoot,
             targetKind,
             element: mounted,
@@ -442,20 +555,11 @@ const mountExtensionsOnRoot = (controlsRoot: HTMLElement, targetKind: PlayerCont
 
   if (rootRecords.size === 0) {
     mountedByControlsRoot.delete(controlsRoot);
+    removeExtensionSlotIfEmpty(controlsRoot);
+    return 0;
   }
 
-  let previous: HTMLElement | null = null;
-  for (let index = 0; index < mountedElements.length; index++) {
-    const $el = mountedElements[index];
-    if (previous == null) {
-      if (controlsRoot.firstElementChild !== $el) {
-        controlsRoot.prepend($el);
-      }
-    } else if (previous.nextElementSibling !== $el) {
-      previous.after($el);
-    }
-    previous = $el;
-  }
+  orderElementsInContainer(slotElement, mountedElements);
 
   return mountedElements.length;
 };

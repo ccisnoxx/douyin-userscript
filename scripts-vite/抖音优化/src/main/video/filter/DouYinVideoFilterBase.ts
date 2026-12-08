@@ -8,9 +8,11 @@ import type { DouYinVideoFilterRule, DouYinVideoFilterRuleDynamicOption } from "
 import { AwemeInfoTransformer } from "./AwemeInfoTransformer";
 import {
   FilterRuleEngine,
+  type CompiledRulePlan,
   type FilterAwemeCheckResult,
   type FilterBatchPerfMetrics,
   type FilterRuleCheckConfig,
+  type FilterRuleExecOptions,
 } from "./FilterRuleEngine";
 import type { FilterRuleDiagnostic } from "./FilterDiagnosticsStore";
 
@@ -63,6 +65,51 @@ export class DouYinVideoFilterBase {
   hasAsyncHandler(rules: DouYinVideoFilterRule[]): boolean {
     return this.ruleEngine.hasAsyncHandler(rules);
   }
+  compileRulePlan(rules: readonly DouYinVideoFilterRule[], cacheKey?: string): CompiledRulePlan {
+    return this.ruleEngine.compileRulePlan(rules, cacheKey);
+  }
+  getPlanCompileCount(): number {
+    return this.ruleEngine.getPlanCompileCount();
+  }
+  getPlanFingerprintCount(): number {
+    return this.ruleEngine.getPlanFingerprintCount();
+  }
+  evaluateAwemeWithPlanSync<T extends boolean = false>(
+    plan: CompiledRulePlan,
+    awemeInfo: DouYinVideoAwemeInfoWithDOM | DouYinVideoAwemeInfoWithNetWork,
+    from: "dom" | "network",
+    isQueryAllMatchedFilterRules?: T,
+    scopeName?: string,
+    batchMetrics?: FilterBatchPerfMetrics
+  ): FilterAwemeCheckResult<T> {
+    return this.ruleEngine.evaluateAwemeWithPlanSync(
+      plan,
+      awemeInfo,
+      from,
+      isQueryAllMatchedFilterRules,
+      scopeName,
+      batchMetrics
+    );
+  }
+  async evaluateAwemeWithPlan<T extends boolean = false>(
+    plan: CompiledRulePlan,
+    awemeInfo: DouYinVideoAwemeInfoWithDOM | DouYinVideoAwemeInfoWithNetWork,
+    from: "dom" | "network",
+    isQueryAllMatchedFilterRules?: T,
+    scopeName?: string,
+    batchMetrics?: FilterBatchPerfMetrics,
+    execOptions?: FilterRuleExecOptions
+  ): Promise<FilterAwemeCheckResult<T>> {
+    return this.ruleEngine.evaluateAwemeWithPlan(
+      plan,
+      awemeInfo,
+      from,
+      isQueryAllMatchedFilterRules,
+      scopeName,
+      batchMetrics,
+      execOptions
+    );
+  }
   /**
    * 纯同步检测视频是否可以屏蔽（仅用于不含自定义函数规则的快路径）
    */
@@ -96,7 +143,8 @@ export class DouYinVideoFilterBase {
     from: "dom" | "network",
     isQueryAllMatchedFilterRules?: T,
     scopeName?: string,
-    batchMetrics?: FilterBatchPerfMetrics
+    batchMetrics?: FilterBatchPerfMetrics,
+    execOptions?: FilterRuleExecOptions
   ): Promise<FilterAwemeCheckResult<T>> {
     return this.ruleEngine.checkAwemeInfoIsFilter(
       rules,
@@ -104,7 +152,8 @@ export class DouYinVideoFilterBase {
       from,
       isQueryAllMatchedFilterRules,
       scopeName,
-      batchMetrics
+      batchMetrics,
+      execOptions
     );
   }
   invalidateRule(ruleUuid?: string) {
