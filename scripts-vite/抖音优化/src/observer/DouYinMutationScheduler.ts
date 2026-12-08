@@ -65,6 +65,12 @@ export type DouYinMutationCollectOptions = {
    * re-check that container (e.g. control bars or dialogs). Defaults to `true`.
    */
   includeTargets?: boolean;
+  /**
+   * Whether `root` itself is eligible to match `selectors` when `root` is an
+   * `Element`. Defaults to `true` so full scans and incremental scans have
+   * identical semantics when the observer target itself matches the selector.
+   */
+  includeRoot?: boolean;
 };
 
 export type DouYinMutationSchedulerTask = {
@@ -140,6 +146,8 @@ type ObserverGroup = {
   cachedCallbackKey: string;
   cachedSingleScope: DouYinMutationSchedulerScope | "common";
   gateCursor: number;
+  frameCursor: number;
+  idleCursor: number;
   frameFlush: QueueFlushState;
   idleFlush: QueueFlushState;
 };
@@ -600,6 +608,13 @@ const validateMutationSelectors = (taskId: string, selectors: readonly string[] 
         cause: error,
       });
     }
+    if (import.meta.env.DEV && typeof console !== "undefined") {
+      if (selector.includes(":has(")) {
+        console.warn(`[DouYinMutationScheduler] wakeSelector for "${taskId}" contains expensive ":has()": ${selector}`);
+      } else if (selector.trim().split(/\s+/).length >= 5) {
+        console.warn(`[DouYinMutationScheduler] wakeSelector for "${taskId}" has a deep descendant chain: ${selector}`);
+      }
+    }
   });
 };
 
@@ -625,10 +640,21 @@ const buildGateBatch = (mutations: readonly MutationRecord[]): GateRecordEntry[]
     const targetElement = isElement(record.target) ? record.target : record.target.parentElement;
     const addedContainers: (Element | DocumentFragment)[] = [];
     const addedNodes = record.addedNodes;
-    for (let nodeIndex = 0; nodeIndex < addedNodes.length; nodeIndex++) {
-      const node = addedNodes[nodeIndex];
-      if (isElement(node) || isDocumentFragment(node)) {
-        addedContainers.push(node);
+    if (addedNodes) {
+      for (let nodeIndex = 0; nodeIndex < addedNodes.length; nodeIndex++) {
+        const node = addedNodes[nodeIndex];
+        if (isElement(node) || isDocumentFragment(node)) {
+          addedContainers.push(node);
+        }
+      }
+    }
+    const removedNodes = record.removedNodes;
+    if (removedNodes) {
+      for (let nodeIndex = 0; nodeIndex < removedNodes.length; nodeIndex++) {
+        const node = removedNodes[nodeIndex];
+        if (isElement(node) || isDocumentFragment(node)) {
+          addedContainers.push(node);
+        }
       }
     }
     entries[recordIndex] = {
@@ -875,8 +901,9 @@ const flushQueue = (group: ObserverGroup, priority: DouYinMutationSchedulerPrior
   const sliceStartedAt = performance.now();
   const sliceBudgetMs = priority === "idle" ? IDLE_SLICE_BUDGET_MS : FRAME_SLICE_BUDGET_MS;
   const tasksSnapshot = Array.from(group.tasks.values());
+  const taskCount = tasksSnapshot.length;
   let pendingTaskCount = 0;
-  for (let index = 0; index < tasksSnapshot.length; index++) {
+  for (let index = 0; index < taskCount; index++) {
     const task = tasksSnapshot[index];
     if (task.priority === priority && task.pending && !task.cleaned && !task.running) {
       pendingTaskCount++;
@@ -886,10 +913,13 @@ const flushQueue = (group: ObserverGroup, priority: DouYinMutationSchedulerPrior
     return;
   }
 
+  const startCursor = (priority === "idle" ? group.idleCursor : group.frameCursor) % taskCount;
+  let nextCursor = startCursor;
   let executedCount = 0;
   let yielded = false;
 
-  for (let index = 0; index < tasksSnapshot.length; index++) {
+  for (let offset = 0; offset < taskCount; offset++) {
+    const index = (startCursor + offset) % taskCount;
     const task = tasksSnapshot[index];
     if (task.priority !== priority || !task.pending || task.cleaned || task.running) {
       continue;
@@ -907,6 +937,7 @@ const flushQueue = (group: ObserverGroup, priority: DouYinMutationSchedulerPrior
     }
     if (executedCount > 0 && shouldYieldSlice(sliceStartedAt, sliceBudgetMs, deadline)) {
       yielded = true;
+      nextCursor = index;
       DouYinPerformance.increment(`observer.scheduler.${task.scope}.yielded`, 1, {
         taskId: task.id,
         priority,
@@ -915,7 +946,14 @@ const flushQueue = (group: ObserverGroup, priority: DouYinMutationSchedulerPrior
       break;
     }
     executedCount++;
+    nextCursor = (index + 1) % taskCount;
     executeTask(task, pendingTaskCount);
+  }
+
+  if (priority === "idle") {
+    group.idleCursor = nextCursor;
+  } else {
+    group.frameCursor = nextCursor;
   }
 
   rescheduleQueueAfterFlush(group, priority, yielded);
@@ -1176,6 +1214,8 @@ const getOrCreateGroup = (target: Node | Document, config: MutationObserverInit)
     cachedCallbackKey: "observer.scheduler.common.callback",
     cachedSingleScope: "common",
     gateCursor: 0,
+    frameCursor: 0,
+    idleCursor: 0,
     frameFlush: {},
     idleFlush: {},
   };
@@ -1255,11 +1295,14 @@ const register = (task: DouYinMutationSchedulerTask): DouYinMutationSchedulerCle
   return scheduledTask.cleanup;
 };
 
-const isWithinRoot = (element: Element, root: ParentNode) => {
+const isWithinRoot = (element: Element, root: ParentNode, includeRoot: boolean = true) => {
   if (typeof document !== "undefined" && root === document) {
     return true;
   }
-  return element === root || root.contains(element);
+  if (element === root) {
+    return includeRoot;
+  }
+  return root.contains(element);
 };
 
 const normalizeCombinedSelector = (selectors: string | readonly string[]) => {
@@ -1276,17 +1319,21 @@ const normalizeCombinedSelector = (selectors: string | readonly string[]) => {
   return parts.join(", ");
 };
 
-const pruneNestedElements = (elements: readonly Element[], root: ParentNode): Element[] => {
+const pruneNestedElements = (
+  elements: readonly Element[],
+  root: ParentNode,
+  includeRoot: boolean = true
+): Element[] => {
   if (elements.length === 0) {
     return [];
   }
   if (elements.length === 1) {
-    return isWithinRoot(elements[0], root) ? [elements[0]] : [];
+    return isWithinRoot(elements[0], root, includeRoot) ? [elements[0]] : [];
   }
   const elementSet = new Set<Element>();
   for (let index = 0; index < elements.length; index++) {
     const element = elements[index];
-    if (isWithinRoot(element, root)) {
+    if (isWithinRoot(element, root, includeRoot)) {
       elementSet.add(element);
     }
   }
@@ -1330,15 +1377,21 @@ const collectElements = <T extends Element = Element>(
   if (!root) {
     return [];
   }
+  const includeRoot = options.includeRoot !== false;
   if (batch.isFullScan) {
-    return Array.from(root.querySelectorAll<T>(combinedSelector));
+    const descendants = Array.from(root.querySelectorAll<T>(combinedSelector));
+    if (includeRoot && isElement(root) && root.matches(combinedSelector)) {
+      return [root as unknown as T, ...descendants];
+    }
+    return descendants;
   }
 
   const matched = new Set<T>();
-  const topLevelAdded = pruneNestedElements(batch.addedElements, root);
+  // Keep `root` itself in `topLevelAdded` so its descendants are still scanned even when `includeRoot` is false.
+  const topLevelAdded = pruneNestedElements(batch.addedElements, root, true);
   for (let index = 0; index < topLevelAdded.length; index++) {
     const element = topLevelAdded[index];
-    if (element.matches(combinedSelector)) {
+    if ((includeRoot || element !== root) && element.matches(combinedSelector)) {
       matched.add(element as T);
     }
     const descendants = element.querySelectorAll<T>(combinedSelector);
@@ -1351,11 +1404,11 @@ const collectElements = <T extends Element = Element>(
     const targets = batch.mutationTargets;
     for (let index = 0; index < targets.length; index++) {
       const target = targets[index];
-      if (!isWithinRoot(target, root)) {
+      if (!isWithinRoot(target, root, true)) {
         continue;
       }
       const match = target.matches(combinedSelector) ? target : target.closest(combinedSelector);
-      if (match && isWithinRoot(match, root)) {
+      if (match && isWithinRoot(match, root, includeRoot)) {
         matched.add(match as T);
       }
     }

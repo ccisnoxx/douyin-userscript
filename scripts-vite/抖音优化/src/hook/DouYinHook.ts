@@ -2,35 +2,36 @@ import { cookieManager, DOMUtils, log, utils } from "@/env";
 import { DouYinLiveMessage } from "@/main/live/DouYinLiveMessage";
 import { DouYinLiveMessageFilter } from "@/main/live/DouYinLiveMessageFilter";
 import { DouYinRouter } from "@/router/DouYinRouter";
+import { defineMenuFeature, douYinFeatureRuntime } from "@/runtime/FeatureRuntime";
 import { DouYinElementUtil } from "@/utils/DouYinElementUtil";
 import { DouYinUtils } from "@/utils/DouYinUtils";
-import { OriginPrototype } from "@components/env.base";
-import { Hook } from "@components/hook/Hook";
+import { PatchScope } from "@/utils/PatchScope";
 import { Panel } from "@components/setting/panel";
+import { unsafeWindow } from "ViteGM";
 
 export const DouYinHook = {
-  $data: {
-    hookElementAddEventListener: <
-      ((
-        target: Element,
-        eventName: string,
-        callback: Function,
-        option: boolean | AddEventListenerOptions | undefined
-      ) => Function | void)[]
-    >[],
-  },
+  $data: {},
   init() {
-    Panel.execMenuOnce("hookKeyboard", () => {
-      return DouYinHook.hookKeyboard();
-    });
-    Panel.execMenu("dy-cookie-remove__ac__", () => {
-      this.removeCookie();
-    });
-    // if (DouYinRouter.isLive()) {
-    //   Panel.execMenuOnce("live-danmu-shield-rule-enable", () => {
-    //     this.liveMessage();
-    //   });
-    // }
+    douYinFeatureRuntime.registerMany([
+      defineMenuFeature({
+        id: "dy-hook-keyboard",
+        scope: "global",
+        order: 1000,
+        keys: "hookKeyboard",
+        trackValues: false,
+        mount: () => DouYinHook.hookKeyboard(),
+      }),
+      defineMenuFeature({
+        id: "dy-cookie-remove-ac",
+        scope: "global",
+        order: -90,
+        keys: "dy-cookie-remove__ac__",
+        trackValues: false,
+        mount: () => {
+          this.removeCookie();
+        },
+      }),
+    ]);
   },
   /**
    * 移除Cookie
@@ -377,82 +378,14 @@ export const DouYinHook = {
     };
   },
   /**
-   * 对直播消息过滤的劫持
-   */
-  liveMessage() {
-    log.info(`对直播消息过滤的劫持`);
-    Hook.window_webpack(
-      "webpackChunkdouyin_live_v2",
-      () => {
-        return true;
-      },
-      (webpackExports) => {
-        if (webpackExports == null || typeof webpackExports?.exports !== "object" || webpackExports?.exports == null) {
-          return webpackExports;
-        }
-        if (webpackExports.loaded) return webpackExports;
-        const values = OriginPrototype.Object.values(webpackExports?.exports);
-        values.forEach((value) => {
-          if (typeof value !== "function") {
-            return;
-          }
-          if (
-            typeof value.prototype?.start === "function" &&
-            typeof value.prototype?.pause === "function" &&
-            typeof value.prototype?.stop === "function" &&
-            typeof value.prototype?.registerPublisher === "function" &&
-            typeof value.prototype?.unregisterPublisher === "function" &&
-            typeof value.prototype?.destroy === "function" &&
-            typeof value.prototype?.getPlugin === "function" &&
-            typeof value.prototype?.registerPlugin === "function" &&
-            typeof value.prototype?.unregisterPlugin === "function"
-          ) {
-            log.success(`success hook live webpack：${webpackExports.id}`);
-            // @ts-expect-error
-            const version: string = value?.VERSION;
-            log.success(`version：${version}`);
-            const start = value.prototype.start;
-            value.prototype.start = function (...args: any[]) {
-              // const _onMessage = this?._onMessage;
-              const decoder: {
-                decode: (data: Uint8Array, method: string) => any;
-                encode: Function;
-                loadSchema: Function;
-              } = this?.decoder;
-              if (typeof decoder?.decode === "function") {
-                log.success(`hook live message decode success`);
-                const decode = decoder?.decode;
-                this.decoder.decode = async function (...args2: any[]) {
-                  const [, method] = args2;
-                  const payload = await Reflect.apply(decode, this, args2);
-                  const flag = await DouYinLiveMessage.execFilter(
-                    {
-                      payload: payload,
-                    },
-                    method
-                  );
-                  if (typeof flag === "boolean" && flag) {
-                    log.success(`过滤：`, payload);
-                    return;
-                  }
-                  return payload;
-                };
-              }
-              if (typeof start === "function") {
-                const startResult = Reflect.apply(start, this, args);
-                return startResult;
-              }
-            };
-          }
-        });
-        return webpackExports;
-      }
-    );
-  },
-  /**
    * 劫持消息解码函数
    */
   hookLiveMessageDecoder() {
+    type LiveMessageDecoder = {
+      decode: (data: Uint8Array, method: string) => any;
+      encode: Function;
+      loadSchema: Function;
+    };
     let cleaned = false;
     const cleanupFilter = DouYinLiveMessageFilter.init();
     const innerCleanups: (() => void)[] = [];
@@ -462,61 +395,94 @@ export const DouYinHook = {
       }
       innerCleanups.length = 0;
     };
-    DOMUtils.wait(() => {
-      // @ts-expect-error
-      const __MESSAGE_INSTANCE__ = unsafeWindow["__MESSAGE_INSTANCE__"];
-      const decoder: {
-        decode: (data: Uint8Array, method: string) => any;
-        encode: Function;
-        loadSchema: Function;
-      } = __MESSAGE_INSTANCE__?.decoder;
-      return {
-        data: decoder,
-        success: typeof decoder?.decode === "function",
-      };
-    }, 5000).then((decoder) => {
+    const mountFallbackDomFilter = () => {
+      const fallbackResult = DouYinLiveMessage.filterMessage();
+      fallbackResult.forEach((item) => {
+        if (typeof item === "function") {
+          innerCleanups.push(item);
+        } else if (item instanceof Element) {
+          innerCleanups.push(() => {
+            item.remove();
+          });
+        }
+      });
+    };
+    const attachDecoder = (decoder: LiveMessageDecoder | undefined) => {
       if (cleaned || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
         return;
       }
-      if (!decoder) {
+      if (!decoder || typeof decoder.decode !== "function") {
         log.warn("can't find live message decoder");
-        const fallbackResult = DouYinLiveMessage.filterMessage();
-        fallbackResult.forEach((item) => {
-          if (typeof item === "function") {
-            innerCleanups.push(item);
-          } else if (item instanceof Element) {
-            innerCleanups.push(() => {
-              item.remove();
-            });
+        mountFallbackDomFilter();
+        return;
+      }
+      const decoderPatchScope = new PatchScope({
+        owner: "live-message-decoder",
+        onError(error) {
+          log.warn("[DouYinHook] patch live message decoder failed", error);
+        },
+      });
+      const patched = decoderPatchScope.patchMethod(decoder, "decode", (originalDecode) => {
+        return async function (this: unknown, ...args2: [Uint8Array, string]) {
+          const [, method] = args2;
+          const payload = await Reflect.apply(originalDecode, this, args2);
+          try {
+            const flag = await DouYinLiveMessage.execFilter(
+              {
+                payload: payload,
+              },
+              method
+            );
+            if (typeof flag === "boolean" && flag) {
+              if (import.meta.env.DEV) {
+                log.success(`过滤：`, payload);
+              }
+              return {};
+            }
+          } catch (error) {
+            log.error("[DouYinHook] live message filter threw, falling back to original payload", error);
           }
-        });
+          return payload;
+        };
+      });
+      if (!patched) {
+        decoderPatchScope.restore();
+        log.warn("[DouYinHook] live message decoder is non-patchable, falling back to DOM message filter");
+        mountFallbackDomFilter();
         return;
       }
       log.success("hook live message decode success");
-      const decode = decoder?.decode;
-      decoder.decode = async function (...args2: any[]) {
-        const [_, method] = args2;
-        const payload = await Reflect.apply(decode, this, args2);
-        const flag = await DouYinLiveMessage.execFilter(
-          {
-            payload: payload,
-          },
-          method
-        );
-        if (typeof flag === "boolean" && flag) {
-          if (import.meta.env.DEV) {
-            log.success(`过滤：`, payload);
-          }
-          return {};
-        }
-        return payload;
-      };
       innerCleanups.push(() => {
-        decoder.decode = decode;
+        decoderPatchScope.restore();
       });
-    });
+    };
+    const readDecoder = (): LiveMessageDecoder | undefined => {
+      const __MESSAGE_INSTANCE__ = Reflect.get(unsafeWindow, "__MESSAGE_INSTANCE__") as
+        | {
+            decoder?: LiveMessageDecoder;
+          }
+        | undefined;
+      return __MESSAGE_INSTANCE__?.decoder;
+    };
+    const immediateDecoder = readDecoder();
+    if (typeof immediateDecoder?.decode === "function") {
+      attachDecoder(immediateDecoder);
+    } else {
+      DOMUtils.wait(() => {
+        const decoder = readDecoder();
+        return {
+          data: decoder,
+          success: typeof decoder?.decode === "function",
+        };
+      }, 5000).then((decoder) => {
+        attachDecoder(decoder ?? undefined);
+      });
+    }
     return [
       () => {
+        if (cleaned) {
+          return;
+        }
         cleaned = true;
         runInnerCleanups();
         cleanupFilter();

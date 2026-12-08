@@ -35,6 +35,46 @@ export const DouYinUtils = {
     return false;
   },
   /**
+   * HTML 转义（用于防止外部不可信文本/属性拼入 html 弹窗造成 DOM XSS）
+   */
+  escapeHtml(value: unknown): string {
+    if (value == null) {
+      return "";
+    }
+    return String(value)
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;")
+      .replaceAll("`", "&#96;");
+  },
+  /**
+   * 仅允许 http: / https: / blob:（以及协议相对 //）资源链接，阻止 javascript: / data: 等危险协议
+   */
+  sanitizeHttpUrl(url: unknown): string {
+    if (typeof url !== "string") {
+      return "";
+    }
+    const trimmed = url.trim();
+    if (trimmed === "") {
+      return "";
+    }
+    try {
+      const candidate = trimmed.startsWith("//") ? `https:${trimmed}` : trimmed;
+      const parsed = new URL(candidate);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return parsed.href;
+      }
+      if (parsed.protocol === "blob:" && parsed.origin !== "null" && /^blob:https?:\/\//i.test(parsed.href)) {
+        return parsed.href;
+      }
+      return "";
+    } catch {
+      return "";
+    }
+  },
+  /**
    * 判断是否是竖屏
    *
    * window.screen.orientation.type
@@ -42,7 +82,11 @@ export const DouYinUtils = {
    * + portrait-primary 竖屏
    */
   isVerticalScreen() {
-    return !globalThis.screen.orientation.type.includes("landscape");
+    const orientationType: string | undefined = globalThis.screen?.orientation?.type;
+    if (typeof orientationType === "string" && orientationType !== "") {
+      return !orientationType.includes("landscape");
+    }
+    return window.innerHeight >= window.innerWidth;
   },
   /**
    * 转换时长为显示的时长

@@ -67,6 +67,10 @@ export const ApiConfig = {
         union: true,
       },
     });
+    if (!response?.status || !response?.data) {
+      log.error("ttwid 注册请求失败", response);
+      return;
+    }
     const ttwidMatcher = /ttwid=([^;\r\n]+)/i.exec(response.data.responseHeaders || "");
     if (!ttwidMatcher) {
       log.error("ttwid 注册失败");

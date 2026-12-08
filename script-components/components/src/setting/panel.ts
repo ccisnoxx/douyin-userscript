@@ -118,7 +118,13 @@ type UrlChangeWithExecMenuOnceEventConfig = {
   /** 当前url */
   url: string;
   /** 更新前的url */
-  beforeUrl: string;
+  beforeUrl?: string;
+  /** 路由转换代次 */
+  generation?: number;
+  /** 路由切换取消信号（新路由到来时立即中止旧路由等待） */
+  signal?: AbortSignal;
+  /** 单个回调的最大等待时间（毫秒，默认 1000；<= 0 表示不限制） */
+  callbackTimeoutMs?: number;
 };
 
 /**
@@ -927,7 +933,10 @@ const Panel = {
    * @param key 键
    * @param callback 回调
    */
-  addUrlChangeWithExecMenuOnceListener(key: string | string[], callback: () => IPromise<void>) {
+  addUrlChangeWithExecMenuOnceListener(
+    key: string | string[],
+    callback: (config?: UrlChangeWithExecMenuOnceEventConfig) => IPromise<void>
+  ) {
     key = this.transformKey(key);
     this.$data.urlChangeReloadMenuExecOnce.set(key, callback);
     return {
@@ -958,13 +967,81 @@ const Panel = {
    */
   async emitUrlChangeWithExecMenuOnceEvent(config?: UrlChangeWithExecMenuOnceEventConfig) {
     const callbacks = Array.from(this.$data.urlChangeReloadMenuExecOnce.values());
-    for (const callback of callbacks) {
-      try {
-        await callback(config);
-      } catch (error) {
-        log.error("[Panel] urlChange callback failed", error);
-      }
+    if (callbacks.length === 0) {
+      return;
     }
+    const signal = config?.signal;
+    if (signal?.aborted) {
+      return;
+    }
+    const timeoutMs = config?.callbackTimeoutMs ?? 1000;
+    const runCallback = async (callback: (cfg?: UrlChangeWithExecMenuOnceEventConfig) => IPromise<void>) => {
+      const callbackController = new AbortController();
+      let timerId: ReturnType<typeof setTimeout> | undefined;
+      let onOuterAbort: (() => void) | undefined;
+      if (signal) {
+        if (signal.aborted) {
+          callbackController.abort(signal.reason);
+          return;
+        }
+        onOuterAbort = () => {
+          if (!callbackController.signal.aborted) {
+            callbackController.abort(signal.reason);
+          }
+        };
+        signal.addEventListener("abort", onOuterAbort, { once: true });
+      }
+      const callbackConfig: UrlChangeWithExecMenuOnceEventConfig | undefined = config
+        ? {
+            ...config,
+            signal: callbackController.signal,
+          }
+        : undefined;
+      try {
+        const taskPromise = Promise.resolve()
+          .then(() => {
+            if (callbackController.signal.aborted) {
+              return;
+            }
+            return callback(callbackConfig);
+          })
+          .catch((error) => {
+            log.error("[Panel] urlChange callback failed", error);
+          });
+        const racers: Promise<unknown>[] = [taskPromise];
+        if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+          racers.push(
+            new Promise<void>((resolve) => {
+              timerId = setTimeout(() => {
+                log.warn(`[Panel] urlChange callback timed out after ${timeoutMs}ms`);
+                if (!callbackController.signal.aborted) {
+                  callbackController.abort(new Error(`[Panel] urlChange callback timed out after ${timeoutMs}ms`));
+                }
+                resolve();
+              }, timeoutMs);
+            })
+          );
+        }
+        racers.push(
+          new Promise<void>((resolve) => {
+            if (callbackController.signal.aborted) {
+              resolve();
+              return;
+            }
+            callbackController.signal.addEventListener("abort", () => resolve(), { once: true });
+          })
+        );
+        await Promise.race(racers);
+      } finally {
+        if (timerId !== undefined) {
+          clearTimeout(timerId);
+        }
+        if (signal && onOuterAbort) {
+          signal.removeEventListener("abort", onOuterAbort);
+        }
+      }
+    };
+    await Promise.allSettled(callbacks.map((callback) => runCallback(callback)));
   },
   /**
    * 显示设置面板

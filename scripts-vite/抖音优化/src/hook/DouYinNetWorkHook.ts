@@ -1,8 +1,8 @@
 import { ApiConfig } from "@/api/ApiConfig";
 import { httpx, log, utils } from "@/env";
 import { DouYinVideoPlayerSettingRegistry } from "@/main/video/player/DouYinVideoPlayerSettingsRegistry";
+import { defineMenuFeature, douYinFeatureRuntime } from "@/runtime/FeatureRuntime";
 import { PatchScope } from "@/utils/PatchScope";
-import { Panel } from "@components/setting/panel";
 import { CommonUtil } from "@components/utils/CommonUtil";
 import { unsafeWindow } from "ViteGM";
 
@@ -49,60 +49,52 @@ export const DouYinNetWorkHook = {
     return this.__ajaxHooker;
   },
   init() {
-    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.hookHigherQuality.key, (option) => {
-      const mode = resolveVideoQualityHookMode(option.value);
-      if (mode === "off") {
-        return;
-      }
-      return this.hookVideoQuality({ mode });
-    });
-    Panel.execMenuOnce("dy-hook-recommend-no-user-profile", () => {
-      return this.hookRecommendNoUserProfile();
-    });
-    Panel.execMenuOnce("dy-video-disableReportPlayRecord", () => {
-      return this.disableReportPlayRecord();
-    });
-  },
-  /**
-   * 篡改未登录时的响应结果
-   */
-  hookUserNoLoginResponse() {
-    this.ajaxHooker.hook((request) => {
-      // const url = CommonUtil.fixUrl(request.url);
-      // const urlIns = new URL(url);
-      // if (
-      // 	(true &&
-      // 		urlIns.pathname.startsWith("/aweme/v1/web/user/profile/self/")) ||
-      // 	urlIns.pathname.startsWith(
-      // 		"/aweme/v1/web/im/resource/list/aggregation"
-      // 	) ||
-      // 	urlIns.pathname.startsWith("/aweme/v1/web/im/user/active/update/") ||
-      // 	urlIns.pathname.startsWith("/aweme/v1/web/im/user/active/config/get")
-      // ) {
-      // }
-      // 其它hook的参数会被覆盖
-      const originResponse = request.response;
-      request.response = (response) => {
-        originResponse && originResponse(response);
-        const data = utils.toJSON(response.responseText);
-        if (typeof data["status_code"] === "number" && data["status_code"] !== 0) {
-          data["status_code"] = 0;
-          if (typeof data["status_msg"] === "string") {
-            data["status_msg"] = "";
+    douYinFeatureRuntime.registerMany([
+      {
+        id: "dy-network-hook-higher-quality",
+        scope: "global",
+        order: -80,
+        settings: [DouYinVideoPlayerSettingRegistry.hookHigherQuality.key],
+        resolveStateKey: ({ settings }) => {
+          const key = DouYinVideoPlayerSettingRegistry.hookHigherQuality.key;
+          if (settings.isDisabled(key)) {
+            return null;
           }
-        }
-        if (
-          typeof data?.["user_collect_count"]?.["status_code"] === "number" &&
-          data?.["user_collect_count"]?.["status_code"] !== 0
-        ) {
-          data["user_collect_count"]["status_code"] = 0;
-          if (typeof data?.["user_collect_count"]?.["status_msg"] === "string") {
-            data["user_collect_count"]["status_msg"] = "";
+          const mode = resolveVideoQualityHookMode(
+            settings.get(key, DouYinVideoPlayerSettingRegistry.hookHigherQuality.defaultValue)
+          );
+          return mode === "off" ? null : mode;
+        },
+        mount: ({ settings }) => {
+          const mode = resolveVideoQualityHookMode(
+            settings.get(
+              DouYinVideoPlayerSettingRegistry.hookHigherQuality.key,
+              DouYinVideoPlayerSettingRegistry.hookHigherQuality.defaultValue
+            )
+          );
+          if (mode === "off") {
+            return;
           }
-        }
-        response.responseText = JSON.stringify(data);
-      };
-    });
+          return this.hookVideoQuality({ mode });
+        },
+      },
+      defineMenuFeature({
+        id: "dy-network-hook-recommend-no-user-profile",
+        scope: "global",
+        order: -80,
+        keys: "dy-hook-recommend-no-user-profile",
+        trackValues: false,
+        mount: () => this.hookRecommendNoUserProfile(),
+      }),
+      defineMenuFeature({
+        id: "dy-network-hook-disable-report-play-record",
+        scope: "global",
+        order: -80,
+        keys: "dy-video-disableReportPlayRecord",
+        trackValues: false,
+        mount: () => this.disableReportPlayRecord(),
+      }),
+    ]);
   },
   /**
    * 篡改显示视频清晰度，让其显示最高清晰度
@@ -129,6 +121,7 @@ export const DouYinNetWorkHook = {
     const ajaxHooker = options?.ajaxHooker ?? this.ajaxHooker;
 
     const scope = new PatchScope({
+      owner: "higher-quality",
       onError: (error) => {
         log.error("高画质 Hook 还原失败", error);
       },
@@ -245,23 +238,20 @@ export const DouYinNetWorkHook = {
       try {
         const localAbTestKey = findLocalStorageKey(win.localStorage, "__tea_sdk_ab_version_");
         if (localAbTestKey && win.localStorage) {
-          const abTestDataStr = win.localStorage.getItem(localAbTestKey);
-          const abTestData = utils.toJSON(abTestDataStr);
-          if (abTestData["data"]) {
-            abTestData["data"]["exposure_defination"] = {
+          scope.patchJsonStorageFields(win.localStorage, localAbTestKey, ["data"], {
+            exposure_defination: {
               val: 1,
               vid: "",
-            };
-            abTestData["data"]["has_2k"] = {
+            },
+            has_2k: {
               val: 1,
               vid: "",
-            };
-            abTestData["data"]["has_hdr"] = {
+            },
+            has_hdr: {
               val: 1,
               vid: "",
-            };
-            scope.patchStorage(win.localStorage, localAbTestKey, JSON.stringify(abTestData));
-          }
+            },
+          });
         }
       } catch (e) {
         log.error("localStorage AB 配置伪装失败", (<Error>e).message);
@@ -275,22 +265,36 @@ export const DouYinNetWorkHook = {
           return;
         }
         if (urlInst.pathname.startsWith("/service/2/abtest_config/")) {
-          // 这个是 ab test的配置
+          // 这个是 ab test的配置；链式调用已有 request.response 保持 Hook 可组合性
+          const originResponse = request.response;
           request.response = (response) => {
-            const data = utils.toJSON(response.responseText);
-            if (data["data"]) {
-              // 2k
-              data["data"]["has_2k"] = {
-                val: 1,
-                vid: "",
-              };
-              // 4k 应该是
-              data["data"]["has_hdr"] = {
-                val: 1,
-                vid: "",
-              };
+            const rewriteAbResponse = () => {
+              const data = utils.toJSON(response.responseText);
+              if (data && typeof data === "object" && data["data"] && typeof data["data"] === "object") {
+                // 2k
+                data["data"]["has_2k"] = {
+                  val: 1,
+                  vid: "",
+                };
+                // 4k 应该是
+                data["data"]["has_hdr"] = {
+                  val: 1,
+                  vid: "",
+                };
+                response.responseText = JSON.stringify(data);
+              }
+            };
+            if (typeof originResponse === "function") {
+              const originResult = originResponse(response) as unknown;
+              if (
+                typeof originResult === "object" &&
+                originResult != null &&
+                typeof Reflect.get(originResult, "then") === "function"
+              ) {
+                return (originResult as PromiseLike<void>).then(() => rewriteAbResponse()) as unknown as void;
+              }
             }
-            response.responseText = JSON.stringify(data);
+            rewriteAbResponse();
           };
         }
       });
@@ -318,48 +322,84 @@ export const DouYinNetWorkHook = {
   hookRecommendNoUserProfile() {
     log.info(`劫持拉取的推荐视频请求`);
     let ttwid: string | undefined = undefined;
+    let pendingTtwidPromise: Promise<string | undefined> | null = null;
     const refreshTtwidCount = 5;
     let currentRequestCount = 5;
+    const ensureTtwid = async (): Promise<string | undefined> => {
+      if (currentRequestCount < refreshTtwidCount && ttwid) {
+        return ttwid;
+      }
+      if (!pendingTtwidPromise) {
+        pendingTtwidPromise = Promise.resolve()
+          .then(() => ApiConfig.getTtwid())
+          .then((nextTtwid) => {
+            if (nextTtwid) {
+              ttwid = nextTtwid;
+              currentRequestCount = 0;
+              log.success("new ttwid: " + ttwid);
+            }
+            return nextTtwid;
+          })
+          .catch((error) => {
+            log.error("获取 ttwid 失败", error);
+            return undefined;
+          })
+          .finally(() => {
+            pendingTtwidPromise = null;
+          });
+      }
+      return pendingTtwidPromise;
+    };
     const { remove } = this.ajaxHooker.hook(async (request) => {
       const url = CommonUtil.fixUrl(request.url);
-      const urlInst = new URL(url);
+      let urlInst: URL;
+      try {
+        urlInst = new URL(url);
+      } catch {
+        return;
+      }
       if (urlInst.pathname.startsWith("/aweme/v1/web/tab/feed")) {
-        if (currentRequestCount >= refreshTtwidCount) {
-          // 重新获取ttwid
-          ttwid = await ApiConfig.getTtwid();
-          currentRequestCount = 0;
-          log.success("new ttwid: " + ttwid);
-        }
-        if (!ttwid) {
+        const activeTtwid = await ensureTtwid();
+        if (!activeTtwid) {
           return;
         }
         currentRequestCount++;
 
-        const recommendResponsePromise = httpx.get(url, {
-          anonymous: true,
-          headers: {
-            "User-Agent": utils.getRandomPCUA(),
-            Referer: "https://www.douyin.com/?recommend=1",
-            Accept: "*/*",
-            Cookie: "ttwid=" + ttwid,
-          },
-        });
+        const recommendResponsePromise = httpx
+          .get(url, {
+            anonymous: true,
+            headers: {
+              "User-Agent": utils.getRandomPCUA(),
+              Referer: "https://www.douyin.com/?recommend=1",
+              Accept: "*/*",
+              Cookie: "ttwid=" + activeTtwid,
+            },
+          })
+          .catch((error) => {
+            log.error("无画像推荐请求异常，回退原始响应", error);
+            return null;
+          });
         const originResponse = request.response;
         request.response = async (response) => {
-          const recommendResponse = await recommendResponsePromise;
-          if (recommendResponse.status) {
-            const dataText = recommendResponse.data.responseText || "";
-            if (utils.isNull(dataText)) {
-              log.error("ttwid 返回空 body（被风控）");
-            } else {
-              const data = utils.toJSON(dataText);
-              if (data.status_code === 0 && data.aweme_list) {
-                response.responseText = dataText;
+          try {
+            const recommendResponse = await recommendResponsePromise;
+            if (recommendResponse?.status && recommendResponse?.data) {
+              const dataText = recommendResponse.data.responseText || "";
+              if (utils.isNull(dataText)) {
+                log.error("ttwid 返回空 body（被风控）");
+              } else {
+                const data = utils.toJSON(dataText);
+                if (data?.status_code === 0 && data?.aweme_list) {
+                  response.responseText = dataText;
+                }
               }
             }
-          }
-          if (typeof originResponse === "function") {
-            await originResponse(response);
+          } catch (error) {
+            log.error("无画像推荐响应解析异常，回退原始响应", error);
+          } finally {
+            if (typeof originResponse === "function") {
+              await originResponse(response);
+            }
           }
         };
       }
@@ -436,24 +476,29 @@ export const DouYinNetWorkHook = {
       }
     });
 
-    const nav = unsafeWindow.navigator;
-    const origBeacon = nav.sendBeacon;
-    if (typeof origBeacon === "function") {
-      nav.sendBeacon = function (url) {
+    const scope = new PatchScope({
+      owner: "disable-report-play-record",
+      onError: (error) => {
+        log.error("禁止上报观看记录 Hook 还原失败", error);
+      },
+    });
+    scope.addCleanup(() => {
+      remove();
+    });
+    scope.patchMethod(unsafeWindow.navigator, "sendBeacon", (origBeacon) => {
+      return function (this: Navigator, url: string | URL, data?: BodyInit | null) {
         try {
           const rule = matchRule(url);
           if (rule) {
             return true;
           }
         } catch {}
-        // @ts-expect-error
-        return origBeacon.apply(nav, arguments);
+        return origBeacon.call(this, url, data);
       };
-    }
+    });
 
     return () => {
-      remove();
-      nav.sendBeacon = origBeacon;
+      scope.restore();
     };
   },
 };

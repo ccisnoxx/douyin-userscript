@@ -62,13 +62,27 @@ const waitNodeWithAbort = (selector: string, timeoutMs: number, signal?: AbortSi
   return new Promise<HTMLElement | null>((resolve) => {
     let settled = false;
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    let rafId: number | undefined;
+    let fallbackTimerId: ReturnType<typeof setTimeout> | undefined;
     let observer: MutationObserver | null = null;
+
+    const cancelScheduledCheck = () => {
+      if (rafId !== undefined && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId);
+        rafId = undefined;
+      }
+      if (fallbackTimerId !== undefined) {
+        clearTimeout(fallbackTimerId);
+        fallbackTimerId = undefined;
+      }
+    };
 
     const finish = (value: HTMLElement | null) => {
       if (settled) {
         return;
       }
       settled = true;
+      cancelScheduledCheck();
       if (timeoutId !== undefined) {
         clearTimeout(timeoutId);
         timeoutId = undefined;
@@ -97,8 +111,40 @@ const waitNodeWithAbort = (selector: string, timeoutMs: number, signal?: AbortSi
       }
     };
 
+    const scheduleCheck = () => {
+      if (settled || rafId !== undefined || fallbackTimerId !== undefined) {
+        return;
+      }
+      const canUseRaf =
+        typeof requestAnimationFrame === "function" && (typeof document === "undefined" || document.hidden !== true);
+      if (canUseRaf) {
+        rafId = requestAnimationFrame(() => {
+          rafId = undefined;
+          if (fallbackTimerId !== undefined) {
+            clearTimeout(fallbackTimerId);
+            fallbackTimerId = undefined;
+          }
+          checkSelector();
+        });
+        // Safety fallback in case the tab becomes hidden after rAF is already queued.
+        fallbackTimerId = setTimeout(() => {
+          fallbackTimerId = undefined;
+          if (rafId !== undefined && typeof cancelAnimationFrame === "function") {
+            cancelAnimationFrame(rafId);
+            rafId = undefined;
+          }
+          checkSelector();
+        }, 100);
+      } else {
+        fallbackTimerId = setTimeout(() => {
+          fallbackTimerId = undefined;
+          checkSelector();
+        }, 16);
+      }
+    };
+
     signal?.addEventListener("abort", onAbort, { once: true });
-    observer = new MutationObserver(checkSelector);
+    observer = new MutationObserver(scheduleCheck);
     try {
       observer.observe(observeRoot, {
         childList: true,

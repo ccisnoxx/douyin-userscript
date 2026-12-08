@@ -1,5 +1,6 @@
 import { $, $$, DOMUtils, log, utils } from "@/env";
 import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
+import { onDomReady } from "@/runtime/FeatureRuntime";
 import { DouYinUtils } from "./DouYinUtils";
 
 export const DouYinElementUtil = {
@@ -11,51 +12,47 @@ export const DouYinElementUtil = {
     let $os: HTMLElement | undefined | null = null;
     let cleaned = false;
     let stopObserver: (() => void) | undefined;
-    DOMUtils.onReady(() => {
+    const feedListSelector = '#slidelist, #search-content-area ul[data-e2e="scroll-list"]';
+    const cancelDomReady = onDomReady(() => {
       if (cleaned) {
         return;
       }
-      DOMUtils.waitAnyNode<HTMLDivElement>([
-        "#slidelist",
-        // 搜索页面的↓搜索结果列表
-        '#search-content-area ul[data-e2e="scroll-list"]',
-      ]).then(($ele) => {
-        if (cleaned || !$ele) {
-          return;
-        }
-        log.info(`启用观察器观察加载的视频`);
-        stopObserver = DouYinMutationScheduler.register({
-          id: "account.feedVideoList",
-          scope: "account",
-          target: document,
-          config: {
-            childList: true,
-            subtree: true,
-          },
-          mutationSelectors: ["#slidelist", '#search-content-area ul[data-e2e="scroll-list"]'],
-          immediate: true,
-          minIntervalMs: 100,
-          priority: "frame",
-          run: () => {
-            if (!$os?.isConnected) {
-              $os = this.selectorRootOSNode();
-            }
-            if (!$os) {
-              log.error("watchVideDataListChange：获取osElement失败");
-              return;
-            }
-            callback($os);
-          },
-          meta: () => {
-            return {
-              pathname: window.location.pathname,
-            };
-          },
-        });
+      log.info(`启用观察器观察加载的视频`);
+      stopObserver = DouYinMutationScheduler.register({
+        id: "account.feedVideoList",
+        scope: "account",
+        target: document,
+        config: {
+          childList: true,
+          subtree: true,
+        },
+        mutationSelectors: ["#slidelist", '#search-content-area ul[data-e2e="scroll-list"]'],
+        immediate: true,
+        minIntervalMs: 150,
+        priority: "idle",
+        run: () => {
+          if (cleaned || !$(feedListSelector)) {
+            return;
+          }
+          if (!$os?.isConnected) {
+            $os = this.selectorRootOSNode();
+          }
+          if (!$os) {
+            log.error("watchFeedVideoListChange：获取osElement失败");
+            return;
+          }
+          callback($os);
+        },
+        meta: () => {
+          return {
+            pathname: window.location.pathname,
+          };
+        },
       });
     });
     return () => {
       cleaned = true;
+      cancelDomReady();
       stopObserver?.();
       stopObserver = undefined;
     };
