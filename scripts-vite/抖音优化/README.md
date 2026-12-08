@@ -1,169 +1,144 @@
-# 抖音优化
+# 抖音优化 — 使用与过滤规则手册
 
-> 注：并非所有功能都是默认开启，有些功能需要到油猴菜单中打开【设置】，手动开启功能。
+> 提示：大多数屏蔽与增强功能默认按需开启。安装完成后，请在抖音页面点击浏览器右上角脚本管理器图标 -> **设置**，按需勾选开启。安装方式、镜像线路与项目架构说明请参阅根目录 [README.md](../../README.md)。
 
-一个对抖音进行优化的油猴脚本。
+## 特性概览
 
-## 特性
+> 提示：若在移动端或窄屏环境下开启「手机模式」，建议配合电脑 UA 与网页全屏使用，以保留完整的底部播放器工具栏按钮。
 
-> 注：建议给抖音单独设置`电脑UA`，这样的`网页全屏`后且开启`手机模式`后的底部的工具栏某些按钮不会被隐藏
+- **视频过滤与无水印解析**：声明式/自定义函数过滤规则、视频/图文/音频无水印解析下载、评论区时间戳跳转
+- **播放器增强**：画质记忆与清晰度解锁、固定倍速、沉浸模式、双击全屏/网页全屏、自动隐藏标签与工具栏、精确点赞/评论/收藏/分享数、禁止自动播放与自动连播、移动端进度条拖拽修复
+- **直播间优化**：画质记忆、自动网页全屏、自动关闭聊天室、弹幕/礼物/入场消息正则过滤、精确在线人数、屏蔽礼物特效与小黄车、禁用滚轮切房
+- **页面净化与快捷键**：按需屏蔽顶栏/侧栏/搜索条/悬浮提示/右键菜单、自定义通用/视频/直播快捷键、按需禁用原生单键快捷键
+- **账号与通用工具**：关闭登录弹窗、伪装登录、私信自动续火花、移除页面禁止缩放限制
 
-- [x] 伪装登录
-- [x] 移除页面禁止缩放
-- [x] 沉浸模式
-- [x] 手机模式
-- [x] 记住选择画质
-- [x] 自定义功能快捷键
-- [x] 自定义视频过滤器
-- [x] 自定义视频区域背景颜色
-- [x] 禁用快捷键
-- [x] 禁止自动播放
-- [x] 禁止点击视频区域进入全屏
-- [x] 禁用双击点赞
-- [x] 屏蔽元素，如顶部导航栏、左侧导航栏、搜索、悬浮提示
-- [x] 自动隐藏视频标签信息
-- [x] 修复移动端视频播放器进度条拖拽
-- [x] 等其它功能...
+## 过滤规则字段说明
 
-## 安装
+声明式规则支持按以下字段匹配（网络接口与页面 DOM 均已对齐转换）；字符串字段支持 `equals`（精确匹配）、`includes`（包含匹配）与 `regexp`（正则匹配）三种模式，数值字段支持 `>`、`>=`、`=`、`<=`、`<` 比较，布尔字段填写 `true` 或 `false`。
 
-> 注：建议使用浏览器扩展执行本脚本。
->
-> - 浏览器扩展的功能和 Api 更完整
-> - 非浏览器扩展使用脚本会遇到更多使用上的问题（跨域问题、脚本冲突等）
+> 正则匹配模式下内置 ReDoS 保护：会拒绝超长正则或灾难性嵌套量词（如 `(a+)+$`），并对单次匹配输入长度设限。正则中的特殊字符（如 `+`、`?`、`.`、`(`、`)`）需自行转义；若只需普通关键字匹配，优先选用 `includes` 或 `equals` 模式以获得更好性能。
 
-- [x] 浏览器扩展
-  - [x] Chrome/Edge [TamperMonkey](https://microsoftedge.microsoft.com/addons/detail/%E7%AF%A1%E6%94%B9%E7%8C%B4/iikmkjmpaadaobahmlepeloendndfphd?hl=zh-CN)、[ViolentMonkey](https://microsoftedge.microsoft.com/addons/detail/%E6%9A%B4%E5%8A%9B%E7%8C%B4/eeagobfjdenkkddmbclomhiblgggliao?hl=zh-CN)、[ScriptCat](https://microsoftedge.microsoft.com/addons/detail/%E8%84%9A%E6%9C%AC%E7%8C%AB/liilgpjgabokdklappibcjfablkpcekh?hl=zh-CN)
-  - [x] Firefox [TamperMonkey](https://addons.mozilla.org/zh-CN/firefox/addon/tampermonkey/)、[ViolentMonkey](https://addons.mozilla.org/zh-CN/firefox/addon/violentmonkey/)、[ScriptCat](https://addons.mozilla.org/zh-CN/firefox/addon/scriptcat/)
-  - [x] Safari [Stay](https://apps.apple.com/cn/app/stay-for-safari-%E6%B5%8F%E8%A7%88%E5%99%A8%E4%BC%B4%E4%BE%A3/id1591620171)
+| 属性名                             | 类型       | 描述                       | 备注                                |
+| ---------------------------------- | ---------- | -------------------------- | ----------------------------------- |
+| `awemeId`                          | `string`   | 视频 ID                    |                                     |
+| `nickname`                         | `string`   | 作者昵称                   |                                     |
+| `createTime`                       | `number`   | 发布时间                   | 毫秒时间戳，如 `1767196800000`      |
+| `uid`                              | `string`   | 作者 UID                   |                                     |
+| `desc`                             | `string`   | 视频完整文案（含 `#话题`） |                                     |
+| `originDesc`                       | `string`   | 视频纯文案（去除 `#话题`） |                                     |
+| `width`                            | `number`   | 视频宽度                   | 数值比较：`>`、`>=`、`=`、`<=`、`<` |
+| `height`                           | `number`   | 视频高度                   | 数值比较：`>`、`>=`、`=`、`<=`、`<` |
+| `textExtra`                        | `string[]` | 视频话题列表               | 如 `["#话题"]`                      |
+| `videoTag`                         | `string[]` | 视频标签列表               |                                     |
+| `videoTagId`                       | `string[]` | 视频标签 ID 列表           |                                     |
+| `suggestWord`                      | `string[]` | 建议搜索关键词列表         |                                     |
+| `musicAlbum`                       | `string`   | 背景音乐专辑名             |                                     |
+| `musicAuthor`                      | `string`   | 背景音乐作者               |                                     |
+| `musicTitle`                       | `string`   | 背景音乐标题               | 如 `@xxx创作的原声`                 |
+| `musicDuration`                    | `number`   | 背景音乐时长               | 数值比较：`>`、`>=`、`=`、`<=`、`<` |
+| `musicUrl`                         | `string`   | 背景音乐播放地址           |                                     |
+| `musicBackUrlList`                 | `string[]` | 背景音乐备用播放地址列表   |                                     |
+| `authorAccountCertInfo`            | `string`   | 作者认证信息               | 如 `剧情创作者、娱乐视频自媒体`     |
+| `authorCustomVerify`               | `string`   | 作者自定义认证描述         |                                     |
+| `authorEnterpriseVerifyReason`     | `string`   | 作者企业认证信息           | 如 `腾讯视频动漫官方账号`           |
+| `riskInfoContent`                  | `string`   | 风险提示文案               | 如 `作者声明：虚构演绎，仅供娱乐`   |
+| `seriesInfoName`                   | `string`   | 系列（短剧）名称           | 如 `短剧 · 当xxxx`                  |
+| `seriesInfoContentTypes`           | `string[]` | 系列内容类型列表           | 如 `["搞笑", "喜剧"]`               |
+| `mixInfoName`                      | `string`   | 合集名称                   |                                     |
+| `mixInfoDesc`                      | `string`   | 合集描述                   |                                     |
+| `collectCount`                     | `number`   | 收藏数                     | 数值比较：`>`、`>=`、`=`、`<=`、`<` |
+| `commentCount`                     | `number`   | 评论数                     | 数值比较：`>`、`>=`、`=`、`<=`、`<` |
+| `diggCount`                        | `number`   | 点赞数                     | 数值比较：`>`、`>=`、`=`、`<=`、`<` |
+| `shareCount`                       | `number`   | 分享数                     | 数值比较：`>`、`>=`、`=`、`<=`、`<` |
+| `duration`                         | `number`   | 视频时长（毫秒）           | 数值比较：`>`、`>=`、`=`、`<=`、`<` |
+| `liveStreamRoomId`                 | `string`   | 直播间房间号               |                                     |
+| `liveStreamRoomTitle`              | `string`   | 直播间标题                 |                                     |
+| `liveStreamNickName`               | `string`   | 直播间主播昵称             |                                     |
+| `liveStreamRoomUserCount`          | `number`   | 直播间在线人数             | 数值比较：`>`、`>=`、`=`、`<=`、`<` |
+| `liveStreamRoomDynamicSpliceLabel` | `string`   | 直播间动态标签             |                                     |
+| `productId`                        | `string`   | 商品/付费内容 ID           | 付费视频存在，专属会员视频为空      |
+| `productTitle`                     | `string`   | 商品/付费内容标题          |                                     |
+| `isFollow`                         | `boolean`  | 是否已关注作者             | `true` / `false`                    |
+| `isLive`                           | `boolean`  | 是否为直播卡片             | `true` / `false`                    |
+| `isAds`                            | `boolean`  | 是否为广告                 | `true` / `false`                    |
+| `isSeriesInfo`                     | `boolean`  | 是否为系列/短剧            | `true` / `false`                    |
+| `isMixInfo`                        | `boolean`  | 是否为合集                 | `true` / `false`                    |
+| `isPicture`                        | `boolean`  | 是否为图文                 | `true` / `false`                    |
+| `isProduct`                        | `boolean`  | 是否为付费/商品内容        | `true` / `false`                    |
+| `videoBitRateList`                 | `object[]` | 视频多码率播放信息列表     | 建议使用自定义函数判断              |
+| `pictureList`                      | `object[]` | 图文图片与多码率信息列表   | 建议使用自定义函数判断              |
 
-## 屏蔽规则
+## 自定义函数规则与安全模型
 
-| 属性名                           | 类型     | 描述                                           | 备注                                  |
-| -------------------------------- | -------- | ---------------------------------------------- | ------------------------------------- |
-| awemeId                          | string   | 视频 id                                        |                                       |
-| nickname                         | string   | 作者名称                                       | 发布的视频的作者                      |
-| createTime                       | number   | 发布时间                                       | 时间戳（毫秒），例如：`1767196800000` |
-| uid                              | string   | 作者的 uid                                     | 发布的视频的作者的 uid                |
-| desc                             | string   | 视频文案                                       | 发布的视频的文案                      |
-| originDesc                       | string   | 视频描述（去除 #话题）                         | 发布的视频的文案                      |
-| width                            | number   | 视频宽度                                       |                                       |
-| height                           | number   | 视频高度                                       |                                       |
-| textExtra                        | string   | 话题                                           | 发布的视频的话题，类似`#话题`这种     |
-| videoTag                         | string   | 视频标签                                       |                                       |
-| videoTagId                       | string   | 视频标签的 id                                  |                                       |
-| suggestWord                      | string   | 建议关键词                                     |                                       |
-| musicAlbum                       | string   | 视频的背景音乐专辑名                           |                                       |
-| musicAuthor                      | string   | 视频的背景音乐作者                             |                                       |
-| musicDuration                    | string   | 视频的背景音乐的播放时长                       |                                       |
-| musicTitle                       | string   | 视频的背景音乐标题名称                         | 例如：`@xxx创作的原声`                |
-| musicUrl                         | string   | 视频的背景音乐的播放地址                       |                                       |
-| musicBackUrlList                 | string[] | 视频的背景音乐的播放地址（备用）               |                                       |
-| authorAccountCertInfo            | string   | 作者的认证信息                                 | 例如：`剧情创作者、娱乐视频自媒体`    |
-| authorCustomVerify               | string   |                                                |                                       |
-| authorEnterpriseVerifyReason     | string   | 作者的企业认证信息                             | 例如：`腾讯视频动漫官方账号`          |
-| riskInfoContent                  | string   | 风险提示内容                                   | 例如：`作者声明：虚构演绎，仅供娱乐`  |
-| seriesName                       | string   | 系列信息的名称                                 | 例如：`短剧 · 当xxxx`                 |
-| seriesContentTypes               | string   | 系列信息的内容类型                             | 例如：`搞笑`、`喜剧`                  |
-| mixInfoName                      | string   | 混合信息的名称                                 | 例如：`当xxxx`                        |
-| mixInfoDesc                      | string   | 混合信息的描述                                 |                                       |
-| collectCount                     | number   | 收藏数量                                       | 比较方式`>`、`>=`、`=`、`<=`、`<`     |
-| commentCount                     | number   | 评论数量                                       | 比较方式`>`、`>=`、`=`、`<=`、`<`     |
-| diggCount                        | number   | 点赞数量                                       | 比较方式`>`、`>=`、`=`、`<=`、`<`     |
-| shareCount                       | number   | 分享数量                                       | 比较方式`>`、`>=`、`=`、`<=`、`<`     |
-| duration                         | number   | 视频时长(ms)                                   | 比较方式`>`、`>=`、`=`、`<=`、`<`     |
-| liveStreamRoomId                 | string   | 直播间房间号                                   |                                       |
-| liveStreamRoomTitle              | string   | 直播间标题                                     |                                       |
-| liveStreamNickName               | string   | 直播间的主播昵称                               |                                       |
-| liveStreamRoomUserCount          | number   | 直播间人数                                     | 比较方式`>`、`>=`、`=`、`<=`、`<`     |
-| liveStreamRoomDynamicSpliceLabel | string   | 直播间标签？                                   |                                       |
-| videoBitRateList                 | object[] | 视频码率列表                                   | 建议使用`自定义函数`进行比较处理      |
-| pictureList                      | object[] | 图片列表                                       | 建议使用`自定义函数`进行比较处理      |
-| productId                        | string   | 产品id（付费视频存在id，专属会员视频不存在id） |                                       |
-| productTitle                     | string   | 产品标题                                       |                                       |
-| isFollow                         | boolean  | 是否已关注该用户                               | 填入的值为`true`或`false`             |
-| isLive                           | boolean  | 是否是直播                                     | 填入的值为`true`或`false`             |
-| isAds                            | boolean  | 是否是广告                                     | 填入的值为`true`或`false`             |
-| isSeriesInfo                     | boolean  | 是否是系列信息，例如：`短剧`                   | 填入的值为`true`或`false`             |
-| isMixInfo                        | boolean  | 是否是混合信息，例如：`合集`、`短剧`           | 填入的值为`true`或`false`             |
-| isPicture                        | boolean  | 是否是图文                                     | 填入的值为`true`或`false`             |
-| isProduct                        | boolean  | 是否是产品                                     | 填入的值为`true`或`false`             |
+开启「自定义函数」后，规则体作为函数代码执行，必须返回布尔值：
 
-**注意某些字符需要进行转义，如`_`、`+`等**
+- `true`：命中过滤，屏蔽该视频
+- `false`：放行该视频
 
-### 是否使用自定义函数处理
+### 信任级别与隔离策略
 
-开启后`属性值`会变成`自定义函数`，当执行判断是否屏蔽该视频时，将由该函数来进行判断处理，要求该函数的返回值必须为`true`或`false`，即`boolean`类型
+| 信任级别                    | 来源与启用方式                        | 可用能力与安全边界                                                                                                                          |
+| --------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `declarative`               | 所有普通声明式规则                    | 零脚本执行、纯同步快路径与稀疏字段投影，推荐优先使用                                                                                        |
+| `sandboxed-function`        | 默认函数规则及所有文件/网络导入的函数 | 导入时默认推荐禁用；传入深冻结只读快照（无法篡改共享数据）；屏蔽 `window`/`unsafeWindow`/`httpx`/`DOMUtils`；支持 Worker 超时强制终止死循环 |
+| `privileged-local-function` | 仅限本地手工创建并显式授权的规则      | 校验 `provenance.contentHash` 防篡改（改动后自动降级回沙箱）；允许使用 `this.httpx`、`this.log`、`this.utils` 等脚本能力                    |
 
-> 注意：开启该选项后会解除许多限制，例如可以通过网络请求发送Cookie等信息，如果是使用别人的规则，请自行判断该规则是否存在恶意行为。
+> 连续超时达到阈值后，规则引擎会自动在当前会话暂停该异常规则；同时网络过滤管线受响应级时间预算保护，超时自动 fail-open 放行原始响应，避免拖死页面。
 
-自定义函数的返回值描述：
+### 沙箱纯判断示例（推荐）
 
-- `true`：屏蔽该视频
-- `false`：不屏蔽该视频
+以下示例仅读取只读快照 `data.transformAwemeInfo`，可在 `sandboxed-function` 沙箱中安全运行：
 
-#### 屏蔽示例
-
-- 屏蔽掉广告视频
+- **屏蔽广告视频**
 
 ```js
-return !!data.transformAwemeInfo.isAds;
+return Boolean(data.transformAwemeInfo.isAds);
 ```
 
-![https://picshack.net/ib/KKGtd7jNuv.png](https://picshack.net/ib/KKGtd7jNuv.png)
-
-- 屏蔽视频文案中包含`电影`或`解说`的视频
+- **屏蔽文案中包含「电影」或「解说」的视频**
 
 ```js
 if (typeof data.transformAwemeInfo.desc !== "string") return false;
-return !!data.transformAwemeInfo.desc.match(/电影|解说/);
+return /电影|解说/.test(data.transformAwemeInfo.desc);
 ```
 
-![https://picshack.net/ib/fuqxGzJl90.png](https://picshack.net/ib/fuqxGzJl90.png)
-
-- 屏蔽视频文案中同时包含`电影`和`解说`的视频
+- **屏蔽文案同时包含「电影」和「解说」的视频**
 
 ```js
 if (typeof data.transformAwemeInfo.desc !== "string") return false;
-return !!data.transformAwemeInfo.desc.match("电影") && !!data.transformAwemeInfo.desc.match("解说");
+return data.transformAwemeInfo.desc.includes("电影") && data.transformAwemeInfo.desc.includes("解说");
 ```
 
-![https://picshack.net/ib/7NyyzJqcg7.png](https://picshack.net/ib/7NyyzJqcg7.png)
-
-- 屏蔽视频时长小于3分钟的视频
+- **屏蔽时长小于 3 分钟的视频**
 
 ```js
 if (typeof data.transformAwemeInfo.duration !== "number") return false;
 return data.transformAwemeInfo.duration < 3 * 60 * 1000;
 ```
 
-![https://picshack.net/ib/zJL0wU1nPT.png](https://picshack.net/ib/zJL0wU1nPT.png)
-
-- 屏蔽掉不包含1080p清晰度的视频
+- **屏蔽不包含 1080p 清晰度的视频**
 
 ```js
 if (!Array.isArray(data.transformAwemeInfo.videoBitRateList)) return false;
-const findIndex = data.transformAwemeInfo.videoBitRateList.findIndex((item) => item?.gearName?.includes?.("1080"));
-return findIndex === -1;
+return !data.transformAwemeInfo.videoBitRateList.some((item) => item?.gearName?.includes?.("1080"));
 ```
 
-- 通过网络请求Api来自动判断是否屏蔽视频
+### 本地特权函数示例（仅限 `privileged-local-function`）
+
+> 仅在完全信任代码内容且经本地显式授权的特权模式下可用；请勿对来历不明的导入规则授予特权。
+
+- **调用外部接口判断是否屏蔽**
 
 ```js
-const response = await this.httpx.post("https://xxx.xxx.xxx", {
+const response = await this.httpx.post("https://example.com/api/filter", {
   data: {
     transformAwemeInfo: JSON.stringify(data.transformAwemeInfo),
   },
 });
-if (!response.data.status) {
+if (!response.status) {
   this.log.error("请求失败");
   return false;
 }
-const data = this.utils.toJSON(response.data.data);
-return !!data.isFilter;
+const result = this.utils.toJSON(response.data.responseText);
+return Boolean(result?.isFilter);
 ```
-
-## 赞赏支持
-
-<img src="https://fastly.jsdelivr.net/gh/WhiteSevs/TamperMonkeyScript/asset/img/wx_zsm.png" alt="微信赞赏" width="250" height="250">
-<img src="https://fastly.jsdelivr.net/gh/WhiteSevs/TamperMonkeyScript/asset/img/zfb_skm.png" alt="支付宝赞赏" width="250" height="250">

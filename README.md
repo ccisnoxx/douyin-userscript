@@ -1,6 +1,6 @@
 # 抖音优化 (douyin-userscript)
 
-面向抖音网页版（`www.douyin.com`）与抖音直播（`live.douyin.com`）的油猴增强脚本。项目基于 [WhiteSevs/TamperMonkeyScript](https://github.com/WhiteSevs/TamperMonkeyScript) 中的「抖音优化」独立维护并持续重构，采用单文件内联打包（无第三方 `@require` CDN 依赖），支持自动更新与自动化 CI 质量门禁。
+面向抖音网页版（`www.douyin.com`）与抖音直播（`live.douyin.com`）的油猴增强脚本。所有运行时依赖均内联打包进单文件产物（无第三方 `@require` CDN 依赖），支持自动检查更新与自动化 CI 质量门禁。
 
 [![DouYin Check](https://github.com/ccisnoxx/douyin-userscript/actions/workflows/douyin-check.yml/badge.svg)](https://github.com/ccisnoxx/douyin-userscript/actions/workflows/douyin-check.yml)
 [![GitHub 直连安装](https://img.shields.io/badge/%E6%B2%B9%E7%8C%B4%E4%B8%80%E9%94%AE%E5%AE%89%E8%A3%85-GitHub%20Raw-brightgreen?style=for-the-badge&logo=tampermonkey)](https://raw.githubusercontent.com/ccisnoxx/douyin-userscript/main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js)
@@ -37,14 +37,14 @@
 
 安装后访问 [www.douyin.com](https://www.douyin.com) 或 [live.douyin.com](https://live.douyin.com)，点击浏览器右上角脚本管理器图标 -> **设置** 即可按需启用各项功能（大多数开关即时生效，部分网络拦截类选项需刷新页面生效）。
 
-| 模块              | 主要能力                                                                                                                                         |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 视频过滤与解析    | 按作者、文案、话题、时长、互动数据及广告/直播/短剧/图文/商品等字段自定义规则过滤；支持无水印视频/图文/音频解析下载与评论区时间戳点击跳转         |
-| 播放器增强        | 清晰度记忆与画质解锁、固定倍速、沉浸模式、双击网页全屏/全屏、自动隐藏底栏与右侧工具栏、完整显示点赞/评论/收藏/分享精确数字、禁止自动播放与连播   |
-| 直播间优化        | 直播画质记忆、自动网页全屏、自动关闭聊天室、弹幕/礼物/入场消息正则过滤、精确在线人数显示、屏蔽礼物特效与小黄车、禁用滚轮切房与直播快捷键       |
-| 页面净化与移动端  | 按需屏蔽顶栏、侧栏、搜索悬浮条、评论区与右键菜单；支持竖屏/窄屏手机模式、评论分屏自适应及移动端分享页（视频/图文/用户/音乐/挑战）优化            |
-| 快捷键管理        | 支持通用/视频/直播多分组自定义快捷键（首次录入即刻生效、输入框焦点自动豁免、跨组冲突检测），并可按需禁用抖音原生单键快捷键（不误拦系统组合键）   |
-| 账号与通用工具    | 自动关闭登录弹窗、伪装登录、私信自动续火花、解除页面禁止缩放限制                                                                                 |
+| 模块             | 主要能力                                                                                                                                       |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| 视频过滤与解析   | 按作者、文案、话题、时长、互动数据及广告/直播/短剧/图文/商品等字段自定义规则过滤；支持无水印视频/图文/音频解析下载与评论区时间戳点击跳转       |
+| 播放器增强       | 清晰度记忆与画质解锁、固定倍速、沉浸模式、双击网页全屏/全屏、自动隐藏底栏与右侧工具栏、完整显示点赞/评论/收藏/分享精确数字、禁止自动播放与连播 |
+| 直播间优化       | 直播画质记忆、自动网页全屏、自动关闭聊天室、弹幕/礼物/入场消息正则过滤、精确在线人数显示、屏蔽礼物特效与小黄车、禁用滚轮切房与直播快捷键       |
+| 页面净化与移动端 | 按需屏蔽顶栏、侧栏、搜索悬浮条、评论区与右键菜单；支持竖屏/窄屏手机模式、评论分屏自适应及移动端分享页（视频/图文/用户/音乐/挑战）优化          |
+| 快捷键管理       | 支持通用/视频/直播多分组自定义快捷键（首次录入即刻生效、输入框焦点自动豁免、跨组冲突检测），并可按需禁用抖音原生单键快捷键（不误拦系统组合键） |
+| 账号与通用工具   | 自动关闭登录弹窗、伪装登录、私信自动续火花、解除页面禁止缩放限制                                                                               |
 
 > 过滤规则可用字段说明与自定义函数写法示例，请参阅 [scripts-vite/抖音优化/README.md](scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/README.md)。
 
@@ -53,9 +53,9 @@
 - 规则按安全级别区分为 **声明式规则**（`declarative`）、**沙箱函数规则**（`sandboxed-function`）与 **本地授权特权函数**（`privileged-local-function`）。
 - 从文件或网络导入的自定义函数规则默认推荐以禁用状态导入，并强制限制为 `sandboxed-function` 且记录来源与内容哈希；沙箱执行期间不暴露 `window`、`unsafeWindow`、`httpx`、`DOMUtils` 等特权对象，传入数据深冻结防止污染后续规则，支持 Web Worker 超时强制终止同步死循环，同时对危险嵌套量词正则启用 ReDoS 防护。
 
-## 架构与核心改进
+## 架构设计与工程特性
 
-相对上游版本，本仓库完成了系统性重构与稳定性加固：
+项目采用模块化运行时与可验证工程基线：
 
 - **声明式生命周期与路由协调**：以 `FeatureRuntime`（租约 token 所有权、`global` / `route-family` / `route-instance` 作用域与实时路由接口）配合 `latest-route-wins` 的 `DouYinRouteCoordinator`，统一管理挂载、卸载与 SPA 路由切换，消除跨页残留与旧路由阻塞。
 - **播放器实例运行时与扩展槽位**：通过 `DouYinPlayerRuntime`（实例 `generation` / `AbortSignal`、root 归属校验与 DOM 邻近视频固定）及 `PlayerControlExtensionRegistry`（独立 `[data-dy-extension-slot]` 槽位与异常恢复），安全适配虚拟列表复用。
@@ -72,7 +72,7 @@
 │   ├── tests/                      # 基于 node:test 的回归测试与架构守卫
 │   └── dist/                       # 单文件正式构建产物（抖音优化.user.js / 抖音优化.meta.js）
 ├── script-components/components/   # 共享设置面板、规则管理、快捷键、类型兼容门面与基础工具
-├── lib/                            # 上游第三方依赖源码参考目录
+├── lib/                            # 内置第三方依赖源码目录
 ├── .github/workflows/              # GitHub Actions 质量门禁工作流（DouYin Check）
 ├── package.json                    # Workspace 根配置与锁定依赖声明
 └── pnpm-lock.yaml                  # 锁定的 pnpm 依赖树
@@ -109,8 +109,7 @@ pnpm --filter douyin run build
 - `test`：`node --test tests/*.test.mjs` 全量回归测试与架构守卫
 - `build`：Vite 生产构建校验
 
-## 作者、致谢与许可证
+## 作者与许可证
 
 - **作者 / 维护者**：[ccisnoxx](https://github.com/ccisnoxx)
-- **致谢**：本项目源码衍生自 [WhiteSevs/TamperMonkeyScript](https://github.com/WhiteSevs/TamperMonkeyScript)，感谢原作者 **WhiteSevs** 的开源贡献。
 - **许可证**：遵循 `GPL-3.0-only` 许可证发布，详见 [LICENSE](LICENSE)。
