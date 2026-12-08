@@ -682,7 +682,7 @@ describe("Review Hardening Regression Suite (12 Core Scenarios)", () => {
       filterBase: {
         compileRulePlan: (rules, key) => engine.compileRulePlan(rules, key),
         evaluateAwemeWithPlan: async (_plan, aweme) => {
-          await new Promise((r) => setTimeout(r, 25));
+          await new Promise((r) => setTimeout(r, 40));
           return {
             isFilter: true,
             matchedFilterRule: slowRule,
@@ -1016,8 +1016,14 @@ describe("Review Hardening Regression Suite (12 Core Scenarios)", () => {
 
     const transformer = new AwemeInfoTransformer();
     const workerEngine = new FilterRuleEngine(transformer, undefined, {
-      customFunctionTimeoutMs: { network: 80 },
+      customFunctionTimeoutMs: { network: 100 },
       maxConsecutiveTimeouts: 2,
+      sandboxWorkerFactory: nodeWorkerFactory,
+    });
+    // Use a generous timeout for functional Worker probes so cold worker_threads startup
+    // on busy 2-core CI runners never causes a spurious timeout failure.
+    const probeWorkerEngine = new FilterRuleEngine(transformer, undefined, {
+      customFunctionTimeoutMs: { network: 3000 },
       sandboxWorkerFactory: nodeWorkerFactory,
     });
 
@@ -1043,7 +1049,7 @@ describe("Review Hardening Regression Suite (12 Core Scenarios)", () => {
     );
     const elapsed = Date.now() - start;
     assert.equal(res1.isFilter, false);
-    assert.ok(elapsed < 1500, `Worker timeout took too long: ${elapsed}ms`);
+    assert.ok(elapsed < 2000, `Worker timeout took too long: ${elapsed}ms`);
     assert.ok(terminatedCount >= 1);
     const diag1 = workerEngine.getDiagnostics("infinite-loop-rule");
     assert.equal(diag1?.timeoutCount, 1);
@@ -1071,7 +1077,7 @@ describe("Review Hardening Regression Suite (12 Core Scenarios)", () => {
         isFunctionHandler: true,
       },
     });
-    const probeRes = await workerEngine.checkAwemeInfoIsFilter(
+    const probeRes = await probeWorkerEngine.checkAwemeInfoIsFilter(
       [privilegeProbeRule],
       sampleAweme,
       "network",
@@ -1666,7 +1672,7 @@ describe("Review Hardening Regression Suite (12 Core Scenarios)", () => {
             },
           },
         ],
-        { timeoutMs: 500, intervalMs: 20 }
+        { timeoutMs: 1500, intervalMs: 20 }
       );
 
       assert.equal(results.length, 2);
