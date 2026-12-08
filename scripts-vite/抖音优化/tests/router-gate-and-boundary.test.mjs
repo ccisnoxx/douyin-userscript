@@ -8,6 +8,7 @@ let DouYinElementUtil;
 let findPlayerVideoForElement;
 let DouYinVideoElementAutoHide;
 let DouYinMutationScheduler;
+let Panel;
 
 before(async () => {
   runtime = await createViteTestRuntime();
@@ -16,6 +17,7 @@ before(async () => {
   ({ findPlayerVideoForElement } = await runtime.load("/src/main/video/player/DouYinVideoPlayerPlayback.ts"));
   ({ DouYinVideoElementAutoHide } = await runtime.load("/src/main/video/DouYinVideoElementAutoHide.ts"));
   ({ DouYinMutationScheduler } = await runtime.load("/src/observer/DouYinMutationScheduler.ts"));
+  ({ Panel } = await runtime.load("/../../script-components/components/src/setting/panel.ts"));
 });
 
 after(async () => {
@@ -196,6 +198,77 @@ describe("DouYinVideoElementAutoHide gate selectors", () => {
       });
     } finally {
       DouYinMutationScheduler.register = originalRegister;
+    }
+  });
+
+  it("reschedules active auto-hide timers immediately when delayTime setting changes", async () => {
+    const delayKey = "test-autohide-reschedule-delay";
+    Panel.setDefaultValue(delayKey, 5000);
+    Panel.setValue(delayKey, 5000);
+
+    const originalRegister = DouYinMutationScheduler.register;
+    const originalCollect = DouYinMutationScheduler.collectElements;
+    const originalIO = globalThis.IntersectionObserver;
+
+    let scheduledRun;
+    let ioCallback;
+    globalThis.IntersectionObserver = class MockIO {
+      constructor(cb) {
+        ioCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+
+    const attrs = new Map();
+    const targetEl = {
+      isConnected: true,
+      hasAttribute: (k) => attrs.has(k),
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      removeAttribute: (k) => attrs.delete(k),
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      querySelector: () => null,
+      closest: () => null,
+      matches: () => true,
+    };
+
+    DouYinMutationScheduler.register = (task) => {
+      scheduledRun = task.run;
+      return () => {};
+    };
+    DouYinMutationScheduler.collectElements = () => [targetEl];
+
+    let cleanups = [];
+    try {
+      cleanups = DouYinVideoElementAutoHide(delayKey, [".auto-hide-target"]);
+      scheduledRun({
+        isFullScan: true,
+        reason: "immediate",
+        recordCount: 0,
+        records: [],
+        addedElements: [],
+        mutationTargets: [],
+        attributeTargets: [],
+      });
+
+      // Trigger intersection -> element shows and starts a 5000ms pending hide timer.
+      ioCallback([{ isIntersecting: true, target: targetEl }]);
+      assert.equal(targetEl.hasAttribute("data-opacity-show"), true);
+      assert.equal(targetEl.hasAttribute("data-opacity-hide"), false);
+
+      // Lower delay from 5000ms to 25ms -> existing timer MUST reschedule instead of waiting 5000ms.
+      Panel.setValue(delayKey, 25);
+      await new Promise((resolve) => setTimeout(resolve, 70));
+      assert.equal(targetEl.hasAttribute("data-opacity-show"), false);
+      assert.equal(targetEl.hasAttribute("data-opacity-hide"), true);
+    } finally {
+      cleanups.forEach((item) => {
+        if (typeof item === "function") item();
+      });
+      DouYinMutationScheduler.register = originalRegister;
+      DouYinMutationScheduler.collectElements = originalCollect;
+      globalThis.IntersectionObserver = originalIO;
     }
   });
 });

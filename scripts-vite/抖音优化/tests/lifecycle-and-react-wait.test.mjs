@@ -8,6 +8,7 @@ let DouYinLifecycle;
 let ReactUtils;
 let autoEnterElementFullScreen;
 let DouYinVideoPlayerState;
+let createRouteTransitionCoordinator;
 
 before(async () => {
   runtime = await createViteTestRuntime();
@@ -17,6 +18,7 @@ before(async () => {
   ({ ReactUtils } = await runtime.load("/../../script-components/components/src/utils/ReactUtils.ts"));
   ({ autoEnterElementFullScreen } = await runtime.load("/src/main/video/player/DouYinVideoPlayerFullscreen.ts"));
   ({ DouYinVideoPlayerState } = await runtime.load("/src/main/video/player/DouYinVideoPlayerState.ts"));
+  ({ createRouteTransitionCoordinator } = await runtime.load("/src/router/DouYinRouteCoordinator.ts"));
 });
 
 after(async () => {
@@ -300,6 +302,80 @@ describe("Panel.reload(), DouYinLifecycle AbortSignal, ReactUtils & auto-fullscr
       document.querySelector = origQuerySelector;
       document.querySelectorAll = origQuerySelectorAll;
       DouYinVideoPlayerState.isWaitEnterFullScreen = false;
+    }
+  });
+
+  it("RouteCoordinator & Panel.emitUrlChangeWithExecMenuOnceEvent never stall when a URL-change callback never resolves", async () => {
+    let fastCallbackCount = 0;
+    const seenSignals = [];
+    const offHanging = Panel.addUrlChangeWithExecMenuOnceListener("test-hanging-route-cb", (cfg) => {
+      seenSignals.push(cfg?.signal);
+      // Intentionally never resolves.
+      return new Promise(() => {});
+    });
+    const offFast = Panel.addUrlChangeWithExecMenuOnceListener("test-fast-route-cb", async () => {
+      fastCallbackCount++;
+    });
+
+    const initializedUrls = [];
+    const coordinator = createRouteTransitionCoordinator({
+      callbackTimeoutMs: 40,
+      cleanupRoute: () => {},
+      emitUrlChange: ({ beforeUrl, url, generation, signal, callbackTimeoutMs }) => {
+        return Panel.emitUrlChangeWithExecMenuOnceEvent({
+          beforeUrl,
+          url,
+          generation,
+          signal,
+          callbackTimeoutMs,
+        });
+      },
+      initRoute: ({ url }) => {
+        initializedUrls.push(url);
+      },
+    });
+
+    try {
+      // 1. Start Route 1 (contains a hanging callback), then immediately navigate to Route 2 before timeout.
+      const startedAt = performance.now();
+      const t1 = coordinator.transition("https://www.douyin.com/", "https://www.douyin.com/search/first");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      const t2 = coordinator.transition("https://www.douyin.com/search/first", "https://www.douyin.com/user/second");
+
+      const [r1, r2] = await Promise.all([t1, t2]);
+      const elapsedMs = performance.now() - startedAt;
+
+      // Route 1 was aborted immediately and discarded; Route 2 completed initialization cleanly within bounded time.
+      assert.equal(r1, false);
+      assert.equal(r2, true);
+      assert.equal(seenSignals[0]?.aborted, true);
+      assert.deepEqual(initializedUrls, ["https://www.douyin.com/user/second"]);
+      assert.ok(fastCallbackCount >= 2);
+      assert.ok(elapsedMs < 400, `Route coordinator should not stall, took ${elapsedMs}ms`);
+      // 2. Synchronous back-to-back transitions skip aborted microtask callbacks, and single-callback timeout aborts its local signal.
+      const syncStartedUrls = [];
+      const timeoutSignals = [];
+      const offSync = Panel.addUrlChangeWithExecMenuOnceListener("test-sync-back-to-back", (cfg) => {
+        syncStartedUrls.push(cfg?.url);
+        timeoutSignals.push(cfg?.signal);
+        return new Promise(() => {});
+      });
+      try {
+        const s1 = coordinator.transition("https://www.douyin.com/a", "https://www.douyin.com/sync-1");
+        const s2 = coordinator.transition("https://www.douyin.com/sync-1", "https://www.douyin.com/sync-2");
+        const [sr1, sr2] = await Promise.all([s1, s2]);
+        assert.equal(sr1, false);
+        assert.equal(sr2, true);
+        // Aborted sync-1 microtask never invoked the listener; sync-2 timed out and aborted its local signal.
+        assert.deepEqual(syncStartedUrls, ["https://www.douyin.com/sync-2"]);
+        assert.equal(timeoutSignals[0]?.aborted, true);
+      } finally {
+        offSync.off();
+      }
+    } finally {
+      coordinator.dispose();
+      offHanging.off();
+      offFast.off();
     }
   });
 });

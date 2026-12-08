@@ -328,4 +328,115 @@ describe("DouYinMutationScheduler gate caching, shared chunks, fairness, and ove
       stop();
     }
   });
+
+  it("rotates execution queue frameCursor so a continuously dirty first task cannot starve later tasks", async () => {
+    const target = new FakeElement(["root-queue-fair"]);
+    const originalNow = performance.now.bind(performance);
+    let fakeNow = 10000;
+    performance.now = () => fakeNow;
+
+    const runOrder = [];
+    let observer;
+    const stopFirst = DouYinMutationScheduler.register({
+      id: "test.exec.fair.1",
+      scope: "common",
+      target,
+      config: { subtree: true, childList: true },
+      minIntervalMs: 0,
+      priority: "frame",
+      run: () => {
+        runOrder.push("first");
+        // Simulate first task burning the entire 8ms frame slice budget and re-dirtying immediately.
+        fakeNow += 10;
+        if (runOrder.filter((id) => id === "first").length < 2) {
+          observer.emit([{ type: "childList", target, addedNodes: [] }]);
+        }
+      },
+    });
+    const stopSecond = DouYinMutationScheduler.register({
+      id: "test.exec.fair.2",
+      scope: "common",
+      target,
+      config: { subtree: true, childList: true },
+      minIntervalMs: 0,
+      priority: "frame",
+      run: () => {
+        runOrder.push("second");
+        fakeNow += 1;
+      },
+    });
+
+    try {
+      observer = createdObservers[createdObservers.length - 1];
+      observer.emit([{ type: "childList", target, addedNodes: [] }]);
+      await waitMacro(90);
+
+      // Slice 1 runs "first" and yields before "second"; Slice 2 starts at frameCursor=1 and runs "second" immediately!
+      assert.equal(runOrder[0], "first");
+      assert.equal(runOrder[1], "second");
+    } finally {
+      performance.now = originalNow;
+      stopFirst();
+      stopSecond();
+    }
+  });
+
+  it("matches observer root consistently across full scan and incremental scan according to includeRoot", () => {
+    const root = new FakeElement(["target-item"]);
+    const child = new FakeElement(["target-item"]);
+    child.parentElement = root;
+    root.children.push(child);
+
+    const fullBatch = {
+      isFullScan: true,
+      reason: "immediate",
+      recordCount: 0,
+      records: [],
+      addedElements: [],
+      mutationTargets: [],
+      attributeTargets: [],
+    };
+    const incrementalBatch = {
+      isFullScan: false,
+      reason: "mutation",
+      recordCount: 1,
+      records: [],
+      addedElements: [child],
+      mutationTargets: [root],
+      attributeTargets: [],
+    };
+
+    // Default includeRoot=true: both full scan and incremental scan include root + child.
+    const fullIncluded = DouYinMutationScheduler.collectElements(fullBatch, ".target-item", { root });
+    const incIncluded = DouYinMutationScheduler.collectElements(incrementalBatch, ".target-item", { root });
+    assert.deepEqual(new Set(fullIncluded), new Set([root, child]));
+    assert.deepEqual(new Set(incIncluded), new Set([root, child]));
+
+    // Explicit includeRoot=false: both full scan and incremental scan exclude root and return only child,
+    // even when `root` itself is the top-level node in `batch.addedElements`.
+    const rootAddedBatch = {
+      isFullScan: false,
+      reason: "mutation",
+      recordCount: 1,
+      records: [],
+      addedElements: [root],
+      mutationTargets: [],
+      attributeTargets: [],
+    };
+    const fullExcluded = DouYinMutationScheduler.collectElements(fullBatch, ".target-item", {
+      root,
+      includeRoot: false,
+    });
+    const incExcluded = DouYinMutationScheduler.collectElements(incrementalBatch, ".target-item", {
+      root,
+      includeRoot: false,
+    });
+    const rootAddedExcluded = DouYinMutationScheduler.collectElements(rootAddedBatch, ".target-item", {
+      root,
+      includeRoot: false,
+    });
+    assert.deepEqual(fullExcluded, [child]);
+    assert.deepEqual(incExcluded, [child]);
+    assert.deepEqual(rootAddedExcluded, [child]);
+  });
 });

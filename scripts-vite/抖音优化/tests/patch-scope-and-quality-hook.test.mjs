@@ -4,12 +4,13 @@ import { createViteTestRuntime, MemoryStorage } from "./helpers/testRuntime.mjs"
 
 let runtime;
 let PatchScope;
+let PatchManager;
 let DouYinNetWorkHook;
 
 before(async () => {
   runtime = await createViteTestRuntime();
   await runtime.silenceLogs();
-  ({ PatchScope } = await runtime.load("/src/utils/PatchScope.ts"));
+  ({ PatchScope, PatchManager } = await runtime.load("/src/utils/PatchScope.ts"));
   ({ DouYinNetWorkHook } = await runtime.load("/src/hook/DouYinNetWorkHook.ts"));
 });
 
@@ -275,5 +276,112 @@ describe("PatchScope & DouYinNetWorkHook.hookVideoQuality", () => {
     cleanup();
     assert.equal(env.getActiveHookCount(), 0);
     assert.equal(win.localStorage.getItem(abKey), initialAbValue);
+  });
+
+  it("PatchManager composes A -> Patch1 -> Patch2 and rebuilds the chain cleanly under both forward and reverse cleanup", () => {
+    const baseFn = (v) => `A(${v})`;
+
+    // 1. Forward cleanup order (Patch1 removed BEFORE Patch2): A -> B -> C becomes A -> C, then A.
+    const targetForward = { run: baseFn };
+    const scope1 = new PatchScope({ owner: "p1" });
+    const scope2 = new PatchScope({ owner: "p2" });
+    scope1.patchMethod(targetForward, "run", (prev) => (v) => `B(${prev(v)})`);
+    scope2.patchMethod(targetForward, "run", (prev) => (v) => `C(${prev(v)})`);
+    assert.equal(targetForward.run("x"), "C(B(A(x)))");
+
+    scope1.restore();
+    assert.equal(targetForward.run("x"), "C(A(x))");
+
+    scope2.restore();
+    assert.equal(targetForward.run, baseFn);
+    assert.equal(targetForward.run("x"), "A(x)");
+
+    // 2. Reverse (LIFO) cleanup order (Patch2 removed BEFORE Patch1): A -> B -> C becomes A -> B, then A.
+    const targetReverse = { run: baseFn };
+    const unpatch1 = PatchManager.patchMethod({
+      target: targetReverse,
+      key: "run",
+      owner: "p1",
+      factory: (prev) => (v) => `B(${prev(v)})`,
+    });
+    const unpatch2 = PatchManager.patchMethod({
+      target: targetReverse,
+      key: "run",
+      owner: "p2",
+      factory: (prev) => (v) => `C(${prev(v)})`,
+    });
+    assert.equal(targetReverse.run("x"), "C(B(A(x)))");
+
+    unpatch2();
+    assert.equal(targetReverse.run("x"), "B(A(x))");
+
+    unpatch1();
+    assert.equal(targetReverse.run, baseFn);
+    assert.equal(targetReverse.run("x"), "A(x)");
+
+    // 3. Compare-and-swap protection: external mutations to method/descriptor/storage are NOT clobbered on restore.
+    const extTarget = { run: baseFn };
+    const extStorage = new MemoryStorage();
+    extStorage.setItem("k", "initial");
+    const extScope = new PatchScope({ owner: "cas" });
+    extScope.patchMethod(extTarget, "run", (prev) => (v) => `B(${prev(v)})`);
+    extScope.patchStorage(extStorage, "k", "patched");
+    const externalFn = () => "EXTERNAL";
+    extTarget.run = externalFn;
+    extStorage.setItem("k", "page-newer");
+    extScope.restore();
+    assert.equal(extTarget.run, externalFn);
+    assert.equal(extStorage.getItem("k"), "page-newer");
+  });
+
+  it("hookVideoQuality preserves unrelated page-added AB localStorage fields via sub-field CAS and chains existing abtest_config response hooks", () => {
+    const env = createMockVideoQualityEnv();
+    const { win, mockAjaxHooker, abKey } = env;
+
+    let capturedRequestHook;
+    const hookedAjax = {
+      hook(cb) {
+        capturedRequestHook = cb;
+        return mockAjaxHooker.hook(cb);
+      },
+    };
+
+    const cleanup = DouYinNetWorkHook.hookVideoQuality({
+      targetWindow: win,
+      ajaxHooker: hookedAjax,
+    });
+
+    // Simulate Douyin page adding a new unrelated AB field while higher-quality hook is active.
+    const midAb = JSON.parse(win.localStorage.getItem(abKey));
+    midAb.data.page_runtime_flag = { val: 42, vid: "live" };
+    win.localStorage.setItem(abKey, JSON.stringify(midAb));
+
+    // Simulate an earlier ajax hook already attached to `/service/2/abtest_config/`.
+    let earlierHookCalled = false;
+    const req = {
+      url: "https://www.douyin.com/service/2/abtest_config/?aid=6383",
+      response(resp) {
+        earlierHookCalled = true;
+        const parsed = JSON.parse(resp.responseText);
+        parsed.data.from_earlier_hook = true;
+        resp.responseText = JSON.stringify(parsed);
+      },
+    };
+    capturedRequestHook(req);
+    const resp = { responseText: JSON.stringify({ data: { has_2k: { val: 0 }, has_hdr: { val: 0 } } }) };
+    req.response(resp);
+    const rewritten = JSON.parse(resp.responseText);
+    assert.equal(earlierHookCalled, true);
+    assert.equal(rewritten.data.from_earlier_hook, true);
+    assert.equal(rewritten.data.has_2k.val, 1);
+    assert.equal(rewritten.data.has_hdr.val, 1);
+
+    // Cleanup must restore only our patched AB fields while preserving `page_runtime_flag`.
+    cleanup();
+    const restoredAb = JSON.parse(win.localStorage.getItem(abKey));
+    assert.deepEqual(restoredAb.data.has_2k, { val: 0, vid: "orig" });
+    assert.deepEqual(restoredAb.data.has_hdr, { val: 0, vid: "orig" });
+    assert.equal("exposure_defination" in restoredAb.data, false);
+    assert.deepEqual(restoredAb.data.page_runtime_flag, { val: 42, vid: "live" });
   });
 });

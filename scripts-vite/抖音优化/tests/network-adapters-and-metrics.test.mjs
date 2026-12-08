@@ -10,6 +10,7 @@ let FilterRuleEngine;
 let FilterDiagnosticsStore;
 let AwemeInfoTransformer;
 let AwemeStore;
+let createAwemeStoreLegacyAdapter;
 let DouYinPerformance;
 
 before(async () => {
@@ -22,7 +23,7 @@ before(async () => {
   ({ FilterRuleEngine } = await runtime.load("/src/main/video/filter/FilterRuleEngine.ts"));
   ({ FilterDiagnosticsStore } = await runtime.load("/src/main/video/filter/FilterDiagnosticsStore.ts"));
   ({ AwemeInfoTransformer } = await runtime.load("/src/main/video/filter/AwemeInfoTransformer.ts"));
-  ({ AwemeStore } = await runtime.load("/src/main/video/aweme/AwemeStore.ts"));
+  ({ AwemeStore, createAwemeStoreLegacyAdapter } = await runtime.load("/src/main/video/aweme/AwemeStore.ts"));
   ({ DouYinPerformance } = await runtime.load("/src/performance/DouYinPerformance.ts"));
 });
 
@@ -31,25 +32,17 @@ after(async () => {
   await runtime?.close();
 });
 
-const createMockState = (rules) => {
+const createMockState = (rules, awemeStore) => {
   const filterBase = new DouYinVideoFilterBase();
-  const networkMap = new Map();
   return {
     filterBase,
     enable: { value: true },
     onlyShowFilteredVideo: { value: false },
     isFilterAwemeInfoListWithOnlyShowFilteredVideo: new Map(),
-    networkAwemeInfoMap: {
-      get length() {
-        return networkMap.size;
-      },
-      getItems: () => networkMap,
-      has: (k) => networkMap.has(k),
-      get: (k) => networkMap.get(k),
-    },
+    networkAwemeInfoMap: createAwemeStoreLegacyAdapter(awemeStore),
     getFilterRules: () => rules,
     setNetworkAwemeInfo(awemeId, info) {
-      networkMap.set(awemeId, info);
+      awemeStore.recordNetworkAweme(info.awemeInfo, { awemeId });
     },
     trimNetworkAwemeInfoMap() {
       return 0;
@@ -65,8 +58,8 @@ const runHookedResponse = async ({ url, rules, payload, originResponse }) => {
       return { remove() {} };
     },
   };
-  const state = createMockState(rules);
   const awemeStore = new AwemeStore();
+  const state = createMockState(rules, awemeStore);
   const cleanup = registerVideoFilterNetworkHook(state, mockAjaxHooker, awemeStore);
   try {
     const request = {
@@ -242,6 +235,59 @@ describe("Unified 5 FilterResponseAdapters & write-pointer compaction", () => {
     });
     assert.equal(responseText, initialText);
     assert.equal(state.networkAwemeInfoMap.has("d1"), true);
+  });
+
+  it("rejects arrays in isObjectRecord across adapters, locks host AwemeStore, and avoids hot raw retention for stats-only consumers", async () => {
+    const emptyDescRule = {
+      enable: true,
+      uuid: "array-guard-rule",
+      name: "匹配空描述",
+      data: { scope: ["all"], ruleName: "desc", ruleValue: "^$", remarks: "" },
+    };
+
+    // Malformed array elements in aweme_list and aweme_detail must be skipped safely, not treated as records.
+    const { parsed, awemeStore } = await runHookedResponse({
+      url: "https://www.douyin.com/aweme/v1/web/tab/feed/",
+      rules: [emptyDescRule],
+      payload: {
+        aweme_list: [["unexpected-array"], { aweme_id: "valid-1", desc: "正常视频" }],
+      },
+    });
+    assert.equal(parsed.aweme_list.length, 2);
+    assert.equal(awemeStore.has("valid-1"), true);
+    assert.equal(awemeStore.coldSize, 1);
+
+    // Host locks its AwemeStore: registering another consumer with a different store must throw.
+    let hookCb;
+    const mockAjaxHooker = {
+      hook(cb) {
+        hookCb = cb;
+        return { remove() {} };
+      },
+    };
+    const storeA = new AwemeStore();
+    const storeB = new AwemeStore();
+    const stopCounts = registerNetworkAwemeConsumer("counts", { awemeStore: storeA, ajaxHooker: mockAjaxHooker });
+    try {
+      assert.throws(
+        () => registerNetworkAwemeConsumer("downloader", { awemeStore: storeB, ajaxHooker: mockAjaxHooker }),
+        /different AwemeStore/
+      );
+
+      // When only the stats-only `counts` consumer is active, entries go to coldCache without retaining hot raw payloads.
+      const req = { url: "https://www.douyin.com/aweme/v1/web/tab/feed/", response: undefined };
+      hookCb(req);
+      req.response({
+        finalUrl: req.url,
+        responseText: JSON.stringify({
+          aweme_list: [{ aweme_id: "cold-only-1", statistics: { digg_count: 321, comment_count: 4 } }],
+        }),
+      });
+      assert.equal(storeA.hasHot("cold-only-1"), false);
+      assert.equal(storeA.getStatsProjection("cold-only-1")?.diggCount, 321);
+    } finally {
+      stopCounts();
+    }
   });
 });
 

@@ -111,6 +111,18 @@ export function ensureBrowserGlobals(initialHref = "https://www.douyin.com/?reco
   if (typeof globalThis.HTMLElement === "undefined") {
     globalThis.HTMLElement = class HTMLElement extends globalThis.Element {};
   }
+  if (typeof globalThis.Document === "undefined") {
+    globalThis.Document = class Document extends globalThis.Node {};
+  }
+  if (typeof globalThis.KeyboardEvent === "undefined") {
+    globalThis.KeyboardEvent = class KeyboardEvent extends globalThis.Event {
+      constructor(type, init = {}) {
+        super(type, init);
+        this.key = init.key ?? "";
+        this.code = init.code ?? "";
+      }
+    };
+  }
   if (typeof globalThis.DocumentFragment === "undefined") {
     globalThis.DocumentFragment = class DocumentFragment extends globalThis.Node {};
   }

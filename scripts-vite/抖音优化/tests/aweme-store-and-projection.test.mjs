@@ -4,7 +4,9 @@ import { createViteTestRuntime } from "./helpers/testRuntime.mjs";
 
 let runtime;
 let AwemeStore;
+let createAwemeStoreLegacyAdapter;
 let AwemeInfoTransformer;
+let isFilterProjection;
 let FilterRuleEngine;
 let FilterDiagnosticsStore;
 let registerNetworkAwemeConsumer;
@@ -12,8 +14,8 @@ let registerNetworkAwemeConsumer;
 before(async () => {
   runtime = await createViteTestRuntime();
   await runtime.silenceLogs();
-  ({ AwemeStore } = await runtime.load("/src/main/video/aweme/AwemeStore.ts"));
-  ({ AwemeInfoTransformer } = await runtime.load("/src/main/video/filter/AwemeInfoTransformer.ts"));
+  ({ AwemeStore, createAwemeStoreLegacyAdapter } = await runtime.load("/src/main/video/aweme/AwemeStore.ts"));
+  ({ AwemeInfoTransformer, isFilterProjection } = await runtime.load("/src/main/video/filter/AwemeInfoTransformer.ts"));
   ({ FilterRuleEngine } = await runtime.load("/src/main/video/filter/FilterRuleEngine.ts"));
   ({ FilterDiagnosticsStore } = await runtime.load("/src/main/video/filter/FilterDiagnosticsStore.ts"));
   ({ registerNetworkAwemeConsumer } = await runtime.load("/src/main/video/filter/DouYinVideoFilterNetwork.ts"));
@@ -163,10 +165,76 @@ describe("AwemeStore two-tier cache, lazy resources, and decoupled collector", (
     stopCounts();
     assert.equal(activeHooks, 0);
   });
+
+  it("supports true LRU touch promotion and active-video pin protection across >64 items", () => {
+    const store = new AwemeStore();
+    for (let index = 1; index <= 64; index++) {
+      store.recordNetworkAweme(makeRichAweme(String(index)));
+    }
+    // Promote "1" via touch and pin "2" (e.g. active player); push 20 newer items and trim to 64.
+    assert.ok(store.getHotEntry("1", { touch: true }));
+    store.pin("2");
+
+    for (let index = 65; index <= 84; index++) {
+      store.recordNetworkAweme(makeRichAweme(String(index)));
+    }
+    store.trim(500, 64);
+
+    assert.equal(store.hotSize, 64);
+    // Both touched "1" and pinned "2" survive hot eviction; untouched "3" is evicted.
+    assert.equal(store.hasHot("1"), true);
+    assert.equal(store.hasHot("2"), true);
+    assert.equal(store.hasHot("3"), false);
+    assert.equal(store.getResourceProjection("2")?.videoBitRateList.length, 1);
+
+    // Unpinning "2" and pushing 64 fresh entries lets "2" evict normally from hot while keeping cold stats.
+    store.unpin("2");
+    for (let index = 85; index <= 148; index++) {
+      store.recordNetworkAweme(makeRichAweme(String(index)));
+    }
+    store.trim(500, 64);
+    assert.equal(store.hasHot("2"), false);
+    assert.equal(store.getStatsProjection("2")?.diggCount, 1002);
+
+    // Cold-mode update for an already-hot aweme must refresh getStatsProjection without serving stale hot stats.
+    store.recordNetworkAweme(makeRichAweme("100"), { recordMode: "hot" });
+    assert.equal(store.getStatsProjection("100")?.diggCount, 1100);
+    store.recordNetworkAweme(
+      {
+        ...makeRichAweme("100"),
+        statistics: { digg_count: 9999, comment_count: 88, collect_count: 77, share_count: 66, play_count: 1 },
+      },
+      { recordMode: "cold" }
+    );
+    assert.equal(store.getStatsProjection("100")?.diggCount, 9999);
+  });
+
+  it("legacy networkAwemeInfoMap adapter delegates to AwemeStore with full lazy conversion and no duplicate storage", () => {
+    const store = new AwemeStore();
+    const adapter = createAwemeStoreLegacyAdapter(store);
+    const rich = {
+      ...makeRichAweme("901", "带广告的视频"),
+      is_ads: true,
+    };
+    store.recordNetworkAweme(rich);
+
+    assert.equal(adapter.length, 1);
+    assert.equal(adapter.has("901"), true);
+    const view = adapter.get("901");
+    assert.equal(view?.awemeInfo, rich);
+    // Legacy view always returns full materialized conversion (never sparse false/empty defaults).
+    assert.equal(view?.transformAwemeInfo.isAds, true);
+    assert.equal(view?.transformAwemeInfo.videoBitRateList.length, 1);
+    assert.equal(isFilterProjection(view?.transformAwemeInfo), false);
+
+    adapter.delete("901");
+    assert.equal(store.has("901"), false);
+    assert.equal(adapter.length, 0);
+  });
 });
 
 describe("PreparedRulePlan field projection", () => {
-  it("skips unused bitrate/music/picture parsing for declarative rules while keeping full projection for custom functions", async () => {
+  it("returns explicit sparse FilterProjection for declarative rules (unprojected fields are absent/undefined, not fake defaults) and full conversion for custom functions", async () => {
     const engine = new FilterRuleEngine(new AwemeInfoTransformer(), new FilterDiagnosticsStore());
     const declarativeRule = {
       enable: true,
@@ -194,19 +262,73 @@ describe("PreparedRulePlan field projection", () => {
     const aweme = makeRichAweme("700", "包含目标关键字");
     const syncRes = engine.checkAwemeInfoIsFilterSync([declarativeRule], aweme, "network", false, "xhr-tab");
     assert.equal(syncRes.isFilter, true);
-    // Unused heavy fields were skipped during projected declarative matching!
-    assert.equal(syncRes.transformAwemeInfo.videoBitRateList.length, 0);
-    assert.equal(syncRes.transformAwemeInfo.musicBackUrlList.length, 0);
+    assert.equal(syncRes.isFullProjection, false);
+    assert.equal(isFilterProjection(syncRes.transformAwemeInfo), true);
+    assert.equal(syncRes.transformAwemeInfo.projectedFields.has("desc"), true);
+    assert.equal(syncRes.transformAwemeInfo.projectedFields.has("awemeId"), true);
+    assert.equal(syncRes.transformAwemeInfo.projectedFields.has("isAds"), false);
+    assert.equal(syncRes.transformAwemeInfo.projectedFields.has("collectCount"), false);
+    assert.equal(syncRes.transformAwemeInfo.projectedFields.has("videoBitRateList"), false);
+    // Unprojected fields must be genuinely absent (undefined), never masquerading as false / 0 / [].
+    assert.equal(syncRes.transformAwemeInfo.isAds, undefined);
+    assert.equal(syncRes.transformAwemeInfo.collectCount, undefined);
+    assert.equal(syncRes.transformAwemeInfo.videoBitRateList, undefined);
+    assert.equal(syncRes.transformAwemeInfo.musicBackUrlList, undefined);
+    assert.equal("isAds" in syncRes.transformAwemeInfo, false);
 
     const fnMeta = engine.inspectRulePlan([functionRule]);
     assert.equal(fnMeta.requiresFullProjection, true);
 
     const asyncRes = await engine.checkAwemeInfoIsFilter([functionRule], aweme, "network", false, "xhr-tab");
     assert.equal(asyncRes.isFilter, true);
+    assert.equal(asyncRes.isFullProjection, true);
     assert.equal(asyncRes.transformAwemeInfo.videoBitRateList.length, 1);
   });
 
-  it("partial declarative sync projection does NOT poison AwemeStore cold-record boolean flags", () => {
+  it("supports sparse field projection on the DOM transformer path as well", () => {
+    const transformer = new AwemeInfoTransformer();
+    const domAweme = {
+      awemeId: "dom-proj-1",
+      awemeType: 0,
+      desc: "DOM文案测试",
+      isAds: true,
+      authorInfo: { nickname: "DOM作者", uid: "u-dom", followStatus: 1 },
+      stats: { collectCount: 99, commentCount: 10, diggCount: 500, shareCount: 3, playCount: 1000 },
+      video: {
+        width: 1080,
+        height: 1920,
+        duration: 12000,
+        bitRateList: [
+          {
+            width: 1080,
+            height: 1920,
+            fps: 60,
+            bitRate: 3000,
+            dataSize: 5000000,
+            format: "mp4",
+            isH265: 1,
+            gearName: "normal",
+            qualityType: 1,
+            playApi: "https://cdn.example.com/dom.mp4",
+            playAddr: [],
+          },
+        ],
+        coverUrlList: [],
+      },
+    };
+
+    const projection = transformer.parseFilterProjection(domAweme, "dom", new Set(["desc"]));
+    assert.equal(projection.awemeId, "dom-proj-1");
+    assert.equal(projection.desc, "DOM文案测试");
+    assert.equal(projection.projectedFields.has("desc"), true);
+    assert.equal(projection.projectedFields.has("isAds"), false);
+    assert.equal(projection.isAds, undefined);
+    assert.equal(projection.collectCount, undefined);
+    assert.equal(projection.videoBitRateList, undefined);
+    assert.equal("collectCount" in projection, false);
+  });
+
+  it("partial declarative sync projection leaves unprojected flags absent and does NOT poison AwemeStore cold-record booleans", () => {
     const store = new AwemeStore();
     const transformer = new AwemeInfoTransformer();
     const engine = new FilterRuleEngine(transformer, new FilterDiagnosticsStore());
@@ -225,11 +347,10 @@ describe("PreparedRulePlan field projection", () => {
       entertainment_product_info: { buy_schema: "sslocal://buy" },
     };
     const syncRes = engine.checkAwemeInfoIsFilterSync([descOnlyRule], richLiveAdAweme, "network", false, "xhr-tab");
-    // Partial projection leaves unreferenced booleans at template `false`...
-    assert.equal(syncRes.transformAwemeInfo.isLive, false);
-    assert.equal(syncRes.transformAwemeInfo.isAds, false);
+    assert.equal(syncRes.isFullProjection, false);
+    assert.equal(syncRes.transformAwemeInfo.isLive, undefined);
+    assert.equal(syncRes.transformAwemeInfo.isAds, undefined);
 
-    // ...but AwemeStore recorded with isFullProjection: false must derive accurate booleans from rawAweme!
     store.recordNetworkAweme(richLiveAdAweme, {
       awemeId: "888",
       projection: syncRes.transformAwemeInfo,

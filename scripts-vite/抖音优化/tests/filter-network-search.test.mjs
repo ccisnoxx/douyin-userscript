@@ -6,38 +6,31 @@ let runtime;
 let registerVideoFilterNetworkHook;
 let DouYinVideoFilterBase;
 let AwemeStore;
+let createAwemeStoreLegacyAdapter;
 
 before(async () => {
   runtime = await createViteTestRuntime();
   await runtime.silenceLogs();
   ({ registerVideoFilterNetworkHook } = await runtime.load("/src/main/video/filter/DouYinVideoFilterNetwork.ts"));
   ({ DouYinVideoFilterBase } = await runtime.load("/src/main/video/filter/DouYinVideoFilterBase.ts"));
-  ({ AwemeStore } = await runtime.load("/src/main/video/aweme/AwemeStore.ts"));
+  ({ AwemeStore, createAwemeStoreLegacyAdapter } = await runtime.load("/src/main/video/aweme/AwemeStore.ts"));
 });
 
 after(async () => {
   await runtime?.close();
 });
 
-const createMockFilterState = (rules) => {
+const createMockFilterState = (rules, awemeStore) => {
   const filterBase = new DouYinVideoFilterBase();
-  const networkMap = new Map();
   return {
     filterBase,
     enable: { value: true },
     onlyShowFilteredVideo: { value: false },
     isFilterAwemeInfoListWithOnlyShowFilteredVideo: new Map(),
-    networkAwemeInfoMap: {
-      get length() {
-        return networkMap.size;
-      },
-      getItems: () => networkMap,
-      has: (k) => networkMap.has(k),
-      get: (k) => networkMap.get(k),
-    },
+    networkAwemeInfoMap: createAwemeStoreLegacyAdapter(awemeStore),
     getFilterRules: () => rules,
     setNetworkAwemeInfo(awemeId, info) {
-      networkMap.set(awemeId, info);
+      awemeStore.recordNetworkAweme(info.awemeInfo, { awemeId });
     },
     trimNetworkAwemeInfoMap() {
       return 0;
@@ -53,8 +46,9 @@ const invokeSearchResponse = async (rules, payload) => {
       return { remove() {} };
     },
   };
-  const state = createMockFilterState(rules);
-  const cleanup = registerVideoFilterNetworkHook(state, mockAjaxHooker, new AwemeStore());
+  const awemeStore = new AwemeStore();
+  const state = createMockFilterState(rules, awemeStore);
+  const cleanup = registerVideoFilterNetworkHook(state, mockAjaxHooker, awemeStore);
   try {
     const request = {
       url: "https://www.douyin.com/aweme/v1/web/general/search/single/?keyword=test",

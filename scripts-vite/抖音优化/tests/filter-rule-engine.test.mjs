@@ -330,4 +330,258 @@ describe("FilterRuleEngine", () => {
     engine.invalidateRule("broken-to-clear");
     assert.equal(diagnostics.getRuleDiagnostic("broken-to-clear"), undefined);
   });
+
+  it("hybrid plan (49 declarative + 1 function rule) runs declarative rules synchronously without per-condition awaits and materializes full projection lazily", async () => {
+    let fullParseCount = 0;
+    let sparseParseCount = 0;
+    const baseTransformer = new AwemeInfoTransformer();
+    const spyingTransformer = {
+      parseAwemeInfoDictData(...args) {
+        fullParseCount++;
+        return baseTransformer.parseAwemeInfoDictData(...args);
+      },
+      parseFilterProjection(...args) {
+        sparseParseCount++;
+        return baseTransformer.parseFilterProjection(...args);
+      },
+    };
+    const engine = new FilterRuleEngine(spyingTransformer, new FilterDiagnosticsStore());
+
+    const declarativeRules = Array.from({ length: 49 }, (_, index) => ({
+      enable: true,
+      uuid: `decl-${index}`,
+      name: `声明式规则-${index}`,
+      data: {
+        scope: ["all"],
+        ruleName: "desc",
+        ruleValue: index === 10 ? "提前命中" : `绝不匹配-${index}`,
+        remarks: "",
+      },
+    }));
+    let fnCalls = 0;
+    const functionRule = {
+      enable: true,
+      uuid: "fn-50",
+      name: "第50条函数规则",
+      data: {
+        scope: ["all"],
+        ruleName: "desc",
+        isFunctionHandler: true,
+        ruleValue:
+          "return Array.isArray(data.transformAwemeInfo.videoBitRateList) && data.transformAwemeInfo.desc.includes('触发函数');",
+        remarks: "",
+      },
+    };
+    const mixedRules = [...declarativeRules, functionRule];
+
+    // Case 1: matches declarative rule #10 -> ZERO full projections and ZERO custom function awaits.
+    const metricsHitSync = {
+      scopeName: "xhr-tab",
+      ruleCount: mixedRules.length,
+      awemeCount: 1,
+      evaluatedAwemeCount: 0,
+      ruleAttemptCount: 0,
+      dynamicConditionAttemptCount: 0,
+      customFunctionAttemptCount: 0,
+      itemAwaitCount: 0,
+      customFunctionAwaitCount: 0,
+      awaitCount: 0,
+      ruleCpuMs: 0,
+      maxRuleSliceMs: 0,
+      sliceCount: 0,
+      slowRuleSliceCount: 0,
+    };
+    const res1 = await engine.checkAwemeInfoIsFilter(
+      mixedRules,
+      makeAweme({ desc: "提前命中测试" }),
+      "network",
+      false,
+      "xhr-tab",
+      metricsHitSync
+    );
+    assert.equal(res1.isFilter, true);
+    assert.equal(res1.matchedFilterRule?.uuid, "decl-10");
+    assert.equal(res1.isFullProjection, false);
+    assert.equal(sparseParseCount, 1);
+    assert.equal(fullParseCount, 0);
+    assert.equal(metricsHitSync.customFunctionAwaitCount, 0);
+    assert.equal(metricsHitSync.awaitCount, 0);
+
+    // Case 2: misses all 49 declarative rules -> runs 49 sync checks without await, then lazily materializes full projection ONCE for rule #50.
+    const metricsReachFn = { ...metricsHitSync, evaluatedAwemeCount: 0, ruleAttemptCount: 0, sliceCount: 0 };
+    const res2 = await engine.checkAwemeInfoIsFilter(
+      mixedRules,
+      makeAweme({ desc: "需要触发函数" }),
+      "network",
+      false,
+      "xhr-tab",
+      metricsReachFn
+    );
+    assert.equal(res2.isFilter, true);
+    assert.equal(res2.matchedFilterRule?.uuid, "fn-50");
+    assert.equal(res2.isFullProjection, true);
+    assert.equal(fullParseCount, 1);
+    // Only the 1 function rule awaited (not the 49 declarative rules!).
+    assert.equal(metricsReachFn.customFunctionAwaitCount, 1);
+    assert.equal(metricsReachFn.awaitCount, 1);
+    assert.equal(metricsReachFn.ruleAttemptCount, 50);
+
+    // Case 3: custom function rule with explicit requiredFields skips full projection completely.
+    const scopedFnRule = {
+      enable: true,
+      uuid: "fn-scoped",
+      name: "显式字段函数规则",
+      data: {
+        scope: ["all"],
+        ruleName: "desc",
+        isFunctionHandler: true,
+        requiredFields: ["desc", "nickname"],
+        ruleValue:
+          "return data.transformAwemeInfo.nickname === '作者小王' && data.transformAwemeInfo.desc === '显式字段';",
+        remarks: "",
+      },
+    };
+    const scopedMeta = engine.inspectRulePlan([scopedFnRule]);
+    assert.equal(scopedMeta.requiresFullProjection, false);
+    const fullBefore = fullParseCount;
+    const res3 = await engine.checkAwemeInfoIsFilter(
+      [scopedFnRule],
+      makeAweme({ desc: "显式字段" }),
+      "network",
+      false,
+      "xhr-tab"
+    );
+    assert.equal(res3.isFilter, true);
+    assert.equal(res3.isFullProjection, false);
+    assert.equal(fullParseCount, fullBefore);
+    void fnCalls;
+  });
+
+  it("passes AbortSignal to custom function, separates timeout vs abort diagnostics, and circuit-breaks after consecutive timeouts", async () => {
+    const diagnostics = new FilterDiagnosticsStore();
+    const engine = new FilterRuleEngine(new AwemeInfoTransformer(), diagnostics, {
+      customFunctionTimeoutMs: { network: 25, dom: 80 },
+      maxConsecutiveTimeouts: 2,
+    });
+    const abortAwareHangingRule = {
+      enable: true,
+      uuid: "abortable-timeout-rule",
+      name: "可取消超时规则",
+      data: {
+        scope: ["all"],
+        ruleName: "desc",
+        isFunctionHandler: true,
+        ruleValue: `
+          return new Promise((resolve, reject) => {
+            data.signal.addEventListener("abort", () => {
+              const err = new Error("aborted by signal");
+              err.name = "AbortError";
+              reject(err);
+            }, { once: true });
+          });
+        `,
+        remarks: "",
+      },
+    };
+
+    const r1 = await engine.checkAwemeInfoIsFilter([abortAwareHangingRule], makeAweme(), "network", false, "xhr-tab");
+    assert.equal(r1.isFilter, false);
+    assert.equal(engine.isRuleDisabled("abortable-timeout-rule"), false);
+
+    const r2 = await engine.checkAwemeInfoIsFilter([abortAwareHangingRule], makeAweme(), "network", false, "xhr-tab");
+    assert.equal(r2.isFilter, false);
+    assert.equal(engine.isRuleDisabled("abortable-timeout-rule"), true);
+
+    // Wait one tick for late abort acknowledgment observer.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const diag = diagnostics.getRuleDiagnostic("abortable-timeout-rule");
+    assert.equal(diag?.timeoutCount, 2);
+    assert.equal(diag?.abortedCount, 2);
+    assert.match(diag?.disabledReason ?? "", /连续超时/);
+
+    // Subsequent evaluation skips the disabled rule immediately (< 15ms instead of another 25ms timeout).
+    const startedAt = performance.now();
+    const r3 = await engine.checkAwemeInfoIsFilter([abortAwareHangingRule], makeAweme(), "network", false, "xhr-tab");
+    assert.equal(r3.isFilter, false);
+    assert.ok(performance.now() - startedAt < 20);
+    assert.equal(diagnostics.getRuleDiagnostic("abortable-timeout-rule")?.timeoutCount, 2);
+  });
+
+  it("resets RegExp g/y lastIndex, supports explicit includes/equals matchModes, and invalidates plan on in-place rule mutation", () => {
+    const engine = new FilterRuleEngine(new AwemeInfoTransformer(), new FilterDiagnosticsStore());
+
+    // 1. Stateful RegExp with /g flag must not alternate true/false across repeated matches.
+    const globalRegexRule = {
+      enable: true,
+      uuid: "global-regex-rule",
+      name: "带g标志正则",
+      data: {
+        scope: ["all"],
+        ruleName: "desc",
+        ruleValue: /广告/g,
+        remarks: "",
+      },
+    };
+    const adAweme = makeAweme({ desc: "这是一个广告视频" });
+    assert.equal(engine.checkAwemeInfoIsFilterSync([globalRegexRule], adAweme, "network").isFilter, true);
+    assert.equal(engine.checkAwemeInfoIsFilterSync([globalRegexRule], adAweme, "network").isFilter, true);
+    assert.equal(engine.checkAwemeInfoIsFilterSync([globalRegexRule], adAweme, "network").isFilter, true);
+
+    // 2. Explicit includes & equals match modes treat regex metacharacters as literal strings.
+    const includesRule = {
+      enable: true,
+      uuid: "includes-literal",
+      name: "包含字面量",
+      data: { scope: ["all"], ruleName: "desc", matchMode: "includes", ruleValue: "[促销]", remarks: "" },
+    };
+    const equalsRule = {
+      enable: true,
+      uuid: "equals-literal",
+      name: "完全等于",
+      data: { scope: ["all"], ruleName: "nickname", matchMode: "equals", ruleValue: "作者小王", remarks: "" },
+    };
+    assert.equal(
+      engine.checkAwemeInfoIsFilterSync([includesRule], makeAweme({ desc: "限时[促销]活动" }), "network").isFilter,
+      true
+    );
+    assert.equal(
+      engine.checkAwemeInfoIsFilterSync([includesRule], makeAweme({ desc: "普通促销活动" }), "network").isFilter,
+      false
+    );
+    assert.equal(
+      engine.checkAwemeInfoIsFilterSync([equalsRule], makeAweme({ author: { nickname: "作者小王" } }), "network")
+        .isFilter,
+      true
+    );
+    assert.equal(
+      engine.checkAwemeInfoIsFilterSync([equalsRule], makeAweme({ author: { nickname: "作者小王2" } }), "network")
+        .isFilter,
+      false
+    );
+    const { validRules } = validateImportRules([includesRule, equalsRule]);
+    assert.equal(validRules.length, 2);
+
+    // 3. In-place mutation of ruleValue without calling invalidateRule must NOT reuse stale compiled plan.
+    const mutableRules = [
+      {
+        enable: true,
+        uuid: "mutable-rule",
+        name: "原地修改测试",
+        data: { scope: ["all"], ruleName: "desc", ruleValue: "旧词", remarks: "" },
+      },
+    ];
+    assert.equal(
+      engine.checkAwemeInfoIsFilterSync(mutableRules, makeAweme({ desc: "包含旧词" }), "network").isFilter,
+      true
+    );
+    mutableRules[0].data.ruleValue = "新词";
+    assert.equal(
+      engine.checkAwemeInfoIsFilterSync(mutableRules, makeAweme({ desc: "包含旧词" }), "network").isFilter,
+      false
+    );
+    assert.equal(
+      engine.checkAwemeInfoIsFilterSync(mutableRules, makeAweme({ desc: "包含新词" }), "network").isFilter,
+      true
+    );
+  });
 });

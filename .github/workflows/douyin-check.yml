@@ -1,0 +1,61 @@
+name: DouYin Check
+
+on:
+  push:
+    paths:
+      - "scripts-vite/抖音优化/**"
+      - "script-components/components/**"
+      - "package.json"
+      - "pnpm-workspace.yaml"
+      - "tsconfig.json"
+      - ".oxfmtrc.jsonc"
+      - ".npmrc"
+      - "vite.utils.ts"
+      - ".github/workflows/douyin-check.yml"
+  pull_request:
+    paths:
+      - "scripts-vite/抖音优化/**"
+      - "script-components/components/**"
+      - "package.json"
+      - "pnpm-workspace.yaml"
+      - "tsconfig.json"
+      - ".oxfmtrc.jsonc"
+      - ".npmrc"
+      - "vite.utils.ts"
+      - ".github/workflows/douyin-check.yml"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "10.17.1"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: pnpm install --no-frozen-lockfile
+
+      - name: Format check (DouYin + shared Panel)
+        run: |
+          pnpm --filter douyin run format:check
+          pnpm exec oxfmt script-components/components/src/setting/panel.ts --check --config ./.oxfmtrc.jsonc
+
+      - name: Typecheck
+        run: pnpm --filter douyin run typecheck
+
+      - name: Regression tests & architecture guards
+        run: pnpm --filter douyin run test
+
+      - name: Vite production build check
+        env:
+          npm_config_argv: '{"remain":[],"cooked":["run","build"],"original":["run","build"]}'
+        run: pnpm --filter douyin exec vite build --outDir "${RUNNER_TEMP}/douyin-build"
