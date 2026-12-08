@@ -5,9 +5,7 @@ import { $$, DOMUtils, log, utils } from "@/env";
 import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
-import { Panel } from "@components/setting/panel";
 import Qmsg from "qmsg";
-import { DouYinVideoPlayerSettingRegistry } from "./DouYinVideoPlayerSettingsRegistry";
 
 /**
  * 信息区域
@@ -50,7 +48,6 @@ export function waitToRemovePauseDialog() {
     }
     return false;
   };
-  const waitToRemovePauseDialog = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key);
   const hasPauseDialogKeyword = ($el: Element) => {
     const text = $el.textContent;
     return Boolean(text && (text.includes("长时间无操作") || text.includes("暂停播放")));
@@ -105,9 +102,6 @@ export function waitToRemovePauseDialog() {
         if (DouYinRouter.isLive()) {
           return;
         }
-        if (!waitToRemovePauseDialog.value) {
-          return;
-        }
         const candidates = collectDialogCandidates(batch);
         candidateCount = candidates.size;
         candidates.forEach(($elementTiming) => {
@@ -118,7 +112,7 @@ export function waitToRemovePauseDialog() {
       },
       () => ({
         pathname: window.location.pathname,
-        enabled: Boolean(waitToRemovePauseDialog.value),
+        enabled: true,
         candidateCount,
         closedCount,
         isFullScan: batch.isFullScan,
@@ -143,6 +137,5 @@ export function waitToRemovePauseDialog() {
     () => {
       stopObserver();
     },
-    waitToRemovePauseDialog.destory,
   ];
 }

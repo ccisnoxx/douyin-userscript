@@ -5,6 +5,7 @@ import { $$, addStyle, log, utils } from "@/env";
 import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
+import { PatchScope } from "@/utils/PatchScope";
 import Qmsg from "qmsg";
 import { unsafeWindow } from "ViteGM";
 import { douYinPlayerRuntime } from "./DouYinPlayerRuntime";
@@ -172,7 +173,13 @@ export function chooseQuality(mode = 0) {
   if (definition.gearName === "无") {
     return;
   }
-  syncVideoQualityStorage(definition, serialized);
+  const storageScope = new PatchScope({
+    owner: "video-choose-quality",
+    onError: (error) => {
+      log.error("清晰度 Storage 还原失败", error);
+    },
+  });
+  storageScope.patchStorage(unsafeWindow.sessionStorage, QUALITY_SESSION_KEY, serialized);
   const onActivePlayerChange = () => {
     if (DouYinRouter.isLive()) {
       return;
@@ -183,6 +190,7 @@ export function chooseQuality(mode = 0) {
   log.success("设置当前视频的清晰度: " + definition.gearName);
   return () => {
     douYinPlayerRuntime.removeEventListener("activechange", onActivePlayerChange);
+    storageScope.restore();
   };
 }
 
@@ -224,7 +232,7 @@ const applyRateToPlaybackSetting = ($playbackSetting: Element, numericRate: numb
  * 选择视频倍速
  * @param [rate="1"] 倍速
  */
-export function chooseVideoRate(rate: VideoPlayerRate = "1", options?: { silent?: boolean }) {
+export function chooseVideoRate(rate: VideoPlayerRate = "1", options?: { silent?: boolean; ignoreLive?: boolean }) {
   /**
    * 设置播放倍速
    *
@@ -245,8 +253,9 @@ export function chooseVideoRate(rate: VideoPlayerRate = "1", options?: { silent?
       return false;
     }
     const numericRate = Number(value);
+    const ignoreLive = Boolean(options?.ignoreLive);
     $$playbackSetting.forEach(($playbackSetting) => {
-      if (applyRateToPlaybackSetting($playbackSetting, numericRate)) {
+      if (applyRateToPlaybackSetting($playbackSetting, numericRate, ignoreLive)) {
         isSuccess = true;
       }
     });
@@ -294,7 +303,7 @@ export function playbackrate(rate: number | string) {
       () => {
         if (DouYinRouter.isLive()) return;
         if (batch.isFullScan) {
-          applied = Boolean(chooseVideoRate(rateStr, { silent: true }));
+          applied = Boolean(chooseVideoRate(rateStr, { silent: true, ignoreLive: true }));
           if (!applied) {
             $$<HTMLVideoElement>("video").forEach(($video) => {
               if ($video.closest('[data-e2e="feed-live"]')) return;
@@ -372,8 +381,9 @@ export function playbackrate(rate: number | string) {
       stopObserver();
     },
     () => {
-      if (!chooseVideoRate("1", { silent: true })) {
+      if (!chooseVideoRate("1", { silent: true, ignoreLive: true })) {
         $$<HTMLVideoElement>("video").forEach(($video) => {
+          if ($video.closest('[data-e2e="feed-live"]')) return;
           $video.playbackRate = 1;
         });
       }

@@ -1,7 +1,12 @@
 import { log } from "@/env";
 import { DouYinRouter } from "@/router/DouYinRouter";
+import {
+  defineMenuFeature,
+  douYinFeatureRuntime,
+  isDouYinNonLiveIndexRoute,
+  type FeatureSyncCleanupResult,
+} from "@/runtime/FeatureRuntime";
 import { addBlockCSS } from "@components/env.base";
-import { Panel } from "@components/setting/panel";
 
 export const DouYinVideoBlock_RightMenu = {
   $data: {
@@ -27,138 +32,71 @@ export const DouYinVideoBlock_RightMenu = {
     hideMenuStyle: null as null | HTMLStyleElement,
   },
   init() {
-    Panel.onceExec("dy-video-block-right-menu", () => {
-      const ExecMenu: {
-        enable: boolean;
-        key: string;
-        callback: () => any;
-      }[] = [
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-clearScreen",
-          callback: () => {
-            return this.clearScreen();
-          },
+    const items: {
+      key: string;
+      dependsOnVideoRoute?: boolean;
+      callback: () => FeatureSyncCleanupResult;
+    }[] = [
+      { key: "dy-video-player-block-right-menu-clearScreen", callback: () => this.clearScreen() },
+      { key: "dy-video-player-block-right-menu-comment", callback: () => this.comment() },
+      { key: "dy-video-player-block-right-menu-like", callback: () => this.like() },
+      { key: "dy-video-player-block-right-menu-enterAuthorHomePage", callback: () => this.enterAuthorHomePage() },
+      { key: "dy-video-player-block-right-menu-recommendToFriends", callback: () => this.recommendToFriends() },
+      { key: "dy-video-player-block-right-menu-share", dependsOnVideoRoute: true, callback: () => this.share() },
+      { key: "dy-video-player-block-right-menu-notInterested", callback: () => this.notInterested() },
+      { key: "dy-video-player-block-right-menu-feedback", dependsOnVideoRoute: true, callback: () => this.feedback() },
+      { key: "dy-video-player-block-right-menu-report", dependsOnVideoRoute: true, callback: () => this.report() },
+      {
+        key: "dy-video-player-block-right-menu-enterDetailsPage",
+        dependsOnVideoRoute: true,
+        callback: () => this.enterDetailsPage(),
+      },
+    ];
+    const allKeys = items.map((item) => item.key);
+    douYinFeatureRuntime.registerMany([
+      ...items.map((item) => ({
+        id: `dy-video-block-right-menu:${item.key}`,
+        scope: "route" as const,
+        settings: [item.key],
+        matchRoute: isDouYinNonLiveIndexRoute,
+        resolveStateKey: ({
+          route,
+          settings,
+        }: {
+          route: ReturnType<typeof DouYinRouter.getSnapshot>;
+          settings: { isEnabled: (key: string) => boolean };
+        }) => {
+          if (!settings.isEnabled(item.key)) {
+            return null;
+          }
+          return item.dependsOnVideoRoute ? (route.isVideo ? "video" : "default") : "enabled";
         },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-comment",
-          callback: () => {
-            return this.comment();
-          },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-like",
-          callback: () => {
-            return this.like();
-          },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-enterAuthorHomePage",
-          callback: () => {
-            return this.enterAuthorHomePage();
-          },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-recommendToFriends",
-          callback: () => {
-            return this.recommendToFriends();
-          },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-share",
-          callback: () => {
-            return this.share();
-          },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-notInterested",
-          callback: () => {
-            return this.notInterested();
-          },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-feedback",
-          callback: () => {
-            return this.feedback();
-          },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-report",
-          callback: () => {
-            return this.report();
-          },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-enterDetailsPage",
-          callback: () => {
-            return this.enterDetailsPage();
-          },
-        },
-      ];
-      ExecMenu.forEach((item) => {
-        item.enable = Boolean(Panel.getValue(item.key));
-      });
-      const handleMenuBlock = () => {
-        const allEnable = !DouYinRouter.isLive() && ExecMenu.every((it) => it.enable);
-        // 先移除
-        if (allEnable) {
-          // 全部执行了
-          // 屏蔽总菜单
-          if (this.$el.hideMenuStyle == null) {
-            const selectorList: string[] = [
-              this.$data.menuSelector,
-              this.$data.menuSelector_sliderVideo,
-              this.$data.menuSelector_slideMode,
-              this.$data.menuSelector_onlyVideo,
-            ];
-            this.$el.hideMenuStyle = addBlockCSS(...selectorList)!;
-          } else {
-            if (!document.contains(this.$el.hideMenuStyle)) {
-              // 不在页面，重新添加
-              document.head.appendChild(this.$el.hideMenuStyle);
+        mount: item.callback,
+      })),
+      defineMenuFeature({
+        id: "dy-video-block-right-menu:all",
+        scope: "route",
+        keys: allKeys,
+        mode: "and",
+        matchRoute: isDouYinNonLiveIndexRoute,
+        trackValues: false,
+        mount: () => {
+          const $style = addBlockCSS(
+            this.$data.menuSelector,
+            this.$data.menuSelector_sliderVideo,
+            this.$data.menuSelector_slideMode,
+            this.$data.menuSelector_onlyVideo
+          );
+          this.$el.hideMenuStyle = $style ?? null;
+          return () => {
+            $style?.remove();
+            if (this.$el.hideMenuStyle === $style) {
+              this.$el.hideMenuStyle = null;
             }
-          }
-        } else {
-          // 不完全执行
-          if (this.$el.hideMenuStyle != null) {
-            this.$el.hideMenuStyle.remove();
-            this.$el.hideMenuStyle = null;
-          }
-        }
-      };
-      ExecMenu.forEach((item) => {
-        Panel.execMenuOnce(
-          item.key,
-          () => {
-            item.enable = true;
-            handleMenuBlock();
-            if (DouYinRouter.isLive()) {
-              return;
-            }
-            return item.callback();
-          },
-          false,
-          true
-        );
-        Panel.addValueChangeListener(item.key, (key, newValue) => {
-          const findValue = ExecMenu.find((it) => it.key === key);
-          if (findValue) {
-            findValue.enable = Boolean(newValue);
-          }
-          handleMenuBlock();
-        });
-      });
-      handleMenuBlock();
-    });
+          };
+        },
+      }),
+    ]);
   },
   /**
    * 【屏蔽】清屏
@@ -259,75 +197,41 @@ export const DouYinVideoBlock_RightMenu_Live = {
     hideMenuStyle: null as null | HTMLStyleElement,
   },
   init() {
-    Panel.onceExec("dy-video-block-right-menu-live", () => {
-      const ExecMenu: {
-        enable: boolean;
-        key: string;
-        callback: () => any;
-      }[] = [
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-live-not-interested",
-          callback: () => {
-            return this.notInterested();
-          },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-live-report",
-          callback: () => {
-            return this.report();
-          },
-        },
-        {
-          enable: false,
-          key: "dy-video-player-block-right-menu-live-open-blank-room",
-          callback: () => {
-            return this.openBlankRoom();
-          },
-        },
-      ];
-      ExecMenu.forEach((item) => {
-        item.enable = Boolean(Panel.getValue(item.key));
-      });
-      const handleMenuBlock = () => {
-        const allEnable = ExecMenu.every((it) => it.enable);
-        if (allEnable) {
-          // 全部执行了
-          // 屏蔽总菜单
-          if (this.$el.hideMenuStyle == null) {
-            this.$el.hideMenuStyle = addBlockCSS(`${this.$data.menuSelector}`)!;
-          } else {
-            if (!document.contains(this.$el.hideMenuStyle)) {
-              // 不在页面，重新添加
-              document.head.appendChild(this.$el.hideMenuStyle);
+    const items: [string, () => FeatureSyncCleanupResult][] = [
+      ["dy-video-player-block-right-menu-live-not-interested", () => this.notInterested()],
+      ["dy-video-player-block-right-menu-live-report", () => this.report()],
+      ["dy-video-player-block-right-menu-live-open-blank-room", () => this.openBlankRoom()],
+    ];
+    douYinFeatureRuntime.registerMany([
+      ...items.map(([key, mountFn]) =>
+        defineMenuFeature({
+          id: `dy-video-block-right-menu-live:${key}`,
+          scope: "route",
+          keys: key,
+          matchRoute: isDouYinNonLiveIndexRoute,
+          trackValues: false,
+          mount: mountFn,
+        })
+      ),
+      defineMenuFeature({
+        id: "dy-video-block-right-menu-live:all",
+        scope: "route",
+        keys: items.map(([key]) => key),
+        mode: "and",
+        matchRoute: isDouYinNonLiveIndexRoute,
+        trackValues: false,
+        mount: () => {
+          const $style = addBlockCSS(`${this.$data.menuSelector}`);
+          this.$el.hideMenuStyle = $style ?? null;
+          return () => {
+            $style?.remove();
+            if (this.$el.hideMenuStyle === $style) {
+              this.$el.hideMenuStyle = null;
             }
-          }
-        } else {
-          // 不完全执行
-          // 移除总屏蔽css
-          if (this.$el.hideMenuStyle != null) {
-            this.$el.hideMenuStyle.remove();
-            this.$el.hideMenuStyle = null;
-          }
-        }
-      };
-      ExecMenu.forEach((item) => {
-        Panel.execMenuOnce(item.key, () => {
-          item.enable = true;
-          handleMenuBlock();
-          return item.callback();
-        });
-        Panel.addValueChangeListener(item.key, (key, newValue) => {
-          const findValue = ExecMenu.find((it) => it.key === key);
-          if (findValue) {
-            findValue.enable = Boolean(newValue);
-          }
-          handleMenuBlock();
-        });
-      });
-      handleMenuBlock();
-    });
+          };
+        },
+      }),
+    ]);
   },
   /**
    * 【屏蔽】不感兴趣

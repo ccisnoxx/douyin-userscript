@@ -7,7 +7,7 @@ import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { douYinAwemeStore } from "../aweme/AwemeStore";
 import { registerNetworkAwemeConsumer } from "../filter/DouYinVideoFilterNetwork";
-import { extractAwemeInfoFromElement } from "./DouYinPlayerRuntime";
+import { douYinPlayerRuntime } from "./DouYinPlayerRuntime";
 
 /**
  * 显示点赞、评论、收藏、分享的具体数量
@@ -67,10 +67,46 @@ export function showCompleteLikeCommentCollectShareCount() {
         }
         const $containers = collectTargetContainers(batch);
         candidateCount = $containers.length;
+        const isVideoDetail = DouYinRouter.isVideo();
+        const hasPrimaryDetailContainer =
+          isVideoDetail &&
+          ($containers.some(($item) => Boolean($item.closest('[data-e2e="video-detail"]'))) ||
+            Boolean($('[data-e2e="video-detail"] .basePlayerContainer')));
+        let appliedVideoDetailCounts = false;
+        let $detailDigg: HTMLElement | undefined | null;
+        let $detailComment: HTMLElement | undefined | null;
+        let $detailCollect: HTMLElement | undefined | null;
+        let $detailShare: HTMLElement | undefined | null;
+        if (isVideoDetail && $containers.length > 0) {
+          // 在单个视频页面，点赞、评论、收藏、分享按钮不在右侧，在视频下面；只查询一次复用给整批容器
+          $detailDigg = $(
+            '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(1) > span:not(:has(>*))'
+          );
+          $detailComment = $(
+            '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(2) > span:not(:has(>*))'
+          );
+          $detailCollect = $(
+            '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(3) > span:not(:has(>*))'
+          );
+          $detailShare = $(
+            '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(4) > span:not(:has(>*))'
+          );
+        }
         $containers.forEach(($basePlayerContainer) => {
-          const awemeInfo = extractAwemeInfoFromElement($basePlayerContainer);
+          if (isVideoDetail) {
+            if (appliedVideoDetailCounts) {
+              return;
+            }
+            if (hasPrimaryDetailContainer && !$basePlayerContainer.closest('[data-e2e="video-detail"]')) {
+              return;
+            }
+          }
+          const { awemeInfo } = douYinPlayerRuntime.resolveAwemeIdentity($basePlayerContainer);
           if (!awemeInfo) {
             return;
+          }
+          if (isVideoDetail) {
+            appliedVideoDetailCounts = true;
           }
           if (import.meta.env.DEV) {
             log.info("DOM上的的awemeInfo：", awemeInfo);
@@ -98,25 +134,15 @@ export function showCompleteLikeCommentCollectShareCount() {
             };
           }
 
-          // 在单个视频页面，点赞、评论、收藏、分享按钮不在右侧，在视频下面
           let $digg: HTMLElement | undefined | null,
             $comment: HTMLElement | undefined | null,
             $collect: HTMLElement | undefined | null,
             $share: HTMLElement | undefined | null;
-          if (DouYinRouter.isVideo()) {
-            // 所以这里单独处理
-            $digg = $(
-              '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(1) > span:not(:has(>*))'
-            );
-            $comment = $(
-              '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(2) > span:not(:has(>*))'
-            );
-            $collect = $(
-              '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(3) > span:not(:has(>*))'
-            );
-            $share = $(
-              '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(4) > span:not(:has(>*))'
-            );
+          if (isVideoDetail) {
+            $digg = $detailDigg;
+            $comment = $detailComment;
+            $collect = $detailCollect;
+            $share = $detailShare;
           } else {
             $digg = $basePlayerContainer.querySelector<HTMLElement>(
               '[data-e2e="video-player-digg"] > div:last-child:not(:has(>*))'

@@ -1,50 +1,55 @@
 import { log } from "@/env";
+import {
+  defineMenuFeature,
+  douYinFeatureRuntime,
+  isDouYinNonLiveIndexRoute,
+  type FeatureSyncCleanupResult,
+} from "@/runtime/FeatureRuntime";
 import { addBlockCSS } from "@components/env.base";
-import { Panel } from "@components/setting/panel";
 
 export const DouYinVideoPlayerBlockMouseHoverTip = {
   init() {
-    // 右侧工具栏的
-    DouYinVideoPlayerBlockMouseHoverTip_RightToolBar.init();
+    douYinFeatureRuntime.batch(() => {
+      // 右侧工具栏的
+      DouYinVideoPlayerBlockMouseHoverTip_RightToolBar.init();
 
-    // 底部工具栏的
-    DouYinVideoPlayerBlockMouseHoverTip_BottomToolBar.init();
+      // 底部工具栏的
+      DouYinVideoPlayerBlockMouseHoverTip_BottomToolBar.init();
+    });
   },
 };
 
 export const DouYinVideoPlayerBlockMouseHoverTip_RightToolBar = {
   init() {
-    Panel.execMenuOnce("dy-video-mouseHoverTip-rightToolBar-enterUserHome", () => {
-      return this.blockEnterUserHomeMouseHoverTip();
-    });
-    Panel.execMenuOnce("dy-video-mouseHoverTip-rightToolBar-follow", () => {
-      return this.blockFollowMouseHoverTip();
-    });
-    Panel.execMenuOnce("dy-video-mouseHoverTip-rightToolBar-addLike", () => {
-      return this.blockAddLikeMouseHoverTip();
-    });
-    Panel.execMenuOnce("dy-video-mouseHoverTip-rightToolBar-comment", () => {
-      return this.blockCommentMouseHoverTip();
-    });
-    Panel.execMenuOnce("dy-video-mouseHoverTip-rightToolBar-collect", () => {
-      return this.blockCollectMouseHoverTip();
-    });
-    Panel.execMenuOnce("dy-video-mouseHoverTip-rightToolBar-share", () => {
-      return this.blockShareMouseHoverTip();
-    });
-    Panel.execMenuOnce("dy-video-mouseHoverTip-rightToolBar-seeCorrelation", () => {
-      return this.blockSeeCorrelationMouseHoverTip();
-    });
-    Panel.execMenuOnce("dy-video-mouseHoverTip-rightToolBar-more", () => {
-      return this.blockMoreMouseHoverTip();
-    });
+    const bindings: [string, () => FeatureSyncCleanupResult][] = [
+      ["dy-video-mouseHoverTip-rightToolBar-enterUserHome", () => this.blockEnterUserHomeMouseHoverTip()],
+      ["dy-video-mouseHoverTip-rightToolBar-follow", () => this.blockFollowMouseHoverTip()],
+      ["dy-video-mouseHoverTip-rightToolBar-addLike", () => this.blockAddLikeMouseHoverTip()],
+      ["dy-video-mouseHoverTip-rightToolBar-comment", () => this.blockCommentMouseHoverTip()],
+      ["dy-video-mouseHoverTip-rightToolBar-collect", () => this.blockCollectMouseHoverTip()],
+      ["dy-video-mouseHoverTip-rightToolBar-share", () => this.blockShareMouseHoverTip()],
+      ["dy-video-mouseHoverTip-rightToolBar-seeCorrelation", () => this.blockSeeCorrelationMouseHoverTip()],
+      ["dy-video-mouseHoverTip-rightToolBar-more", () => this.blockMoreMouseHoverTip()],
+    ];
+    douYinFeatureRuntime.registerMany(
+      bindings.map(([key, mountFn]) =>
+        defineMenuFeature({
+          id: `dy-video-hover-tip-right:${key}`,
+          scope: "route",
+          keys: key,
+          matchRoute: isDouYinNonLiveIndexRoute,
+          trackValues: false,
+          mount: mountFn,
+        })
+      )
+    );
   },
   /**
    * 禁用进入作者主页按钮的悬浮提示
    */
   blockEnterUserHomeMouseHoverTip() {
     log.info(`禁用进入作者主页按钮的悬浮提示`);
-    return addBlockCSS(` div > div:has( >a[data-e2e="video-avatar"]) + .semi-portal`);
+    return addBlockCSS(`.positionBox div > div:has( >a[data-e2e="video-avatar"]) + .semi-portal`);
   },
   /**
    * 禁用关注按钮的悬浮提示
@@ -86,7 +91,7 @@ export const DouYinVideoPlayerBlockMouseHoverTip_RightToolBar = {
    */
   blockSeeCorrelationMouseHoverTip() {
     log.info(`禁用看相关推荐按钮的悬浮提示`);
-    return addBlockCSS(`div:has(+[data-e2e="video-play-more"]) .semi-portal`);
+    return addBlockCSS(`.positionBox div:has(+[data-e2e="video-play-more"]) .semi-portal`);
   },
   /**
    * 禁用更多按钮的悬浮提示
@@ -99,21 +104,25 @@ export const DouYinVideoPlayerBlockMouseHoverTip_RightToolBar = {
 
 export const DouYinVideoPlayerBlockMouseHoverTip_BottomToolBar = {
   init() {
-    Panel.execMenuOnce("dy-video-mouseHoverTip-bottomToolBar-automaticBroadcast", () => {
-      return this.blockAutomaticBroadcast();
-    });
-    Panel.execMenuOnce("dy-video-mouseHoverTip-bottomToolBar-clearScreen", () => {
-      return this.blockClearScreenMouseHoverTip();
-    });
-    Panel.execMenuOnce("dy-video-mouseHoverTip-bottomToolBar-watchLater", () => {
-      return this.blockWatchLaterMouseHoverTip();
-    });
-    Panel.execMenuOnce("dy-video-mouseHoverTip-bottomToolBar-pageFullScreen", () => {
-      return this.blockPageFullScreenMouseHoverTip();
-    });
-    Panel.execMenuOnce("dy-video-mouseHoverTip-bottomToolBar-fullScreen", () => {
-      return this.blockFullScreenMouseHoverTip();
-    });
+    const bindings: [string, () => FeatureSyncCleanupResult][] = [
+      ["dy-video-mouseHoverTip-bottomToolBar-automaticBroadcast", () => this.blockAutomaticBroadcast()],
+      ["dy-video-mouseHoverTip-bottomToolBar-clearScreen", () => this.blockClearScreenMouseHoverTip()],
+      ["dy-video-mouseHoverTip-bottomToolBar-watchLater", () => this.blockWatchLaterMouseHoverTip()],
+      ["dy-video-mouseHoverTip-bottomToolBar-pageFullScreen", () => this.blockPageFullScreenMouseHoverTip()],
+      ["dy-video-mouseHoverTip-bottomToolBar-fullScreen", () => this.blockFullScreenMouseHoverTip()],
+    ];
+    douYinFeatureRuntime.registerMany(
+      bindings.map(([key, mountFn]) =>
+        defineMenuFeature({
+          id: `dy-video-hover-tip-bottom:${key}`,
+          scope: "route",
+          keys: key,
+          matchRoute: isDouYinNonLiveIndexRoute,
+          trackValues: false,
+          mount: mountFn,
+        })
+      )
+    );
   },
   /**
    * 禁用自动连播按钮的悬浮提示

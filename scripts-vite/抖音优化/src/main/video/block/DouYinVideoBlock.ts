@@ -1,8 +1,15 @@
 import { addStyle, log } from "@/env";
 import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinRouter } from "@/router/DouYinRouter";
+import {
+  defineMenuFeature,
+  douYinFeatureRuntime,
+  getDouYinVideoSubRouteVariant,
+  isDouYinNonLiveIndexRoute,
+  onDomReady,
+  type FeatureSyncCleanupResult,
+} from "@/runtime/FeatureRuntime";
 import { addBlockCSS, DOMUtils } from "@components/env.base";
-import { Panel } from "@components/setting/panel";
 import { DouYinVideoBlock_BottomToolbar_PlayerComponents } from "./DouYinVideoBlock_BottomToolbar_PlayerComponents";
 import { DouYinVideoBlock_BottomToolbar_videoInfo } from "./DouYinVideoBlock_BottomToolbar_videoInfo";
 import { DouYinVideoBlock_Comment } from "./DouYinVideoBlock_Comment";
@@ -15,55 +22,58 @@ import { DouYinVideoBlock_RightToolbar } from "./DouYinVideoBlock_RightToolbar";
  */
 export const DouYinVideoBlock = {
   init() {
-    Panel.execMenuOnce("shieldRightExpandCommentButton", () => {
-      return this.blockRightExpandCommentButton();
+    douYinFeatureRuntime.batch(() => {
+      const subRouteBindings: [string, () => FeatureSyncCleanupResult][] = [
+        ["shieldSearchFloatingBar", () => this.blockSearchFloatingBar()],
+        ["shieldCloseFullScreenButton", () => this.blockCloseFullScreenButton()],
+      ];
+      const bindings: [string, (signal: AbortSignal) => FeatureSyncCleanupResult][] = [
+        ["shieldRightExpandCommentButton", () => this.blockRightExpandCommentButton()],
+        ["dy-video-blockShopInfo", () => this.blockShopInfo()],
+        ["dy-video-blockDanmaku", () => this.blockDanmaku()],
+        ["dy-video-blockStartPlayIcon", () => this.blockStartPlayIcon()],
+        ["dy-video-watchAndRemoveFullScreenTip", (signal) => this.watchAndRemoveFullScreenTip(signal)],
+        ["dy-video-blockMessage", () => this.blockMessage()],
+      ];
+      douYinFeatureRuntime.registerMany([
+        ...subRouteBindings.map(([key, mountFn]) => ({
+          id: `dy-video-block:${key}`,
+          scope: "route" as const,
+          settings: [key],
+          matchRoute: isDouYinNonLiveIndexRoute,
+          resolveStateKey: ({
+            route,
+            settings,
+          }: {
+            route: ReturnType<typeof DouYinRouter.getSnapshot>;
+            settings: { isEnabled: (k: string) => boolean };
+          }) => {
+            if (!settings.isEnabled(key)) {
+              return null;
+            }
+            return getDouYinVideoSubRouteVariant(route);
+          },
+          mount: mountFn,
+        })),
+        ...bindings.map(([key, mountFn]) =>
+          defineMenuFeature({
+            id: `dy-video-block:${key}`,
+            scope: "route",
+            keys: key,
+            matchRoute: isDouYinNonLiveIndexRoute,
+            trackValues: false,
+            mount: ({ signal }) => mountFn(signal),
+          })
+        ),
+      ]);
+      DouYinVideoBlock_BottomToolbar_videoInfo.init();
+      DouYinVideoBlock_BottomToolbar_PlayerComponents.init();
+      DouYinVideoBlock_RightToolbar.init();
+      DouYinVideoBlock_Comment.init();
+      DouYinVideoBlock_Live.init();
+      DouYinVideoBlock_RightMenu.init();
+      DouYinVideoBlock_RightMenu_Live.init();
     });
-    Panel.execMenuOnce(
-      "shieldSearchFloatingBar",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.blockSearchFloatingBar();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldCloseFullScreenButton",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.blockCloseFullScreenButton();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce("dy-video-blockShopInfo", () => {
-      return this.blockShopInfo();
-    });
-    Panel.execMenuOnce("dy-video-blockDanmaku", () => {
-      return this.blockDanmaku();
-    });
-    Panel.execMenuOnce("dy-video-blockStartPlayIcon", () => {
-      return this.blockStartPlayIcon();
-    });
-    Panel.execMenuOnce("dy-video-watchAndRemoveFullScreenTip", () => {
-      return this.watchAndRemoveFullScreenTip();
-    });
-    Panel.execMenuOnce(
-      "dy-video-blockMessage",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.blockMessage();
-      },
-      void 0,
-      true
-    );
-    DouYinVideoBlock_BottomToolbar_videoInfo.init();
-    DouYinVideoBlock_BottomToolbar_PlayerComponents.init();
-    DouYinVideoBlock_RightToolbar.init();
-    DouYinVideoBlock_Comment.init();
-    DouYinVideoBlock_Live.init();
-    DouYinVideoBlock_RightMenu.init();
-    DouYinVideoBlock_RightMenu_Live.init();
   },
   /**
    * 【屏蔽】右侧的展开评论按钮
@@ -145,8 +155,10 @@ export const DouYinVideoBlock = {
       addBlockCSS(
         // 2024.7.16
         '.playerContainer .slider-video > div > div:not([class*="douyin-player"]):has(path[d="M17.448 17.448a1.886 1.886 0 0 1-2.668 0L9 11.668l-5.78 5.78A1.886 1.886 0 1 1 .552 14.78L6.332 9 .552 3.22A1.886 1.886 0 1 1 3.22.552L9 6.332l5.78-5.78a1.886 1.886 0 1 1 2.668 2.668L11.668 9l5.78 5.78a1.886 1.886 0 0 1 0 2.668z"])',
-        // 推荐视频 - 直播的左上角关闭按钮
-        'div:has(>svg path[d="M17.448 17.448a1.886 1.886 0 0 1-2.668 0L9 11.668l-5.78 5.78A1.886 1.886 0 1 1 .552 14.78L6.332 9 .552 3.22A1.886 1.886 0 1 1 3.22.552L9 6.332l5.78-5.78a1.886 1.886 0 1 1 2.668 2.668L11.668 9l5.78 5.78a1.886 1.886 0 0 1 0 2.668z"])'
+        // 推荐视频 - 直播的左上角关闭按钮（限定在播放器/直播容器内，避免全站裸 div:has）
+        '[data-e2e="feed-live"] div:has(>svg path[d="M17.448 17.448a1.886 1.886 0 0 1-2.668 0L9 11.668l-5.78 5.78A1.886 1.886 0 1 1 .552 14.78L6.332 9 .552 3.22A1.886 1.886 0 1 1 3.22.552L9 6.332l5.78-5.78a1.886 1.886 0 1 1 2.668 2.668L11.668 9l5.78 5.78a1.886 1.886 0 0 1 0 2.668z"])',
+        '.douyin-player div:has(>svg path[d="M17.448 17.448a1.886 1.886 0 0 1-2.668 0L9 11.668l-5.78 5.78A1.886 1.886 0 1 1 .552 14.78L6.332 9 .552 3.22A1.886 1.886 0 1 1 3.22.552L9 6.332l5.78-5.78a1.886 1.886 0 1 1 2.668 2.668L11.668 9l5.78 5.78a1.886 1.886 0 0 1 0 2.668z"])',
+        '.basePlayerContainer div:has(>svg path[d="M17.448 17.448a1.886 1.886 0 0 1-2.668 0L9 11.668l-5.78 5.78A1.886 1.886 0 1 1 .552 14.78L6.332 9 .552 3.22A1.886 1.886 0 1 1 3.22.552L9 6.332l5.78-5.78a1.886 1.886 0 1 1 2.668 2.668L11.668 9l5.78 5.78a1.886 1.886 0 0 1 0 2.668z"])'
       )
     );
     if (DouYinRouter.isSearch() || DouYinRouter.isDiscover()) {
@@ -199,7 +211,7 @@ export const DouYinVideoBlock = {
   /**
    * 【屏蔽】ESC或Y可退出网页全屏
    */
-  watchAndRemoveFullScreenTip() {
+  watchAndRemoveFullScreenTip(signal?: AbortSignal) {
     log.info(`【屏蔽】ESC或Y可退出网页全屏`);
     let cleaned = false;
     let stopObserver: (() => void) | undefined;
@@ -219,8 +231,8 @@ export const DouYinVideoBlock = {
         }
       });
     };
-    DOMUtils.onReady(() => {
-      if (cleaned) {
+    const cancelDomReady = onDomReady(() => {
+      if (cleaned || signal?.aborted) {
         return;
       }
       stopObserver = DouYinMutationScheduler.register({
@@ -238,9 +250,10 @@ export const DouYinVideoBlock = {
           pathname: window.location.pathname,
         }),
       });
-    });
+    }, signal);
     return () => {
       cleaned = true;
+      cancelDomReady();
       stopObserver?.();
       stopObserver = undefined;
     };

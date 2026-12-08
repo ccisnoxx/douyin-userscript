@@ -16,7 +16,7 @@ export const DouYinVideoPlayerShortCut = {
     rateMap: DouYinVideoPlayerShortcutRegistry.rateMap,
   },
   init() {
-    this.shortCut.initGlobalKeyboardListener(this.shorCutMapOption(), {
+    return this.shortCut.initGlobalKeyboardListener(this.shorCutMapOption(), {
       capture: true,
       beforeCallBack() {
         if (DouYinRouter.isLive() || DouYinUtils.isIgnoreKeyboardTarget()) {

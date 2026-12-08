@@ -5,6 +5,116 @@ import { DouYinRouter } from "@/router/DouYinRouter";
 import { Panel } from "@components/setting/panel";
 
 export const DouYinVideoElementAutoHideInjectAttr = "data-is-inject-mouse-hide";
+export const DouYinVideoElementAutoHideRoleAttr = "data-dy-autohide-role";
+
+export type DouYinVideoElementAutoHideHoverGroup = {
+  attr: string;
+  resolveHost: (el: HTMLElement) => HTMLElement | null;
+};
+
+export type DouYinVideoElementAutoHideOptions = {
+  /** Optional role tag stamped on tracked targets (`data-dy-autohide-role`). */
+  role?: string;
+  /**
+   * Optional CSS selectors used when `delayTime > 0` (e.g. role-attribute
+   * selectors) to avoid `:has()` in dynamic opacity styles with zero FOUC.
+   */
+  delayedCssSelectors?: string[];
+  /**
+   * Optional shared hover-group sync that toggles `hoverGroup.attr="true"` on
+   * the enclosing player container while any member in the group is hovered.
+   */
+  hoverGroup?: DouYinVideoElementAutoHideHoverGroup;
+};
+
+type SharedHoverSlot = {
+  members: Set<HTMLElement>;
+  detachHostListeners: () => void;
+};
+
+const sharedHoverHosts = new WeakMap<HTMLElement, Map<string, SharedHoverSlot>>();
+
+const releaseHoverHostSlotIfEmpty = (
+  host: HTMLElement,
+  attr: string,
+  attrMap: Map<string, SharedHoverSlot>,
+  slot: SharedHoverSlot
+) => {
+  if (slot.members.size > 0) {
+    return;
+  }
+  slot.detachHostListeners();
+  attrMap.delete(attr);
+  if (host.hasAttribute(attr)) {
+    host.removeAttribute(attr);
+  }
+  if (attrMap.size === 0) {
+    sharedHoverHosts.delete(host);
+  }
+};
+
+const addHoverHostMember = (host: HTMLElement, attr: string, member: HTMLElement) => {
+  let attrMap = sharedHoverHosts.get(host);
+  if (!attrMap) {
+    attrMap = new Map<string, SharedHoverSlot>();
+    sharedHoverHosts.set(host, attrMap);
+  }
+  let slot = attrMap.get(attr);
+  if (!slot) {
+    const members = new Set<HTMLElement>();
+    const onHostMouseLeave = () => {
+      members.clear();
+      const currentAttrMap = sharedHoverHosts.get(host);
+      const currentSlot = currentAttrMap?.get(attr);
+      if (currentAttrMap && currentSlot) {
+        releaseHoverHostSlotIfEmpty(host, attr, currentAttrMap, currentSlot);
+      }
+    };
+    const onHostMouseOver = () => {
+      let changed = false;
+      members.forEach((tracked) => {
+        if (!tracked.isConnected || (typeof host.contains === "function" && !host.contains(tracked))) {
+          members.delete(tracked);
+          changed = true;
+        }
+      });
+      if (changed) {
+        const currentAttrMap = sharedHoverHosts.get(host);
+        const currentSlot = currentAttrMap?.get(attr);
+        if (currentAttrMap && currentSlot) {
+          releaseHoverHostSlotIfEmpty(host, attr, currentAttrMap, currentSlot);
+        }
+      }
+    };
+    host.addEventListener("mouseleave", onHostMouseLeave);
+    host.addEventListener("mouseover", onHostMouseOver);
+    slot = {
+      members,
+      detachHostListeners() {
+        host.removeEventListener("mouseleave", onHostMouseLeave);
+        host.removeEventListener("mouseover", onHostMouseOver);
+      },
+    };
+    attrMap.set(attr, slot);
+  }
+  slot.members.add(member);
+  if (host.getAttribute(attr) !== "true") {
+    host.setAttribute(attr, "true");
+  }
+};
+
+const removeHoverHostMember = (host: HTMLElement | null | undefined, attr: string, member: HTMLElement) => {
+  if (!host) {
+    return;
+  }
+  const attrMap = sharedHoverHosts.get(host);
+  const slot = attrMap?.get(attr);
+  if (!attrMap || !slot) {
+    return;
+  }
+  slot.members.delete(member);
+  releaseHoverHostSlotIfEmpty(host, attr, attrMap, slot);
+};
 
 const createElementAutoHideTaskId = (delayTimeKey: string, selectors: string[]) => {
   const text = `${delayTimeKey}:${selectors.join("|")}`;
@@ -29,10 +139,17 @@ export const DouYinVideoElementAutoHide = (
   candidateScan?: {
     selectors: string[];
     resolveTargets: (anchor: Element) => (HTMLElement | null)[];
-  }
+  },
+  extraOptions?: DouYinVideoElementAutoHideOptions
 ) => {
   const opacityShowAttrName = "data-opacity-show";
   const opacityHideAttrName = "data-opacity-hide";
+  const roleValue = extraOptions?.role;
+  const delayedCssSelectors =
+    extraOptions?.delayedCssSelectors && extraOptions.delayedCssSelectors.length > 0
+      ? extraOptions.delayedCssSelectors
+      : selectors;
+  const hoverGroup = extraOptions?.hoverGroup;
   const result: any[] = [];
   const delayTime = Panel.getDynamicValue<number>(delayTimeKey, Panel.getDefaultValue(delayTimeKey));
   result.push(delayTime.destory);
@@ -58,7 +175,7 @@ export const DouYinVideoElementAutoHide = (
     } else {
       // 主动添加隐藏属性才会隐藏
       return /*css*/ `
-            ${selectors.join(",")}{
+            ${delayedCssSelectors.join(",")}{
                 transition: opacity .3s linear !important;
 
                 &[${opacityHideAttrName}]{
@@ -76,19 +193,26 @@ export const DouYinVideoElementAutoHide = (
   };
   const $style = addStyle(hideCSSText());
   result.push($style);
-  const listenerId = Panel.addValueChangeListener(delayTimeKey, (key, newValue) => {
-    DOMUtils.html($style, hideCSSText(newValue));
+  type ElementAutoHideState = {
+    timerId?: ReturnType<typeof setTimeout>;
+    pendingHide: boolean;
+    show: () => void;
+    hide: (isEnableDelayTime?: boolean, overrideDelayTime?: number) => void;
+    reschedule: (nextDelayTime: number) => void;
+    cleanup: () => void;
+  };
+  const elementStates = new Map<HTMLElement, ElementAutoHideState>();
+  const listenerId = Panel.addValueChangeListener(delayTimeKey, (_key, newValue) => {
+    const normalizedDelay =
+      typeof newValue === "number" && Number.isFinite(newValue) ? Math.max(0, newValue) : (delayTime.value ?? 0);
+    DOMUtils.html($style, hideCSSText(normalizedDelay));
+    [...elementStates.values()].forEach((state) => {
+      state.reschedule(normalizedDelay);
+    });
   });
   result.push(() => {
     Panel.removeValueChangeListener(listenerId);
   });
-  type ElementAutoHideState = {
-    timerId?: ReturnType<typeof setTimeout>;
-    show: () => void;
-    hide: (isEnableDelayTime?: boolean) => void;
-    cleanup: () => void;
-  };
-  const elementStates = new Map<HTMLElement, ElementAutoHideState>();
   const observerTarget = document.body || document.documentElement;
   const uninjectedSelectors = selectors.map(
     (selector) => `${selector.trim()}:not([${DouYinVideoElementAutoHideInjectAttr}])`
@@ -114,8 +238,13 @@ export const DouYinVideoElementAutoHide = (
             }
             if (!target.hasAttribute(DouYinVideoElementAutoHideInjectAttr) && target.matches(uninjectedSelector)) {
               target.setAttribute(DouYinVideoElementAutoHideInjectAttr, "");
+              if (roleValue && target.getAttribute(DouYinVideoElementAutoHideRoleAttr) !== roleValue) {
+                target.setAttribute(DouYinVideoElementAutoHideRoleAttr, roleValue);
+              }
               state.show();
               state.hide(true);
+            } else if (roleValue && target.getAttribute(DouYinVideoElementAutoHideRoleAttr) !== roleValue) {
+              target.setAttribute(DouYinVideoElementAutoHideRoleAttr, roleValue);
             }
           }
         })
@@ -125,10 +254,14 @@ export const DouYinVideoElementAutoHide = (
       DouYinPerformance.measure("player.observer.elementAutoHide.intersection", () => {
         for (let index = 0; index < entries.length; index++) {
           const entry = entries[index];
+          const target = entry.target as HTMLElement;
           if (!entry.isIntersecting) {
+            if (!target.isConnected) {
+              elementStates.get(target)?.cleanup();
+            }
             continue;
           }
-          const state = elementStates.get(entry.target as HTMLElement);
+          const state = elementStates.get(target);
           if (!state) {
             continue;
           }
@@ -205,6 +338,9 @@ export const DouYinVideoElementAutoHide = (
           if (existingState) {
             // Reused element whose injected attribute was stripped by React re-render.
             $el.setAttribute(DouYinVideoElementAutoHideInjectAttr, "");
+            if (roleValue && $el.getAttribute(DouYinVideoElementAutoHideRoleAttr) !== roleValue) {
+              $el.setAttribute(DouYinVideoElementAutoHideRoleAttr, roleValue);
+            }
             existingState.show();
             existingState.hide(true);
             return;
@@ -212,11 +348,44 @@ export const DouYinVideoElementAutoHide = (
           if ($el.querySelector(`[${DouYinVideoElementAutoHideInjectAttr}]`)) return;
           if ($el.closest(`[${DouYinVideoElementAutoHideInjectAttr}]`)) return;
           $el.setAttribute(DouYinVideoElementAutoHideInjectAttr, "");
+          if (roleValue && $el.getAttribute(DouYinVideoElementAutoHideRoleAttr) !== roleValue) {
+            $el.setAttribute(DouYinVideoElementAutoHideRoleAttr, roleValue);
+          }
+
+          let activeHoverHost: HTMLElement | null = null;
+          let onMouseEnter: (() => void) | undefined;
+          let onMouseLeave: (() => void) | undefined;
+          if (hoverGroup) {
+            onMouseEnter = () => {
+              if (!$el.isConnected) {
+                return;
+              }
+              const nextHost = hoverGroup.resolveHost($el);
+              if (activeHoverHost && activeHoverHost !== nextHost) {
+                removeHoverHostMember(activeHoverHost, hoverGroup.attr, $el);
+              }
+              activeHoverHost = nextHost;
+              if (nextHost) {
+                addHoverHostMember(nextHost, hoverGroup.attr, $el);
+              }
+            };
+            onMouseLeave = () => {
+              if (activeHoverHost) {
+                removeHoverHostMember(activeHoverHost, hoverGroup.attr, $el);
+                activeHoverHost = null;
+              }
+            };
+            $el.addEventListener("mouseenter", onMouseEnter);
+            $el.addEventListener("mouseleave", onMouseLeave);
+          }
 
           const state: ElementAutoHideState = {
             timerId: undefined,
+            pendingHide: false,
             show() {
               clearTimeout(state.timerId);
+              state.timerId = undefined;
+              state.pendingHide = false;
               if (delayTime.value === 0) {
                 // 默认隐藏的，强制显示
                 $el.setAttribute(opacityShowAttrName, "");
@@ -227,17 +396,24 @@ export const DouYinVideoElementAutoHide = (
                 $el.setAttribute(opacityShowAttrName, "");
               }
             },
-            hide(isEnableDelayTime: boolean = false) {
+            hide(isEnableDelayTime: boolean = false, overrideDelayTime?: number) {
               clearTimeout(state.timerId);
-              if (isEnableDelayTime) {
+              state.timerId = undefined;
+              const effectiveDelay = overrideDelayTime ?? delayTime.value ?? 0;
+              if (isEnableDelayTime && effectiveDelay > 0) {
+                state.pendingHide = true;
                 state.timerId = setTimeout(() => {
-                  state.hide(!isEnableDelayTime);
-                }, delayTime.value);
+                  state.timerId = undefined;
+                  state.pendingHide = false;
+                  state.hide(false, delayTime.value ?? 0);
+                }, effectiveDelay);
                 return;
               }
-              if (delayTime.value === 0) {
+              state.pendingHide = false;
+              if (effectiveDelay <= 0) {
                 // 这个是默认隐藏，移除显示的
                 $el.removeAttribute(opacityShowAttrName);
+                $el.removeAttribute(opacityHideAttrName);
               } else {
                 // 隐藏
                 $el.setAttribute(opacityHideAttrName, "");
@@ -245,10 +421,42 @@ export const DouYinVideoElementAutoHide = (
                 $el.removeAttribute(opacityShowAttrName);
               }
             },
+            reschedule(nextDelayTime: number) {
+              if (!$el.isConnected) {
+                state.cleanup();
+                return;
+              }
+              if (state.pendingHide) {
+                state.hide(nextDelayTime > 0, nextDelayTime);
+              } else if (!$el.hasAttribute(opacityShowAttrName)) {
+                if (nextDelayTime <= 0) {
+                  $el.removeAttribute(opacityHideAttrName);
+                } else {
+                  $el.setAttribute(opacityHideAttrName, "");
+                }
+              }
+            },
             cleanup() {
               clearTimeout(state.timerId);
+              state.timerId = undefined;
+              state.pendingHide = false;
+              if (hoverGroup) {
+                if (onMouseEnter) {
+                  $el.removeEventListener("mouseenter", onMouseEnter);
+                }
+                if (onMouseLeave) {
+                  $el.removeEventListener("mouseleave", onMouseLeave);
+                }
+                if (activeHoverHost) {
+                  removeHoverHostMember(activeHoverHost, hoverGroup.attr, $el);
+                  activeHoverHost = null;
+                }
+              }
               sharedInterObserver.unobserve($el);
               $el.removeAttribute(DouYinVideoElementAutoHideInjectAttr);
+              if (roleValue) {
+                $el.removeAttribute(DouYinVideoElementAutoHideRoleAttr);
+              }
               $el.removeAttribute(opacityShowAttrName);
               $el.removeAttribute(opacityHideAttrName);
               elementStates.delete($el);
@@ -258,7 +466,9 @@ export const DouYinVideoElementAutoHide = (
           sharedInterObserver.observe($el);
           attrRestoreObserver?.observe($el, {
             attributes: true,
-            attributeFilter: [DouYinVideoElementAutoHideInjectAttr],
+            attributeFilter: roleValue
+              ? [DouYinVideoElementAutoHideInjectAttr, DouYinVideoElementAutoHideRoleAttr]
+              : [DouYinVideoElementAutoHideInjectAttr],
           });
         });
       },

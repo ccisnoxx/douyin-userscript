@@ -7,29 +7,86 @@ import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { DouYinUtils } from "@/utils/DouYinUtils";
 import Qmsg from "qmsg";
+import { douYinPlayerRuntime } from "./DouYinPlayerRuntime";
+
+// Avoid regex lookbehind (`(?<!...)`) so Safari < 16.4 can parse the userscript safely.
+const COMMENT_TIME_PATTERN = /(\d{1,2}:[0-5]\d:[0-5]\d|[0-5]?\d:[0-5]\d)/g;
+
+const isAsciiDigit = (char: string | undefined): boolean => {
+  return char != null && char >= "0" && char <= "9";
+};
+
+const isValidCommentTimeBoundary = (text: string, start: number, end: number): boolean => {
+  const prevChar = start > 0 ? text[start - 1] : undefined;
+  if (isAsciiDigit(prevChar)) {
+    return false;
+  }
+  // Reject numeric colon chains like `2024:01:02` or `123:05:10`, while allowing `高能:01:23` or `BGM:01:23`.
+  if (prevChar === ":" && start > 1 && isAsciiDigit(text[start - 2])) {
+    return false;
+  }
+  const nextChar = end < text.length ? text[end] : undefined;
+  if (isAsciiDigit(nextChar)) {
+    return false;
+  }
+  // Reject trailing numeric colon chains like `12:34:56:78`, `12:34:60`, `12:34:5`, while allowing `01:23:绝了`.
+  if (nextChar === ":" && end + 1 < text.length && isAsciiDigit(text[end + 1])) {
+    return false;
+  }
+  return true;
+};
+
+export type CommentTimeMatch = {
+  text: string;
+  start: number;
+  end: number;
+  seconds: number;
+};
+
+export const findCommentTimeMatches = (text: string): CommentTimeMatch[] => {
+  const matches: CommentTimeMatch[] = [];
+  COMMENT_TIME_PATTERN.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = COMMENT_TIME_PATTERN.exec(text)) !== null) {
+    const matchedText = match[1];
+    const start = match.index;
+    const end = start + matchedText.length;
+    if (!isValidCommentTimeBoundary(text, start, end)) {
+      continue;
+    }
+    const seconds = parseCommentTimestampSeconds(matchedText);
+    if (typeof seconds !== "number" || Number.isNaN(seconds)) {
+      continue;
+    }
+    matches.push({
+      text: matchedText,
+      start,
+      end,
+      seconds,
+    });
+  }
+  return matches;
+};
+
+export const parseCommentTimestampSeconds = (time: string): number | undefined => {
+  const timeArr = time.split(":");
+  if (timeArr.length !== 2 && timeArr.length !== 3) {
+    return undefined;
+  }
+  const second = parseInt(timeArr[timeArr.length - 1], 10);
+  const minute = parseInt(timeArr[timeArr.length - 2], 10);
+  const hour = timeArr.length === 3 ? parseInt(timeArr[0], 10) : 0;
+  if (Number.isNaN(second) || Number.isNaN(minute) || Number.isNaN(hour)) {
+    return undefined;
+  }
+  return hour * 60 * 60 + minute * 60 + second;
+};
 
 /**
  * 评论区时间可跳转
  */
 export function commentTimeJump() {
   log.info(`评论区时间可跳转`);
-  const transformTime = (time: string) => {
-    const timeArr = time.split(":");
-    if (timeArr.length !== 2 && timeArr.length !== 3) {
-      return;
-    }
-    const second = parseInt(timeArr[timeArr.length - 1]);
-    const minute = parseInt(timeArr[timeArr.length - 2]);
-    const hour = timeArr.length === 3 ? parseInt(timeArr[0]) : 0;
-    const timeStamp = hour * 60 * 60 + minute * 60 + second;
-    return timeStamp;
-  };
-
-  // 更全面的时间正则表达式匹配
-  const timePatterns = [
-    /(\d{1,2}:[0-5][0-9]:[0-5][0-9])/g, // HH:MM:SS
-    /([0-5]{0,1}[0-9]:[0-5][0-9])/g, // MM:SS
-  ]; // 处理单个评论元素
   const TIME_WRAPPER_ATTR = "data-dy-time-wrapper";
   // 处理单个评论元素或评论内新增子树（兼容复用节点与展开回复）
   const processCommentSubtree = ($root: Element, markProcessedTarget?: Element) => {
@@ -48,12 +105,7 @@ export function commentTimeJump() {
           return NodeFilter.FILTER_REJECT;
         }
         const text = node.textContent || "";
-        const result = timePatterns.some((pattern) => {
-          pattern.lastIndex = 0;
-          return pattern.test(text);
-        })
-          ? NodeFilter.FILTER_ACCEPT
-          : NodeFilter.FILTER_REJECT;
+        const result = findCommentTimeMatches(text).length > 0 ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
         if (result === NodeFilter.FILTER_ACCEPT) {
           if (node.parentElement?.closest("[data-click-from='title']")) {
             // 忽略用户名里包含的时间
@@ -71,42 +123,40 @@ export function commentTimeJump() {
     }
 
     textNodes.forEach((textNode) => {
-      let originalText = textNode.textContent || "";
-
-      // 检查是否包含时间模式
-      let hasTimeMatch = false;
-      let processedText = originalText;
-
-      timePatterns.forEach((pattern) => {
-        pattern.lastIndex = 0;
-        processedText = processedText.replace(pattern, (match) => {
-          const timestamp = transformTime(match);
-          if (typeof timestamp === "number" && !isNaN(timestamp)) {
-            hasTimeMatch = true;
-            return /*html*/ `<span class="dy-comment-time" data-time="${timestamp}" data-type="gm-script">${match}</span>`;
-          }
-          return match;
-        });
-      });
-
-      // 只有当文本实际发生变化时才替换
-      if (hasTimeMatch && processedText !== originalText) {
-        const wrapper = DOMUtils.createElement(
-          "span",
-          {
-            innerHTML: processedText,
-          },
-          {
-            [TIME_WRAPPER_ATTR]: "true",
-          }
-        );
-
-        const parent = textNode.parentNode;
-        if (parent) {
-          parent.replaceChild(wrapper, textNode);
-          replacedTextNodeCount++;
-        }
+      const originalText = textNode.textContent || "";
+      const parent = textNode.parentNode;
+      if (!parent) {
+        return;
       }
+
+      // Build safe DOM nodes via createTextNode / textContent (never innerHTML) to prevent XSS
+      // and match HH:MM:SS before MM:SS in a single pass to prevent double-wrapping.
+      const timeMatches = findCommentTimeMatches(originalText);
+      if (timeMatches.length === 0) {
+        return;
+      }
+      const wrapper = document.createElement("span");
+      wrapper.setAttribute(TIME_WRAPPER_ATTR, "true");
+      let lastIndex = 0;
+      for (let index = 0; index < timeMatches.length; index++) {
+        const item = timeMatches[index];
+        if (item.start > lastIndex) {
+          wrapper.appendChild(document.createTextNode(originalText.slice(lastIndex, item.start)));
+        }
+        const $time = document.createElement("span");
+        $time.className = "dy-comment-time";
+        $time.setAttribute("data-time", String(item.seconds));
+        $time.setAttribute("data-type", "gm-script");
+        $time.textContent = item.text;
+        wrapper.appendChild($time);
+        lastIndex = item.end;
+      }
+
+      if (lastIndex < originalText.length) {
+        wrapper.appendChild(document.createTextNode(originalText.slice(lastIndex)));
+      }
+      parent.replaceChild(wrapper, textNode);
+      replacedTextNodeCount++;
     });
     return replacedTextNodeCount;
   };
@@ -114,24 +164,23 @@ export function commentTimeJump() {
   const handleTimeClick = (event: PointerEvent | MouseEvent, $click: HTMLElement) => {
     DOMUtils.preventEvent(event);
     const timeStr = $click.getAttribute("data-time") || "0";
-    const jumpTimeDuration = parseInt(timeStr);
+    const jumpTimeDuration = parseInt(timeStr, 10);
     if (!isNaN(jumpTimeDuration) && jumpTimeDuration >= 0) {
       let $video: HTMLVideoElement | null = null;
+      let $videoContainer: Element | null = null;
       if (DouYinRouter.isVideo()) {
         // 单个video下
-        const $videoContainer = $click.closest('[data-e2e="video-detail"]');
-        if (!$videoContainer) {
-          Qmsg.error("未找到视频容器");
-          return;
-        }
-        $video = $videoContainer.querySelector<HTMLVideoElement>('[data-e2e="player-container"] video');
+        $videoContainer = $click.closest('[data-e2e="video-detail"]');
+        $video = $videoContainer?.querySelector<HTMLVideoElement>('[data-e2e="player-container"] video') ?? null;
       } else {
-        const $videoContainer = $click.closest(".sliderVideo") || $click.closest('[data-e2e="feed-active-video"]');
-        if (!$videoContainer) {
-          Qmsg.error("未找到视频容器");
-          return;
-        }
-        $video = $videoContainer.querySelector<HTMLVideoElement>("video");
+        // Single closest() picks the nearest enclosing slide so an active slide inside #slideMode wins over outer #slideMode.
+        $videoContainer = $click.closest('[data-e2e="feed-active-video"], #sliderVideo, .sliderVideo, #slideMode');
+        $video = $videoContainer?.querySelector<HTMLVideoElement>("video") ?? null;
+      }
+      // Only fall back to active player runtime when the comment lives outside any slide/detail container (e.g. external portal);
+      // if a slide container matched without a <video> (e.g. image/note slide), never seek an unrelated background video.
+      if (!$video && !$videoContainer) {
+        $video = douYinPlayerRuntime.resolveCurrent()?.video ?? null;
       }
       if (!$video) {
         Qmsg.error("未找到视频元素");
@@ -228,8 +277,9 @@ export function commentTimeJump() {
     () => {
       listener.off();
       stopObserver();
-      $$('[data-e2e="comment-item"] .dy-comment-time').forEach(($time) => {
-        DOMUtils.html($time, DOMUtils.text($time));
+      $$(`[data-e2e="comment-item"] [${TIME_WRAPPER_ATTR}]`).forEach(($wrapper) => {
+        const text = $wrapper.textContent ?? "";
+        $wrapper.parentNode?.replaceChild(document.createTextNode(text), $wrapper);
       });
       $$('[data-e2e="comment-item"][data-dy-time-processed]').forEach(($comment) => {
         $comment.removeAttribute("data-dy-time-processed");

@@ -1,12 +1,17 @@
 import { $, $$, addStyle, DOMUtils, log, utils } from "@/env";
-import { DouYin } from "@/main/DouYin";
 import { DouYinGestureBackHashConfig } from "@/main/DouYinGestureBackConfig";
 import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
+import {
+  defineMenuFeature,
+  douYinFeatureRuntime,
+  isDouYinNonLiveIndexRoute,
+  onDomReady,
+} from "@/runtime/FeatureRuntime";
 import { DouYinUtils } from "@/utils/DouYinUtils";
+import { ViewportMetaManager } from "@/utils/ViewportMetaManager";
 import { addBlockCSS } from "@components/env.base";
-import { Panel } from "@components/setting/panel";
 import { GestureBack } from "@components/utils/GestureBack";
 import Qmsg from "qmsg";
 import MobileCSS from "../css/mobile.css?raw";
@@ -15,49 +20,56 @@ import { DouYinVideoPlayerSettingRegistry } from "./DouYinVideoPlayerSettingsReg
 
 export const DouYinVideoMobileMode = {
   init() {
-    Panel.execMenuOnce(
-      [DouYinVideoPlayerSettingRegistry.mobileMode.key, DouYinVideoPlayerSettingRegistry.changeCommentToBottom.key],
-      () => {
-        return this.changeCommentToBottom();
-      }
-    );
-    Panel.execMenuOnce(
-      [DouYinVideoPlayerSettingRegistry.mobileMode.key, DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.key],
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.gestureBackCloseComment();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      [DouYinVideoPlayerSettingRegistry.mobileMode.key, DouYinVideoPlayerSettingRegistry.repairProgressBar.key],
-      () => {
-        const result: any[] = [];
-        Panel.onceExec(DouYinVideoPlayerSettingRegistry.repairProgressBar.key, () => {
-          result.push(...this.repairVideoProgressBar());
-        });
-        return result;
-      }
-    );
-    DOMUtils.onReady(() => {
-      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.mobileMode.key, () => {
-        return this.mobileMode();
-      });
-    });
+    douYinFeatureRuntime.registerMany([
+      defineMenuFeature({
+        id: "dy-video-mobile-change-comment-to-bottom",
+        scope: "route",
+        keys: [
+          DouYinVideoPlayerSettingRegistry.mobileMode.key,
+          DouYinVideoPlayerSettingRegistry.changeCommentToBottom.key,
+        ],
+        matchRoute: isDouYinNonLiveIndexRoute,
+        trackValues: false,
+        mount: () => this.changeCommentToBottom(),
+      }),
+      defineMenuFeature({
+        id: "dy-video-mobile-gesture-back-close-comment",
+        scope: "route",
+        keys: [
+          DouYinVideoPlayerSettingRegistry.mobileMode.key,
+          DouYinVideoPlayerSettingRegistry.gestureBackCloseComment.key,
+        ],
+        matchRoute: isDouYinNonLiveIndexRoute,
+        trackValues: false,
+        mount: () => this.gestureBackCloseComment(),
+      }),
+      defineMenuFeature({
+        id: "dy-video-mobile-repair-progress-bar",
+        scope: "route",
+        keys: [DouYinVideoPlayerSettingRegistry.mobileMode.key, DouYinVideoPlayerSettingRegistry.repairProgressBar.key],
+        matchRoute: isDouYinNonLiveIndexRoute,
+        trackValues: false,
+        mount: ({ signal }) => this.repairVideoProgressBar(signal),
+      }),
+      defineMenuFeature({
+        id: "dy-video-mobile-mode",
+        scope: "route",
+        keys: DouYinVideoPlayerSettingRegistry.mobileMode.key,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        waitDomReady: true,
+        trackValues: false,
+        mount: ({ signal }) => this.mobileMode(signal),
+      }),
+    ]);
   },
   /**
    * 手机模式
    */
-  mobileMode() {
+  mobileMode(signal?: AbortSignal) {
     log.info("启用手机模式");
-    const result: any[] = [];
-    DouYin.initialScale();
+    const result: any[] = [ViewportMetaManager.acquire("mobileMode", signal)];
     /* 屏蔽底部视频工具栏右侧的?帮助反馈按钮 */
     result.push(addBlockCSS("img#douyin-temp-sidebar")!, addStyle(MobileCSS));
-    Panel.onceExec(DouYinVideoPlayerSettingRegistry.repairProgressBar.key, () => {
-      result.push(...this.repairVideoProgressBar());
-    });
     // 选择器已严格限定到 [data-e2e="video-detail"]，直接常驻注入以兼容 SPA 跳转视频详情页
     result.push(
       addStyle(/*css*/ `
@@ -81,7 +93,7 @@ export const DouYinVideoMobileMode = {
    */
   changeCommentToBottom() {
     log.info("自适应评论区");
-    const results: (HTMLStyleElement | Function)[] = [
+    const results: (HTMLStyleElement | (() => void))[] = [
       /* 2024.5.27 dy更名videoSideBar=>videoSideCard */
       addStyle(/*css*/ `
       /* 竖屏样式 */
@@ -129,16 +141,25 @@ export const DouYinVideoMobileMode = {
       '#sliderVideo[data-e2e="feed-active-video"]',
       '#slideMode[data-e2e="feed-active-video"]',
     ];
+    const COMMENT_OPEN_ATTR = "data-dy-comment-open";
     let activeCommentEl: HTMLElement | null = null;
+    let activeFeedVideoEl: HTMLElement | null = null;
     let viewportSyncRafId: number | undefined;
     const clearActiveCommentShow = (fullCleanup: boolean = false) => {
       if (activeCommentEl) {
         activeCommentEl.removeAttribute("data-comment-show");
         activeCommentEl = null;
       }
+      if (activeFeedVideoEl) {
+        activeFeedVideoEl.removeAttribute(COMMENT_OPEN_ATTR);
+        activeFeedVideoEl = null;
+      }
       if (fullCleanup) {
         $$("[data-comment-show]").forEach(($el) => {
           $el.removeAttribute("data-comment-show");
+        });
+        $$(`[${COMMENT_OPEN_ATTR}]`).forEach(($el) => {
+          $el.removeAttribute(COMMENT_OPEN_ATTR);
         });
       }
     };
@@ -181,7 +202,16 @@ export const DouYinVideoMobileMode = {
             activeCommentEl = null;
           }
           if (!$comment) {
+            if (activeFeedVideoEl) {
+              activeFeedVideoEl.removeAttribute(COMMENT_OPEN_ATTR);
+              activeFeedVideoEl = null;
+            }
             return;
+          }
+          const $feedVideo = $comment.closest<HTMLElement>('[data-e2e="feed-active-video"]');
+          if (activeFeedVideoEl && activeFeedVideoEl !== $feedVideo) {
+            activeFeedVideoEl.removeAttribute(COMMENT_OPEN_ATTR);
+            activeFeedVideoEl = null;
           }
           const width = DOMUtils.width($comment, true);
           const opacity = DOMUtils.css($comment, "opacity");
@@ -190,14 +220,24 @@ export const DouYinVideoMobileMode = {
             if (!$comment.hasAttribute("data-comment-show")) {
               $comment.setAttribute("data-comment-show", "");
             }
+            if ($feedVideo && $feedVideo.getAttribute(COMMENT_OPEN_ATTR) !== "true") {
+              $feedVideo.setAttribute(COMMENT_OPEN_ATTR, "true");
+            }
             activeCommentEl = $comment;
+            activeFeedVideoEl = $feedVideo;
           } else {
             // 不可见
             if ($comment.hasAttribute("data-comment-show")) {
               $comment.removeAttribute("data-comment-show");
             }
+            if ($feedVideo && $feedVideo.hasAttribute(COMMENT_OPEN_ATTR)) {
+              $feedVideo.removeAttribute(COMMENT_OPEN_ATTR);
+            }
             if (activeCommentEl === $comment) {
               activeCommentEl = null;
+            }
+            if (activeFeedVideoEl === $feedVideo) {
+              activeFeedVideoEl = null;
             }
           }
         },
@@ -354,7 +394,7 @@ export const DouYinVideoMobileMode = {
   /**
    * 修复进度条按钮
    */
-  repairVideoProgressBar() {
+  repairVideoProgressBar(signal?: AbortSignal) {
     log.info("修复进度条按钮");
     const result: any[] = [
       addStyle(/*css*/ `
@@ -368,26 +408,19 @@ export const DouYinVideoMobileMode = {
           }
           `),
     ];
-    const mobileMode = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.mobileMode.key);
-    const repairProgressBar = Panel.getDynamicValue(DouYinVideoPlayerSettingRegistry.repairProgressBar.key);
-    result.push(mobileMode.destory, repairProgressBar.destory);
     let cleaned = false;
     let touchStartOff: (() => void) | undefined;
     let touchEndOff: (() => void) | undefined;
+    let cancelDomReady: (() => void) | undefined;
     result.push(() => {
       cleaned = true;
+      cancelDomReady?.();
+      cancelDomReady = undefined;
       touchStartOff?.();
       touchEndOff?.();
       touchStartOff = undefined;
       touchEndOff = undefined;
-      Panel.deleteOnceExec(DouYinVideoPlayerSettingRegistry.repairProgressBar.key);
     });
-    /**
-     * 检测是否启用
-     */
-    const checkEnable = () => {
-      return mobileMode.value || repairProgressBar.value;
-    };
     const isMobile = () => {
       if (DouYinUtils.isVerticalScreen()) {
         // 竖屏
@@ -397,8 +430,8 @@ export const DouYinVideoMobileMode = {
         return window.innerHeight <= 600;
       }
     };
-    DOMUtils.onReady(() => {
-      if (cleaned) {
+    cancelDomReady = onDomReady(() => {
+      if (cleaned || signal?.aborted) {
         return;
       }
       // 让拖拽进度条的按钮拖拽时修改进度条高度
@@ -406,9 +439,8 @@ export const DouYinVideoMobileMode = {
         document.body,
         "touchstart",
         "xg-progress",
-        (event, $click) => {
-          if (!checkEnable()) return;
-          if (!isMobile()) return;
+        (_event, $click) => {
+          if (cleaned || !isMobile()) return;
           const $xg_outer = $click.querySelector<HTMLElement>("xg-outer");
           if ($xg_outer) {
             $xg_outer.style.height = "6px";
@@ -416,6 +448,7 @@ export const DouYinVideoMobileMode = {
         },
         {
           capture: true,
+          passive: true,
           overrideTarget: false,
         }
       );
@@ -424,9 +457,8 @@ export const DouYinVideoMobileMode = {
         document.body,
         "touchend",
         "xg-progress",
-        (event, $click) => {
-          if (!checkEnable()) return;
-          if (!isMobile()) return;
+        (_event, $click) => {
+          if (cleaned || !isMobile()) return;
           const $xg_outer = $click.querySelector<HTMLElement>("xg-outer");
           if ($xg_outer) {
             $xg_outer.style.height = "";
@@ -434,6 +466,7 @@ export const DouYinVideoMobileMode = {
         },
         {
           capture: true,
+          passive: true,
           overrideTarget: false,
         }
       );

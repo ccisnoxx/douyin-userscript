@@ -1,157 +1,52 @@
 import { addStyle, log } from "@/env";
-import { DouYinRouter } from "@/router/DouYinRouter";
+import {
+  defineMenuFeature,
+  douYinFeatureRuntime,
+  isDouYinNonLiveIndexRoute,
+  type FeatureSyncCleanupResult,
+} from "@/runtime/FeatureRuntime";
 import { addBlockCSS } from "@components/env.base";
-import { Panel } from "@components/setting/panel";
 import { removeStyleBottom } from "../player/DouYinVideoPlayerStyles";
+import {
+  acquirePlayerBlockRole,
+  PLAYER_BLOCK_ATTR,
+  PLAYER_BLOCK_VIDEO_INFO_SLIDER_HOST_ATTR,
+} from "./PlayerBlockAttributeSync";
 
 /**
  * 底部工具栏 - 播放器组件
  */
 export const DouYinVideoBlock_BottomToolbar_PlayerComponents = {
   init() {
-    Panel.execMenuOnce(
-      "shieldBottomVideoToolBar",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.blockBottomVideoToolBar();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldBottomVideoToolBar-play",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.blockPlay();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldBottomVideoToolBar-refresh",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.blockRefresh();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldBottomVideoToolBar-time",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.blockTime();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldBottomVideoToolbar-blockChapterContainer",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.blockChapterContainer();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldBottomVideoToolbarDanmuContainer",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.blockBottomVideoToolbarDanmuContainer();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldBottomVideoToolbar-autoPlay",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.autoPlay();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldBottomVideoToolbar-aiNotes",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.aiNotes();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldBottomVideoToolbar-clearScreen",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.clearScreen();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldBottomVideoToolbar-playclarity",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.playclarity();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldBottomVideoToolbar-playback",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.playback();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldBottomVideoToolbar-watchLater",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.watchLater();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldBottomVideoToolbar-miniMode",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.miniMode();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldBottomVideoToolbar-volume",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.volume();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldBottomVideoToolbar-pageFullScreen",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.pageFullScreen();
-      },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      "shieldBottomVideoToolbar-fullScreen",
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return this.fullScreen();
-      },
-      void 0,
-      true
+    const bindings: [string, () => FeatureSyncCleanupResult][] = [
+      ["shieldBottomVideoToolBar", () => this.blockBottomVideoToolBar()],
+      ["shieldBottomVideoToolBar-play", () => this.blockPlay()],
+      ["shieldBottomVideoToolBar-refresh", () => this.blockRefresh()],
+      ["shieldBottomVideoToolBar-time", () => this.blockTime()],
+      ["shieldBottomVideoToolbar-blockChapterContainer", () => this.blockChapterContainer()],
+      ["shieldBottomVideoToolbarDanmuContainer", () => this.blockBottomVideoToolbarDanmuContainer()],
+      ["shieldBottomVideoToolbar-autoPlay", () => this.autoPlay()],
+      ["shieldBottomVideoToolbar-aiNotes", () => this.aiNotes()],
+      ["shieldBottomVideoToolbar-clearScreen", () => this.clearScreen()],
+      ["shieldBottomVideoToolbar-playclarity", () => this.playclarity()],
+      ["shieldBottomVideoToolbar-playback", () => this.playback()],
+      ["shieldBottomVideoToolbar-watchLater", () => this.watchLater()],
+      ["shieldBottomVideoToolbar-miniMode", () => this.miniMode()],
+      ["shieldBottomVideoToolbar-volume", () => this.volume()],
+      ["shieldBottomVideoToolbar-pageFullScreen", () => this.pageFullScreen()],
+      ["shieldBottomVideoToolbar-fullScreen", () => this.fullScreen()],
+    ];
+    douYinFeatureRuntime.registerMany(
+      bindings.map(([key, mountFn]) =>
+        defineMenuFeature({
+          id: `dy-video-block-bottom-player:${key}`,
+          scope: "route",
+          keys: key,
+          matchRoute: isDouYinNonLiveIndexRoute,
+          trackValues: false,
+          mount: mountFn,
+        })
+      )
     );
   },
   /**
@@ -160,13 +55,14 @@ export const DouYinVideoBlock_BottomToolbar_PlayerComponents = {
   blockBottomVideoToolBar() {
     log.info("【屏蔽】播放器组件");
     return [
+      acquirePlayerBlockRole("video-info-wrap-host"),
       addBlockCSS("xg-controls.xgplayer-controls", ".douyin-player-controls"),
       // 修复屏蔽后视频信息区域未沉底
-      removeStyleBottom(),
+      ...removeStyleBottom(),
       addStyle(/*css*/ `
-        /* 视频信息往下移 */
-			  #sliderVideo[data-e2e="feed-active-video"] div:has( > div > #video-info-wrap),
-        div:has(> #video-info-wrap),
+        /* 视频信息往下移（通过 PlayerBlockAttributeSync 同步宿主属性，避免高频 :has(#video-info-wrap)） */
+			  [${PLAYER_BLOCK_ATTR["video-info-wrap-host"]}="true"],
+			  #sliderVideo[data-e2e="feed-active-video"] [${PLAYER_BLOCK_VIDEO_INFO_SLIDER_HOST_ATTR}="true"],
         /* 右侧的 点赞、评论、收藏、分享下移 */
         .positionBox,
         /* 直播间的信息往下移 */

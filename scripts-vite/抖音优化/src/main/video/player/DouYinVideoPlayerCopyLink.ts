@@ -4,6 +4,7 @@
 import { DOMUtils, log, utils } from "@/env";
 import Qmsg from "qmsg";
 import type { DouYinVideoAwemeInfoWithDOM } from "../../../../types/DouYinVideoType";
+import { douYinPlayerRuntime } from "./DouYinPlayerRuntime";
 
 /**
  * 修改页面的分享-复制链接
@@ -18,11 +19,16 @@ export function hookCopyLinkButton() {
       DOMUtils.preventEvent(event);
       const $click = selectorTarget;
       const rectFiber = utils.getReactInstance($click.parentElement as HTMLElement)?.reactFiber;
-      if (!rectFiber) {
-        Qmsg.error("获取rectFiber属性失败");
-        return;
+      const buttonAwemeInfo = rectFiber?.return?.return?.memoizedProps?.awemeInfo as DouYinVideoAwemeInfoWithDOM | null;
+      const hasShareUrl = (candidate: DouYinVideoAwemeInfoWithDOM | null | undefined) =>
+        typeof candidate?.shareInfo?.shareUrl === "string" && candidate.shareInfo.shareUrl !== "";
+      // Prefer button-owned awemeInfo (or whichever candidate actually provides shareInfo.shareUrl)
+      // so a root-level `originData` fallback in DouYinPlayerRuntime never shadows the button's awemeInfo.
+      let awemeInfo: DouYinVideoAwemeInfoWithDOM | null = hasShareUrl(buttonAwemeInfo) ? buttonAwemeInfo : null;
+      if (!awemeInfo) {
+        const runtimeAwemeInfo = douYinPlayerRuntime.resolveAwemeIdentity($click).awemeInfo;
+        awemeInfo = hasShareUrl(runtimeAwemeInfo) ? runtimeAwemeInfo : (buttonAwemeInfo ?? runtimeAwemeInfo ?? null);
       }
-      const awemeInfo = rectFiber?.return?.return?.memoizedProps?.awemeInfo as DouYinVideoAwemeInfoWithDOM | null;
       if (awemeInfo == null || typeof awemeInfo !== "object") {
         Qmsg.error("获取awemeInfo属性失败");
         return;

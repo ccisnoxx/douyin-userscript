@@ -1,21 +1,35 @@
 import { log } from "@/env";
-import { Panel } from "@components/setting/panel";
+import {
+  defineMenuFeature,
+  douYinFeatureRuntime,
+  isDouYinNonLiveIndexRoute,
+  type FeatureSyncCleanupResult,
+} from "@/runtime/FeatureRuntime";
 import { DouYinVideoBlock_Live_PlayerCompomemts } from "./DouYinVideoBlock_Live_PlayerCompomemts";
 import { addBlockCSS } from "@components/env.base";
 
 export const DouYinVideoBlock_Live = {
   init() {
-    Panel.execMenuOnce("dy-video-live-block-tipClickOrKeyboardFEnterLiveRoom", () => {
-      return this.tipClickOrKeyboardFEnterLiveRoom();
+    const bindings: [string, () => FeatureSyncCleanupResult][] = [
+      ["dy-video-live-block-tipClickOrKeyboardFEnterLiveRoom", () => this.tipClickOrKeyboardFEnterLiveRoom()],
+      ["dy-video-live-block-yellowCar", () => this.blockYellowCar()],
+      ["dy-video-live-block-highlight", () => this.blockHighlight()],
+    ];
+    douYinFeatureRuntime.batch(() => {
+      douYinFeatureRuntime.registerMany(
+        bindings.map(([key, mountFn]) =>
+          defineMenuFeature({
+            id: `dy-video-block-live:${key}`,
+            scope: "route",
+            keys: key,
+            matchRoute: isDouYinNonLiveIndexRoute,
+            trackValues: false,
+            mount: mountFn,
+          })
+        )
+      );
+      DouYinVideoBlock_Live_PlayerCompomemts.init();
     });
-    Panel.execMenuOnce("dy-video-live-block-yellowCar", () => {
-      return this.blockYellowCar();
-    });
-    Panel.execMenuOnce("dy-video-live-block-highlight", () => {
-      return this.blockHighlight();
-    });
-
-    DouYinVideoBlock_Live_PlayerCompomemts.init();
   },
   /**
    * 【屏蔽】点击或按F进入直播间

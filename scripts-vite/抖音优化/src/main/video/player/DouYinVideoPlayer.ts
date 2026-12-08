@@ -4,8 +4,7 @@
  * This file keeps the stable public entry and setting bindings while behavior
  * lives in focused player modules.
  */
-import { DouYinLifecycle } from "@/lifecycle/DouYinLifecycle";
-import { Panel } from "@components/setting/panel";
+import { defineActionFeature, douYinFeatureRuntime, isDouYinNonLiveIndexRoute } from "@/runtime/FeatureRuntime";
 import { DouYinVideoBlock } from "../block/DouYinVideoBlock";
 import { douYinPlayerRuntime } from "./DouYinPlayerRuntime";
 import { DouYinVideoMobileMode } from "./DouYinVideoMobileMode";
@@ -49,16 +48,27 @@ export type { VideoPlayerRate } from "./DouYinVideoPlayerTypes";
 export const DouYinVideoPlayer = {
   $flag: DouYinVideoPlayerState,
   init() {
-    DouYinLifecycle.register("dy-video-player-runtime", "route", () => {
-      return douYinPlayerRuntime.start();
+    douYinFeatureRuntime.batch(() => {
+      douYinFeatureRuntime.registerMany([
+        defineActionFeature({
+          id: "dy-video-player-runtime",
+          scope: "route",
+          order: -30,
+          matchRoute: isDouYinNonLiveIndexRoute,
+          mount: () => douYinPlayerRuntime.start(),
+        }),
+        defineActionFeature({
+          id: "dy-video-player-short-cut",
+          scope: "global",
+          order: 60,
+          mount: () => DouYinVideoPlayerShortCut.init(),
+        }),
+      ]);
+      DouYinVideoBlock.init();
+      DouYinVideoPlayerBlockMouseHoverTip.init();
+      DouYinVideoMobileMode.init();
+      registerVideoPlayerSettingBindings(this);
     });
-    DouYinVideoBlock.init();
-    Panel.onceExec("dy-short-cut", () => {
-      DouYinVideoPlayerShortCut.init();
-    });
-    DouYinVideoPlayerBlockMouseHoverTip.init();
-    DouYinVideoMobileMode.init();
-    registerVideoPlayerSettingBindings(this);
   },
   fullScreen(mode: VideoPlayerFullScreenMode) {
     return applyFullScreen(mode);

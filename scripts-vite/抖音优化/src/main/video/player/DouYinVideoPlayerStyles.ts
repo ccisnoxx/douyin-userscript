@@ -2,8 +2,28 @@
  * Style and layout commands for the video player feature.
  */
 import { DOMUtils, addStyle, log } from "@/env";
-import { DouYinVideoElementAutoHide, DouYinVideoElementAutoHideInjectAttr } from "../DouYinVideoElementAutoHide";
+import {
+  DouYinVideoElementAutoHide,
+  DouYinVideoElementAutoHideRoleAttr,
+  type DouYinVideoElementAutoHideHoverGroup,
+} from "../DouYinVideoElementAutoHide";
+import { acquirePlayerBlockRole, PLAYER_BLOCK_ATTR } from "../block/PlayerBlockAttributeSync";
 import { DouYinVideoPlayerSettingRegistry } from "./DouYinVideoPlayerSettingsRegistry";
+
+export const PLAYER_BOTTOM_HOVER_ATTR = "data-dy-bottom-hover";
+
+const resolveBottomHoverHost = ($el: HTMLElement): HTMLElement | null => {
+  if ($el.closest('[data-e2e="feed-live"]')) {
+    return $el.closest<HTMLElement>(".douyin-player") ?? $el.closest<HTMLElement>(".playerContainer");
+  }
+  // Prefer `.playerContainer` so sibling `#video-info-wrap` and `.basePlayerContainer xg-controls`
+  // always share the same hover host container.
+  return (
+    $el.closest<HTMLElement>(".playerContainer") ??
+    $el.closest<HTMLElement>(".basePlayerContainer") ??
+    $el.closest<HTMLElement>(".douyin-player")
+  );
+};
 
 /**
  * 修改视频背景颜色
@@ -43,12 +63,19 @@ const getPlayerChildContainers = ($anchor: Element): HTMLElement[] => {
 export function autoHideBottomControls(value: "info" | "controls" | "info-controls") {
   log.info(`自动隐藏视频底部的控件`);
   const delayTimeKey = DouYinVideoPlayerSettingRegistry.autoHideBottomControlsDelayTime.key;
+  const bottomHoverGroup: DouYinVideoElementAutoHideHoverGroup | undefined =
+    value === "info-controls"
+      ? {
+          attr: PLAYER_BOTTOM_HOVER_ATTR,
+          resolveHost: resolveBottomHoverHost,
+        }
+      : undefined;
   const hideConfig = {
     info: () =>
       DouYinVideoElementAutoHide(
         delayTimeKey,
         [
-          "div:has(>#video-info-wrap)",
+          ".playerContainer div:has(>#video-info-wrap)",
           ".player-position-box-bottom",
           // 直播
           '.douyin-player > div:has([aria-label*="直播"])',
@@ -65,14 +92,28 @@ export function autoHideBottomControls(value: "info" | "controls" | "info-contro
             }
             return getPlayerChildContainers($anchor);
           },
+        },
+        {
+          role: "bottom-info",
+          delayedCssSelectors: [`[${DouYinVideoElementAutoHideRoleAttr}="bottom-info"]`],
+          hoverGroup: bottomHoverGroup,
         }
       ),
     controls: () =>
-      DouYinVideoElementAutoHide(delayTimeKey, [
-        "xg-controls.xgplayer-controls",
-        // 搜索页面的视频控件
-        ".douyin-player-controls",
-      ]),
+      DouYinVideoElementAutoHide(
+        delayTimeKey,
+        [
+          "xg-controls.xgplayer-controls",
+          // 搜索页面的视频控件
+          ".douyin-player-controls",
+        ],
+        true,
+        undefined,
+        {
+          role: "bottom-controls",
+          hoverGroup: bottomHoverGroup,
+        }
+      ),
   };
   if (value === "info") {
     return hideConfig.info();
@@ -83,16 +124,18 @@ export function autoHideBottomControls(value: "info" | "controls" | "info-contro
       ...hideConfig.info(),
       ...hideConfig.controls(),
       addStyle(/*css*/ `
-        div:has(div[${DouYinVideoElementAutoHideInjectAttr}]:hover #video-info-wrap) xg-controls.xgplayer-controls,
-        div:has(xg-controls.xgplayer-controls:hover) div:has(>#video-info-wrap)[data-opacity-hide],
-        div:has(.player-position-box-bottom:hover) xg-controls.xgplayer-controls,
-        div:has(xg-controls.xgplayer-controls:hover) .player-position-box-bottom{
-            opacity: 1 !important;
-        }
+        .basePlayerContainer[${PLAYER_BOTTOM_HOVER_ATTR}="true"] xg-controls.xgplayer-controls,
+        .basePlayerContainer[${PLAYER_BOTTOM_HOVER_ATTR}="true"] .douyin-player-controls,
+        .basePlayerContainer[${PLAYER_BOTTOM_HOVER_ATTR}="true"] [${DouYinVideoElementAutoHideRoleAttr}="bottom-info"],
+        .basePlayerContainer[${PLAYER_BOTTOM_HOVER_ATTR}="true"] .player-position-box-bottom,
+        .playerContainer[${PLAYER_BOTTOM_HOVER_ATTR}="true"] xg-controls.xgplayer-controls,
+        .playerContainer[${PLAYER_BOTTOM_HOVER_ATTR}="true"] .douyin-player-controls,
+        .playerContainer[${PLAYER_BOTTOM_HOVER_ATTR}="true"] [${DouYinVideoElementAutoHideRoleAttr}="bottom-info"],
+        .playerContainer[${PLAYER_BOTTOM_HOVER_ATTR}="true"] .player-position-box-bottom,
         /* 直播 */
-        .douyin-player:has([${DouYinVideoElementAutoHideInjectAttr}]:hover [aria-label*="直播"]) .douyin-player-controls,
-        div:has(.douyin-player-controls:hover) .douyin-player > div:has([aria-label*="直播"]){
-          opacity: 1 !important;
+        .douyin-player[${PLAYER_BOTTOM_HOVER_ATTR}="true"] .douyin-player-controls,
+        .douyin-player[${PLAYER_BOTTOM_HOVER_ATTR}="true"] [${DouYinVideoElementAutoHideRoleAttr}="bottom-info"]{
+            opacity: 1 !important;
         }
       `),
     ];
@@ -114,6 +157,10 @@ export function rightToolBarAutoHide() {
       selectors: [".positionBox", `[data-e2e="feed-live"] .douyin-player ${liveToolbarIconSelector}`],
       resolveTargets: ($anchor) =>
         $anchor.matches(".positionBox") ? [$anchor as HTMLElement] : getPlayerChildContainers($anchor),
+    },
+    {
+      role: "right-toolbar",
+      delayedCssSelectors: [`.positionBox`, `[${DouYinVideoElementAutoHideRoleAttr}="right-toolbar"]`],
     }
   );
   result.push(
@@ -131,13 +178,16 @@ export function rightToolBarAutoHide() {
  */
 export function removeStyleBottom() {
   log.info(`移除video的bottom偏移`);
-  return addStyle(/*css*/ `
-			div:has( > div > pace-island > #video-info-wrap ),
+  return [
+    acquirePlayerBlockRole("video-info-wrap-island-host"),
+    addStyle(/*css*/ `
+			[${PLAYER_BLOCK_ATTR["video-info-wrap-island-host"]}="true"],
 			xg-video-container.xg-video-container,
       .douyin-player-video-container{
 				bottom: 0 !important;
 			}
-		`);
+		`),
+  ];
 }
 
 /**

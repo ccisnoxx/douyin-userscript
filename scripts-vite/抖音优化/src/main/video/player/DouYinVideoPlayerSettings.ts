@@ -4,11 +4,16 @@
  * The target is explicit so this module can map Panel settings to public player
  * actions without importing the facade and creating a back-dependency.
  */
-import { DOMUtils, utils } from "@/env";
-import { DouYinLifecycle } from "@/lifecycle/DouYinLifecycle";
+import { utils } from "@/env";
 import type { DouYinLifecycleCleanupResult } from "@/lifecycle/DouYinLifecycle";
-import { DouYinRouter } from "@/router/DouYinRouter";
-import { Panel } from "@components/setting/panel";
+import {
+  defineMenuFeature,
+  douYinFeatureRuntime,
+  getDouYinVideoSubRouteVariant,
+  isDouYinNonLiveIndexRoute,
+  serializeFeatureStateKey,
+  type FeatureCleanupResult,
+} from "@/runtime/FeatureRuntime";
 import type {
   VideoPlayerDoubleClickAction,
   VideoPlayerFullScreenMode,
@@ -48,166 +53,220 @@ export type VideoPlayerSettingBindingTarget = {
 };
 
 export function registerVideoPlayerSettingBindings(target: VideoPlayerSettingBindingTarget) {
-  const runCleanupResult = (cleanup: DouYinLifecycleCleanupResult) => {
-    if (typeof cleanup === "function") {
-      cleanup();
-    } else if (Array.isArray(cleanup)) {
-      cleanup.forEach((fn) => {
-        if (typeof fn === "function") {
-          fn();
+  return douYinFeatureRuntime.registerMany([
+    {
+      id: "dy-video-player-full-screen",
+      scope: "route",
+      settings: [DouYinVideoPlayerSettingRegistry.fullScreen.key],
+      matchRoute: isDouYinNonLiveIndexRoute,
+      resolveStateKey: ({ route, settings }) => {
+        const key = DouYinVideoPlayerSettingRegistry.fullScreen.key;
+        if (!settings.isEnabled(key)) {
+          return null;
         }
-      });
-    }
-  };
-  const registerRouteQuality = () => {
-    DouYinLifecycle.register("dy-video-choose-quality", "route", () => {
-      if (DouYinRouter.isLive()) return;
-      let activeQualityCleanup: DouYinLifecycleCleanupResult = target.chooseQuality(
-        Panel.getValue(
-          DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key,
-          DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.defaultValue
-        )
-      );
-      const listenerId = Panel.addValueChangeListener(
-        DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key,
-        (_key, newValue) => {
-          runCleanupResult(activeQualityCleanup);
-          activeQualityCleanup = undefined;
-          if (DouYinRouter.isLive()) return;
-          activeQualityCleanup = target.chooseQuality(newValue);
+        const mode = settings.get<VideoPlayerFullScreenMode>(key);
+        if (mode === "mouseEnterShow") {
+          return serializeFeatureStateKey(mode);
         }
-      );
-      return () => {
-        Panel.removeValueChangeListener(listenerId);
-        runCleanupResult(activeQualityCleanup);
-        activeQualityCleanup = undefined;
-      };
-    });
-  };
-  Panel.execMenuOnce(
-    DouYinVideoPlayerSettingRegistry.fullScreen.key,
-    (config) => {
-      if (DouYinRouter.isLive()) return;
-      return target.fullScreen(config.value);
+        // `true` and `"bottomInfoWrap-rightToolBar"` inject sub-route-dependent blockSearchFloatingBar CSS.
+        return `${serializeFeatureStateKey(mode)}:${getDouYinVideoSubRouteVariant(route)}`;
+      },
+      mount: ({ settings }) => {
+        const mode = settings.get<VideoPlayerFullScreenMode>(DouYinVideoPlayerSettingRegistry.fullScreen.key);
+        return target.fullScreen(mode) as FeatureCleanupResult;
+      },
     },
-    void 0,
-    true
-  );
-  Panel.execMenuOnce(
-    DouYinVideoPlayerSettingRegistry.parseVideo.key,
-    () => {
-      if (DouYinRouter.isLive()) return;
-      return target.supportVideoDownloader();
-    },
-    void 0,
-    true
-  );
-  Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.hookCopyLinkButton.key, () => {
-    return target.hookCopyLinkButton();
-  });
-  Panel.exec(
-    VIDEO_PLAYER_AUTO_ENTER_FULLSCREEN_SETTING_KEYS,
-    () => {
-      if (DouYinRouter.isLive()) return;
-      DouYinLifecycle.register("dy-video-auto-enter-fullscreen", "route", ({ signal }) => {
-        if (DouYinRouter.isLive()) return;
-        return target.autoEnterElementFullScreen(false, true, { signal });
-      });
-    },
-    (keyList) => {
-      const [mainKey, childKey] = keyList;
-      const mainValue = Panel.getValue<boolean>(mainKey);
-      const childValue = Panel.getValue<number>(childKey);
-      if (DouYinRouter.isSearch()) {
-        if (mainValue) {
+    defineMenuFeature({
+      id: "dy-video-player-parse-video",
+      scope: "route",
+      keys: DouYinVideoPlayerSettingRegistry.parseVideo.key,
+      matchRoute: isDouYinNonLiveIndexRoute,
+      trackValues: false,
+      mount: () => target.supportVideoDownloader() as FeatureCleanupResult,
+    }),
+    defineMenuFeature({
+      id: "dy-video-player-hook-copy-link",
+      scope: "route",
+      keys: DouYinVideoPlayerSettingRegistry.hookCopyLinkButton.key,
+      matchRoute: isDouYinNonLiveIndexRoute,
+      trackValues: false,
+      mount: () => target.hookCopyLinkButton() as FeatureCleanupResult,
+    }),
+    defineMenuFeature<[boolean, number]>({
+      id: "dy-video-player-auto-enter-fullscreen",
+      scope: "route",
+      keys: VIDEO_PLAYER_AUTO_ENTER_FULLSCREEN_SETTING_KEYS,
+      matchRoute: isDouYinNonLiveIndexRoute,
+      remountOnRouteChange: true,
+      trackValues: false,
+      isEnabled: ({ route, settings }) => {
+        const [mainKey, childKey] = VIDEO_PLAYER_AUTO_ENTER_FULLSCREEN_SETTING_KEYS;
+        const mainValue = settings.isEnabled(mainKey);
+        const childValue = settings.get<number>(childKey);
+        if (route.isSearch && mainValue) {
           if (childValue == 1) {
-            // 开
             return true;
-          } else if (childValue == 0) {
-            // 关
+          }
+          if (childValue == 0) {
             return false;
-          } else {
-            // 默认
           }
         }
-      }
-      return mainValue;
-    },
-    false
-  );
-  Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.doubleClickAction.key, (option) => {
-    if (option.value === "") return;
-    return target.doubleClickAction(option.value);
-  });
-  Panel.execMenuOnce(VIDEO_PLAYER_BACKGROUND_COLOR_SETTING_KEYS, (option) => {
-    return target.changeBackgroundColor(option.value[1]);
-  });
-  Panel.execMenuOnce(
-    DouYinVideoPlayerSettingRegistry.removeStyleBottom.key,
-    () => {
-      if (DouYinRouter.isLive()) return;
-      return target.removeStyleBottom();
-    },
-    void 0,
-    true
-  );
-  Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.disableRightToolbarTransform.key, () => {
-    return target.disableRightToolbarTransform();
-  });
-  registerRouteQuality();
-  Panel.execMenuOnce(
-    DouYinVideoPlayerSettingRegistry.objectFit.key,
-    (option) => {
-      if (DouYinRouter.isLive()) return;
-      return target.objectFit(option.value);
-    },
-    void 0,
-    true
-  );
-  Panel.execMenuOnce(VIDEO_PLAYER_PLAYBACK_RATE_SETTING_KEYS, (option) => {
-    const rate = option.value[1];
-    if (utils.isNull(rate)) return;
-    return target.playbackrate(rate);
-  });
-  Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.allowSelectTitleText.key, () => {
-    return target.allowSelectTitleText();
-  });
-  Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.playerCollectShowScroll.key, () => {
-    return target.playerCollectShowScroll();
-  });
-  DOMUtils.onReady(() => {
-    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key, () => {
-      return target.waitToRemovePauseDialog();
-    });
-    Panel.execMenuOnce(
-      DouYinVideoPlayerSettingRegistry.autoHideBottomControls.key,
-      (config) => {
-        if (DouYinRouter.isLive()) return;
-        return target.autoHideBottomControls(config.value);
+        return mainValue;
       },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(
-      DouYinVideoPlayerSettingRegistry.rightToolBarAutoHide.key,
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return target.rightToolBarAutoHide();
+      mount: ({ signal }) => target.autoEnterElementFullScreen(false, true, { signal }),
+    }),
+    defineMenuFeature<"" | VideoPlayerDoubleClickAction>({
+      id: "dy-video-player-double-click-action",
+      scope: "route",
+      keys: DouYinVideoPlayerSettingRegistry.doubleClickAction.key,
+      matchRoute: isDouYinNonLiveIndexRoute,
+      isEnabled: ({ settings }) => {
+        const key = DouYinVideoPlayerSettingRegistry.doubleClickAction.key;
+        if (settings.isDisabled(key)) {
+          return false;
+        }
+        const value = settings.get<string>(key);
+        return Boolean(value) && value !== "";
       },
-      void 0,
-      true
-    );
-    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.commentTimeJump.key, () => {
-      return target.commentTimeJump();
-    });
-    Panel.execMenuOnce(
-      DouYinVideoPlayerSettingRegistry.showLikeCommentCollectShareCount.key,
-      () => {
-        if (DouYinRouter.isLive()) return;
-        return target.showCompleteLikeCommentCollectShareCount();
+      mount: ({ value }) => {
+        if (value === "") {
+          return;
+        }
+        return target.doubleClickAction(value) as FeatureCleanupResult;
       },
-      void 0,
-      true
-    );
-  });
+    }),
+    defineMenuFeature<[boolean, string]>({
+      id: "dy-video-player-background-color",
+      scope: "route",
+      keys: VIDEO_PLAYER_BACKGROUND_COLOR_SETTING_KEYS,
+      matchRoute: isDouYinNonLiveIndexRoute,
+      mount: ({ value }) => target.changeBackgroundColor(value[1]) as FeatureCleanupResult,
+    }),
+    defineMenuFeature({
+      id: "dy-video-player-remove-style-bottom",
+      scope: "route",
+      keys: DouYinVideoPlayerSettingRegistry.removeStyleBottom.key,
+      matchRoute: isDouYinNonLiveIndexRoute,
+      trackValues: false,
+      mount: () => target.removeStyleBottom() as FeatureCleanupResult,
+    }),
+    defineMenuFeature({
+      id: "dy-video-player-disable-right-toolbar-transform",
+      scope: "route",
+      keys: DouYinVideoPlayerSettingRegistry.disableRightToolbarTransform.key,
+      matchRoute: isDouYinNonLiveIndexRoute,
+      trackValues: false,
+      mount: () => target.disableRightToolbarTransform() as FeatureCleanupResult,
+    }),
+    {
+      id: "dy-video-choose-quality",
+      scope: "route",
+      settings: [DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key],
+      matchRoute: isDouYinNonLiveIndexRoute,
+      remountOnRouteChange: true,
+      resolveStateKey: ({ settings }) => {
+        const key = DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key;
+        if (settings.isDisabled(key)) {
+          return null;
+        }
+        const value = settings.get<number>(key, DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.defaultValue);
+        return String(value);
+      },
+      mount: ({ settings }) => {
+        const mode = settings.get<number>(
+          DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key,
+          DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.defaultValue
+        );
+        return target.chooseQuality(mode);
+      },
+    },
+    defineMenuFeature<string>({
+      id: "dy-video-player-object-fit",
+      scope: "route",
+      keys: DouYinVideoPlayerSettingRegistry.objectFit.key,
+      matchRoute: isDouYinNonLiveIndexRoute,
+      mount: ({ value }) => target.objectFit(value) as FeatureCleanupResult,
+    }),
+    defineMenuFeature<[boolean, number | string]>({
+      id: "dy-video-player-playback-rate",
+      scope: "route",
+      keys: VIDEO_PLAYER_PLAYBACK_RATE_SETTING_KEYS,
+      matchRoute: isDouYinNonLiveIndexRoute,
+      isEnabled: ({ settings }) => {
+        const [enableKey, rateKey] = VIDEO_PLAYER_PLAYBACK_RATE_SETTING_KEYS;
+        if (!settings.isEnabled(enableKey)) {
+          return false;
+        }
+        const rate = settings.get<number | string>(rateKey);
+        return !utils.isNull(rate) && Boolean(rate);
+      },
+      mount: ({ value }) => {
+        const rate = value[1];
+        if (utils.isNull(rate)) {
+          return;
+        }
+        return target.playbackrate(rate) as FeatureCleanupResult;
+      },
+    }),
+    defineMenuFeature({
+      id: "dy-video-player-allow-select-title",
+      scope: "route",
+      keys: DouYinVideoPlayerSettingRegistry.allowSelectTitleText.key,
+      matchRoute: isDouYinNonLiveIndexRoute,
+      trackValues: false,
+      mount: () => target.allowSelectTitleText() as FeatureCleanupResult,
+    }),
+    defineMenuFeature({
+      id: "dy-video-player-collect-show-scroll",
+      scope: "route",
+      keys: DouYinVideoPlayerSettingRegistry.playerCollectShowScroll.key,
+      matchRoute: isDouYinNonLiveIndexRoute,
+      trackValues: false,
+      mount: () => target.playerCollectShowScroll() as FeatureCleanupResult,
+    }),
+    defineMenuFeature({
+      id: "dy-video-player-wait-remove-pause-dialog",
+      scope: "route",
+      keys: DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key,
+      matchRoute: isDouYinNonLiveIndexRoute,
+      waitDomReady: true,
+      trackValues: false,
+      mount: () => target.waitToRemovePauseDialog() as FeatureCleanupResult,
+    }),
+    defineMenuFeature<"info" | "controls" | "info-controls">({
+      id: "dy-video-player-auto-hide-bottom-controls",
+      scope: "route",
+      keys: DouYinVideoPlayerSettingRegistry.autoHideBottomControls.key,
+      matchRoute: isDouYinNonLiveIndexRoute,
+      waitDomReady: true,
+      mount: ({ value }) => target.autoHideBottomControls(value) as FeatureCleanupResult,
+    }),
+    defineMenuFeature({
+      id: "dy-video-player-right-toolbar-auto-hide",
+      scope: "route",
+      keys: DouYinVideoPlayerSettingRegistry.rightToolBarAutoHide.key,
+      matchRoute: isDouYinNonLiveIndexRoute,
+      waitDomReady: true,
+      trackValues: false,
+      mount: () => target.rightToolBarAutoHide() as FeatureCleanupResult,
+    }),
+    defineMenuFeature({
+      id: "dy-video-player-comment-time-jump",
+      scope: "route",
+      keys: DouYinVideoPlayerSettingRegistry.commentTimeJump.key,
+      matchRoute: isDouYinNonLiveIndexRoute,
+      waitDomReady: true,
+      trackValues: false,
+      mount: () => target.commentTimeJump() as FeatureCleanupResult,
+    }),
+    defineMenuFeature({
+      id: "dy-video-player-show-complete-counts",
+      scope: "route",
+      keys: DouYinVideoPlayerSettingRegistry.showLikeCommentCollectShareCount.key,
+      matchRoute: isDouYinNonLiveIndexRoute,
+      waitDomReady: true,
+      trackValues: false,
+      mount: () => target.showCompleteLikeCommentCollectShareCount() as FeatureCleanupResult,
+    }),
+  ]);
 }

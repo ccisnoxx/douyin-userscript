@@ -2,6 +2,7 @@
  * Video downloader parse button, popup, and GM_download flow.
  */
 import { DOMUtils, log, pops, utils } from "@/env";
+import { defineMenuFeature, douYinFeatureRuntime, isDouYinNonLiveIndexRoute } from "@/runtime/FeatureRuntime";
 import { DouYinUtils } from "@/utils/DouYinUtils";
 import { Panel } from "@components/setting/panel";
 import Qmsg from "qmsg";
@@ -10,7 +11,7 @@ import type { DouYinVideoConversionInfo } from "../../../../types/DouYinVideoTyp
 import { douYinAwemeStore } from "../aweme/AwemeStore";
 import { DouYinVideoFilterBase } from "../filter/DouYinVideoFilterBase";
 import { registerNetworkAwemeConsumer } from "../filter/DouYinVideoFilterNetwork";
-import { extractAwemeInfoFromElement } from "./DouYinPlayerRuntime";
+import { douYinPlayerRuntime } from "./DouYinPlayerRuntime";
 import { DouYinVideoPlayerSettingRegistry } from "./DouYinVideoPlayerSettingsRegistry";
 import { DouYinVideoPlayerShortcutRegistry } from "./DouYinVideoPlayerShortcutRegistry";
 import { PlayerControlExtensionRegistry } from "./PlayerControlExtensionRegistry";
@@ -91,6 +92,296 @@ type ParsePictureDownloadInfo = {
 };
 
 /**
+ * 转换下载的文件名（支持同一占位符在模板中多次出现）
+ */
+export const transformDownloadFileName = (
+  data:
+    // 视频、图片
+    | {
+        uid?: string;
+        nickname?: string;
+        awemeId?: string;
+        desc?: string;
+        originDesc?: string;
+        downloadTime?: string;
+        quality?: string;
+        "quality-t"?: string | number;
+      }
+    // 背景音乐
+    | {
+        album?: string;
+        author?: string;
+        title?: string;
+        duration?: number;
+        downloadTime?: string;
+      },
+  fileNameTemplate: string = Panel.getValue<string>("dy-video-parseVideo-downloadFileName")
+): string => {
+  for (const key in data) {
+    if (!Reflect.has(data, key)) continue;
+    const value = data[key as keyof typeof data] as unknown;
+    if (value == null) continue;
+    const valueStr = value?.toString();
+    fileNameTemplate = fileNameTemplate.replaceAll(`{${key}}`, valueStr);
+  }
+  // 转换不符合windows文件名的字符
+  fileNameTemplate = fileNameTemplate.replaceAll(
+    /[:?"*<>|~/\\\u{1}-\u{1f}\u{7f}\u{80}-\u{9f}\p{Cf}\p{Cn}]|^[.\u{0}\p{Zl}\p{Zp}\p{Zs}]|[.\u{0}\p{Zl}\p{Zp}\p{Zs}]$|^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?=\.|$)/giu,
+    "_"
+  );
+  return fileNameTemplate;
+};
+
+export type ParseInfoDialogData = {
+  isFromNetWork: boolean;
+  videoInfo?: {
+    author: string;
+    desc: string;
+  };
+  musicDownloadInfo?: {
+    fileName: string;
+    urlInfoList: ParseMusicDownloadInfo[];
+  };
+  videoDownloadInfo?: {
+    fileName: string;
+    urlInfoList: ParseVideoDownloadInfo[];
+  };
+  pictureDownloadInfo?: {
+    fileName: string;
+    urlInfoList: ParsePictureDownloadInfo[];
+  };
+};
+
+/**
+ * 构建解析信息弹窗 HTML（对全部外部文案、文件名与链接执行 HTML 转义与协议白名单校验）
+ */
+export const buildParseInfoDialogHTML = (data: ParseInfoDialogData): string => {
+  const esc = DouYinUtils.escapeHtml;
+  const safeUrl = DouYinUtils.sanitizeHttpUrl;
+  let showHTML = "";
+  let showParseVideoInfoHTML = "";
+  let showParseMusicInfoHTML = "";
+  let showParsePictureInfoHTML = "";
+  if (data.videoInfo) {
+    showHTML += /*html*/ `
+      <div class="dy-link-info-wrapper dy-link-item">
+        <div class="dy-info-name">
+          <span>作者：</span>
+          <span>${esc(data.videoInfo.author)}</span>
+        </div>
+        <div class="dy-info-desc">
+          <span>文案：</span>
+          <span>${esc(data.videoInfo.desc)}</span>
+        </div>
+      </div>
+      `;
+  }
+  // 显示视频信息
+  if (data.videoDownloadInfo) {
+    data.videoDownloadInfo.urlInfoList.forEach((downloadInfo) => {
+      const { width: videoWidth, height: videoHeight } = downloadInfo;
+      // 画质+帧率
+      const videoQualityInfo = `${videoWidth}x${videoHeight} @${downloadInfo.fps}`;
+      // 画质(转换后的名称)
+      let videoQualityTransform: string = videoWidth.toString();
+      const qualityMax = Math.max(videoWidth, videoHeight);
+      const qualityMin = Math.min(videoWidth, videoHeight);
+      if (qualityMax > 1920 && qualityMin > 1080) {
+        // 1080p以上
+        // 2k 4K 8k
+        // 1960x1200 这算2k
+        if (qualityMax > 7000 && qualityMax < 9000) {
+          videoQualityTransform = "8K";
+        } else if (qualityMax > 3500) {
+          videoQualityTransform = "4K";
+        } else if (qualityMax > 2000) {
+          videoQualityTransform = "2K";
+        } else {
+          // 假2k
+          videoQualityTransform = `${qualityMin}P`;
+        }
+      } else {
+        // 1080P 720P 540P 360P
+        // 576P
+        videoQualityTransform = `${qualityMin}P`;
+      }
+      let downloadFileName = data.videoDownloadInfo!.fileName;
+      // 占位符替换
+      downloadFileName = transformDownloadFileName(
+        {
+          quality: videoQualityInfo,
+          "quality-t": videoQualityTransform,
+        },
+        downloadFileName
+      );
+      // 文件名加上格式
+      const downloadFormat = downloadInfo.format || "mp4";
+      downloadFileName = downloadFileName + "." + downloadFormat;
+      const codecLabel = downloadInfo.isH265 === 1 ? "H.265" : downloadInfo.isH265 === 0 ? "H.264" : "";
+      const formatLabel = downloadInfo.format ? downloadInfo.format.toUpperCase() : "";
+      const extraTags = [codecLabel, formatLabel].filter(Boolean).join(" / ");
+      const mainHref = safeUrl(downloadInfo.url);
+      const safeFormatAttr = esc(downloadFormat);
+      const safeFileNameAttr = esc(downloadFileName);
+      const safeBackUrls = downloadInfo.backUrl.map((url) => safeUrl(url)).filter((url) => url !== "");
+      showParseVideoInfoHTML += /*html*/ `
+        <div class="dy-link-item">
+          <div class="dy-link-item-name">
+            <span>清晰度信息：</span>
+            <span>${esc(videoQualityInfo)} - ${esc(videoQualityTransform)}${extraTags ? ` (${esc(extraTags)})` : ""}</span>
+          </div>
+          <div class="dy-link-item-size">
+            <span>视频大小：</span>
+            <span>${esc(downloadInfo.dataSize ? utils.formatByteToSize(downloadInfo.dataSize) : "未知大小")}</span>
+          </div>
+          <div class="dy-link-item-download-uri">
+            <span>下载地址：</span>
+            ${
+              mainHref
+                ? `<a href="${esc(mainHref)}" data-format="${safeFormatAttr}" data-file-name="${safeFileNameAttr}" download="${safeFileNameAttr}">${esc(mainHref)}</a>`
+                : `<span>无效地址</span>`
+            }
+          </div>
+          ${
+            safeBackUrls.length
+              ? /*html*/ `
+            <div class="dy-link-item-back-uri">
+              <span>备用地址：</span>
+              ${safeBackUrls
+                .map((url, index) => {
+                  return /*html*/ `
+                  <a href="${esc(url)}" data-format="${safeFormatAttr}" data-file-name="${safeFileNameAttr}" download="${safeFileNameAttr}">地址${index + 1}</a>
+                `;
+                })
+                .join("，")}
+            </div>
+          `
+              : ""
+          }
+        </div>`;
+    });
+
+    if (utils.isNotNull(showParseVideoInfoHTML)) {
+      showHTML += /*html*/ `<div class="dy-link-download-wrapper">${showParseVideoInfoHTML}</div>`;
+    }
+  }
+  // 显示背景音乐信息
+  if (data.musicDownloadInfo) {
+    data.musicDownloadInfo.urlInfoList.forEach((downloadInfo) => {
+      let downloadFileName = data.musicDownloadInfo!.fileName;
+      // 占位符替换
+      downloadFileName = transformDownloadFileName({}, downloadFileName);
+      // 文件名加上格式
+      downloadFileName = downloadFileName + ".mp3";
+      const mainHref = safeUrl(downloadInfo.url);
+      const safeFileNameAttr = esc(downloadFileName);
+      const safeBackUrls = downloadInfo.backUrl.map((url) => safeUrl(url)).filter((url) => url !== "");
+      showParseMusicInfoHTML += /*html*/ `
+        <div class="dy-link-item">
+          ${
+            utils.isNotNull(downloadInfo.album)
+              ? /*html*/ `
+          <div class="dy-link-item-name">
+            <span>专辑：</span><span>${esc(downloadInfo.album)}</span>
+          </div>`
+              : ""
+          }
+          <div class="dy-link-item-name">
+            <span>音乐人：</span>
+            <span>${esc(downloadInfo.author)}</span>
+          </div>
+          <div class="dy-link-item-title">
+            <span>音乐名称：</span>
+            <span>${esc(downloadInfo.title)}</span>
+          </div>
+          <div class="dy-link-item-title">
+            <span>播放时长：</span>
+            <span>${esc(downloadInfo.duration ? DouYinUtils.parseDuration(downloadInfo.duration) : "未知时长")}</span>
+          </div>
+          <div class="dy-link-item-download-uri">
+            <span>下载地址：</span>
+            ${
+              mainHref
+                ? `<a href="${esc(mainHref)}" data-format="mp3" data-file-name="${safeFileNameAttr}" download="${safeFileNameAttr}">${esc(mainHref)}</a>`
+                : `<span>无效地址</span>`
+            }
+          </div>
+          ${
+            safeBackUrls.length
+              ? /*html*/ `
+            <div class="dy-link-item-back-uri">
+              <span>备用地址：</span>
+              ${safeBackUrls
+                .map((url, index) => {
+                  return /*html*/ `
+                  <a href="${esc(url)}" data-format="mp3" data-file-name="${safeFileNameAttr}" download="${safeFileNameAttr}">地址${index + 1}</a>
+                `;
+                })
+                .join("，")}
+            </div>
+          `
+              : ""
+          }
+        </div>
+        `;
+    });
+    if (utils.isNotNull(showParseMusicInfoHTML)) {
+      showHTML += /*html*/ `<div class="dy-link-download-wrapper">${showParseMusicInfoHTML}</div>`;
+    }
+  }
+  // 显示图片信息
+  if (data.pictureDownloadInfo) {
+    data.pictureDownloadInfo?.urlInfoList.forEach((downloadInfo, index) => {
+      const pictureSizeInfo = `${downloadInfo.width}x${downloadInfo.height}`;
+      let downloadFileName = data.pictureDownloadInfo!.fileName;
+      // 占位符替换
+      downloadFileName = transformDownloadFileName(
+        {
+          quality: pictureSizeInfo,
+          "quality-t": pictureSizeInfo,
+        },
+        downloadFileName
+      );
+      // 文件名加上格式
+      downloadFileName = downloadFileName + ".png";
+      const safePictureHref = safeUrl(downloadInfo.url);
+      const safeFileNameAttr = esc(downloadFileName);
+      showParsePictureInfoHTML += /*html*/ `
+        <div class="dy-link-item">
+          <div class="dy-card-wrapper">
+            <div class="dy-img-wrapper">
+              ${
+                safePictureHref
+                  ? `<a class="dy-cover-link" href="${esc(safePictureHref)}" data-format="png" data-file-name="${safeFileNameAttr}" download="${safeFileNameAttr}">
+                <img src="${esc(safePictureHref)}" loading="lazy" />
+              </a>`
+                  : `<span>无效图片地址</span>`
+              }
+            </div>
+            <div class="dy-card_stats" data-size-info>
+              <span>${esc(pictureSizeInfo)}</span>
+            </div>
+            ${
+              downloadInfo.video?.length
+                ? /*html*/ `
+            <div class="dy-card_stats" data-video="true" data-index="${index}">
+              <span>视频</span>
+            </div>  
+            `
+                : ""
+            }
+          </div>
+        </div>`;
+    });
+
+    if (utils.isNotNull(showParsePictureInfoHTML)) {
+      showHTML += /*html*/ `<div class="dy-link-download-wrapper">${showParsePictureInfoHTML}</div>`;
+    }
+  }
+  return showHTML;
+};
+
+/**
  * 视频下载支持
  * @param $parseNode 需要解析的元素
  */
@@ -100,224 +391,8 @@ export function supportVideoDownloader($parseNode?: Element) {
    * 显示弹窗
    * @param data
    */
-  const showParseInfoDialog = (data: {
-    isFromNetWork: boolean;
-    videoInfo?: {
-      author: string;
-      desc: string;
-    };
-    musicDownloadInfo?: {
-      fileName: string;
-      urlInfoList: ParseMusicDownloadInfo[];
-    };
-    videoDownloadInfo?: {
-      fileName: string;
-      urlInfoList: ParseVideoDownloadInfo[];
-    };
-    pictureDownloadInfo?: {
-      fileName: string;
-      urlInfoList: ParsePictureDownloadInfo[];
-    };
-  }) => {
-    let showHTML = "";
-    let showParseVideoInfoHTML = "";
-    let showParseMusicInfoHTML = "";
-    let showParsePictureInfoHTML = "";
-    if (data.videoInfo) {
-      showHTML += /*html*/ `
-        <div class="dy-link-info-wrapper dy-link-item">
-          <div class="dy-info-name">
-            <span>作者：</span>
-            <span>${data.videoInfo.author}</span>
-          </div>
-          <div class="dy-info-desc">
-            <span>文案：</span>
-            <span>${data.videoInfo.desc}</span>
-          </div>
-        </div>
-        `;
-    }
-    // 显示视频信息
-    if (data.videoDownloadInfo) {
-      data.videoDownloadInfo.urlInfoList.forEach((downloadInfo) => {
-        const { width: videoWidth, height: videoHeight } = downloadInfo;
-        // 画质+帧率
-        const videoQualityInfo = `${videoWidth}x${videoHeight} @${downloadInfo.fps}`;
-        // 画质(转换后的名称)
-        let videoQualityTransform: string = videoWidth.toString();
-        const qualityMax = Math.max(videoWidth, videoHeight);
-        const qualityMin = Math.min(videoWidth, videoHeight);
-        if (qualityMax > 1920 && qualityMin > 1080) {
-          // 1080p以上
-          // 2k 4K 8k
-          // 1960x1200 这算2k
-          if (qualityMax > 7000 && qualityMax < 9000) {
-            videoQualityTransform = "8K";
-          } else if (qualityMax > 3500) {
-            videoQualityTransform = "4K";
-          } else if (qualityMax > 2000) {
-            videoQualityTransform = "2K";
-          } else {
-            // 假2k
-            videoQualityTransform = `${qualityMin}P`;
-          }
-        } else {
-          // 1080P 720P 540P 360P
-          // 576P
-          videoQualityTransform = `${qualityMin}P`;
-        }
-        let downloadFileName = data.videoDownloadInfo!.fileName;
-        // 占位符替换
-        downloadFileName = transformDownloadFileName(
-          {
-            quality: videoQualityInfo,
-            "quality-t": videoQualityTransform,
-          },
-          downloadFileName
-        );
-        // 文件名加上格式
-        const downloadFormat = downloadInfo.format || "mp4";
-        downloadFileName = downloadFileName + "." + downloadFormat;
-        const codecLabel = downloadInfo.isH265 === 1 ? "H.265" : downloadInfo.isH265 === 0 ? "H.264" : "";
-        const formatLabel = downloadInfo.format ? downloadInfo.format.toUpperCase() : "";
-        const extraTags = [codecLabel, formatLabel].filter(Boolean).join(" / ");
-        showParseVideoInfoHTML += /*html*/ `
-          <div class="dy-link-item">
-            <div class="dy-link-item-name">
-              <span>清晰度信息：</span>
-              <span>${videoQualityInfo} - ${videoQualityTransform}${extraTags ? ` (${extraTags})` : ""}</span>
-            </div>
-            <div class="dy-link-item-size">
-              <span>视频大小：</span>
-              <span>${downloadInfo.dataSize ? utils.formatByteToSize(downloadInfo.dataSize) : "未知大小"}</span>
-            </div>
-            <div class="dy-link-item-download-uri">
-              <span>下载地址：</span>
-              <a href="${downloadInfo.url}" data-format="${downloadFormat}" data-file-name="${downloadFileName}" download="${downloadFileName}">${downloadInfo.url}</a>
-            </div>
-            ${
-              downloadInfo.backUrl.length
-                ? /*html*/ `
-              <div class="dy-link-item-back-uri">
-                <span>备用地址：</span>
-                ${downloadInfo.backUrl
-                  .map((url, index) => {
-                    return /*html*/ `
-                    <a href="${url}" data-format="${downloadFormat}" data-file-name="${downloadFileName}" download="${downloadFileName}">地址${index + 1}</a>
-                  `;
-                  })
-                  .join("，")}
-              </div>
-            `
-                : ""
-            }
-          </div>`;
-      });
-
-      if (utils.isNotNull(showParseVideoInfoHTML)) {
-        showHTML += /*html*/ `<div class="dy-link-download-wrapper">${showParseVideoInfoHTML}</div>`;
-      }
-    }
-    // 显示背景音乐信息
-    if (data.musicDownloadInfo) {
-      data.musicDownloadInfo.urlInfoList.forEach((downloadInfo) => {
-        let downloadFileName = data.musicDownloadInfo!.fileName;
-        // 占位符替换
-        downloadFileName = transformDownloadFileName({}, downloadFileName);
-        // 文件名加上格式
-        downloadFileName = downloadFileName + ".mp3";
-        showParseMusicInfoHTML += /*html*/ `
-          <div class="dy-link-item">
-            ${
-              utils.isNotNull(downloadInfo.album)
-                ? /*html*/ `
-            <div class="dy-link-item-name">
-              <span>专辑：</span><span>${downloadInfo.album}</span>
-            </div>`
-                : ""
-            }
-            <div class="dy-link-item-name">
-              <span>音乐人：</span>
-              <span>${downloadInfo.author}</span>
-            </div>
-            <div class="dy-link-item-title">
-              <span>音乐名称：</span>
-              <span>${downloadInfo.title}</span>
-            </div>
-            <div class="dy-link-item-title">
-              <span>播放时长：</span>
-              <span>${downloadInfo.duration ? DouYinUtils.parseDuration(downloadInfo.duration) : "未知时长"}</span>
-            </div>
-            <div class="dy-link-item-download-uri">
-              <span>下载地址：</span>
-              <a href="${downloadInfo.url}" data-format="mp3" data-file-name="${downloadFileName}" download="${downloadFileName}">${downloadInfo.url}</a>
-            </div>
-            ${
-              downloadInfo.backUrl.length
-                ? /*html*/ `
-              <div class="dy-link-item-back-uri">
-                <span>备用地址：</span>
-                ${downloadInfo.backUrl
-                  .map((url, index) => {
-                    return /*html*/ `
-                    <a href="${url}" data-format="mp3" data-file-name="${downloadFileName}" download="${downloadFileName}">地址${index + 1}</a>
-                  `;
-                  })
-                  .join("，")}
-              </div>
-            `
-                : ""
-            }
-          </div>
-          `;
-      });
-      if (utils.isNotNull(showParseMusicInfoHTML)) {
-        showHTML += /*html*/ `<div class="dy-link-download-wrapper">${showParseMusicInfoHTML}</div>`;
-      }
-    }
-    // 显示图片信息
-    if (data.pictureDownloadInfo) {
-      data.pictureDownloadInfo?.urlInfoList.forEach((downloadInfo, index) => {
-        const pictureSizeInfo = `${downloadInfo.width}x${downloadInfo.height}`;
-        let downloadFileName = data.pictureDownloadInfo!.fileName;
-        // 占位符替换
-        downloadFileName = transformDownloadFileName(
-          {
-            quality: pictureSizeInfo,
-            "quality-t": pictureSizeInfo,
-          },
-          downloadFileName
-        );
-        // 文件名加上格式
-        downloadFileName = downloadFileName + ".png";
-        showParsePictureInfoHTML += /*html*/ `
-          <div class="dy-link-item">
-            <div class="dy-card-wrapper">
-              <div class="dy-img-wrapper">
-                <a class="dy-cover-link" href="${downloadInfo.url}" data-format="png" data-file-name="${downloadFileName}" download="${downloadFileName}">
-                  <img src="${downloadInfo.url}" loading="lazy" />
-                </a>
-              </div>
-              <div class="dy-card_stats" data-size-info>
-                <span>${pictureSizeInfo}</span>
-              </div>
-              ${
-                downloadInfo.video?.length
-                  ? /*html*/ `
-              <div class="dy-card_stats" data-video="true" data-index="${index}">
-                <span>视频</span>
-              </div>  
-              `
-                  : ""
-              }
-            </div>
-          </div>`;
-      });
-
-      if (utils.isNotNull(showParsePictureInfoHTML)) {
-        showHTML += /*html*/ `<div class="dy-link-download-wrapper">${showParsePictureInfoHTML}</div>`;
-      }
-    }
+  const showParseInfoDialog = (data: ParseInfoDialogData) => {
+    const showHTML = buildParseInfoDialogHTML(data);
     const $dialog = pops.alert({
       title: {
         text: `视频解析（${data.isFromNetWork ? "NetWork" : "DOM"}）`,
@@ -459,9 +534,13 @@ export function supportVideoDownloader($parseNode?: Element) {
       "a",
       (evt, $click) => {
         DOMUtils.preventEvent(evt);
-        const url = $click.getAttribute("href")!;
+        const url = DouYinUtils.sanitizeHttpUrl($click.getAttribute("href"));
+        if (!url) {
+          Qmsg.error("无效的下载地址");
+          return;
+        }
         // const format = $click.getAttribute("data-format");
-        let fileName = $click.getAttribute("data-file-name")!;
+        let fileName = $click.getAttribute("data-file-name") || "download";
         /**
          * 测试是否支持GM_download
          */
@@ -486,7 +565,7 @@ export function supportVideoDownloader($parseNode?: Element) {
         }
         if (!isSupport_GM_download()) {
           log.error("当前脚本环境不支持API 【GM_download】");
-          window.open(url, "_blank");
+          window.open(url, "_blank", "noopener,noreferrer");
           return;
         }
         /** 取消下载函数 */
@@ -515,12 +594,22 @@ export function supportVideoDownloader($parseNode?: Element) {
             Qmsg.success(`下载 ${fileName} 已完成`);
           },
           onprogress(details) {
-            if (typeof details === "object" && "loaded" in details && "total" in details && !isDownloadEnd) {
-              const progressNum = details.loaded / details.total;
-              const formatProgressNum = (progressNum * 100).toFixed(2);
-              downloadingQmsg.setText(`下载中...${formatProgressNum}%`);
-              if (details.loaded === details.total) {
-                isDownloadEnd = true;
+            if (
+              typeof details === "object" &&
+              details != null &&
+              "loaded" in details &&
+              "total" in details &&
+              !isDownloadEnd
+            ) {
+              if (typeof details.total === "number" && details.total > 0) {
+                const progressNum = Math.min(1, Math.max(0, details.loaded / details.total));
+                const formatProgressNum = (progressNum * 100).toFixed(2);
+                downloadingQmsg.setText(`下载中...${formatProgressNum}%`);
+                if (details.loaded >= details.total) {
+                  isDownloadEnd = true;
+                }
+              } else if (typeof details.loaded === "number" && details.loaded >= 0) {
+                downloadingQmsg.setText(`下载中...${utils.formatByteToSize(details.loaded)}`);
               }
             }
           },
@@ -549,46 +638,6 @@ export function supportVideoDownloader($parseNode?: Element) {
         overrideTarget: false,
       }
     );
-  };
-  /**
-   * 转换下载的文件名
-   */
-  const transformDownloadFileName = (
-    data:
-      // 视频、图片
-      | {
-          uid?: string;
-          nickname?: string;
-          awemeId?: string;
-          desc?: string;
-          originDesc?: string;
-          downloadTime?: string;
-          quality?: string;
-          "quality-t"?: string | number;
-        }
-      // 背景音乐
-      | {
-          album?: string;
-          author?: string;
-          title?: string;
-          duration?: number;
-          downloadTime?: string;
-        },
-    fileNameTemplate: string = Panel.getValue<string>("dy-video-parseVideo-downloadFileName")
-  ): string => {
-    for (const key in data) {
-      if (!Reflect.has(data, key)) continue;
-      const value = data[key as keyof typeof data] as unknown;
-      if (value == null) continue;
-      const valueStr = value?.toString();
-      fileNameTemplate = fileNameTemplate.replace(`{${key}}`, valueStr);
-    }
-    // 转换不符合windows文件名的字符
-    fileNameTemplate = fileNameTemplate.replaceAll(
-      /[:?"*<>|~/\\\u{1}-\u{1f}\u{7f}\u{80}-\u{9f}\p{Cf}\p{Cn}]|^[.\u{0}\p{Zl}\p{Zp}\p{Zs}]|[.\u{0}\p{Zl}\p{Zp}\p{Zs}]$|^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?=\.|$)/giu,
-      "_"
-    );
-    return fileNameTemplate;
   };
   /**
    * 添加下载按钮
@@ -622,7 +671,7 @@ export function supportVideoDownloader($parseNode?: Element) {
               font-size: 13px;
               font-weight: 500;
               line-height: 21px;
-              display: inline-flex;">${DouYinVideoPlayerShortcutRegistry.getShowText("dy-video-shortcut-parseVideo", "")}</span>`
+              display: inline-flex;">${DouYinUtils.escapeHtml(DouYinVideoPlayerShortcutRegistry.getShowText("dy-video-shortcut-parseVideo", ""))}</span>`
               : ""
           }</div>
 				`,
@@ -646,15 +695,20 @@ export function supportVideoDownloader($parseNode?: Element) {
       order: 10,
       targetKinds: ["video"],
       mount({ controlsRoot, isDyPlayer }) {
-        let $btn = controlsRoot.querySelector<HTMLElement>("." + downloadButtonClassName);
-        if (!$btn) {
-          $btn = createButton(isDyPlayer);
-          DOMUtils.on($btn, "click", async (event) => {
-            DOMUtils.preventEvent(event);
-            await onClick($btn!);
-          });
-        }
-        return $btn;
+        const $orphan = controlsRoot.querySelector<HTMLElement>("." + downloadButtonClassName);
+        $orphan?.remove();
+        const $btn = createButton(isDyPlayer);
+        const listener = DOMUtils.on($btn, "click", async (event) => {
+          DOMUtils.preventEvent(event);
+          await onClick($btn);
+        });
+        return {
+          element: $btn,
+          cleanup() {
+            listener.off();
+            $btn.remove();
+          },
+        };
       },
       unmount() {
         DOMUtils.remove(`.${downloadButtonClassName}`);
@@ -675,7 +729,7 @@ export function supportVideoDownloader($parseNode?: Element) {
       return;
     }
     try {
-      const awemeInfo = extractAwemeInfoFromElement($click);
+      const { awemeInfo } = douYinPlayerRuntime.resolveAwemeIdentity($click);
       if (!awemeInfo) {
         log.error($click);
         Qmsg.error("获取awemeInfo属性失败");
@@ -810,19 +864,29 @@ export function supportVideoDownloader($parseNode?: Element) {
     );
     const stopNetworkCollector = registerNetworkAwemeConsumer("downloader");
     const downloadBtnKeys = [DouYinVideoPlayerSettingRegistry.parseVideo.key, "dy-video-downloader-addDownloadButton"];
-    Panel.execMenuOnce(downloadBtnKeys, () => {
-      const { off } = addDownloadButton();
-      return [
-        () => {
-          off();
+    const unregisterDownloadButton = douYinFeatureRuntime.register(
+      defineMenuFeature({
+        id: "dy-video-downloader-add-button",
+        scope: "route",
+        keys: downloadBtnKeys,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        trackValues: false,
+        mount: () => {
+          const { off } = addDownloadButton();
+          return [
+            () => {
+              off();
+            },
+          ];
         },
-      ];
-    });
+      }),
+      { replace: true }
+    );
     return [
       listener.off,
       stopNetworkCollector,
       () => {
-        Panel.deleteExecMenuOnce(downloadBtnKeys);
+        unregisterDownloadButton();
       },
     ];
   }

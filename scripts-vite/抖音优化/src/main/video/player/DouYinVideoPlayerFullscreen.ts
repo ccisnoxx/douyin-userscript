@@ -4,6 +4,7 @@
 import { $, DOMUtils, addStyle, log } from "@/env";
 import { DouYinElement } from "@/main/DouYinElement";
 import { DouYinRouter } from "@/router/DouYinRouter";
+import { onDomReady } from "@/runtime/FeatureRuntime";
 import { addBlockCSS } from "@components/env.base";
 import { ReactUtils } from "@components/utils/ReactUtils";
 import Qmsg from "qmsg";
@@ -12,6 +13,7 @@ import { DouYinVideoBlock_BottomToolbar_PlayerComponents } from "../block/DouYin
 import { DouYinVideoBlock_BottomToolbar_videoInfo } from "../block/DouYinVideoBlock_BottomToolbar_videoInfo";
 import { DouYinVideoBlock_RightToolbar } from "../block/DouYinVideoBlock_RightToolbar";
 import { DouYinVideoPlayerState } from "./DouYinVideoPlayerState";
+import { PLAYER_INACTIVE_ATTR, startPlayerInactiveStateSync } from "./PlayerStateAttributeSync";
 import type { VideoPlayerDoubleClickAction, VideoPlayerFullScreenMode } from "./DouYinVideoPlayerTypes";
 
 /**
@@ -33,9 +35,9 @@ export function fullScreen(mode: VideoPlayerFullScreenMode) {
     // 右侧工具栏
     result.push(DouYinVideoBlock_RightToolbar.blockToolBar());
     // 底部视频信息
-    result.push(DouYinVideoBlock_BottomToolbar_videoInfo.blockVideoInfoWrap());
+    result.push(...DouYinVideoBlock_BottomToolbar_videoInfo.blockVideoInfoWrap());
     // 底部播放器组件
-    result.push(DouYinVideoBlock_BottomToolbar_PlayerComponents.blockBottomVideoToolBar());
+    result.push(...DouYinVideoBlock_BottomToolbar_PlayerComponents.blockBottomVideoToolBar());
     // 右上角的消息
     result.push(DouYinVideoBlock.blockMessage());
     result.push(
@@ -59,7 +61,9 @@ export function fullScreen(mode: VideoPlayerFullScreenMode) {
       `)
     );
   } else if (mode === "mouseEnterShow") {
+    const stopInactiveAttrSync = startPlayerInactiveStateSync();
     result.push(
+      stopInactiveAttrSync,
       addStyle(/*css*/ `
         ${[
           // 自动隐藏
@@ -80,19 +84,19 @@ export function fullScreen(mode: VideoPlayerFullScreenMode) {
           opacity: 0 !important;
         }
         ${[
-          // 鼠标移入显示
+          // 鼠标移入显示（通过 PlayerStateAttributeSync 同步 data-dy-player-inactive，避免高频 :has(.xgplayer-inactive)）
           // 视频信息
-          ".playerContainer:not(:has(.xgplayer-inactive)):hover #video-info-wrap",
+          `.playerContainer:not([${PLAYER_INACTIVE_ATTR}="true"]):hover #video-info-wrap`,
           // 播放器底部的信息，如：点击推荐
-          ".playerContainer:not(:has(.xgplayer-inactive)):hover .basePlayerContainer .player-position-box-bottom",
+          `.playerContainer:not([${PLAYER_INACTIVE_ATTR}="true"]):hover .basePlayerContainer .player-position-box-bottom`,
           // 直播
           '[data-e2e="feed-live"]:hover [data-e2e="basicPlayer"] > div:has([aria-label*="直播"])',
           '[data-e2e="feed-live"]:hover .douyin-player > div:has([aria-label*="直播"])',
           // 视频控件
-          ".playerContainer:not(:has(.xgplayer-inactive)):hover xg-controls.xgplayer-controls",
+          `.playerContainer:not([${PLAYER_INACTIVE_ATTR}="true"]):hover xg-controls.xgplayer-controls`,
           // 右侧工具栏
           '[data-e2e="feed-live"]:hover .douyin-player-controls',
-          ".playerContainer:not(:has(.xgplayer-inactive)):hover .positionBox",
+          `.playerContainer:not([${PLAYER_INACTIVE_ATTR}="true"]):hover .positionBox`,
           // 直播
           '[data-e2e="feed-live"]:hover .douyin-player > div:has(svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"])',
         ].join(",")}{
@@ -187,7 +191,7 @@ export function autoEnterElementFullScreen(
   externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
 
   // 点击全屏按钮来触发全屏
-  DOMUtils.onReady(() => {
+  onDomReady(() => {
     if (controller.signal.aborted) {
       releaseWaitFlag();
       return;
@@ -264,7 +268,7 @@ export function autoEnterElementFullScreen(
         externalSignal?.removeEventListener("abort", onExternalAbort);
         releaseWaitFlag();
       });
-  });
+  }, controller.signal);
 
   return cancel;
 }
@@ -276,7 +280,7 @@ export function autoEnterElementFullScreen(
 export function doubleClickAction(action: VideoPlayerDoubleClickAction) {
   const isWebSiteFullScreen = action === "website-fullscreen";
   log.info("双击video动作：" + action);
-  let videoPaused: boolean = false;
+  const pausedBeforeClick = new WeakMap<HTMLVideoElement, boolean>();
   const listener = DOMUtils.onOneOrDouble(
     document,
     [".newVideoPlayer", ".slider-video"],
@@ -292,18 +296,18 @@ export function doubleClickAction(action: VideoPlayerDoubleClickAction) {
         return;
       }
       if (options.isDouble) {
-        // 恢复播放状态
-        // 因为如果双击前是暂停状态，那双击后会导致video暂停，所以这里恢复播放状态
-        if (videoPaused) {
-          log.info(`双击动作：${$video.paused ? "由暂停恢复到双击前的播放" : "保持暂停"}`);
+        // 按当前 video 自身双击前的播放状态恢复，避免跨视频/多播放器互相串状态
+        const wasPaused = pausedBeforeClick.get($video) ?? false;
+        if (wasPaused) {
+          log.info(`双击动作：${$video.paused ? "保持暂停" : "由播放恢复到双击前的暂停"}`);
           $video.pause();
         } else {
-          log.info(`双击动作：${$video.paused ? "保持播放" : "由播放恢复到双击前的暂停"}`);
+          log.info(`双击动作：${$video.paused ? "由暂停恢复到双击前的播放" : "保持播放"}`);
           $video.play();
         }
       } else {
         // 单击
-        videoPaused = $video.paused;
+        pausedBeforeClick.set($video, $video.paused);
       }
     },
     {
