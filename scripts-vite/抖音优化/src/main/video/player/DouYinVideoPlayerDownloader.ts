@@ -2,19 +2,18 @@
  * Video downloader parse button, popup, and GM_download flow.
  */
 import { DOMUtils, log, pops, utils } from "@/env";
-import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
-import { DouYinPerformance } from "@/performance/DouYinPerformance";
-import { DouYinRouter } from "@/router/DouYinRouter";
 import { DouYinUtils } from "@/utils/DouYinUtils";
 import { Panel } from "@components/setting/panel";
-import type { ReactFiberNode } from "@whitesev/utils/dist/types/src/types/React.js";
 import Qmsg from "qmsg";
 import { GM_download } from "ViteGM";
-import type { DouYinVideoAwemeInfoWithDOM, DouYinVideoConversionInfo } from "../../../../types/DouYinVideoType";
-import { DouYinVideoFilter } from "../filter/DouYinVideoFilter";
+import type { DouYinVideoConversionInfo } from "../../../../types/DouYinVideoType";
+import { douYinAwemeStore } from "../aweme/AwemeStore";
 import { DouYinVideoFilterBase } from "../filter/DouYinVideoFilterBase";
+import { registerNetworkAwemeConsumer } from "../filter/DouYinVideoFilterNetwork";
+import { extractAwemeInfoFromElement } from "./DouYinPlayerRuntime";
 import { DouYinVideoPlayerSettingRegistry } from "./DouYinVideoPlayerSettingsRegistry";
-import { DouYinVideoPlayerShortCut } from "./DouYinVideoPlayerShortCut";
+import { DouYinVideoPlayerShortcutRegistry } from "./DouYinVideoPlayerShortcutRegistry";
+import { PlayerControlExtensionRegistry } from "./PlayerControlExtensionRegistry";
 
 type ParseVideoDownloadInfo = {
   /**
@@ -37,6 +36,14 @@ type ParseVideoDownloadInfo = {
    * "dash"
    */
   format: string;
+  /**
+   * 是否为 H.265 编码（1: H.265, 0: H.264）
+   */
+  isH265?: number;
+  /**
+   * 画质档位
+   */
+  qualityType?: number;
   /**
    * 视频大小
    */
@@ -169,12 +176,16 @@ export function supportVideoDownloader($parseNode?: Element) {
           downloadFileName
         );
         // 文件名加上格式
-        downloadFileName = downloadFileName + "." + downloadInfo.format;
+        const downloadFormat = downloadInfo.format || "mp4";
+        downloadFileName = downloadFileName + "." + downloadFormat;
+        const codecLabel = downloadInfo.isH265 === 1 ? "H.265" : downloadInfo.isH265 === 0 ? "H.264" : "";
+        const formatLabel = downloadInfo.format ? downloadInfo.format.toUpperCase() : "";
+        const extraTags = [codecLabel, formatLabel].filter(Boolean).join(" / ");
         showParseVideoInfoHTML += /*html*/ `
           <div class="dy-link-item">
             <div class="dy-link-item-name">
               <span>清晰度信息：</span>
-              <span>${videoQualityInfo} - ${videoQualityTransform}</span>
+              <span>${videoQualityInfo} - ${videoQualityTransform}${extraTags ? ` (${extraTags})` : ""}</span>
             </div>
             <div class="dy-link-item-size">
               <span>视频大小：</span>
@@ -182,7 +193,7 @@ export function supportVideoDownloader($parseNode?: Element) {
             </div>
             <div class="dy-link-item-download-uri">
               <span>下载地址：</span>
-              <a href="${downloadInfo.url}" data-format="mp4" data-file-name="${downloadFileName}" download="${downloadFileName}">${downloadInfo.url}</a>
+              <a href="${downloadInfo.url}" data-format="${downloadFormat}" data-file-name="${downloadFileName}" download="${downloadFileName}">${downloadInfo.url}</a>
             </div>
             ${
               downloadInfo.backUrl.length
@@ -192,7 +203,7 @@ export function supportVideoDownloader($parseNode?: Element) {
                 ${downloadInfo.backUrl
                   .map((url, index) => {
                     return /*html*/ `
-                    <a href="${url}" data-format="mp4" data-file-name="${downloadFileName}" download="${downloadFileName}">地址${index + 1}</a>
+                    <a href="${url}" data-format="${downloadFormat}" data-file-name="${downloadFileName}" download="${downloadFileName}">地址${index + 1}</a>
                   `;
                   })
                   .join("，")}
@@ -596,7 +607,7 @@ export function supportVideoDownloader($parseNode?: Element) {
             </span>
           </div>
           <div class="xg-tips">下载${
-            DouYinVideoPlayerShortCut.shortCut.hasOption("dy-video-shortcut-parseVideo")
+            DouYinVideoPlayerShortcutRegistry.hasOption("dy-video-shortcut-parseVideo")
               ? /*html*/ `<span class="shortcutKey" style="
               vertical-align: baseline;
               color: var(--color-bg-toast);
@@ -611,7 +622,7 @@ export function supportVideoDownloader($parseNode?: Element) {
               font-size: 13px;
               font-weight: 500;
               line-height: 21px;
-              display: inline-flex;">${DouYinVideoPlayerShortCut.shortCut.getShowText("dy-video-shortcut-parseVideo", "")}</span>`
+              display: inline-flex;">${DouYinVideoPlayerShortcutRegistry.getShowText("dy-video-shortcut-parseVideo", "")}</span>`
               : ""
           }</div>
 				`,
@@ -630,73 +641,28 @@ export function supportVideoDownloader($parseNode?: Element) {
       return $btn;
     };
 
-    const ensureDownloadButton = ($rightGrid: HTMLElement, isDyPlayer: boolean) => {
-      let $btn = $rightGrid.querySelector<HTMLElement>("." + downloadButtonClassName);
-      if (!$btn) {
-        $btn = createButton(isDyPlayer);
-        DOMUtils.on($btn, "click", async (event) => {
-          DOMUtils.preventEvent(event);
-          await onClick($btn!);
-        });
-      }
-      if ($rightGrid.firstElementChild !== $btn) {
-        DOMUtils.prepend($rightGrid, $btn);
-        return true;
-      }
-      return false;
-    };
-
-    const controlGridSelectors = [
-      ".basePlayerContainer xg-right-grid",
-      ".basePlayerContainer .douyin-player-controls-right",
-    ];
-    const scanDownloadButtons = (batch: DouYinMutationBatch) => {
-      let candidateCount = 0;
-      let insertedCount = 0;
-      DouYinPerformance.measure(
-        "player.downloadButton.scan",
-        () => {
-          if (DouYinRouter.isLive()) {
-            return;
-          }
-          const rightGrids = DouYinMutationScheduler.collectElements<HTMLElement>(batch, controlGridSelectors);
-          candidateCount = rightGrids.length;
-          rightGrids.forEach(($rightGrid) => {
-            const isDyPlayer = $rightGrid.classList.contains("douyin-player-controls-right");
-            if (ensureDownloadButton($rightGrid, isDyPlayer)) {
-              insertedCount++;
-            }
+    const unregisterExtension = PlayerControlExtensionRegistry.register({
+      id: "download",
+      order: 10,
+      targetKinds: ["video"],
+      mount({ controlsRoot, isDyPlayer }) {
+        let $btn = controlsRoot.querySelector<HTMLElement>("." + downloadButtonClassName);
+        if (!$btn) {
+          $btn = createButton(isDyPlayer);
+          DOMUtils.on($btn, "click", async (event) => {
+            DOMUtils.preventEvent(event);
+            await onClick($btn!);
           });
-        },
-        () => ({
-          pathname: window.location.pathname,
-          candidateCount,
-          insertedCount,
-          isFullScan: batch.isFullScan,
-        })
-      );
-    };
-    const stopObserver = DouYinMutationScheduler.register({
-      id: "player.downloadButton",
-      scope: "player",
-      target: document,
-      config: {
-        subtree: true,
-        childList: true,
+        }
+        return $btn;
       },
-      mutationSelectors: controlGridSelectors,
-      immediate: true,
-      minIntervalMs: 100,
-      priority: "idle",
-      run: scanDownloadButtons,
-      meta: () => ({
-        pathname: window.location.pathname,
-      }),
+      unmount() {
+        DOMUtils.remove(`.${downloadButtonClassName}`);
+      },
     });
     return {
       off() {
-        stopObserver();
-        DOMUtils.remove(`.${downloadButtonClassName}`);
+        unregisterExtension();
       },
     };
   };
@@ -708,70 +674,31 @@ export function supportVideoDownloader($parseNode?: Element) {
       Qmsg.error("无法解析直播video的下载信息");
       return;
     }
-    const parentReactFilber = utils.getReactInstance($click?.parentElement as HTMLElement)?.reactFiber;
-    const $basePlayerContainer = $click.closest<HTMLElement>(".basePlayerContainer");
-    const basePlayerContainerReactFiber = utils.getReactInstance($basePlayerContainer!)?.reactFiber;
-    if (!parentReactFilber && !basePlayerContainerReactFiber) {
-      log.error($click, parentReactFilber, $basePlayerContainer, basePlayerContainerReactFiber);
-      Qmsg.error("获取rectFiber属性失败");
-      return;
-    }
     try {
-      const awemeInfo = utils.queryProperty<ReactFiberNode, DouYinVideoAwemeInfoWithDOM>(
-        parentReactFilber || basePlayerContainerReactFiber,
-        (target) => {
-          if (typeof target.memoizedProps === "object" && target.memoizedProps != null) {
-            if (typeof target.memoizedProps.awemeInfo === "object" && target.memoizedProps.awemeInfo != null) {
-              return {
-                isFind: true,
-                data: target.memoizedProps.awemeInfo,
-              };
-            } else {
-              if (typeof target.return === "object" && target.return != null) {
-                return {
-                  isFind: false,
-                  data: target.return,
-                };
-              } else {
-                return {
-                  isFind: false,
-                  data: null,
-                };
-              }
-            }
-          } else {
-            return {
-              isFind: false,
-              data: null,
-            };
-          }
-        }
-      );
+      const awemeInfo = extractAwemeInfoFromElement($click);
       if (!awemeInfo) {
-        log.error($click, parentReactFilber, basePlayerContainerReactFiber);
+        log.error($click);
         Qmsg.error("获取awemeInfo属性失败");
         return;
       }
       log.info("DOM上的的awemeInfo：", awemeInfo);
       let transformAwemeInfo: Required<DouYinVideoConversionInfo>;
       let isFromNetWork = false;
-      const filterBase = new DouYinVideoFilterBase();
-      const transformAwemeInfoWithDOM = filterBase.parseAwemeInfoDictData(
-        awemeInfo,
-        "dom",
-        true
-      ) as Required<DouYinVideoConversionInfo>;
-      log.info("DOM上解析出的transformAwemeInfo：", transformAwemeInfoWithDOM);
-      if (
-        typeof transformAwemeInfoWithDOM.awemeId === "string" &&
-        DouYinVideoFilter.$data.networkAwemeInfoMap.has(transformAwemeInfoWithDOM.awemeId)
-      ) {
+      const domAwemeId = awemeInfo.awemeId;
+      const hotNetworkEntry = typeof domAwemeId === "string" ? douYinAwemeStore.getHotEntry(domAwemeId) : undefined;
+      if (hotNetworkEntry) {
         isFromNetWork = true;
-        const awemeInfoMapData = DouYinVideoFilter.$data.networkAwemeInfoMap.get(transformAwemeInfoWithDOM.awemeId);
-        transformAwemeInfo = awemeInfoMapData.transformAwemeInfo as Required<DouYinVideoConversionInfo>;
-        log.info(`网络请求的awemeInfo: `, awemeInfoMapData.awemeInfo);
-        log.info(`网络请求解析出的transformAwemeInfo: `, awemeInfoMapData.transformAwemeInfo);
+        transformAwemeInfo = hotNetworkEntry.transformAwemeInfo as Required<DouYinVideoConversionInfo>;
+        log.info(`网络请求的awemeInfo: `, hotNetworkEntry.awemeInfo);
+        log.info(`网络请求解析出的transformAwemeInfo: `, hotNetworkEntry.transformAwemeInfo);
       } else {
+        const filterBase = new DouYinVideoFilterBase();
+        const transformAwemeInfoWithDOM = filterBase.parseAwemeInfoDictData(
+          awemeInfo,
+          "dom",
+          true
+        ) as Required<DouYinVideoConversionInfo>;
+        log.info("DOM上解析出的transformAwemeInfo：", transformAwemeInfoWithDOM);
         transformAwemeInfo = transformAwemeInfoWithDOM;
       }
       if (transformAwemeInfo.nickname == null) {
@@ -881,17 +808,22 @@ export function supportVideoDownloader($parseNode?: Element) {
         capture: true,
       }
     );
-    Panel.execMenuOnce(
-      [DouYinVideoPlayerSettingRegistry.parseVideo.key, "dy-video-downloader-addDownloadButton"],
+    const stopNetworkCollector = registerNetworkAwemeConsumer("downloader");
+    const downloadBtnKeys = [DouYinVideoPlayerSettingRegistry.parseVideo.key, "dy-video-downloader-addDownloadButton"];
+    Panel.execMenuOnce(downloadBtnKeys, () => {
+      const { off } = addDownloadButton();
+      return [
+        () => {
+          off();
+        },
+      ];
+    });
+    return [
+      listener.off,
+      stopNetworkCollector,
       () => {
-        const { off } = addDownloadButton();
-        return [
-          () => {
-            off();
-          },
-        ];
-      }
-    );
-    return [listener.off];
+        Panel.deleteExecMenuOnce(downloadBtnKeys);
+      },
+    ];
   }
 }

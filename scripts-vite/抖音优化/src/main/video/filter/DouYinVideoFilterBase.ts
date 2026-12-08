@@ -68,7 +68,7 @@ export class DouYinVideoFilterBase {
    */
   checkAwemeInfoIsFilterSync<T extends boolean = false>(
     rules: DouYinVideoFilterRule[],
-    awemeInfo: DouYinVideoAwemeInfoWithNetWork,
+    awemeInfo: DouYinVideoAwemeInfoWithDOM | DouYinVideoAwemeInfoWithNetWork,
     from: "dom" | "network",
     isQueryAllMatchedFilterRules?: T,
     scopeName?: string,
@@ -92,7 +92,7 @@ export class DouYinVideoFilterBase {
    */
   async checkAwemeInfoIsFilter<T extends boolean = false>(
     rules: DouYinVideoFilterRule[],
-    awemeInfo: DouYinVideoAwemeInfoWithNetWork,
+    awemeInfo: DouYinVideoAwemeInfoWithDOM | DouYinVideoAwemeInfoWithNetWork,
     from: "dom" | "network",
     isQueryAllMatchedFilterRules?: T,
     scopeName?: string,
@@ -129,38 +129,8 @@ export class DouYinVideoFilterBase {
    * @param rule 命中的规则
    * @param awemeInfo 视频信息结构
    */
-  async sendDislikeVideo(rule: DouYinVideoFilterRule, awemeInfo: DouYinVideoAwemeInfoWithNetWork) {
-    // if (!matchedFilterOption) {
-    // 	return;
-    // }
-    // if (!matchedFilterOption.data.autoSendDisLikeRequest) {
-    // 	// 未开启发送不感兴趣的请求
-    // 	return;
-    // }
-    // const webid = Panel.getValue<string>("dy-webid");
-    // if (typeof webid !== "string") {
-    // 	return;
-    // }
-    // if (utils.isNull(webid)) {
-    // 	return;
-    // }
-    // /** 对视频信息进行解析出需要的字典信息 */
-    // const transformAwemeInfo = this.parseAwemeInfoDictData(awemeInfo);
-    // if (transformAwemeInfo.isLive) {
-    // 	// 不对广告进行处理
-    // 	return;
-    // }
-    // if (transformAwemeInfo.isAds) {
-    // 	// 不对直播进行处理
-    // 	return;
-    // }
-    // const awemeId = transformAwemeInfo.awemeId;
-    // if (utils.isNull(awemeId)) {
-    // 	return;
-    // }
-    // this.concurrencyAsyncQueue.enqueue(async () => {
-    // 	await DouYinAwemeApi.dislike(awemeId, webid);
-    // });
+  sendDislikeVideo(_rule: DouYinVideoFilterRule, _awemeInfo: DouYinVideoAwemeInfoWithNetWork): void {
+    // Dislike request feature is currently disabled; keep synchronous no-op to avoid per-hit Promise allocation.
   }
   /**
    * 移除视频

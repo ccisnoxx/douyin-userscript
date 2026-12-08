@@ -1,15 +1,15 @@
 /**
  * Parse-button scanner and click flow for the video filter feature.
  */
-import { addStyle, DOMUtils, log, pops, utils } from "@/env";
-import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
-import { DouYinPerformance } from "@/performance/DouYinPerformance";
-import { DouYinRouter } from "@/router/DouYinRouter";
-import { Panel } from "@components/setting/panel";
+import { addStyle, DOMUtils, log, pops } from "@/env";
 import { PanelUISize } from "@components/setting/panel-ui-size";
 import type { RuleView } from "@components/utils/RuleView";
 import Qmsg from "qmsg";
 import type { DouYinVideoConversionInfo } from "../../../../types/DouYinVideoType";
+import { douYinAwemeStore } from "../aweme/AwemeStore";
+import { extractAwemeInfoFromElement } from "../player/DouYinPlayerRuntime";
+import { PlayerControlExtensionRegistry } from "../player/PlayerControlExtensionRegistry";
+import { registerNetworkAwemeConsumer } from "./DouYinVideoFilterNetwork";
 import type { DouYinVideoFilterState } from "./DouYinVideoFilterState";
 import type { DouYinVideoFilterRule } from "./DouYinVideoFilterTypes";
 
@@ -27,11 +27,7 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
 
   // 按钮的点击回调
   const onClick = async ($container: HTMLElement) => {
-    const reactFiber = utils.getReactInstance($container)?.reactFiber;
-    const awemeInfo =
-      reactFiber?.return?.memoizedProps?.awemeInfo ||
-      reactFiber?.return?.return?.memoizedProps?.awemeInfo ||
-      reactFiber?.return?.memoizedProps?.originData;
+    const awemeInfo = extractAwemeInfoFromElement($container);
     if (awemeInfo == null) {
       Qmsg.error("未获取到awemeInfo信息");
       return;
@@ -45,15 +41,21 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
     log.info("DOM上的的awemeInfo: ", awemeInfo);
     const transformAwemeInfoWithDOM = filterBase.parseAwemeInfoDictData(awemeInfo, "dom", false);
     log.info("DOM上解析出的transformAwemeInfo: ", transformAwemeInfoWithDOM);
-    if (
-      typeof transformAwemeInfoWithDOM.awemeId === "string" &&
-      state.networkAwemeInfoMap.has(transformAwemeInfoWithDOM.awemeId)
-    ) {
+    const domAwemeId = transformAwemeInfoWithDOM.awemeId;
+    const hotNetworkEntry = typeof domAwemeId === "string" ? douYinAwemeStore.getHotEntry(domAwemeId) : undefined;
+    if (hotNetworkEntry) {
       isFromNetWork = true;
-      const awemeInfoMapData = state.networkAwemeInfoMap.get(transformAwemeInfoWithDOM.awemeId);
-      transformAwemeInfo = awemeInfoMapData.transformAwemeInfo;
+      transformAwemeInfo = hotNetworkEntry.transformAwemeInfo;
+      log.info(`网络请求的awemeInfo: `, hotNetworkEntry.awemeInfo);
+      log.info(`网络请求解析出的transformAwemeInfo: `, hotNetworkEntry.transformAwemeInfo);
+    } else if (typeof domAwemeId === "string" && state.networkAwemeInfoMap.has(domAwemeId)) {
+      isFromNetWork = true;
+      const awemeInfoMapData = state.networkAwemeInfoMap.get(domAwemeId);
+      // Always materialize full conversion from raw network aweme so partial sync filter projections
+      // never leak incomplete fields into the inspection dialog.
+      transformAwemeInfo = filterBase.parseAwemeInfoDictData(awemeInfoMapData.awemeInfo, "network", false);
       log.info(`网络请求的awemeInfo: `, awemeInfoMapData.awemeInfo);
-      log.info(`网络请求解析出的transformAwemeInfo: `, awemeInfoMapData.transformAwemeInfo);
+      log.info(`网络请求解析出的transformAwemeInfo: `, transformAwemeInfo);
     } else {
       transformAwemeInfo = transformAwemeInfoWithDOM;
     }
@@ -63,7 +65,7 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
     let targetFilterOption: DouYinVideoFilterRule[] = [];
     let isHasMatchedRules = false;
     if (
-      state.onlyShowFilteredVideo!.value &&
+      Boolean(state.onlyShowFilteredVideo?.value) &&
       state.isFilterAwemeInfoListWithOnlyShowFilteredVideo.has(transformAwemeInfo.awemeId!)
     ) {
       // 已开启 仅显示被过滤的视频
@@ -185,116 +187,36 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
 
     return $btn;
   };
-  const ensureVideoParseButton = ($rightGrid: HTMLElement, isDyPlayer: boolean, enableVideoDownloadBtn: boolean) => {
-    let $btn = $rightGrid.querySelector<HTMLElement>(".gm-video-filter-parse-btn");
-    if (!$btn) {
-      $btn = createButton(isDyPlayer);
-      DOMUtils.on($btn, "click", async (event) => {
-        DOMUtils.preventEvent(event);
-        const $basePlayerContainer = $rightGrid.closest<HTMLElement>(".basePlayerContainer");
-        if (!$basePlayerContainer) {
-          Qmsg.error("获取.basePlayerContainer失败");
-          return;
-        }
-        await onClick($basePlayerContainer);
-      });
-    }
-    if (enableVideoDownloadBtn) {
-      const $downloadBtn = $rightGrid.querySelector<HTMLElement>(".gm-video-download-btn");
-      if ($downloadBtn) {
-        if ($downloadBtn.nextElementSibling !== $btn) {
-          DOMUtils.after($downloadBtn, $btn);
-        }
-      } else if (!$btn.parentElement) {
-        DOMUtils.prepend($rightGrid, $btn);
-      }
-    } else if ($rightGrid.firstElementChild !== $btn) {
-      DOMUtils.prepend($rightGrid, $btn);
-    }
-  };
-  const videoControlSelectors = [
-    ".basePlayerContainer xg-right-grid",
-    ".basePlayerContainer .douyin-player-controls-right",
-  ];
-  const liveControlSelectors = [
-    '[data-e2e="feed-live"] xg-right-grid',
-    '[data-e2e="feed-live"] .douyin-player-controls-right',
-  ];
-  const pendingHiddenLiveGrids = new Set<HTMLElement>();
-  const ensureLiveParseButton = ($xgRightGrid: HTMLElement) => {
-    if (!$xgRightGrid.isConnected || $xgRightGrid.querySelector(".gm-video-filter-parse-btn")) {
-      pendingHiddenLiveGrids.delete($xgRightGrid);
-      return;
-    }
-    if (!utils.isVisible($xgRightGrid, false)) {
-      pendingHiddenLiveGrids.add($xgRightGrid);
-      return;
-    }
-    pendingHiddenLiveGrids.delete($xgRightGrid);
-    const $gmFilterParseBtn = createButton(false);
-    DOMUtils.on($gmFilterParseBtn, "click", async (event) => {
-      DOMUtils.preventEvent(event);
-      const $liveContainer = $xgRightGrid.closest<HTMLElement>('[data-e2e="feed-live"]');
-      if (!$liveContainer) {
-        Qmsg.error(`未找到[data-e2e="feed-live"]`);
-        return;
-      }
-      await onClick($liveContainer);
-    });
-    DOMUtils.prepend($xgRightGrid, $gmFilterParseBtn);
-  };
-  const scanParseButtons = (batch: DouYinMutationBatch) => {
-    let candidateCount = 0;
-    DouYinPerformance.measure(
-      "filter.parseButton.scan",
-      () => {
-        if (DouYinRouter.isLive()) {
-          return;
-        }
-        const enableVideoDownloadBtn = Boolean(Panel.getValue("dy-video-downloader-addDownloadButton"));
-        const videoRightGrids = DouYinMutationScheduler.collectElements<HTMLElement>(batch, videoControlSelectors);
-        videoRightGrids.forEach(($rightGrid) => {
-          const isDyPlayer = $rightGrid.classList.contains("douyin-player-controls-right");
-          ensureVideoParseButton($rightGrid, isDyPlayer, enableVideoDownloadBtn);
+  const stopNetworkCollector = registerNetworkAwemeConsumer("parseButton");
+  const unregisterExtension = PlayerControlExtensionRegistry.register({
+    id: "filter-info",
+    order: 20,
+    targetKinds: ["video", "live"],
+    mount({ controlsRoot, isDyPlayer, targetKind }) {
+      let $btn = controlsRoot.querySelector<HTMLElement>(".gm-video-filter-parse-btn");
+      if (!$btn) {
+        $btn = createButton(targetKind === "live" ? false : isDyPlayer);
+        DOMUtils.on($btn, "click", async (event) => {
+          DOMUtils.preventEvent(event);
+          const containerSelector = targetKind === "live" ? '[data-e2e="feed-live"]' : ".basePlayerContainer";
+          const $targetContainer = controlsRoot.closest<HTMLElement>(containerSelector);
+          if (!$targetContainer) {
+            Qmsg.error(`未找到${containerSelector}`);
+            return;
+          }
+          try {
+            await onClick($targetContainer);
+          } catch (error) {
+            log.error("视频过滤器解析信息失败", error);
+            Qmsg.error(`解析视频信息失败：${error instanceof Error ? error.message : String(error)}`);
+          }
         });
-        if (pendingHiddenLiveGrids.size > 0) {
-          Array.from(pendingHiddenLiveGrids).forEach(($grid) => {
-            ensureLiveParseButton($grid);
-          });
-        }
-        const liveRightGrids = DouYinMutationScheduler.collectElements<HTMLElement>(batch, liveControlSelectors);
-        liveRightGrids.forEach(($xgRightGrid) => {
-          ensureLiveParseButton($xgRightGrid);
-        });
-        candidateCount = videoRightGrids.length + liveRightGrids.length;
-      },
-      () => ({
-        pathname: window.location.pathname,
-        candidateCount,
-        isFullScan: batch.isFullScan,
-      })
-    );
-  };
-  const stopObserver = DouYinMutationScheduler.register({
-    id: "filter.parseButton",
-    scope: "filter",
-    target: document,
-    config: {
-      subtree: true,
-      childList: true,
+      }
+      return $btn;
     },
-    mutationSelectors: [
-      ".basePlayerContainer xg-right-grid",
-      '[data-e2e="feed-live"] xg-right-grid',
-      ".douyin-player-controls-right",
-    ],
-    immediate: true,
-    minIntervalMs: 100,
-    priority: "idle",
-    run: scanParseButtons,
-    meta: () => ({
-      pathname: window.location.pathname,
-    }),
+    unmount() {
+      DOMUtils.remove(".gm-video-filter-parse-btn");
+    },
   });
   return [
     addStyle(/*css*/ `
@@ -315,9 +237,8 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
 				transform: translateY(-6px) !important;
 			}`),
     () => {
-      pendingHiddenLiveGrids.clear();
-      DOMUtils.remove(".gm-video-filter-parse-btn");
-      stopObserver();
+      stopNetworkCollector();
+      unregisterExtension();
     },
   ];
 }

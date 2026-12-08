@@ -212,17 +212,27 @@ export const DouYinElementUtil = {
   /**
    * 查找元素
    *
-   * 目标元素内没有，循环往上层父元素内找
+   * 目标元素内没有，循环往上层父元素内找；若指定 `boundarySelector`，到达边界元素后停止继续向上越界查找。
    * @param $el
    * @param selector
+   * @param boundarySelector
    */
-  findUpward<E extends HTMLElement = HTMLElement>($el: Element, selector: string): E | undefined {
+  findUpward<E extends HTMLElement = HTMLElement>(
+    $el: Element,
+    selector: string,
+    boundarySelector?: string
+  ): E | undefined {
     const $elChild = DOMUtils.selector<E>(selector, $el);
     if ($elChild) return $elChild;
-    while ($el.parentElement) {
-      $el = $el.parentElement;
-      const $elChild = DOMUtils.selector<E>(selector, $el);
-      if ($elChild) return $elChild;
+    let current: Element = $el;
+    while (current.parentElement) {
+      if (boundarySelector && current.matches(boundarySelector)) {
+        return undefined;
+      }
+      current = current.parentElement;
+      const $found = DOMUtils.selector<E>(selector, current);
+      if ($found) return $found;
     }
+    return undefined;
   },
 };

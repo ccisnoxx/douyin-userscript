@@ -13,6 +13,7 @@ import type { PopsPanelSelectMultipleConfig } from "@whitesev/pops/dist/types/sr
 import Qmsg from "qmsg";
 import type { DouYinVideoConversionInfo } from "../../../../types/DouYinVideoType";
 import { DouYinVideoFilterState } from "./DouYinVideoFilterState";
+import { validateDeclarativeRulePattern } from "./FilterRuleEngine";
 import type {
   DouYinVideoFilterRule,
   DouYinVideoFilterRuleDynamicOption,
@@ -415,6 +416,46 @@ export function createVideoFilterRuleView(
               data: data,
             };
           }
+          const mainRegexError = validateDeclarativeRulePattern(data.data);
+          if (mainRegexError) {
+            Qmsg.error(`主规则正则表达式无效：${mainRegexError.message}`);
+            return {
+              success: false,
+              data: data,
+            };
+          }
+          if (Array.isArray(data.dynamicData)) {
+            for (let index = 0; index < data.dynamicData.length; index++) {
+              const dynamicItem = data.dynamicData[index];
+              const hasRuleName = Array.isArray(dynamicItem.ruleName)
+                ? dynamicItem.ruleName.length > 0
+                : typeof dynamicItem.ruleName === "string" && dynamicItem.ruleName.trim() !== "";
+              if (!hasRuleName) {
+                Qmsg.error(`第 ${index + 1} 条额外属性请选择属性名`);
+                return {
+                  success: false,
+                  data: data,
+                };
+              }
+              if (typeof dynamicItem.ruleValue !== "string" || dynamicItem.ruleValue.trim() === "") {
+                Qmsg.error(
+                  `第 ${index + 1} 条额外属性的${dynamicItem.isFunctionHandler ? "自定义函数" : "属性值"}不能为空`
+                );
+                return {
+                  success: false,
+                  data: data,
+                };
+              }
+              const dynamicRegexError = validateDeclarativeRulePattern(dynamicItem);
+              if (dynamicRegexError) {
+                Qmsg.error(`第 ${index + 1} 条额外属性正则表达式无效：${dynamicRegexError.message}`);
+                return {
+                  success: false,
+                  data: data,
+                };
+              }
+            }
+          }
           let successFlag: boolean = false;
           if (isEdit) {
             // 编辑、修改
@@ -531,7 +572,12 @@ export function createVideoFilterRuleView(
               Panel.setValue("dy-video-ui-rule-filter-option-rule-index", config.value);
             },
             filterCallBack(data, searchText) {
-              return Boolean(data.name.match(searchText));
+              const text = String(data.name ?? "");
+              try {
+                return Boolean(text.match(searchText));
+              } catch {
+                return text.toLowerCase().includes(searchText.toLowerCase());
+              }
             },
           },
           {
@@ -541,7 +587,12 @@ export function createVideoFilterRuleView(
               Panel.setValue("dy-video-ui-rule-filter-option-rule-index", config.value);
             },
             filterCallBack(data, searchText) {
-              return Boolean(data.data.ruleValue.match(searchText));
+              const text = String(data.data.ruleValue ?? "");
+              try {
+                return Boolean(text.match(searchText));
+              } catch {
+                return text.toLowerCase().includes(searchText.toLowerCase());
+              }
             },
           },
           {
@@ -551,7 +602,12 @@ export function createVideoFilterRuleView(
               Panel.setValue("dy-video-ui-rule-filter-option-rule-index", config.value);
             },
             filterCallBack(data, searchText) {
-              return Boolean(data.data.remarks.match(searchText));
+              const text = String(data.data.remarks ?? "");
+              try {
+                return Boolean(text.match(searchText));
+              } catch {
+                return text.toLowerCase().includes(searchText.toLowerCase());
+              }
             },
           },
         ],

@@ -1,19 +1,19 @@
-import { $$, DOMUtils, log, utils } from "@/env";
+import { log, utils } from "@/env";
 import { DouYinShortCut } from "@/main/DouYinShortCut";
 import { DouYinRouter } from "@/router/DouYinRouter";
-import { DouYinElementUtil } from "@/utils/DouYinElementUtil";
 import { DouYinUtils } from "@/utils/DouYinUtils";
 import { Panel } from "@components/setting/panel";
-import { ShortCut, type ShortCutOption } from "@components/utils/ShortCut";
+import type { ShortCutOption } from "@components/utils/ShortCut";
 import Qmsg from "qmsg";
 import { unsafeWindow } from "ViteGM";
-import { DouYinVideoPlayer, type VideoPlayerRate } from "./DouYinVideoPlayer";
+import { DouYinVideoPlayerCommands } from "./DouYinVideoPlayerCommands";
 import { DouYinVideoPlayerSettingRegistry } from "./DouYinVideoPlayerSettingsRegistry";
+import { DouYinVideoPlayerShortcutRegistry } from "./DouYinVideoPlayerShortcutRegistry";
 
 export const DouYinVideoPlayerShortCut = {
-  shortCut: new ShortCut("video-short-cut"),
+  shortCut: DouYinVideoPlayerShortcutRegistry.shortCut,
   $data: {
-    rateMap: ["0.75", "1", "1.25", "1.5", "1.75", "2", "3"] as VideoPlayerRate[],
+    rateMap: DouYinVideoPlayerShortcutRegistry.rateMap,
   },
   init() {
     this.shortCut.initGlobalKeyboardListener(this.shorCutMapOption(), {
@@ -41,13 +41,13 @@ export const DouYinVideoPlayerShortCut = {
           const findIndex = DouYinVideoPlayerShortCut.$data.rateMap.findIndex((rate) => {
             return rate === currentRate;
           });
-          if (findIndex === 0) {
+          if (findIndex <= 0) {
             log.warn("触发快捷键 ==> 已是最小倍速: " + currentRate);
             return;
           }
           const prevRate = DouYinVideoPlayerShortCut.$data.rateMap[findIndex - 1];
           log.info("触发快捷键 ==> 设置倍速: " + prevRate);
-          DouYinVideoPlayer.chooseVideoRate(prevRate);
+          DouYinVideoPlayerCommands.setRate(prevRate);
         },
       },
       "dy-video-rate-up": {
@@ -57,13 +57,13 @@ export const DouYinVideoPlayerShortCut = {
           const findIndex = DouYinVideoPlayerShortCut.$data.rateMap.findIndex((rate) => {
             return rate === currentRate;
           });
-          if (findIndex === DouYinVideoPlayerShortCut.$data.rateMap.length - 1) {
+          if (findIndex === -1 || findIndex === DouYinVideoPlayerShortCut.$data.rateMap.length - 1) {
             log.warn("触发快捷键 ==> 已是最大倍速: " + currentRate);
             return;
           }
           const nextRate = DouYinVideoPlayerShortCut.$data.rateMap[findIndex + 1];
           log.info("触发快捷键 ==> 设置倍速: " + nextRate);
-          DouYinVideoPlayer.chooseVideoRate(nextRate);
+          DouYinVideoPlayerCommands.setRate(nextRate);
         },
       },
       "dy-video-shortcut-immersionMode": {
@@ -105,27 +105,13 @@ export const DouYinVideoPlayerShortCut = {
       "dy-video-shortcut-changeVideoMuted": {
         callback() {
           log.info(`触发快捷键 ==> 切换静音状态`);
-          const $videos = $$<HTMLVideoElement>("video[src]");
-          $videos.forEach(($video) => {
-            if (DouYinUtils.isVideoEmptySrc($video)) return;
-            const muted = !$video.muted;
-            log.success(`切换video标签的静音状态为 ${muted}`);
-            $video.muted = muted;
-          });
+          DouYinVideoPlayerCommands.toggleMute();
         },
       },
       "dy-video-shortcut-parseVideo": {
         callback() {
           log.info(`触发快捷键 ==> 视频解析`);
-          const videosInViewVideoList = DouYinElementUtil.getInViewVideo();
-          const $shareList = $$('[data-e2e="video-player-share"]');
-          const playerShareInViewList = DouYinElementUtil.getInViewNode($shareList);
-          if (!videosInViewVideoList.length && !playerShareInViewList.length) {
-            log.error("未找到在可视区域内的视频/图文");
-            return;
-          }
-          const $el = videosInViewVideoList?.[0]?.$el || playerShareInViewList?.[0]?.$el;
-          DouYinVideoPlayer.supportVideoDownloader($el);
+          DouYinVideoPlayerCommands.openDownloader();
         },
       },
       "dy-video-shortcut-playbackRate": {
@@ -154,28 +140,7 @@ export const DouYinVideoPlayerShortCut = {
       "dy-video-shortcut-nextChapter": {
         callback() {
           log.info("触发快捷键 ==> 下一章");
-          const videosInViewVideoList = DouYinElementUtil.getInViewVideo();
-          const $video = videosInViewVideoList[0]?.$el;
-          if (!$video) {
-            Qmsg.error("未找到在可视区域内的视频");
-            return;
-          }
-          const $container =
-            $video.closest<HTMLElement>(".xgplayer, .douyin-player") ||
-            $video.closest<HTMLElement>(".basePlayerContainer");
-          if (!$container) {
-            Qmsg.error("未找到视频容器");
-            return;
-          }
-          const $nextChapter = DOMUtils?.selector<HTMLElement>(
-            '[data-e2e="chapter-container"] span:contains("下一章")',
-            $container
-          );
-          if (!$nextChapter) {
-            Qmsg.error("未找到【下一章】");
-            return;
-          }
-          $nextChapter.click();
+          DouYinVideoPlayerCommands.nextChapter();
         },
       },
     };

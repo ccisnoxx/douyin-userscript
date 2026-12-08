@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import { createViteTestRuntime, setTestLocation } from "./helpers/testRuntime.mjs";
+
+let runtime;
+let DouYinRouter;
+let DouYinElementUtil;
+let findPlayerVideoForElement;
+let DouYinVideoElementAutoHide;
+let DouYinMutationScheduler;
+
+before(async () => {
+  runtime = await createViteTestRuntime();
+  ({ DouYinRouter } = await runtime.load("/src/router/DouYinRouter.ts"));
+  ({ DouYinElementUtil } = await runtime.load("/src/utils/DouYinElementUtil.ts"));
+  ({ findPlayerVideoForElement } = await runtime.load("/src/main/video/player/DouYinVideoPlayerPlayback.ts"));
+  ({ DouYinVideoElementAutoHide } = await runtime.load("/src/main/video/DouYinVideoElementAutoHide.ts"));
+  ({ DouYinMutationScheduler } = await runtime.load("/src/observer/DouYinMutationScheduler.ts"));
+});
+
+after(async () => {
+  await runtime?.close();
+});
+
+const createTreeNode = (tagName, classList = [], children = []) => {
+  const classes = new Set(classList);
+  const node = {
+    tagName: tagName.toUpperCase(),
+    parentElement: null,
+    children: [],
+    matches(selector) {
+      return selector
+        .split(",")
+        .map((part) => part.trim())
+        .some((part) => {
+          if (part.startsWith(".")) {
+            return classes.has(part.slice(1));
+          }
+          return this.tagName.toLowerCase() === part.toLowerCase();
+        });
+    },
+    closest(selector) {
+      let current = this;
+      while (current) {
+        if (current.matches(selector)) {
+          return current;
+        }
+        current = current.parentElement;
+      }
+      return null;
+    },
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] ?? null;
+    },
+    querySelectorAll(selector) {
+      const result = [];
+      for (const child of this.children) {
+        if (child.matches(selector)) {
+          result.push(child);
+        }
+        result.push(...child.querySelectorAll(selector));
+      }
+      return result;
+    },
+  };
+  children.forEach((child) => {
+    child.parentElement = node;
+    node.children.push(child);
+  });
+  return node;
+};
+
+describe("DouYinRouter href handling & snapshot caching", () => {
+  it("honors explicit href in isLive, isCreator, isRecommend, and isLiveUCenter regardless of current location", () => {
+    setTestLocation("https://www.douyin.com/search/cat");
+
+    assert.equal(DouYinRouter.isLive(), false);
+    assert.equal(DouYinRouter.isLive("https://live.douyin.com/123456"), true);
+    assert.equal(DouYinRouter.isLive("https://www.douyin.com/follow/live/999"), true);
+    assert.equal(DouYinRouter.isLive("https://www.douyin.com/root/live/888"), true);
+    assert.equal(DouYinRouter.isLiveUCenter("https://live.douyin.com/ucenter/profile"), true);
+
+    assert.equal(DouYinRouter.isCreator(), false);
+    assert.equal(DouYinRouter.isCreator("https://creator.douyin.com/creator-micro/home"), true);
+
+    assert.equal(DouYinRouter.isRecommend(), false);
+    assert.equal(DouYinRouter.isRecommend("https://www.douyin.com/?recommend=1"), true);
+    assert.equal(DouYinRouter.isRecommend("https://www.douyin.com/video/123?recommend=1"), false);
+  });
+
+  it("caches current route snapshot and refreshes automatically when location.href changes", () => {
+    setTestLocation("https://www.douyin.com/?recommend=1");
+    const snap1 = DouYinRouter.getSnapshot();
+    const snap2 = DouYinRouter.getSnapshot();
+    assert.equal(snap1, snap2);
+    assert.equal(snap1.kind, "recommend");
+
+    setTestLocation("https://www.douyin.com/user/MS4wLjAB/search/music");
+    const snap3 = DouYinRouter.getSnapshot();
+    assert.notEqual(snap3, snap1);
+    assert.equal(snap3.kind, "search");
+    assert.equal(snap3.isUser, true);
+    assert.equal(snap3.isUserSearch, true);
+    assert.equal(snap3.isSearch, true);
+  });
+});
+
+describe("Player video boundary lookup", () => {
+  it("does not cross player root boundary to grab a sibling player's <video>", () => {
+    const siblingVideo = createTreeNode("video");
+    const siblingPlayer = createTreeNode(
+      "div",
+      ["basePlayerContainer"],
+      [createTreeNode("div", ["xgplayer"], [siblingVideo])]
+    );
+
+    const currentPlaybackSetting = createTreeNode("xg-icon", ["xgplayer-playback-setting"]);
+    const currentPlayer = createTreeNode(
+      "div",
+      ["basePlayerContainer"],
+      [createTreeNode("div", ["xgplayer"], [createTreeNode("div", ["controls"], [currentPlaybackSetting])])]
+    );
+
+    // Shared slide list containing two sibling players
+    createTreeNode("div", ["slidelist"], [siblingPlayer, currentPlayer]);
+
+    assert.equal(findPlayerVideoForElement(currentPlaybackSetting), null);
+    assert.equal(DouYinElementUtil.findUpward(currentPlaybackSetting, "video", ".basePlayerContainer"), undefined);
+  });
+
+  it("returns the current player's own <video> when present inside the same player root", () => {
+    const siblingVideo = createTreeNode("video");
+    const siblingPlayer = createTreeNode(
+      "div",
+      ["basePlayerContainer"],
+      [createTreeNode("div", ["xgplayer"], [siblingVideo])]
+    );
+
+    const currentVideo = createTreeNode("video");
+    const currentPlaybackSetting = createTreeNode("xg-icon", ["xgplayer-playback-setting"]);
+    const currentPlayer = createTreeNode(
+      "div",
+      ["basePlayerContainer"],
+      [
+        createTreeNode(
+          "div",
+          ["xgplayer"],
+          [currentVideo, createTreeNode("div", ["controls"], [currentPlaybackSetting])]
+        ),
+      ]
+    );
+
+    createTreeNode("div", ["slidelist"], [siblingPlayer, currentPlayer]);
+
+    assert.equal(findPlayerVideoForElement(currentPlaybackSetting), currentVideo);
+  });
+});
+
+describe("DouYinVideoElementAutoHide gate selectors", () => {
+  it("registers candidateScan.selectors as mutationSelectors instead of complex :has() selectors", () => {
+    const originalRegister = DouYinMutationScheduler.register;
+    const registeredTasks = [];
+    DouYinMutationScheduler.register = (task) => {
+      registeredTasks.push(task);
+      return () => {};
+    };
+    try {
+      const complexSelectors = [
+        "div:has(>#video-info-wrap)",
+        ".player-position-box-bottom",
+        '.douyin-player > div:has([aria-label*="直播"])',
+      ];
+      const simpleAnchors = ["#video-info-wrap", ".player-position-box-bottom", '.douyin-player [aria-label*="直播"]'];
+
+      const cleanups = DouYinVideoElementAutoHide(
+        "dy-video-autoHideBottomControls-delayTime",
+        complexSelectors,
+        false,
+        {
+          selectors: simpleAnchors,
+          resolveTargets: () => [],
+        }
+      );
+
+      assert.equal(registeredTasks.length, 1);
+      assert.deepEqual(registeredTasks[0].mutationSelectors, simpleAnchors);
+      assert.equal(
+        registeredTasks[0].mutationSelectors.some((selector) => selector.includes(":has(")),
+        false
+      );
+
+      cleanups.forEach((item) => {
+        if (typeof item === "function") {
+          item();
+        }
+      });
+    } finally {
+      DouYinMutationScheduler.register = originalRegister;
+    }
+  });
+});

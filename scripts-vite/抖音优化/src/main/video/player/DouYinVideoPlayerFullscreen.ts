@@ -118,15 +118,20 @@ export function fullScreen(mode: VideoPlayerFullScreenMode) {
  * 自动进入全屏
  * @param [userKeyBoard=false] 是否使用键盘触发
  * @param [isWebSiteFullScreen=true] 是否是网页全屏，默认（true），否则是全屏
+ * @param options 可选取消信号，路由切换或生命周期清理时中止等待
  */
-export function autoEnterElementFullScreen(userKeyBoard = false, isWebSiteFullScreen = true) {
-  if (DouYinVideoPlayerState.isWaitEnterFullScreen) {
-    log.warn(`已存在等待进入全屏...`);
-    return;
+export function autoEnterElementFullScreen(
+  userKeyBoard = false,
+  isWebSiteFullScreen = true,
+  options?: {
+    signal?: AbortSignal;
   }
-  DouYinVideoPlayerState.isWaitEnterFullScreen = true;
+): () => void {
+  if (options?.signal?.aborted) {
+    return () => {};
+  }
   if (userKeyBoard) {
-    // 使用键盘事件触发全屏
+    // 使用键盘事件触发全屏（同步触发，不受异步按钮等待锁阻塞）
     // 优点：只要抖音不修改触发全屏的快捷键，则此方案可以一直使用
     const keyboardEventDict: KeyboardEventInit = isWebSiteFullScreen
       ? {
@@ -145,56 +150,123 @@ export function autoEnterElementFullScreen(userKeyBoard = false, isWebSiteFullSc
     DOMUtils.emit(document.body || document, keydownEvent, {
       disableHook: true,
     });
-    DouYinVideoPlayerState.isWaitEnterFullScreen = false;
     log.success(`成功自动进入${isWebSiteFullScreen ? "网页" : ""}全屏:使用快捷键触发的方式`);
-  } else {
-    // 点击全屏按钮来触发全屏
-    DOMUtils.onReady(() => {
-      ReactUtils.waitReactPropsToSet(
-        () => {
-          if (isWebSiteFullScreen) {
-            if (DouYinRouter.isLive()) {
-              // 直播的网页全屏按钮
-              return $(DouYinElement.liveWebsiteFullScreen());
-            } else {
-              return (
-                // 普通视频的网页全屏按钮
-                $(DouYinElement.videoFullScreen()) ||
-                // 搜索页面的网页全屏按钮↓
-                $(DouYinElement.searchPageActiveVideoFullScreen())
-              );
-            }
-          } else {
-            if (DouYinRouter.isLive()) {
-              // 直播的进入全屏按钮
-              return (
-                $(DouYinElement.liveFullScreen()) ||
-                // 直播的退出全屏按钮
-                $(DouYinElement.liveQuitFullScreen())
-              );
-            } else {
-              // 普通视频的全屏按钮
-              return $(DouYinElement.activeVideoFullScreen());
-            }
-          }
-        },
-        "reactProps",
-        {
-          check(reactInstance) {
-            return typeof reactInstance?.onClick === "function";
-          },
-          set: (reactInstance, $target) => {
-            DouYinVideoPlayerState.isWaitEnterFullScreen = false;
-            log.success(`成功自动进入${isWebSiteFullScreen ? "网页" : ""}全屏：通过点击按钮触发的方式`);
-            $target.click();
-          },
-          failWait: () => {
-            DouYinVideoPlayerState.isWaitEnterFullScreen = false;
-          },
-        }
-      );
-    });
+    return () => {};
   }
+  if (DouYinVideoPlayerState.isWaitEnterFullScreen) {
+    log.warn(`已存在等待进入全屏...`);
+    return () => {};
+  }
+  DouYinVideoPlayerState.isWaitEnterFullScreen = true;
+
+  const controller = new AbortController();
+  const externalSignal = options?.signal;
+  const startRouteSnapshot = DouYinRouter.getSnapshot();
+  let ownsWaitFlag = true;
+
+  const releaseWaitFlag = () => {
+    if (!ownsWaitFlag) {
+      return;
+    }
+    ownsWaitFlag = false;
+    DouYinVideoPlayerState.isWaitEnterFullScreen = false;
+  };
+
+  const onExternalAbort = () => {
+    cancel();
+  };
+
+  const cancel = () => {
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+    if (!controller.signal.aborted) {
+      controller.abort();
+    }
+    releaseWaitFlag();
+  };
+
+  externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+
+  // 点击全屏按钮来触发全屏
+  DOMUtils.onReady(() => {
+    if (controller.signal.aborted) {
+      releaseWaitFlag();
+      return;
+    }
+    void ReactUtils.waitReactPropsToSet(
+      () => {
+        if (controller.signal.aborted) {
+          return null;
+        }
+        if (isWebSiteFullScreen) {
+          if (DouYinRouter.isLive()) {
+            // 直播的网页全屏按钮
+            return $(DouYinElement.liveWebsiteFullScreen());
+          } else {
+            return (
+              // 普通视频的网页全屏按钮
+              $(DouYinElement.videoFullScreen()) ||
+              // 搜索页面的网页全屏按钮↓
+              $(DouYinElement.searchPageActiveVideoFullScreen())
+            );
+          }
+        } else {
+          if (DouYinRouter.isLive()) {
+            // 直播的进入全屏按钮
+            return (
+              $(DouYinElement.liveFullScreen()) ||
+              // 直播的退出全屏按钮
+              $(DouYinElement.liveQuitFullScreen())
+            );
+          } else {
+            // 普通视频的全屏按钮
+            return $(DouYinElement.activeVideoFullScreen());
+          }
+        }
+      },
+      "reactProps",
+      {
+        check(reactInstance) {
+          return typeof reactInstance?.onClick === "function";
+        },
+        set: (_reactInstance, $target) => {
+          externalSignal?.removeEventListener("abort", onExternalAbort);
+          releaseWaitFlag();
+          if (controller.signal.aborted || !$target.isConnected) {
+            return;
+          }
+          const currentSnapshot = DouYinRouter.getSnapshot();
+          if (
+            currentSnapshot.href !== startRouteSnapshot.href ||
+            currentSnapshot.isLive !== startRouteSnapshot.isLive
+          ) {
+            return;
+          }
+          const $targetPlayerRoot = $target.closest<HTMLElement>(".basePlayerContainer, .xgplayer, .douyin-player");
+          if ($targetPlayerRoot && !$targetPlayerRoot.isConnected) {
+            return;
+          }
+          log.success(`成功自动进入${isWebSiteFullScreen ? "网页" : ""}全屏：通过点击按钮触发的方式`);
+          $target.click();
+        },
+        failWait: () => {
+          externalSignal?.removeEventListener("abort", onExternalAbort);
+          releaseWaitFlag();
+        },
+      },
+      {
+        signal: controller.signal,
+      }
+    )
+      .catch((error) => {
+        log.error("自动进入全屏等待失败", error);
+      })
+      .finally(() => {
+        externalSignal?.removeEventListener("abort", onExternalAbort);
+        releaseWaitFlag();
+      });
+  });
+
+  return cancel;
 }
 
 /**

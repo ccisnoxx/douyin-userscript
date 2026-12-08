@@ -74,7 +74,7 @@ type OnceExecMenuStoreData = {
    * + 清空存储的卸载函数
    * + 执行菜单项的回调
    */
-  reload(): void;
+  reload(): Promise<void>;
   /**
    * 清空菜单执行情况
    *
@@ -491,7 +491,7 @@ const Panel = {
     let keyList = <string[]>[];
     if (Array.isArray(queryKeyResult)) {
       isArrayKey = true;
-      keyList = queryKeyResult;
+      keyList = [...queryKeyResult];
     } else {
       keyList.push(queryKeyResult);
     }
@@ -603,7 +603,7 @@ const Panel = {
       reload() {
         this.clearStoreNodeList();
         this.execDestoryFnAndClear();
-        valueChangeCallback();
+        return valueChangeCallback();
       },
       clear() {
         execGeneration++;
@@ -702,7 +702,7 @@ const Panel = {
       if (result) {
         // result可能是新的返回值或者是旧的存储的返回值
         const urlChangeCallback = () => {
-          result.reload();
+          return result.reload();
         };
         // 移除旧的监听
         this.removeUrlChangeWithExecMenuOnceListener(key);
@@ -801,7 +801,7 @@ const Panel = {
           listenerIdList.push(listenerId);
           if (listenUrlChange) {
             const urlChangeCallback = () => {
-              result.reload();
+              return result.reload();
             };
             // 移除旧的监听
             this.removeUrlChangeWithExecMenuOnceListener(result.keyList);
@@ -871,14 +871,16 @@ const Panel = {
    * @param key 键
    */
   deleteExecMenuOnce(key: string | string[]) {
-    const storageKey = this.transformKey(key);
-    const onceData = this.$data.onceExecMenuData.get(storageKey);
-    this.$data.urlChangeReloadMenuExecOnce.delete(storageKey);
+    const rawStorageKey = JSON.stringify(Array.isArray(key) ? key : [key]);
+    const transformedKey = this.transformKey(key);
+    this.$data.urlChangeReloadMenuExecOnce.delete(transformedKey);
+    const onceData = this.$data.onceExecMenuData.get(rawStorageKey) ?? this.$data.onceExecMenuData.get(transformedKey);
     if (onceData) {
       onceData.clear();
       return true;
     }
-    this.$data.onceExecMenuData.delete(storageKey);
+    this.$data.onceExecMenuData.delete(rawStorageKey);
+    this.$data.onceExecMenuData.delete(transformedKey);
     return false;
   },
   /**
@@ -955,9 +957,13 @@ const Panel = {
    * @param config 配置
    */
   async emitUrlChangeWithExecMenuOnceEvent(config?: UrlChangeWithExecMenuOnceEventConfig) {
-    const values = this.$data.urlChangeReloadMenuExecOnce.values();
-    for (const callback of values) {
-      await callback(config);
+    const callbacks = Array.from(this.$data.urlChangeReloadMenuExecOnce.values());
+    for (const callback of callbacks) {
+      try {
+        await callback(config);
+      } catch (error) {
+        log.error("[Panel] urlChange callback failed", error);
+      }
     }
   },
   /**
@@ -1576,7 +1582,7 @@ const Panel = {
   transformKey(key: string | string[]) {
     if (Array.isArray(key)) {
       if (key.length > 1) {
-        const keyArray = key.sort();
+        const keyArray = [...key].sort();
         return JSON.stringify(keyArray);
       } else {
         return key[0];

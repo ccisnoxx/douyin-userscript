@@ -232,32 +232,67 @@ export const DouYin = {
   listenRouterChange() {
     log.info(`监听Router重载`);
     let url = window.location.href;
+    let routeTransitionGeneration = 0;
+    let routeTransitionChain: Promise<void> = Promise.resolve();
     const callback = () => {
       const beforeUrl = url;
       const currentUrl = window.location.href;
       url = currentUrl;
+      const currentGeneration = ++routeTransitionGeneration;
       DouYinRouterChangeData.beforeURL = beforeUrl;
       DouYinRouterChangeData.currentURL = currentUrl;
+      DouYinRouter.refreshSnapshot(currentUrl);
       log.success(`Router Change Before: ` + beforeUrl);
       log.success(`Router Change Now: ` + currentUrl);
-      Panel.emitUrlChangeWithExecMenuOnceEvent({
-        url: currentUrl,
-        beforeUrl: beforeUrl,
-      });
+      const getSafePathname = (targetUrl: string) => {
+        try {
+          return new URL(targetUrl, window.location.origin).pathname;
+        } catch {
+          return targetUrl;
+        }
+      };
+      const routeMeta = {
+        beforePathname: getSafePathname(beforeUrl),
+        currentPathname: getSafePathname(currentUrl),
+      };
+      // Abort in-flight old-route async tasks immediately before waiting for Panel reloads.
       DouYinPerformance.measure(
         "douyin.route.cleanup",
         () => {
           DouYinLifecycle.cleanupScope("route");
         },
-        {
-          beforePathname: new URL(beforeUrl, window.location.origin).pathname,
-          currentPathname: new URL(currentUrl, window.location.origin).pathname,
-        }
+        routeMeta
       );
-      this.init();
+      routeTransitionChain = routeTransitionChain.then(async () => {
+        if (currentGeneration !== routeTransitionGeneration) {
+          return;
+        }
+        try {
+          await Panel.emitUrlChangeWithExecMenuOnceEvent({
+            url: currentUrl,
+            beforeUrl: beforeUrl,
+          });
+          if (currentGeneration !== routeTransitionGeneration) {
+            return;
+          }
+          DouYinLifecycle.cleanupScope("route");
+          this.init();
+        } catch (error) {
+          log.error("[DouYin] route transition failed", {
+            beforeUrl,
+            currentUrl,
+            error,
+          });
+        }
+      });
     };
     const listener = DOMUtils.on(window, "wb_url_change", callback);
-    return [listener.off];
+    return [
+      () => {
+        routeTransitionGeneration++;
+        listener.off();
+      },
+    ];
   },
   /**
    * 新标签页打开搜索结果

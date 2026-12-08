@@ -89,6 +89,37 @@ export const DouYinVideoElementAutoHide = (
     cleanup: () => void;
   };
   const elementStates = new Map<HTMLElement, ElementAutoHideState>();
+  const observerTarget = document.body || document.documentElement;
+  const uninjectedSelectors = selectors.map(
+    (selector) => `${selector.trim()}:not([${DouYinVideoElementAutoHideInjectAttr}])`
+  );
+  const uninjectedSelector = uninjectedSelectors.join(", ");
+  // When candidateScan narrows childList gating to inner anchors, observe tracked containers directly
+  // for attribute stripping by React re-renders so restoration never depends on anchor childList mutations.
+  const attrRestoreObserver =
+    typeof MutationObserver !== "undefined"
+      ? new MutationObserver((records) => {
+          if (DouYinRouter.isLive()) {
+            return;
+          }
+          for (let index = 0; index < records.length; index++) {
+            const target = records[index].target as HTMLElement;
+            const state = elementStates.get(target);
+            if (!state) {
+              continue;
+            }
+            if (!target.isConnected) {
+              state.cleanup();
+              continue;
+            }
+            if (!target.hasAttribute(DouYinVideoElementAutoHideInjectAttr) && target.matches(uninjectedSelector)) {
+              target.setAttribute(DouYinVideoElementAutoHideInjectAttr, "");
+              state.show();
+              state.hide(true);
+            }
+          }
+        })
+      : null;
   const sharedInterObserver = new IntersectionObserver(
     (entries) => {
       DouYinPerformance.measure("player.observer.elementAutoHide.intersection", () => {
@@ -120,11 +151,6 @@ export const DouYinVideoElementAutoHide = (
       }
     });
   };
-  const observerTarget = document.body || document.documentElement;
-  const uninjectedSelectors = selectors.map(
-    (selector) => `${selector.trim()}:not([${DouYinVideoElementAutoHideInjectAttr}])`
-  );
-  const uninjectedSelector = uninjectedSelectors.join(", ");
   const collectAutoHideElements = (batch: DouYinMutationBatch) => {
     if (!candidateScan) {
       return DouYinMutationScheduler.collectElements<HTMLElement>(batch, uninjectedSelectors, {
@@ -230,6 +256,10 @@ export const DouYinVideoElementAutoHide = (
           };
           elementStates.set($el, state);
           sharedInterObserver.observe($el);
+          attrRestoreObserver?.observe($el, {
+            attributes: true,
+            attributeFilter: [DouYinVideoElementAutoHideInjectAttr],
+          });
         });
       },
       () => ({
@@ -239,6 +269,7 @@ export const DouYinVideoElementAutoHide = (
       })
     );
   };
+  const gateSelectors = candidateScan?.selectors ?? selectors;
   const stopObserver = DouYinMutationScheduler.register({
     id: createElementAutoHideTaskId(delayTimeKey, selectors),
     scope: "player",
@@ -247,18 +278,20 @@ export const DouYinVideoElementAutoHide = (
       subtree: true,
       childList: true,
     },
-    mutationSelectors: selectors,
+    mutationSelectors: gateSelectors,
     immediate: true,
     minIntervalMs: 100,
     priority: "idle",
     run: scanAutoHideElements,
     meta: () => ({
       selectorCount: selectors.length,
+      gateSelectorCount: gateSelectors.length,
     }),
   });
 
   result.push(() => {
     stopObserver();
+    attrRestoreObserver?.disconnect();
     [...elementStates.values()].forEach((state) => {
       state.cleanup();
     });

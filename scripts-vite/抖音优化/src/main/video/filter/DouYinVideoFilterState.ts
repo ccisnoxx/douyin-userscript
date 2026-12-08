@@ -8,6 +8,7 @@
 import { Panel } from "@components/setting/panel";
 import Utils from "@whitesev/utils";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
+import { DEFAULT_HOT_AWEME_CACHE_MAX, douYinAwemeStore } from "../aweme/AwemeStore";
 import { DouYinVideoFilterBase } from "./DouYinVideoFilterBase";
 import { DouYinVideoFilterSettingRegistry } from "./DouYinVideoFilterSettingsRegistry";
 import { FilterRuleRepository } from "./FilterRuleRepository";
@@ -113,7 +114,7 @@ export const DouYinVideoFilterState = {
   },
   trimNetworkAwemeInfoMap(maxLength: number): number {
     const items = this.networkAwemeInfoMap.getItems();
-    const normalizedMaxLength = Math.max(0, maxLength);
+    const normalizedMaxLength = Math.max(0, Math.min(maxLength, DEFAULT_HOT_AWEME_CACHE_MAX));
     const overflowCount = items.size - normalizedMaxLength;
     if (overflowCount <= 0) {
       return 0;
@@ -145,6 +146,7 @@ export const DouYinVideoFilterState = {
     this.networkAwemeInfoMap.clear();
     this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.clear();
     this.__networkAwemeCacheSeq = 0;
+    douYinAwemeStore.clear();
     this.__filterBase?.clearRuleDiagnostics();
   },
   /**

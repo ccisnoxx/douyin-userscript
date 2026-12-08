@@ -5,10 +5,152 @@ import { $$, addStyle, log, utils } from "@/env";
 import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
-import { DouYinElementUtil } from "@/utils/DouYinElementUtil";
 import Qmsg from "qmsg";
 import { unsafeWindow } from "ViteGM";
+import { douYinPlayerRuntime } from "./DouYinPlayerRuntime";
 import type { VideoPlayerRate } from "./DouYinVideoPlayerTypes";
+
+const QUALITY_SESSION_KEY = "MANUAL_SWITCH";
+
+type VideoQualityDefinition = Readonly<{
+  done: number;
+  gearClarity: string;
+  gearName: string;
+  gearType: number;
+  qualityType?: number;
+  clarityReal?: readonly string[];
+}>;
+
+const HIGH_CLARITY_REAL: readonly string[] = Object.freeze([
+  "adapt_lowest_4_1",
+  "normal_1080_0",
+  "adapt_lowest_1440_1",
+  "low_720_0",
+  "normal_720_0",
+  "low_540_0",
+  "normal_540_0",
+  "adapt_lowest_1080_1",
+  "lower_540_0",
+  "adapt_low_540_0",
+  "720_2_1",
+  "540_2_1",
+  "540_3_1",
+]);
+
+const STANDARD_CLARITY_REAL: readonly string[] = Object.freeze([
+  "normal_1080_0",
+  "normal_1080_0",
+  "normal_720_0",
+  "low_720_0",
+  "normal_540_0",
+  "low_720_0",
+  "low_540_0",
+  "low_540_0",
+  "lower_540_0",
+  "adapt_low_540_0",
+  "adapt_low_540_0",
+  "adapt_lowest_1080_1",
+  "720_2_1",
+  "720_2_1",
+  "720_3_1",
+  "540_2_1",
+  "720_3_1",
+  "540_2_1",
+  "720_4_1",
+  "720_4_1",
+  "540_3_1",
+  "540_3_1",
+]);
+
+const VIDEO_QUALITY_DEFINITIONS: readonly VideoQualityDefinition[] = Object.freeze([
+  {
+    done: 1,
+    gearClarity: "20",
+    qualityType: 72,
+    gearName: "超清 4K",
+    gearType: -2,
+    clarityReal: HIGH_CLARITY_REAL,
+  },
+  {
+    done: 1,
+    gearClarity: "10",
+    qualityType: 7,
+    gearName: "超清 2K",
+    gearType: -1,
+    clarityReal: HIGH_CLARITY_REAL,
+  },
+  {
+    done: 1,
+    gearClarity: "5",
+    gearName: "高清 1080P",
+    gearType: 1,
+    clarityReal: STANDARD_CLARITY_REAL,
+    qualityType: 1,
+  },
+  {
+    done: 1,
+    gearClarity: "4",
+    gearName: "高清 720P",
+    gearType: 2,
+    clarityReal: STANDARD_CLARITY_REAL,
+    qualityType: 10,
+  },
+  {
+    done: 1,
+    gearClarity: "3",
+    gearName: "标清 540P",
+    gearType: 3,
+    clarityReal: STANDARD_CLARITY_REAL,
+    qualityType: 20,
+  },
+  {
+    done: 1,
+    gearClarity: "2",
+    gearName: "极速",
+    gearType: 4,
+    qualityType: 21,
+  },
+  {
+    done: 1,
+    gearClarity: "0",
+    gearName: "智能",
+    gearType: 0,
+    clarityReal: STANDARD_CLARITY_REAL,
+  },
+  {
+    done: -999,
+    gearClarity: "-999",
+    gearName: "无",
+    gearType: -999,
+  },
+]);
+
+const VIDEO_QUALITY_BY_GEAR_TYPE = new Map<
+  number,
+  {
+    definition: VideoQualityDefinition;
+    serialized: string;
+  }
+>(
+  VIDEO_QUALITY_DEFINITIONS.map((definition) => [
+    definition.gearType,
+    {
+      definition,
+      serialized: JSON.stringify(definition),
+    },
+  ])
+);
+
+const syncVideoQualityStorage = (definition: VideoQualityDefinition, serialized: string) => {
+  const localQualityStr = unsafeWindow.sessionStorage.getItem(QUALITY_SESSION_KEY);
+  if (localQualityStr) {
+    const localQualityConfig = utils.toJSON(localQualityStr);
+    if (localQualityConfig?.["gearName"] === definition.gearName) {
+      return;
+    }
+  }
+  unsafeWindow.sessionStorage.setItem(QUALITY_SESSION_KEY, serialized);
+};
 
 /**
  * 选择视频清晰度(画质)
@@ -21,233 +163,51 @@ import type { VideoPlayerRate } from "./DouYinVideoPlayerTypes";
  */
 export function chooseQuality(mode = 0) {
   log.info("选择视频清晰度: " + mode);
-  const QualitySessionKey = "MANUAL_SWITCH";
-
-  const definition = [
-    {
-      done: 1,
-      gearClarity: "20",
-      qualityType: 72,
-      gearName: "超清 4K",
-      gearType: -2,
-      clarityReal: [
-        "adapt_lowest_4_1",
-        "normal_1080_0",
-        "adapt_lowest_1440_1",
-        "low_720_0",
-        "normal_720_0",
-        "low_540_0",
-        "normal_540_0",
-        "adapt_lowest_1080_1",
-        "lower_540_0",
-        "adapt_low_540_0",
-        "720_2_1",
-        "540_2_1",
-        "540_3_1",
-      ],
-    },
-    {
-      done: 1,
-      gearClarity: "10",
-      qualityType: 7,
-      gearName: "超清 2K",
-      gearType: -1,
-      clarityReal: [
-        "adapt_lowest_4_1",
-        "normal_1080_0",
-        "adapt_lowest_1440_1",
-        "low_720_0",
-        "normal_720_0",
-        "low_540_0",
-        "normal_540_0",
-        "adapt_lowest_1080_1",
-        "lower_540_0",
-        "adapt_low_540_0",
-        "720_2_1",
-        "540_2_1",
-        "540_3_1",
-      ],
-    },
-    {
-      done: 1,
-      gearClarity: "5",
-      gearName: "高清 1080P",
-      gearType: 1,
-      clarityReal: [
-        "normal_1080_0",
-        "normal_1080_0",
-        "normal_720_0",
-        "low_720_0",
-        "normal_540_0",
-        "low_720_0",
-        "low_540_0",
-        "low_540_0",
-        "lower_540_0",
-        "adapt_low_540_0",
-        "adapt_low_540_0",
-        "adapt_lowest_1080_1",
-        "720_2_1",
-        "720_2_1",
-        "720_3_1",
-        "540_2_1",
-        "720_3_1",
-        "540_2_1",
-        "720_4_1",
-        "720_4_1",
-        "540_3_1",
-        "540_3_1",
-      ],
-      qualityType: 1,
-    },
-    {
-      done: 1,
-      gearClarity: "4",
-      gearName: "高清 720P",
-      gearType: 2,
-      clarityReal: [
-        "normal_1080_0",
-        "normal_1080_0",
-        "normal_720_0",
-        "low_720_0",
-        "normal_540_0",
-        "low_720_0",
-        "low_540_0",
-        "low_540_0",
-        "lower_540_0",
-        "adapt_low_540_0",
-        "adapt_low_540_0",
-        "adapt_lowest_1080_1",
-        "720_2_1",
-        "720_2_1",
-        "720_3_1",
-        "540_2_1",
-        "720_3_1",
-        "540_2_1",
-        "720_4_1",
-        "720_4_1",
-        "540_3_1",
-        "540_3_1",
-      ],
-      qualityType: 10,
-    },
-    {
-      done: 1,
-      gearClarity: "3",
-      gearName: "标清 540P",
-      gearType: 3,
-      clarityReal: [
-        "normal_1080_0",
-        "normal_1080_0",
-        "normal_720_0",
-        "low_720_0",
-        "normal_540_0",
-        "low_720_0",
-        "low_540_0",
-        "low_540_0",
-        "lower_540_0",
-        "adapt_low_540_0",
-        "adapt_low_540_0",
-        "adapt_lowest_1080_1",
-        "720_2_1",
-        "720_2_1",
-        "720_3_1",
-        "540_2_1",
-        "720_3_1",
-        "540_2_1",
-        "720_4_1",
-        "720_4_1",
-        "540_3_1",
-        "540_3_1",
-      ],
-      qualityType: 20,
-    },
-    {
-      // clarityReal: clarityReal,
-      done: 1,
-      gearClarity: "2",
-      gearName: "极速",
-      gearType: 4,
-      qualityType: 21,
-    },
-    {
-      done: 1,
-      gearClarity: "0",
-      gearName: "智能",
-      gearType: 0,
-      clarityReal: [
-        "normal_1080_0",
-        "normal_1080_0",
-        "normal_720_0",
-        "low_720_0",
-        "normal_540_0",
-        "low_720_0",
-        "low_540_0",
-        "low_540_0",
-        "lower_540_0",
-        "adapt_low_540_0",
-        "adapt_low_540_0",
-        "adapt_lowest_1080_1",
-        "720_2_1",
-        "720_2_1",
-        "720_3_1",
-        "540_2_1",
-        "720_3_1",
-        "540_2_1",
-        "720_4_1",
-        "720_4_1",
-        "540_3_1",
-        "540_3_1",
-      ],
-    },
-    {
-      done: -999,
-      gearClarity: "-999",
-      gearName: "无",
-      gearType: -999,
-    },
-  ];
-  const choose = definition.find((item) => item.gearType === mode);
-  /**
-   * 抖音清晰度读取是来自session的
-   * @param value
-   */
-  const setVideoQuality = function (value: (typeof definition)[number], valueStr: string) {
-    const localQualityStr = unsafeWindow.sessionStorage.getItem(QualitySessionKey);
-    if (localQualityStr) {
-      const localQualityConfig = utils.toJSON(localQualityStr);
-      if (localQualityConfig?.["gearName"] === value.gearName) {
-        // 已相同
-        return;
-      }
-    }
-    unsafeWindow.sessionStorage.setItem(QualitySessionKey, valueStr);
-  };
-  if (choose) {
-    if (choose.gearName === "无") {
+  const entry = VIDEO_QUALITY_BY_GEAR_TYPE.get(mode);
+  if (!entry) {
+    log.error("该清晰度不存在: " + mode);
+    return;
+  }
+  const { definition, serialized } = entry;
+  if (definition.gearName === "无") {
+    return;
+  }
+  syncVideoQualityStorage(definition, serialized);
+  const onActivePlayerChange = () => {
+    if (DouYinRouter.isLive()) {
       return;
     }
-    const chooseStr = JSON.stringify(choose);
-    const intervalId = setInterval(() => {
-      setVideoQuality(choose, chooseStr);
-    }, 200);
-    const timeoutId = setTimeout(() => {
-      clearInterval(intervalId);
-    }, 1 * 1000);
-    log.success("设置当前视频的清晰度: " + choose.gearName);
-    return () => {
-      clearInterval(intervalId);
-      clearTimeout(timeoutId);
-    };
-  } else {
-    log.error("该清晰度不存在: " + mode);
-  }
+    syncVideoQualityStorage(definition, serialized);
+  };
+  douYinPlayerRuntime.addEventListener("activechange", onActivePlayerChange);
+  log.success("设置当前视频的清晰度: " + definition.gearName);
+  return () => {
+    douYinPlayerRuntime.removeEventListener("activechange", onActivePlayerChange);
+  };
 }
 
 const PLAYBACK_RATE_SESSION_KEY = "player_playbackratio";
 const PLAYBACK_SETTING_SELECTORS = ["xg-icon.xgplayer-playback-setting", ".douyin-player-playback-setting"];
+const INNER_PLAYER_ROOT_SELECTOR = ".xgplayer, .douyin-player";
+const OUTER_PLAYER_ROOT_SELECTOR = ".basePlayerContainer";
+
+export const findPlayerVideoForElement = ($el: Element): HTMLVideoElement | null => {
+  const $innerRoot = $el.closest(INNER_PLAYER_ROOT_SELECTOR);
+  if ($innerRoot) {
+    const $innerVideo = $innerRoot.querySelector<HTMLVideoElement>("video");
+    if ($innerVideo) {
+      return $innerVideo;
+    }
+  }
+  const $outerRoot = $el.closest(OUTER_PLAYER_ROOT_SELECTOR);
+  if ($outerRoot) {
+    return $outerRoot.querySelector<HTMLVideoElement>("video");
+  }
+  return null;
+};
 
 const applyRateToPlaybackSetting = ($playbackSetting: Element, numericRate: number, ignoreLive: boolean = false) => {
-  const $video = DouYinElementUtil.findUpward<HTMLVideoElement>($playbackSetting, "video");
+  const $video = findPlayerVideoForElement($playbackSetting);
   if ($video && (!ignoreLive || !$video.closest('[data-e2e="feed-live"]'))) {
     $video.playbackRate = numericRate;
   }

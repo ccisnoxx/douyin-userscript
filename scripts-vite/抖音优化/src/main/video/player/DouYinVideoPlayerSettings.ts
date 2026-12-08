@@ -23,7 +23,11 @@ import {
 
 export type VideoPlayerSettingBindingTarget = {
   fullScreen(mode: VideoPlayerFullScreenMode): unknown;
-  autoEnterElementFullScreen(userKeyBoard?: boolean, isWebSiteFullScreen?: boolean): unknown;
+  autoEnterElementFullScreen(
+    userKeyBoard?: boolean,
+    isWebSiteFullScreen?: boolean,
+    options?: { signal?: AbortSignal }
+  ): DouYinLifecycleCleanupResult;
   doubleClickAction(action: VideoPlayerDoubleClickAction): unknown;
   chooseQuality(mode?: number): DouYinLifecycleCleanupResult;
   chooseVideoRate(rate?: VideoPlayerRate): unknown;
@@ -44,15 +48,40 @@ export type VideoPlayerSettingBindingTarget = {
 };
 
 export function registerVideoPlayerSettingBindings(target: VideoPlayerSettingBindingTarget) {
+  const runCleanupResult = (cleanup: DouYinLifecycleCleanupResult) => {
+    if (typeof cleanup === "function") {
+      cleanup();
+    } else if (Array.isArray(cleanup)) {
+      cleanup.forEach((fn) => {
+        if (typeof fn === "function") {
+          fn();
+        }
+      });
+    }
+  };
   const registerRouteQuality = () => {
     DouYinLifecycle.register("dy-video-choose-quality", "route", () => {
       if (DouYinRouter.isLive()) return;
-      return target.chooseQuality(
+      let activeQualityCleanup: DouYinLifecycleCleanupResult = target.chooseQuality(
         Panel.getValue(
           DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key,
           DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.defaultValue
         )
       );
+      const listenerId = Panel.addValueChangeListener(
+        DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key,
+        (_key, newValue) => {
+          runCleanupResult(activeQualityCleanup);
+          activeQualityCleanup = undefined;
+          if (DouYinRouter.isLive()) return;
+          activeQualityCleanup = target.chooseQuality(newValue);
+        }
+      );
+      return () => {
+        Panel.removeValueChangeListener(listenerId);
+        runCleanupResult(activeQualityCleanup);
+        activeQualityCleanup = undefined;
+      };
     });
   };
   Panel.execMenuOnce(
@@ -64,9 +93,15 @@ export function registerVideoPlayerSettingBindings(target: VideoPlayerSettingBin
     void 0,
     true
   );
-  Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.parseVideo.key, () => {
-    return target.supportVideoDownloader();
-  });
+  Panel.execMenuOnce(
+    DouYinVideoPlayerSettingRegistry.parseVideo.key,
+    () => {
+      if (DouYinRouter.isLive()) return;
+      return target.supportVideoDownloader();
+    },
+    void 0,
+    true
+  );
   Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.hookCopyLinkButton.key, () => {
     return target.hookCopyLinkButton();
   });
@@ -74,7 +109,10 @@ export function registerVideoPlayerSettingBindings(target: VideoPlayerSettingBin
     VIDEO_PLAYER_AUTO_ENTER_FULLSCREEN_SETTING_KEYS,
     () => {
       if (DouYinRouter.isLive()) return;
-      target.autoEnterElementFullScreen();
+      DouYinLifecycle.register("dy-video-auto-enter-fullscreen", "route", ({ signal }) => {
+        if (DouYinRouter.isLive()) return;
+        return target.autoEnterElementFullScreen(false, true, { signal });
+      });
     },
     (keyList) => {
       const [mainKey, childKey] = keyList;
@@ -138,7 +176,6 @@ export function registerVideoPlayerSettingBindings(target: VideoPlayerSettingBin
     return target.playerCollectShowScroll();
   });
   DOMUtils.onReady(() => {
-    registerRouteQuality();
     Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key, () => {
       return target.waitToRemovePauseDialog();
     });
@@ -163,8 +200,14 @@ export function registerVideoPlayerSettingBindings(target: VideoPlayerSettingBin
     Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.commentTimeJump.key, () => {
       return target.commentTimeJump();
     });
-    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.showLikeCommentCollectShareCount.key, () => {
-      return target.showCompleteLikeCommentCollectShareCount();
-    });
+    Panel.execMenuOnce(
+      DouYinVideoPlayerSettingRegistry.showLikeCommentCollectShareCount.key,
+      () => {
+        if (DouYinRouter.isLive()) return;
+        return target.showCompleteLikeCommentCollectShareCount();
+      },
+      void 0,
+      true
+    );
   });
 }

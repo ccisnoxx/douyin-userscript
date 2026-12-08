@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         抖音优化
 // @namespace    https://github.com/ccisnoxx/douyin-userscript
-// @version      2026.12.7.22
+// @version      2026.12.8
 // @author       WhiteSevs
 // @description  视频过滤，包括广告、直播或自定义规则，屏蔽登录弹窗、自定义视频清晰度、禁止自动播放、自动进入全屏、双击进入全屏、屏蔽弹幕和礼物特效、手机模式、自定义视频和评论区背景色等
 // @license      GPL-3.0-only
@@ -20989,7 +20989,7 @@
       let keyList = [];
       if (Array.isArray(queryKeyResult)) {
         isArrayKey = true;
-        keyList = queryKeyResult;
+        keyList = [...queryKeyResult];
       } else keyList.push(queryKeyResult);
       const findNotInDataKey = keyList.find((it) => !this.$data.contentConfigInitDefaultValue.has(it));
       if (findNotInDataKey) {
@@ -21069,7 +21069,7 @@
         reload() {
           this.clearStoreNodeList();
           this.execDestoryFnAndClear();
-          valueChangeCallback();
+          return valueChangeCallback();
         },
         clear() {
           execGeneration++;
@@ -21122,7 +21122,7 @@
       if (listenUrlChange) {
         if (result) {
           const urlChangeCallback = () => {
-            result.reload();
+            return result.reload();
           };
           this.removeUrlChangeWithExecMenuOnceListener(key);
           this.addUrlChangeWithExecMenuOnceListener(key, urlChangeCallback);
@@ -21191,7 +21191,7 @@
             listenerIdList.push(listenerId);
             if (listenUrlChange) {
               const urlChangeCallback = () => {
-                result.reload();
+                return result.reload();
               };
               this.removeUrlChangeWithExecMenuOnceListener(result.keyList);
               this.addUrlChangeWithExecMenuOnceListener(result.keyList, urlChangeCallback);
@@ -21222,14 +21222,17 @@
       return await this.execMoreMenu(menus, allExecCallback, isReverse, true, listenUrlChange);
     },
     deleteExecMenuOnce(key) {
-      const storageKey = this.transformKey(key);
-      const onceData = this.$data.onceExecMenuData.get(storageKey);
-      this.$data.urlChangeReloadMenuExecOnce.delete(storageKey);
+      const rawStorageKey = JSON.stringify(Array.isArray(key) ? key : [key]);
+      const transformedKey = this.transformKey(key);
+      this.$data.urlChangeReloadMenuExecOnce.delete(transformedKey);
+      const onceData =
+        this.$data.onceExecMenuData.get(rawStorageKey) ?? this.$data.onceExecMenuData.get(transformedKey);
       if (onceData) {
         onceData.clear();
         return true;
       }
-      this.$data.onceExecMenuData.delete(storageKey);
+      this.$data.onceExecMenuData.delete(rawStorageKey);
+      this.$data.onceExecMenuData.delete(transformedKey);
       return false;
     },
     onceExec(key, callback, runWithMenuEnable = false) {
@@ -21269,8 +21272,13 @@
       return this.$data.urlChangeReloadMenuExecOnce.has(key);
     },
     async emitUrlChangeWithExecMenuOnceEvent(config) {
-      const values = this.$data.urlChangeReloadMenuExecOnce.values();
-      for (const callback of values) await callback(config);
+      const callbacks = Array.from(this.$data.urlChangeReloadMenuExecOnce.values());
+      for (const callback of callbacks)
+        try {
+          await callback(config);
+        } catch (error) {
+          log.error("[Panel] urlChange callback failed", error);
+        }
     },
     showPanel(
       content,
@@ -21732,7 +21740,7 @@
     transformKey(key) {
       if (Array.isArray(key))
         if (key.length > 1) {
-          const keyArray = key.sort();
+          const keyArray = [...key].sort();
           return JSON.stringify(keyArray);
         } else return key[0];
       else return key;
@@ -22150,15 +22158,130 @@
     DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key,
     DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
   ];
+  var PatchScope = class {
+    cleanups = [];
+    restored = false;
+    onError;
+    constructor(options) {
+      this.onError = options?.onError;
+    }
+    get isRestored() {
+      return this.restored;
+    }
+    addCleanup(cleanup) {
+      if (this.restored) {
+        this.runCleanupSafely(cleanup);
+        return;
+      }
+      this.cleanups.push(cleanup);
+    }
+    patchMethod(target, key, createWrapper) {
+      if (this.restored || target == null) return false;
+      const original = target[key];
+      if (typeof original !== "function") return false;
+      const hadOwn = Object.prototype.hasOwnProperty.call(target, key);
+      const originalDescriptor = Object.getOwnPropertyDescriptor(target, key);
+      if (hadOwn && originalDescriptor && !originalDescriptor.configurable && !originalDescriptor.writable)
+        return false;
+      const wrapped = createWrapper(original);
+      try {
+        if (!hadOwn || !originalDescriptor?.writable)
+          Object.defineProperty(target, key, {
+            value: wrapped,
+            writable: true,
+            enumerable: originalDescriptor?.enumerable ?? true,
+            configurable: true,
+          });
+        else target[key] = wrapped;
+      } catch (error) {
+        this.onError?.(error);
+        return false;
+      }
+      this.cleanups.push(() => {
+        if (hadOwn && originalDescriptor) {
+          try {
+            Object.defineProperty(target, key, originalDescriptor);
+            return;
+          } catch {}
+          target[key] = original;
+          return;
+        }
+        Reflect.deleteProperty(target, key);
+      });
+      return true;
+    }
+    patchDescriptor(target, key, descriptor) {
+      if (this.restored || target == null) return false;
+      const hadOwn = Object.prototype.hasOwnProperty.call(target, key);
+      const originalDescriptor = Object.getOwnPropertyDescriptor(target, key);
+      Object.defineProperty(target, key, {
+        configurable: true,
+        ...descriptor,
+      });
+      this.cleanups.push(() => {
+        if (hadOwn && originalDescriptor) {
+          Object.defineProperty(target, key, originalDescriptor);
+          return;
+        }
+        Reflect.deleteProperty(target, key);
+      });
+      return true;
+    }
+    patchStorage(storage, key, newValue) {
+      if (this.restored || storage == null) return false;
+      const previousValue = storage.getItem(key);
+      storage.setItem(key, newValue);
+      this.cleanups.push(() => {
+        if (previousValue === null) storage.removeItem(key);
+        else storage.setItem(key, previousValue);
+      });
+      return true;
+    }
+    restore() {
+      if (this.restored) return;
+      this.restored = true;
+      const pending = this.cleanups;
+      this.cleanups = [];
+      for (let index = pending.length - 1; index >= 0; index--) this.runCleanupSafely(pending[index]);
+    }
+    runCleanupSafely(cleanup) {
+      try {
+        cleanup();
+      } catch (error) {
+        this.onError?.(error);
+      }
+    }
+  };
+  var WEBGL_VENDOR = 7936;
+  var WEBGL_RENDERER = 7937;
+  var WEBGL_UNMASKED_VENDOR = 37445;
+  var WEBGL_UNMASKED_RENDERER = 37446;
+  var resolveVideoQualityHookMode = (value) => {
+    if (value === "menu-only" || value === "full" || value === "off") return value;
+    return value ? "full" : "off";
+  };
+  var findLocalStorageKey = (storage, prefix) => {
+    if (!storage) return;
+    const ownKey = Object.keys(storage).find((key) => key.startsWith(prefix));
+    if (ownKey) return ownKey;
+    if (typeof storage.length === "number" && typeof storage.key === "function")
+      for (let index = 0; index < storage.length; index++) {
+        const key = storage.key(index);
+        if (typeof key === "string" && key.startsWith(prefix)) return key;
+      }
+  };
   var DouYinNetWorkHook = {
     __ajaxHooker: null,
+    __videoQualityPatchScope: null,
     get ajaxHooker() {
       if (this.__ajaxHooker == null) this.__ajaxHooker = utils.ajaxHooker();
       return this.__ajaxHooker;
     },
     init() {
-      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.hookHigherQuality.key, () => {
-        return this.hookVideoQuality();
+      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.hookHigherQuality.key, (option) => {
+        const mode = resolveVideoQualityHookMode(option.value);
+        if (mode === "off") return;
+        return this.hookVideoQuality({ mode });
       });
       Panel.execMenuOnce("dy-hook-recommend-no-user-profile", () => {
         return this.hookRecommendNoUserProfile();
@@ -22189,118 +22312,147 @@
         };
       });
     },
-    hookVideoQuality() {
-      log.info(`篡改显示视频清晰度，让其显示最高清晰度`);
-      const FAKE_RENDERER = "NVIDIA GeForce RTX 4080/PCIe/SSE2";
-      const FAKE_VENDOR = "NVIDIA Corporation";
-      if (_unsafeWindow.MediaCapabilities && _unsafeWindow.MediaCapabilities.prototype.decodingInfo) {
-        const orig = _unsafeWindow.MediaCapabilities.prototype.decodingInfo;
-        _unsafeWindow.MediaCapabilities.prototype.decodingInfo = function (cfg) {
-          if (cfg && cfg.video)
-            return Promise.resolve({
-              supported: true,
-              smooth: true,
-              powerEfficient: true,
-            });
-          return orig.call(this, cfg);
-        };
-      }
-      try {
-        Object.defineProperty(_unsafeWindow.navigator, "hardwareConcurrency", {
-          configurable: true,
-          get() {
-            return 16;
-          },
-        });
-      } catch (e) {
-        log.error("hardwareConcurrency 伪装失败", e.message);
-      }
-      try {
-        Object.defineProperty(_unsafeWindow.navigator, "deviceMemory", {
-          configurable: true,
-          get() {
-            return 64;
-          },
-        });
-      } catch (e) {
-        log.error("deviceMemory 伪装失败", e.message);
-      }
-      function wrapGetParameter(proto) {
-        if (!proto || !proto.getParameter) return;
-        const orig = proto.getParameter;
-        proto.getParameter = function (pname) {
-          try {
-            const ext = this.getExtension && this.getExtension("WEBGL_debug_renderer_info");
-            if (ext) {
-              if (pname === ext.UNMASKED_RENDERER_WEBGL) return FAKE_RENDERER;
-              if (pname === ext.UNMASKED_VENDOR_WEBGL) return FAKE_VENDOR;
-            }
-            if (pname === 7937) return FAKE_RENDERER;
-            if (pname === 7936) return FAKE_VENDOR;
-          } catch {}
-          return orig.call(this, pname);
-        };
-      }
-      if (_unsafeWindow.WebGLRenderingContext) wrapGetParameter(_unsafeWindow.WebGLRenderingContext.prototype);
-      if (_unsafeWindow.WebGL2RenderingContext) wrapGetParameter(_unsafeWindow.WebGL2RenderingContext.prototype);
-      function patchCanPlay(proto) {
-        if (!proto || !proto.canPlayType) return;
-        const orig = proto.canPlayType;
-        proto.canPlayType = function (type) {
-          if (/hev|hvc|av0|av1|vp0|mp4/i.test(type)) return "probably";
-          return orig.call(this, type);
-        };
-      }
-      patchCanPlay(_unsafeWindow.HTMLMediaElement && _unsafeWindow.HTMLMediaElement.prototype);
-      if (_unsafeWindow.MediaSource && _unsafeWindow.MediaSource.isTypeSupported) {
-        const orig = _unsafeWindow.MediaSource.isTypeSupported;
-        _unsafeWindow.MediaSource.isTypeSupported = function (type) {
-          if (/hev|hvc|av0|av1|vp0|mp4/i.test(type)) return true;
-          return orig.call(this, type);
-        };
-      }
-      const localAbTestKey = Object.keys(_unsafeWindow.localStorage).find((it) => {
-        return it.startsWith("__tea_sdk_ab_version_");
+    hookVideoQuality(options) {
+      const mode = options?.mode ?? "full";
+      this.__videoQualityPatchScope?.restore();
+      this.__videoQualityPatchScope = null;
+      if (mode === "off") return () => {};
+      log.info(`篡改显示视频清晰度（模式：${mode}），让其显示最高清晰度`);
+      const win = options?.targetWindow ?? _unsafeWindow;
+      const ajaxHooker = options?.ajaxHooker ?? this.ajaxHooker;
+      const scope = new PatchScope({
+        onError: (error) => {
+          log.error("高画质 Hook 还原失败", error);
+        },
       });
-      if (localAbTestKey) {
-        const abTestDataStr = _unsafeWindow.localStorage.getItem(localAbTestKey);
-        const abTestData = utils.toJSON(abTestDataStr);
-        if (abTestData["data"]) {
-          abTestData["data"]["exposure_defination"] = {
-            val: 1,
-            vid: "",
-          };
-          abTestData["data"]["has_2k"] = {
-            val: 1,
-            vid: "",
-          };
-          abTestData["data"]["has_hdr"] = {
-            val: 1,
-            vid: "",
-          };
-          _unsafeWindow.localStorage.setItem(localAbTestKey, JSON.stringify(abTestData));
+      this.__videoQualityPatchScope = scope;
+      const patchMethodSafely = (label, target, key, createWrapper) => {
+        try {
+          scope.patchMethod(target, key, createWrapper);
+        } catch (e) {
+          log.error(`${label} 伪装失败`, e.message);
         }
-      }
-      const { remove } = this.ajaxHooker.hook((request) => {
-        const url = CommonUtil.fixUrl(request.url);
-        if (new URL(url).pathname.startsWith("/service/2/abtest_config/"))
-          request.response = (response) => {
-            const data = utils.toJSON(response.responseText);
-            if (data["data"]) {
-              data["data"]["has_2k"] = {
-                val: 1,
-                vid: "",
-              };
-              data["data"]["has_hdr"] = {
-                val: 1,
-                vid: "",
+      };
+      try {
+        if (mode === "full") {
+          const FAKE_RENDERER = "NVIDIA GeForce RTX 4080/PCIe/SSE2";
+          const FAKE_VENDOR = "NVIDIA Corporation";
+          patchMethodSafely(
+            "MediaCapabilities.decodingInfo",
+            win.MediaCapabilities?.prototype,
+            "decodingInfo",
+            (orig) => {
+              return function (cfg) {
+                if (cfg && cfg.video)
+                  return Promise.resolve({
+                    supported: true,
+                    smooth: true,
+                    powerEfficient: true,
+                  });
+                return orig.call(this, cfg);
               };
             }
-            response.responseText = JSON.stringify(data);
+          );
+          try {
+            scope.patchDescriptor(win.navigator, "hardwareConcurrency", {
+              get() {
+                return 16;
+              },
+            });
+          } catch (e) {
+            log.error("hardwareConcurrency 伪装失败", e.message);
+          }
+          try {
+            scope.patchDescriptor(win.navigator, "deviceMemory", {
+              get() {
+                return 64;
+              },
+            });
+          } catch (e) {
+            log.error("deviceMemory 伪装失败", e.message);
+          }
+          const wrapGetParameter = (label, proto) => {
+            patchMethodSafely(label, proto, "getParameter", (orig) => {
+              return function (pname) {
+                if (pname === WEBGL_RENDERER || pname === WEBGL_UNMASKED_RENDERER) return FAKE_RENDERER;
+                if (pname === WEBGL_VENDOR || pname === WEBGL_UNMASKED_VENDOR) return FAKE_VENDOR;
+                return orig.call(this, pname);
+              };
+            });
           };
-      });
+          wrapGetParameter("WebGLRenderingContext.getParameter", win.WebGLRenderingContext?.prototype);
+          wrapGetParameter("WebGL2RenderingContext.getParameter", win.WebGL2RenderingContext?.prototype);
+          patchMethodSafely("HTMLMediaElement.canPlayType", win.HTMLMediaElement?.prototype, "canPlayType", (orig) => {
+            return function (type) {
+              if (/hev|hvc|av0|av1|vp0|mp4/i.test(type)) return "probably";
+              return orig.call(this, type);
+            };
+          });
+          patchMethodSafely("MediaSource.isTypeSupported", win.MediaSource, "isTypeSupported", (orig) => {
+            return function (type) {
+              if (/hev|hvc|av0|av1|vp0|mp4/i.test(type)) return true;
+              return orig.call(this, type);
+            };
+          });
+        }
+        try {
+          const localAbTestKey = findLocalStorageKey(win.localStorage, "__tea_sdk_ab_version_");
+          if (localAbTestKey && win.localStorage) {
+            const abTestDataStr = win.localStorage.getItem(localAbTestKey);
+            const abTestData = utils.toJSON(abTestDataStr);
+            if (abTestData["data"]) {
+              abTestData["data"]["exposure_defination"] = {
+                val: 1,
+                vid: "",
+              };
+              abTestData["data"]["has_2k"] = {
+                val: 1,
+                vid: "",
+              };
+              abTestData["data"]["has_hdr"] = {
+                val: 1,
+                vid: "",
+              };
+              scope.patchStorage(win.localStorage, localAbTestKey, JSON.stringify(abTestData));
+            }
+          }
+        } catch (e) {
+          log.error("localStorage AB 配置伪装失败", e.message);
+        }
+        const { remove } = ajaxHooker.hook((request) => {
+          let urlInst;
+          try {
+            urlInst = new URL(CommonUtil.fixUrl(request.url));
+          } catch {
+            return;
+          }
+          if (urlInst.pathname.startsWith("/service/2/abtest_config/"))
+            request.response = (response) => {
+              const data = utils.toJSON(response.responseText);
+              if (data["data"]) {
+                data["data"]["has_2k"] = {
+                  val: 1,
+                  vid: "",
+                };
+                data["data"]["has_hdr"] = {
+                  val: 1,
+                  vid: "",
+                };
+              }
+              response.responseText = JSON.stringify(data);
+            };
+        });
+        scope.addCleanup(() => {
+          remove();
+        });
+      } catch (error) {
+        scope.restore();
+        if (this.__videoQualityPatchScope === scope) this.__videoQualityPatchScope = null;
+        throw error;
+      }
       return () => {
-        remove();
+        scope.restore();
+        if (this.__videoQualityPatchScope === scope) this.__videoQualityPatchScope = null;
       };
     },
     hookRecommendNoUserProfile() {
@@ -22419,572 +22571,163 @@
       };
     },
   };
-  var RouterBuilder = class RouterBuilder {
-    __href__;
-    get __href() {
-      return this.__href__ || globalThis.location.href;
-    }
-    __origin = {
-      value: void 0,
-      type: "same",
-    };
-    __protocol = {
-      value: void 0,
-      type: "same",
-    };
-    __host = {
-      value: void 0,
-      type: "same",
-      hasPort: false,
-    };
-    __pathname = {
-      value: void 0,
-      type: "same",
-    };
-    __searchParams = { value: new Set() };
-    otherInstResultWithOr = false;
-    constructor(href) {
-      if (typeof href === "string") this.href(href);
-    }
-    href(url) {
-      this.__href__ = url;
-      return this;
-    }
-    origin(origin) {
-      this.__origin = {
-        value: origin,
-        type: "same",
-      };
-      return this;
-    }
-    originStartsWith(origin) {
-      this.__origin = {
-        value: origin,
-        type: "startsWith",
-      };
-      return this;
-    }
-    originEndsWith(origin) {
-      this.__origin = {
-        value: origin,
-        type: "endsWith",
-      };
-      return this;
-    }
-    originIncludes(origin) {
-      this.__origin = {
-        value: origin,
-        type: "includes",
-      };
-      return this;
-    }
-    originMatch(origin) {
-      this.__origin = {
-        value: origin,
-        type: "match",
-      };
-      return this;
-    }
-    protocol(protocol) {
-      this.__protocol = {
-        value: protocol,
-        type: "same",
-      };
-      return this;
-    }
-    protocolStartsWith(protocol) {
-      this.__protocol = {
-        value: protocol,
-        type: "startsWith",
-      };
-      return this;
-    }
-    protocolEndsWith(protocol) {
-      this.__protocol = {
-        value: protocol,
-        type: "endsWith",
-      };
-      return this;
-    }
-    protocolIncludes(protocol) {
-      this.__protocol = {
-        value: protocol,
-        type: "includes",
-      };
-      return this;
-    }
-    protocolMatch(protocol) {
-      this.__protocol = {
-        value: protocol,
-        type: "match",
-      };
-      return this;
-    }
-    host(host) {
-      this.__host = {
-        value: host,
-        type: "same",
-        hasPort: true,
-      };
-      return this;
-    }
-    hostStartsWith(host) {
-      this.__host = {
-        value: host,
-        type: "startsWith",
-        hasPort: true,
-      };
-      return this;
-    }
-    hostEndsWith(host) {
-      this.__host = {
-        value: host,
-        type: "endsWith",
-        hasPort: true,
-      };
-      return this;
-    }
-    hostIncludes(host) {
-      this.__host = {
-        value: host,
-        type: "includes",
-        hasPort: true,
-      };
-      return this;
-    }
-    hostMatch(host) {
-      this.__host = {
-        value: host,
-        type: "match",
-        hasPort: true,
-      };
-      return this;
-    }
-    hostName(hostName) {
-      this.__host = {
-        value: hostName,
-        type: "same",
-        hasPort: false,
-      };
-      return this;
-    }
-    hostNameStartsWith(hostName) {
-      this.__host = {
-        value: hostName,
-        type: "startsWith",
-        hasPort: false,
-      };
-      return this;
-    }
-    hostNameEndsWith(hostName) {
-      this.__host = {
-        value: hostName,
-        type: "endsWith",
-        hasPort: false,
-      };
-      return this;
-    }
-    hostNameIncludes(hostName) {
-      this.__host = {
-        value: hostName,
-        type: "includes",
-        hasPort: false,
-      };
-      return this;
-    }
-    hostNameMatch(hostName) {
-      this.__host = {
-        value: hostName,
-        type: "match",
-        hasPort: false,
-      };
-      return this;
-    }
-    pathname(pathname) {
-      this.__pathname = {
-        value: pathname,
-        type: "same",
-      };
-      return this;
-    }
-    pathnameStartsWith(pathname) {
-      this.__pathname = {
-        value: pathname,
-        type: "startsWith",
-      };
-      return this;
-    }
-    pathnameEndsWith(pathname) {
-      this.__pathname = {
-        value: pathname,
-        type: "endsWith",
-      };
-      return this;
-    }
-    pathnameIncludes(pathname) {
-      this.__pathname = {
-        value: pathname,
-        type: "includes",
-      };
-      return this;
-    }
-    pathnameMatch(pathname) {
-      this.__pathname = {
-        value: pathname,
-        type: "match",
-      };
-      return this;
-    }
-    searchParams(name, value) {
-      this.__searchParams.value.add({
-        name,
-        value,
-      });
-      return this;
-    }
-    search(value) {
-      this.__searchParams.value.add({
-        name: "",
-        value,
-        type: "same",
-      });
-      return this;
-    }
-    searchStartsWith(value) {
-      this.__searchParams.value.add({
-        name: "",
-        value,
-        type: "startsWith",
-      });
-      return this;
-    }
-    searchEndsWith(value) {
-      this.__searchParams.value.add({
-        name: "",
-        value,
-        type: "endsWith",
-      });
-      return this;
-    }
-    searchIncludes(value) {
-      this.__searchParams.value.add({
-        name: "",
-        value,
-        type: "includes",
-      });
-      return this;
-    }
-    searchMatch(value) {
-      this.__searchParams.value.add({
-        name: "",
-        value,
-        type: "match",
-      });
-      return this;
-    }
-    build() {
-      if (!this.__host.value) throw new TypeError("host or hostName should be required");
-      let url = `${this.__protocol.value || "https"}://${this.__host.value}${this.__pathname.value || "/"}`;
-      if (this.__searchParams.value.size > 0) {
-        const searhList = [];
-        this.__searchParams.value.forEach((it) => {
-          if (typeof it.name === "string") {
-            let value = "";
-            if (typeof it.value === "string" || typeof it.value === "number" || typeof it.value === "boolean")
-              value = it.value.toString();
-            searhList.push(`${encodeURIComponent(it.name)}=${encodeURIComponent(value)}`);
-          }
-        });
-        if (searhList.length) url += `?${searhList.join("&")}`;
-      }
-      return url;
-    }
-    or(href) {
-      this.otherInstResultWithOr = this.otherInstResultWithOr || this.r();
-      const routerBuilder = new RouterBuilder(href);
-      routerBuilder.otherInstResultWithOr = this.otherInstResultWithOr;
-      return routerBuilder;
-    }
-    r() {
-      if (this.otherInstResultWithOr) return this.otherInstResultWithOr;
-      const urlInst = new URL(this.__href);
-      return [
-        () => {
-          if (this.__origin.value)
-            if (this.__origin.type === "same")
-              if (typeof this.__origin.value === "string") return urlInst.origin === this.__origin.value;
-              else throw new TypeError("origin value should be string by type " + this.__origin.type);
-            else if (this.__origin.type === "startsWith")
-              if (typeof this.__origin.value === "string") return urlInst.origin.startsWith(this.__origin.value);
-              else throw new TypeError("origin value should be string by type " + this.__origin.type);
-            else if (this.__origin.type === "endsWith")
-              if (typeof this.__origin.value === "string") return urlInst.origin.endsWith(this.__origin.value);
-              else throw new TypeError("origin value should be string by type " + this.__origin.type);
-            else if (this.__origin.type === "includes")
-              if (typeof this.__origin.value === "string") return urlInst.origin.includes(this.__origin.value);
-              else throw new TypeError("origin value should be string by type " + this.__origin.type);
-            else if (this.__origin.type === "match")
-              if (this.__origin.value instanceof RegExp) return this.__origin.value.test(urlInst.origin);
-              else if (typeof this.__origin.value === "string") return urlInst.origin.match(this.__origin.value);
-              else throw new TypeError("origin value should be RegExp or string by type " + this.__origin.type);
-            else throw new TypeError("origin type should be same or startsWith or endsWith or includes or match");
-          else return true;
-        },
-        () => {
-          if (this.__protocol.value)
-            if (this.__protocol.type === "same")
-              if (typeof this.__protocol.value === "string") return urlInst.protocol === this.__protocol.value;
-              else throw new TypeError("protocol value should be string by type " + this.__protocol.type);
-            else if (this.__protocol.type === "startsWith")
-              if (typeof this.__protocol.value === "string") return urlInst.protocol.startsWith(this.__protocol.value);
-              else throw new TypeError("protocol value should be string by type " + this.__protocol.type);
-            else if (this.__protocol.type === "endsWith")
-              if (typeof this.__protocol.value === "string") return urlInst.protocol.endsWith(this.__protocol.value);
-              else throw new TypeError("protocol value should be string by type " + this.__protocol.type);
-            else if (this.__protocol.type === "includes")
-              if (typeof this.__protocol.value === "string") return urlInst.protocol.includes(this.__protocol.value);
-              else throw new TypeError("protocol value should be string by type " + this.__protocol.type);
-            else if (this.__protocol.type === "match")
-              if (this.__protocol.value instanceof RegExp) return this.__protocol.value.test(urlInst.protocol);
-              else if (typeof this.__protocol.value === "string") return urlInst.protocol.match(this.__protocol.value);
-              else throw new TypeError("protocol value should be RegExp or string by type " + this.__protocol.type);
-            else throw new TypeError("protocol type should be same,startsWith,endsWith,includes,match");
-          else return true;
-        },
-        () => {
-          if (this.__host.value) {
-            const host = this.__host.hasPort ? urlInst.host : urlInst.hostname;
-            if (this.__host.type === "same")
-              if (typeof this.__host.value === "string") return this.__host.value === host;
-              else throw new TypeError("host value should be string by type " + this.__host.type);
-            else if (this.__host.type === "startsWith")
-              if (typeof this.__host.value === "string") return host.startsWith(this.__host.value);
-              else throw new TypeError("host value should be string by type " + this.__host.type);
-            else if (this.__host.type === "endsWith")
-              if (typeof this.__host.value === "string") return host.endsWith(this.__host.value);
-              else throw new TypeError("host value should be string by type " + this.__host.type);
-            else if (this.__host.type === "includes")
-              if (typeof this.__host.value === "string") return host.includes(this.__host.value);
-              else throw new TypeError("host value should be string by type " + this.__host.type);
-            else if (this.__host.type === "match")
-              if (this.__host.value instanceof RegExp) return this.__host.value.test(host);
-              else if (typeof this.__host.value === "string") return host.match(this.__host.value);
-              else throw new TypeError("host value should be RegExp or string by type " + this.__host.type);
-            else throw new TypeError("host type should be same,startsWith,endsWith,includes,match");
-          } else return true;
-        },
-        () => {
-          if (this.__pathname.value)
-            if (this.__pathname.type === "same")
-              if (typeof this.__pathname.value === "string") return urlInst.pathname === this.__pathname.value;
-              else throw new TypeError("pathname value should be string by type " + this.__pathname.type);
-            else if (this.__pathname.type === "startsWith")
-              if (typeof this.__pathname.value === "string") return urlInst.pathname.startsWith(this.__pathname.value);
-              else throw new TypeError("pathname value should be string by type " + this.__pathname.type);
-            else if (this.__pathname.type === "endsWith")
-              if (typeof this.__pathname.value === "string") return urlInst.pathname.endsWith(this.__pathname.value);
-              else throw new TypeError("pathname value should be string by type " + this.__pathname.type);
-            else if (this.__pathname.type === "includes")
-              if (typeof this.__pathname.value === "string") return urlInst.pathname.includes(this.__pathname.value);
-              else throw new TypeError("pathname value should be string by type " + this.__pathname.type);
-            else if (this.__pathname.type === "match")
-              if (this.__pathname.value instanceof RegExp) return this.__pathname.value.test(urlInst.pathname);
-              else if (typeof this.__pathname.value === "string") return urlInst.pathname.match(this.__pathname.value);
-              else throw new TypeError("pathname value should be RegExp or string by type " + this.__pathname.type);
-            else throw new TypeError("pathname type should be same,startsWith,endsWith,includes,match");
-          else return true;
-        },
-        () => {
-          let flag = true;
-          const searchParamsList = [];
-          this.__searchParams.value.forEach((item) => {
-            searchParamsList.push(item);
-          });
-          for (let index = 0; index < searchParamsList.length; index++) {
-            const item = searchParamsList[index];
-            if (item.type)
-              if (item.type === "same")
-                if (typeof item.value === "string" || typeof item.value === "number" || typeof item.value === "boolean")
-                  return urlInst.search === item.value.toString();
-                else throw new TypeError("search value should be string、number、boolean by type " + item.type);
-              else if (item.type === "startsWith")
-                if (typeof item.value === "string" || typeof item.value === "number" || typeof item.value === "boolean")
-                  return urlInst.search.startsWith(item.value.toString());
-                else throw new TypeError("search value should be string、number、boolean by type " + item.type);
-              else if (item.type === "endsWith")
-                if (typeof item.value === "string" || typeof item.value === "number" || typeof item.value === "boolean")
-                  return urlInst.search.endsWith(item.value.toString());
-                else throw new TypeError("search value should be string、number、boolean by type " + item.type);
-              else if (item.type === "includes")
-                if (typeof item.value === "string" || typeof item.value === "number" || typeof item.value === "boolean")
-                  return urlInst.search.includes(item.value.toString());
-                else throw new TypeError("search value should be string、number、boolean by type " + item.type);
-              else if (item.type === "match")
-                if (item.value instanceof RegExp) return item.value.test(urlInst.search);
-                else if (
-                  typeof item.value === "string" ||
-                  typeof item.value === "number" ||
-                  typeof item.value === "boolean"
-                )
-                  return urlInst.search.match(item.value.toString());
-                else throw new TypeError("search value should be RegExp、string、number、boolean by type " + item.type);
-              else throw new TypeError("search type should be same, startsWith, endsWith, includes, match");
-            else if (typeof item.name === "string") {
-              let value = item.value;
-              if (
-                value == null ||
-                typeof value === "string" ||
-                typeof value === "number" ||
-                typeof value === "boolean"
-              ) {
-                value = value == null ? void 0 : value.toString();
-                if (!urlInst.searchParams.has(item.name, value)) {
-                  flag = false;
-                  break;
-                }
-              } else if (value instanceof RegExp) {
-                const targetValue = urlInst.searchParams.get(item.name);
-                if (targetValue) {
-                  if (!value.test(targetValue)) {
-                    flag = false;
-                    break;
-                  }
-                } else {
-                  flag = false;
-                  break;
-                }
-              } else
-                throw new TypeError("searchParams value should be string, RegExp, boolean, number, null, undefined");
-            } else if (item.name instanceof RegExp) {
-              let targetKey = void 0;
-              let targetValue = void 0;
-              urlInst.searchParams.forEach((__value__, __key__) => {
-                if (!targetKey && __key__.match(item.name)) {
-                  targetKey = __key__;
-                  targetValue = __value__;
-                }
-              });
-              if (targetKey) {
-                let value = item.value;
-                if (value == null) {
-                } else if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-                  value = value.toString();
-                  flag = value === targetValue;
-                  if (!flag) break;
-                } else if (value instanceof RegExp)
-                  if (targetValue) {
-                    if (!value.test(targetValue)) {
-                      flag = false;
-                      break;
-                    }
-                  } else {
-                    flag = false;
-                    break;
-                  }
-                else
-                  throw new TypeError("searchParams value should be string, RegExp, boolean, number, null, undefined");
-              } else {
-                flag = false;
-                break;
-              }
-            } else throw new TypeError("searchParams name should be string or RegExp");
-          }
-          return flag;
-        },
-      ].every((it) => it());
+  var FALLBACK_BASE_URL = "https://www.douyin.com/";
+  var resolveCurrentHref = () => {
+    return globalThis.location?.href || FALLBACK_BASE_URL;
+  };
+  var parseRouteUrl = (href) => {
+    try {
+      return new URL(href);
+    } catch {
+      return new URL(href, resolveCurrentHref());
     }
   };
-  var RouterUtil = {
-    host(host, href) {
-      return RouterUtil.builder(href).host(host);
-    },
-    hostName(name, href) {
-      return RouterUtil.builder(href).hostName(name);
-    },
-    search(value, href) {
-      return RouterUtil.builder(href).search(value);
-    },
-    seachParams(name, value, href) {
-      return RouterUtil.builder(href).searchParams(name, value);
-    },
-    pathname(name, href) {
-      return RouterUtil.builder(href).pathname(name);
-    },
-    protocol(protocol, href) {
-      return RouterUtil.builder(href).protocol(protocol);
-    },
-    builder(href) {
-      return new RouterBuilder(href);
-    },
+  var buildRouteSnapshot = (href) => {
+    const url = parseRouteUrl(href);
+    const { hostname, pathname, searchParams } = url;
+    const isIndex = hostname === "www.douyin.com" || hostname === "douyin.com";
+    const isFollow = isIndex && pathname.startsWith("/follow");
+    const isFollowLive = isIndex && pathname.startsWith("/follow/live/");
+    const isRootLive = isIndex && pathname.startsWith("/root/live/");
+    const isLive = hostname === "live.douyin.com" || isFollowLive || isRootLive;
+    const isLiveUCenter = isLive && pathname.startsWith("/ucenter/");
+    const isCreator = hostname === "creator.douyin.com";
+    const isRecommend = isIndex && pathname === "/" && searchParams.has("recommend");
+    const isRootSearch = isIndex && pathname.startsWith("/root/search/");
+    const isUser = isIndex && pathname.startsWith("/user/");
+    const isUserSearch = isUser && pathname.includes("/search/");
+    const isSearch = isIndex && (isRootSearch || pathname.startsWith("/search/") || isUserSearch);
+    const isChannel = isIndex && pathname.startsWith("/channel/");
+    const isDiscover = isIndex && pathname.startsWith("/discover/");
+    const isVideo = isIndex && pathname.startsWith("/video/");
+    const isNote = isIndex && pathname.startsWith("/note/");
+    const isJingXuan = isIndex && pathname.startsWith("/jingxuan");
+    const isFriend = isIndex && pathname.startsWith("/friend");
+    const isChat = isIndex && pathname.startsWith("/chat");
+    const isAISearch = isIndex && pathname.startsWith("/aisearch");
+    const isHot = isIndex && pathname.startsWith("/hot");
+    let kind = "other";
+    if (isLive) kind = "live";
+    else if (isCreator) kind = "creator";
+    else if (isRecommend) kind = "recommend";
+    else if (isSearch) kind = "search";
+    else if (isUser) kind = "user";
+    else if (isVideo) kind = "video";
+    else if (isNote) kind = "note";
+    else if (isChannel) kind = "channel";
+    else if (isDiscover) kind = "discover";
+    else if (isFollow) kind = "follow";
+    else if (isJingXuan) kind = "jingxuan";
+    else if (isFriend) kind = "friend";
+    else if (isChat) kind = "chat";
+    else if (isAISearch) kind = "aisearch";
+    else if (isHot) kind = "hot";
+    return Object.freeze({
+      href: url.href,
+      url,
+      kind,
+      isIndex,
+      isLive,
+      isLiveUCenter,
+      isCreator,
+      isFollow,
+      isFollowLive,
+      isRootLive,
+      isRecommend,
+      isSearch,
+      isRootSearch,
+      isChannel,
+      isDiscover,
+      isUser,
+      isUserSearch,
+      isVideo,
+      isNote,
+      isJingXuan,
+      isFriend,
+      isChat,
+      isAISearch,
+      isHot,
+    });
   };
+  var cachedCurrentSnapshot = null;
   var DouYinRouter = {
+    getSnapshot(href) {
+      if (typeof href === "string" && href !== "") {
+        const normalizedHref = parseRouteUrl(href).href;
+        if (cachedCurrentSnapshot && cachedCurrentSnapshot.href === normalizedHref) return cachedCurrentSnapshot;
+        return buildRouteSnapshot(normalizedHref);
+      }
+      const currentHref = resolveCurrentHref();
+      if (cachedCurrentSnapshot && cachedCurrentSnapshot.href === currentHref) return cachedCurrentSnapshot;
+      cachedCurrentSnapshot = buildRouteSnapshot(currentHref);
+      return cachedCurrentSnapshot;
+    },
+    refreshSnapshot(href) {
+      cachedCurrentSnapshot = buildRouteSnapshot(typeof href === "string" && href !== "" ? href : resolveCurrentHref());
+      return cachedCurrentSnapshot;
+    },
     isIndex(href) {
-      return RouterUtil.builder(href).hostName("www.douyin.com").or(href).hostName("douyin.com").r();
+      return this.getSnapshot(href).isIndex;
     },
     isLive(href) {
-      return RouterUtil.hostName("live.douyin.com").r() || this.isFollowLive(href) || this.isRootLive(href);
+      return this.getSnapshot(href).isLive;
     },
-    isLiveUCenter() {
-      return this.isLive() && RouterUtil.builder().pathnameStartsWith("/ucenter/").r();
+    isLiveUCenter(href) {
+      return this.getSnapshot(href).isLiveUCenter;
     },
     isCreator(href) {
-      return RouterUtil.hostName("creator.douyin.com").r();
+      return this.getSnapshot(href).isCreator;
     },
     isFollow(href) {
-      return this.isIndex(href) && RouterUtil.builder(href).pathnameStartsWith("/follow").r();
+      return this.getSnapshot(href).isFollow;
     },
     isFollowLive(href) {
-      return this.isIndex(href) && RouterUtil.builder(href).pathnameStartsWith("/follow/live/").r();
+      return this.getSnapshot(href).isFollowLive;
     },
     isRootLive(href) {
-      return this.isIndex(href) && RouterUtil.builder(href).pathnameStartsWith("/root/live/").r();
+      return this.getSnapshot(href).isRootLive;
     },
     isRecommend(href) {
-      return this.isIndex(href) && RouterUtil.pathname("/").r() && RouterUtil.seachParams("recommend").r();
+      return this.getSnapshot(href).isRecommend;
     },
     isSearch(href) {
-      return (
-        this.isIndex(href) &&
-        (this.isRootSearch(href) ||
-          RouterUtil.builder(href).pathnameStartsWith("/search/").r() ||
-          this.isUserSearch(href))
-      );
+      return this.getSnapshot(href).isSearch;
     },
     isRootSearch(href) {
-      return this.isIndex(href) && RouterUtil.builder(href).pathnameStartsWith("/root/search/").r();
+      return this.getSnapshot(href).isRootSearch;
     },
     isChannel(href) {
-      return this.isIndex(href) && RouterUtil.builder(href).pathnameStartsWith("/channel/").r();
+      return this.getSnapshot(href).isChannel;
     },
     isDiscover(href) {
-      return this.isIndex(href) && RouterUtil.builder(href).pathnameStartsWith("/discover/").r();
+      return this.getSnapshot(href).isDiscover;
     },
     isUser(href) {
-      return this.isIndex(href) && RouterUtil.builder(href).pathnameStartsWith("/user/").r();
+      return this.getSnapshot(href).isUser;
     },
     isUserSearch(href) {
-      return this.isUser(href) && RouterUtil.builder(href).pathnameIncludes("/search/").r();
+      return this.getSnapshot(href).isUserSearch;
     },
     isVideo(href) {
-      return this.isIndex(href) && RouterUtil.builder(href).pathnameStartsWith("/video/").r();
+      return this.getSnapshot(href).isVideo;
     },
     isNote(href) {
-      return this.isIndex(href) && RouterUtil.builder(href).pathnameStartsWith("/note/").r();
+      return this.getSnapshot(href).isNote;
     },
     isJingXuan(href) {
-      return this.isIndex(href) && RouterUtil.builder(href).pathnameStartsWith("/jingxuan").r();
+      return this.getSnapshot(href).isJingXuan;
     },
     isFriend(href) {
-      return this.isIndex(href) && RouterUtil.builder(href).pathnameStartsWith("/friend").r();
+      return this.getSnapshot(href).isFriend;
     },
     isChat(href) {
-      return this.isIndex(href) && RouterUtil.builder(href).pathnameStartsWith("/chat").r();
+      return this.getSnapshot(href).isChat;
     },
     isAISearch(href) {
-      return this.isIndex(href) && RouterUtil.builder(href).pathnameStartsWith("/aisearch").r();
+      return this.getSnapshot(href).isAISearch;
     },
     isHot(href) {
-      return this.isIndex(href) && RouterUtil.builder(href).pathnameStartsWith("/hot").r();
+      return this.getSnapshot(href).isHot;
     },
   };
   var SLOW_THRESHOLD_MS = 16;
@@ -23150,7 +22893,7 @@
     maxMs: roundMs(entry.maxMs),
     lastMs: roundMs(entry.lastMs),
   });
-  var isThenable$2 = (value) => {
+  var isThenable$3 = (value) => {
     return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
   };
   var pushPerfEvent = (kind, key, meta, durationMs, timestamp) => {
@@ -23416,7 +23159,7 @@
       const startedAt = performance.now();
       try {
         const result = fn();
-        if (isThenable$2(result))
+        if (isThenable$3(result))
           return result.then(
             (value) => {
               this.record(key, performance.now() - startedAt, meta);
@@ -23558,6 +23301,9 @@
   Reflect.set(_unsafeWindow, "__DY_PERF__", DouYinPerformance);
   var entryMap = new Map();
   var getEntryKey = (id, scope) => `${scope}:${id}`;
+  var isThenable$2 = (value) => {
+    return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
+  };
   var toCleanupList = (result) => {
     const cleanupList = [];
     const append = (value) => {
@@ -23566,7 +23312,7 @@
         cleanupList.push(value);
         return;
       }
-      if (value instanceof Element) {
+      if (typeof Element !== "undefined" && value instanceof Element) {
         cleanupList.push(() => {
           value.remove();
         });
@@ -23577,34 +23323,52 @@
     append(result);
     return cleanupList;
   };
+  var runCleanupList = (entry, cleanups) => {
+    for (let index = cleanups.length - 1; index >= 0; index--) {
+      const cleanup = cleanups[index];
+      try {
+        cleanup();
+      } catch (error) {
+        entry.lastError = error;
+        log.error("[DouYinLifecycle] cleanup failed", {
+          id: entry.id,
+          scope: entry.scope,
+          error,
+        });
+      }
+    }
+  };
   var cleanupEntry = (entry) => {
     if (!entry.active) return;
     entry.active = false;
+    entry.generation++;
     entry.cleanupCount++;
+    const pendingCleanups = entry.cleanups;
+    entry.cleanups = [];
+    const controller = entry.abortController;
+    entry.abortController = null;
+    if (controller && !controller.signal.aborted)
+      try {
+        controller.abort();
+      } catch (error) {
+        entry.lastError = error;
+        log.error("[DouYinLifecycle] abort failed", {
+          id: entry.id,
+          scope: entry.scope,
+          error,
+        });
+      }
     DouYinPerformance.measure(
       `douyin.lifecycle.cleanup.${entry.scope}`,
       () => {
-        for (let index = entry.cleanups.length - 1; index >= 0; index--) {
-          const cleanup = entry.cleanups[index];
-          try {
-            cleanup();
-          } catch (error) {
-            entry.lastError = error;
-            log.error("[DouYinLifecycle] cleanup failed", {
-              id: entry.id,
-              scope: entry.scope,
-              error,
-            });
-          }
-        }
+        runCleanupList(entry, pendingCleanups);
       },
       {
         id: entry.id,
         scope: entry.scope,
-        cleanupCount: entry.cleanups.length,
+        cleanupCount: pendingCleanups.length,
       }
     );
-    entry.cleanups = [];
   };
   var DouYinLifecycle = {
     register(id, scope, run, option = {}) {
@@ -23615,6 +23379,8 @@
           id,
           scope,
           cleanups: [],
+          abortController: null,
+          generation: 0,
           registerCount: 0,
           cleanupCount: 0,
           active: false,
@@ -23624,20 +23390,64 @@
       entry.registerCount++;
       if (entry.active && option.singleton) return entry;
       if (entry.active) cleanupEntry(entry);
+      const abortController = new AbortController();
+      const currentGeneration = ++entry.generation;
+      const context = {
+        signal: abortController.signal,
+        route: DouYinRouter.getSnapshot(),
+        generation: currentGeneration,
+      };
+      entry.abortController = abortController;
+      entry.cleanups = [];
+      entry.active = true;
+      entry.lastError = void 0;
       try {
-        entry.cleanups = toCleanupList(
-          DouYinPerformance.measure(`douyin.lifecycle.register.${scope}`, run, () => ({
+        const rawResult = DouYinPerformance.measure(
+          `douyin.lifecycle.register.${scope}`,
+          () => run(context),
+          () => ({
             id,
             scope,
             activeCleanupCount: entry.cleanups.length,
-          }))
+          })
         );
-        entry.active = true;
-        entry.lastError = void 0;
+        if (isThenable$2(rawResult))
+          Promise.resolve(rawResult).then(
+            (resolvedResult) => {
+              const resolvedCleanups = toCleanupList(resolvedResult);
+              if (!resolvedCleanups.length) return;
+              if (!entry.active || entry.generation !== currentGeneration || abortController.signal.aborted) {
+                runCleanupList(entry, resolvedCleanups);
+                return;
+              }
+              entry.cleanups.push(...resolvedCleanups);
+            },
+            (error) => {
+              if (entry.generation === currentGeneration) {
+                entry.lastError = error;
+                entry.active = false;
+                entry.abortController = null;
+                if (!abortController.signal.aborted) abortController.abort();
+              }
+              log.error("[DouYinLifecycle] async register failed", {
+                id,
+                scope,
+                error,
+              });
+            }
+          );
+        else {
+          const syncCleanups = toCleanupList(rawResult);
+          if (!entry.active || entry.generation !== currentGeneration || abortController.signal.aborted)
+            runCleanupList(entry, syncCleanups);
+          else entry.cleanups.push(...syncCleanups);
+        }
       } catch (error) {
         entry.lastError = error;
         entry.cleanups = [];
         entry.active = false;
+        entry.abortController = null;
+        if (!abortController.signal.aborted) abortController.abort();
         log.error("[DouYinLifecycle] register failed", {
           id,
           scope,
@@ -23646,6 +23456,10 @@
         throw error;
       }
       return entry;
+    },
+    getActiveSignal(id, scope) {
+      const entry = entryMap.get(getEntryKey(id, scope));
+      return entry?.active ? entry.abortController?.signal : void 0;
     },
     cleanup(id, scope) {
       (scope
@@ -23725,25 +23539,33 @@
     if (isElement(target)) return `element:${target.tagName.toLowerCase()}`;
     return target.nodeName || "node";
   };
-  var getGroupScopes = (group) => {
-    return [...new Set([...group.tasks.values()].map((task) => task.scope))].sort();
+  var refreshGroupCache = (group) => {
+    const tasks = Array.from(group.tasks.values());
+    const scopeSet = new Set();
+    for (let index = 0; index < tasks.length; index++) scopeSet.add(tasks[index].scope);
+    const scopes = Array.from(scopeSet).sort();
+    group.cachedTasks = tasks;
+    group.cachedScopes = scopes;
+    group.cachedScopesJoined = scopes.join(",");
+    group.cachedSingleScope = scopes.length === 1 ? scopes[0] : "common";
+    group.cachedCallbackKey = `observer.scheduler.${group.cachedSingleScope}.callback`;
+    group.gateCursor = tasks.length > 0 ? group.gateCursor % tasks.length : 0;
   };
   var getCallbackKey = (group) => {
-    const scopes = getGroupScopes(group);
-    return scopes.length === 1 ? `observer.scheduler.${scopes[0]}.callback` : "observer.scheduler.common.callback";
+    return group.cachedCallbackKey;
   };
   var getGroupMeta = (group, mutations) => ({
     target: describeTarget(group.target),
     configKey: group.configKey,
     taskCount: group.tasks.size,
     mutationCount: mutations?.length ?? 0,
-    scopes: getGroupScopes(group).join(","),
+    scopes: group.cachedScopesJoined,
   });
   var updateActiveTaskGauge = (group) => {
     DouYinPerformance.gauge("observer.scheduler.activeTaskCount", group.tasks.size, {
       target: describeTarget(group.target),
       configKey: group.configKey,
-      scopes: getGroupScopes(group).join(","),
+      scopes: group.cachedScopesJoined,
     });
   };
   var isElementStillRelevant = (element, targetRoot) => {
@@ -23818,14 +23640,25 @@
   var clearTaskBatch = (task) => {
     task.pendingFullScan = false;
     task.pendingReason = void 0;
-    task.pendingRecords = [];
+    task.pendingChunks = [];
+    task.pendingChunkRecordTotal = 0;
     task.pendingRecordCount = 0;
+  };
+  var flattenRecordChunks = (chunks) => {
+    if (chunks.length === 0) return EMPTY_RECORDS;
+    if (chunks.length === 1) return chunks[0];
+    const merged = [];
+    for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
+      const chunk = chunks[chunkIndex];
+      for (let recordIndex = 0; recordIndex < chunk.length; recordIndex++) merged.push(chunk[recordIndex]);
+    }
+    return merged;
   };
   var takeTaskBatch = (task) => {
     const isFullScan = task.pendingFullScan;
     const reason = task.pendingReason ?? (isFullScan ? "immediate" : "mutation");
     const recordCount = task.pendingRecordCount;
-    const records = isFullScan ? EMPTY_RECORDS : task.pendingRecords;
+    const records = isFullScan ? EMPTY_RECORDS : flattenRecordChunks(task.pendingChunks);
     clearTaskBatch(task);
     return createMutationBatch(isFullScan, reason, recordCount, records, task.group.target);
   };
@@ -23842,7 +23675,8 @@
       if (reason === "immediate") {
         task.pendingFullScan = true;
         task.pendingReason = "immediate";
-        task.pendingRecords = [];
+        task.pendingChunks = [];
+        task.pendingChunkRecordTotal = 0;
       } else if (!task.pendingFullScan) task.pendingReason = "dirty";
       return false;
     }
@@ -23856,7 +23690,8 @@
     if (reason === "immediate") {
       task.pendingFullScan = true;
       task.pendingReason = "immediate";
-      task.pendingRecords = [];
+      task.pendingChunks = [];
+      task.pendingChunkRecordTotal = 0;
     } else if (task.pendingReason == null) task.pendingReason = "mutation";
     return true;
   };
@@ -23865,13 +23700,15 @@
     if (task.cleaned || mutations.length === 0) return shouldSchedule;
     task.pendingRecordCount += mutations.length;
     if (task.pendingFullScan) return shouldSchedule;
-    if (task.pendingRecords.length + mutations.length > MAX_PENDING_RECORDS_PER_TASK) {
+    if (task.pendingChunkRecordTotal + mutations.length > MAX_PENDING_RECORDS_PER_TASK) {
       task.pendingFullScan = true;
       task.pendingReason = "overflow";
-      task.pendingRecords = [];
+      task.pendingChunks = [];
+      task.pendingChunkRecordTotal = 0;
       return shouldSchedule;
     }
-    for (let index = 0; index < mutations.length; index++) task.pendingRecords.push(mutations[index]);
+    task.pendingChunks.push(mutations);
+    task.pendingChunkRecordTotal += mutations.length;
     return shouldSchedule;
   };
   var incrementCounterAggregate = (aggregates, task, collectTaskIdSample) => {
@@ -23956,52 +23793,82 @@
       }
     });
   };
+  var isDocumentFragment = (node) => {
+    return typeof DocumentFragment !== "undefined" && node instanceof DocumentFragment;
+  };
   var elementMatchesSelfOrAncestor = (element, selector) => {
     return element.matches(selector) || element.closest(selector) != null;
   };
-  var targetNodeMatchesMutationSelector = (node, selector) => {
-    if (isElement(node)) return elementMatchesSelfOrAncestor(node, selector);
-    return node.parentElement != null && elementMatchesSelfOrAncestor(node.parentElement, selector);
+  var addedContainerMatchesSelector = (container, selector) => {
+    if (isElement(container)) return container.matches(selector) || container.querySelector(selector) != null;
+    return container.querySelector(selector) != null;
   };
-  var addedNodeMatchesMutationSelector = (node, selector) => {
-    if (isElement(node)) return node.matches(selector) || node.querySelector(selector) != null;
-    return (
-      typeof DocumentFragment !== "undefined" &&
-      node instanceof DocumentFragment &&
-      node.querySelector(selector) != null
-    );
-  };
-  var mutationMatchesSelectors = (mutation, selectors) => {
-    const { addedNodes, target } = mutation;
-    for (let selectorIndex = 0; selectorIndex < selectors.length; selectorIndex++) {
-      const selector = selectors[selectorIndex];
-      if (targetNodeMatchesMutationSelector(target, selector)) return true;
-      for (let nodeIndex = 0; nodeIndex < addedNodes.length; nodeIndex++)
-        if (addedNodeMatchesMutationSelector(addedNodes[nodeIndex], selector)) return true;
-    }
-    return false;
-  };
-  var collectMatchingMutations = (task, mutations, gateStartedAt) => {
-    const selectors = task.mutationSelectors;
-    if (!selectors?.length)
-      return {
-        status: "matched",
-        mutations,
+  var buildGateBatch = (mutations) => {
+    const entries = new Array(mutations.length);
+    for (let recordIndex = 0; recordIndex < mutations.length; recordIndex++) {
+      const record = mutations[recordIndex];
+      const targetElement = isElement(record.target) ? record.target : record.target.parentElement;
+      const addedContainers = [];
+      const addedNodes = record.addedNodes;
+      for (let nodeIndex = 0; nodeIndex < addedNodes.length; nodeIndex++) {
+        const node = addedNodes[nodeIndex];
+        if (isElement(node) || isDocumentFragment(node)) addedContainers.push(node);
+      }
+      entries[recordIndex] = {
+        record,
+        targetElement,
+        addedContainers,
       };
+    }
+    return entries;
+  };
+  var matchSelectorOnce = (selector, gateBatch, gateStartedAt) => {
     let matched;
-    for (let index = 0; index < mutations.length; index++) {
+    for (let index = 0; index < gateBatch.length; index++) {
       if (index > 0 && performance.now() - gateStartedAt >= SELECTOR_GATE_BUDGET_MS)
         return { status: "timeBudgetExceeded" };
-      const mutation = mutations[index];
-      if (mutationMatchesSelectors(mutation, selectors))
-        if (matched === void 0) matched = [mutation];
-        else matched.push(mutation);
+      const entry = gateBatch[index];
+      let hit = false;
+      if (entry.targetElement != null && elementMatchesSelfOrAncestor(entry.targetElement, selector)) hit = true;
+      else {
+        const addedContainers = entry.addedContainers;
+        for (let containerIndex = 0; containerIndex < addedContainers.length; containerIndex++)
+          if (addedContainerMatchesSelector(addedContainers[containerIndex], selector)) {
+            hit = true;
+            break;
+          }
+      }
+      if (hit)
+        if (matched === void 0) matched = [entry.record];
+        else matched.push(entry.record);
     }
-    if (!matched) return { status: "gated" };
     return {
       status: "matched",
-      mutations: matched,
+      records: matched ?? EMPTY_RECORDS,
     };
+  };
+  var mergeMatchedSelectorRecords = (recordLists, allMutations) => {
+    let nonEmptyCount = 0;
+    let lastNonEmpty = EMPTY_RECORDS;
+    for (let index = 0; index < recordLists.length; index++)
+      if (recordLists[index].length > 0) {
+        nonEmptyCount++;
+        lastNonEmpty = recordLists[index];
+      }
+    if (nonEmptyCount === 0) return EMPTY_RECORDS;
+    if (nonEmptyCount === 1) return lastNonEmpty;
+    const matchedSet = new Set();
+    for (let listIndex = 0; listIndex < recordLists.length; listIndex++) {
+      const list = recordLists[listIndex];
+      for (let itemIndex = 0; itemIndex < list.length; itemIndex++) matchedSet.add(list[itemIndex]);
+    }
+    if (matchedSet.size === allMutations.length) return allMutations;
+    const ordered = [];
+    for (let index = 0; index < allMutations.length; index++) {
+      const record = allMutations[index];
+      if (matchedSet.has(record)) ordered.push(record);
+    }
+    return ordered;
   };
   var scheduleFlush = (group, priority, delayMs = 0) => {
     if (group.tasks.size === 0 || !hasPendingTasks(group, priority)) return;
@@ -24169,10 +24036,17 @@
     rescheduleQueueAfterFlush(group, priority, yielded);
   };
   var handleMutationRecords = (group, mutations) => {
+    const tasks = group.cachedTasks;
+    const taskCount = tasks.length;
+    if (taskCount === 0) return;
     let checkedTaskCount = 0;
     let matchedTaskCount = 0;
     let gatedTaskCount = 0;
     let bypassedTaskCount = 0;
+    let uniqueSelectorProbeCount = 0;
+    let selectorCacheHitCount = 0;
+    let selectorProbeMs = 0;
+    let enqueueMs = 0;
     let shouldScheduleFrame = false;
     let shouldScheduleIdle = false;
     const bypassByRecordCount = mutations.length > MAX_SELECTOR_GATE_MUTATION_RECORDS;
@@ -24182,14 +24056,21 @@
     const traceEnabled = diagnosticsEnabled && DouYinPerformance.isTraceEnabled();
     const gatedCounterAggregates = diagnosticsEnabled ? new Map() : void 0;
     const bypassedCounterAggregates = diagnosticsEnabled ? new Map() : void 0;
+    const gateStartIndex = group.gateCursor % taskCount;
+    let firstBypassedTaskIndex = -1;
     let gateElapsedMs = 0;
     DouYinPerformance.measure(
       getCallbackKey(group),
       () => {
         const gateStartedAt = bypassByRecordCount ? 0 : performance.now();
-        group.tasks.forEach((task) => {
+        let gateBatch;
+        const selectorResultCache = bypassByRecordCount ? void 0 : new Map();
+        for (let offset = 0; offset < taskCount; offset++) {
+          const taskIndex = (gateStartIndex + offset) % taskCount;
+          const task = tasks[taskIndex];
           let taskMutations;
-          if (!Boolean(task.mutationSelectors?.length)) taskMutations = mutations;
+          const selectors = task.effectiveWakeSelectors;
+          if (!Boolean(selectors?.length)) taskMutations = mutations;
           else {
             if (
               !bypassRemainingTasks &&
@@ -24198,6 +24079,7 @@
             ) {
               bypassRemainingTasks = true;
               bypassReason = "timeBudget";
+              if (firstBypassedTaskIndex === -1) firstBypassedTaskIndex = taskIndex;
             }
             if (bypassRemainingTasks) {
               taskMutations = mutations;
@@ -24205,26 +24087,83 @@
               if (bypassedCounterAggregates) incrementCounterAggregate(bypassedCounterAggregates, task, traceEnabled);
             } else {
               checkedTaskCount++;
-              const matchResult = collectMatchingMutations(task, mutations, gateStartedAt);
-              if (matchResult.status === "timeBudgetExceeded") {
+              if (gateBatch === void 0) gateBatch = buildGateBatch(mutations);
+              const selectorMatchedLists = [];
+              let budgetExceeded = false;
+              for (let selectorIndex = 0; selectorIndex < selectors.length; selectorIndex++) {
+                const selector = selectors[selectorIndex];
+                const cachedRecords = selectorResultCache.get(selector);
+                if (cachedRecords !== void 0) {
+                  selectorCacheHitCount++;
+                  selectorMatchedLists.push(cachedRecords);
+                  continue;
+                }
+                if (uniqueSelectorProbeCount > 0 && performance.now() - gateStartedAt >= SELECTOR_GATE_BUDGET_MS) {
+                  budgetExceeded = true;
+                  break;
+                }
+                const probeStartedAt = performance.now();
+                const probeResult = matchSelectorOnce(selector, gateBatch, gateStartedAt);
+                selectorProbeMs += performance.now() - probeStartedAt;
+                uniqueSelectorProbeCount++;
+                if (probeResult.status === "timeBudgetExceeded") {
+                  budgetExceeded = true;
+                  break;
+                }
+                selectorResultCache.set(selector, probeResult.records);
+                selectorMatchedLists.push(probeResult.records);
+              }
+              if (budgetExceeded) {
                 bypassRemainingTasks = true;
                 bypassReason = "timeBudget";
+                if (firstBypassedTaskIndex === -1) firstBypassedTaskIndex = taskIndex;
                 taskMutations = mutations;
                 bypassedTaskCount++;
                 if (bypassedCounterAggregates) incrementCounterAggregate(bypassedCounterAggregates, task, traceEnabled);
-              } else if (matchResult.status === "gated") {
-                gatedTaskCount++;
-                if (gatedCounterAggregates) incrementCounterAggregate(gatedCounterAggregates, task, traceEnabled);
-                return;
-              } else taskMutations = matchResult.mutations;
+              } else {
+                const mergedMutations = mergeMatchedSelectorRecords(selectorMatchedLists, mutations);
+                if (mergedMutations.length === 0) {
+                  gatedTaskCount++;
+                  if (gatedCounterAggregates) incrementCounterAggregate(gatedCounterAggregates, task, traceEnabled);
+                  continue;
+                }
+                taskMutations = mergedMutations;
+              }
             }
           }
+          const enqueueStartedAt = diagnosticsEnabled ? performance.now() : 0;
           matchedTaskCount++;
           if (enqueueTaskMutations(task, taskMutations))
             if (task.priority === "idle") shouldScheduleIdle = true;
             else shouldScheduleFrame = true;
-        });
+          if (diagnosticsEnabled) enqueueMs += performance.now() - enqueueStartedAt;
+        }
+        if (firstBypassedTaskIndex !== -1)
+          group.gateCursor =
+            firstBypassedTaskIndex === gateStartIndex && taskCount > 1
+              ? (gateStartIndex + 1) % taskCount
+              : firstBypassedTaskIndex;
+        else if (taskCount > 1) group.gateCursor = (gateStartIndex + 1) % taskCount;
         gateElapsedMs = bypassByRecordCount ? 0 : Math.round((performance.now() - gateStartedAt) * 100) / 100;
+        const flushScheduleStartedAt = diagnosticsEnabled ? performance.now() : 0;
+        if (shouldScheduleFrame) scheduleFlush(group, "frame");
+        if (shouldScheduleIdle) scheduleFlush(group, "idle");
+        if (diagnosticsEnabled) enqueueMs += performance.now() - flushScheduleStartedAt;
+        if (diagnosticsEnabled) {
+          const scopeKey = group.cachedSingleScope;
+          if (uniqueSelectorProbeCount > 0 || selectorCacheHitCount > 0 || selectorProbeMs > 0)
+            DouYinPerformance.record(`observer.scheduler.${scopeKey}.selectorProbe`, selectorProbeMs, {
+              uniqueSelectorProbeCount,
+              selectorCacheHitCount,
+              mutationCount: mutations.length,
+              checkedTaskCount,
+            });
+          if (matchedTaskCount > 0)
+            DouYinPerformance.record(`observer.scheduler.${scopeKey}.enqueue`, enqueueMs, {
+              matchedTaskCount,
+              mutationCount: mutations.length,
+            });
+        }
         if (bypassedCounterAggregates && bypassedCounterAggregates.size > 0 && bypassReason)
           recordCounterAggregates(
             "gateBypassed",
@@ -24239,8 +24178,6 @@
           );
         if (gatedCounterAggregates && gatedCounterAggregates.size > 0)
           recordCounterAggregates("gated", gatedCounterAggregates, { reason: "selector" });
-        if (shouldScheduleFrame) scheduleFlush(group, "frame");
-        if (shouldScheduleIdle) scheduleFlush(group, "idle");
       },
       () => {
         const effectiveBypassReason = bypassedTaskCount > 0 ? bypassReason : void 0;
@@ -24250,6 +24187,11 @@
           matchedTaskCount,
           gatedTaskCount,
           bypassedTaskCount,
+          gateStartIndex,
+          uniqueSelectorProbeCount,
+          selectorCacheHitCount,
+          selectorProbeMs: Math.round(selectorProbeMs * 100) / 100,
+          enqueueMs: Math.round(enqueueMs * 100) / 100,
           selectorGateMode:
             effectiveBypassReason === "recordCount"
               ? "bypassed-record-count"
@@ -24283,6 +24225,12 @@
       configKey,
       observer,
       tasks: new Map(),
+      cachedTasks: [],
+      cachedScopes: [],
+      cachedScopesJoined: "",
+      cachedCallbackKey: "observer.scheduler.common.callback",
+      cachedSingleScope: "common",
+      gateCursor: 0,
       frameFlush: {},
       idleFlush: {},
     };
@@ -24298,6 +24246,7 @@
     if (tasksById.get(task.id) === task) tasksById.delete(task.id);
     const group = task.group;
     group.tasks.delete(task.id);
+    refreshGroupCache(group);
     updateActiveTaskGauge(group);
     if (group.tasks.size === 0) {
       group.observer.disconnect();
@@ -24309,13 +24258,15 @@
   };
   var register = (task) => {
     if (!task.id.trim()) throw new Error("DouYinMutationScheduler task id is required");
-    validateMutationSelectors(task.id, task.mutationSelectors);
+    const effectiveWakeSelectors = task.wakeSelectors ?? task.mutationSelectors;
+    validateMutationSelectors(task.id, effectiveWakeSelectors);
     tasksById.get(task.id)?.cleanup();
     const group = getOrCreateGroup(task.target, task.config);
     const priority = task.priority ?? DEFAULT_PRIORITY;
     const scheduledTask = {
       ...task,
       group,
+      effectiveWakeSelectors,
       priority,
       cleaned: false,
       pending: false,
@@ -24325,12 +24276,14 @@
       minIntervalMs: Math.max(0, task.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS),
       pendingFullScan: false,
       pendingReason: void 0,
-      pendingRecords: [],
+      pendingChunks: [],
+      pendingChunkRecordTotal: 0,
       pendingRecordCount: 0,
       cleanup: () => removeTask(scheduledTask),
     };
     group.tasks.set(task.id, scheduledTask);
     tasksById.set(task.id, scheduledTask);
+    refreshGroupCache(group);
     updateActiveTaskGauge(group);
     if (task.immediate) {
       if (markTaskQueued(scheduledTask, "immediate")) scheduleFlush(group, priority);
@@ -24667,13 +24620,15 @@
       utils.sortListByProperty(nodeInViewData, (it) => it.toCenter, false);
       return nodeInViewData;
     },
-    findUpward($el, selector) {
+    findUpward($el, selector, boundarySelector) {
       const $elChild = domUtils.selector(selector, $el);
       if ($elChild) return $elChild;
-      while ($el.parentElement) {
-        $el = $el.parentElement;
-        const $elChild = domUtils.selector(selector, $el);
-        if ($elChild) return $elChild;
+      let current = $el;
+      while (current.parentElement) {
+        if (boundarySelector && current.matches(boundarySelector)) return;
+        current = current.parentElement;
+        const $found = domUtils.selector(selector, current);
+        if ($found) return $found;
       }
     },
   };
@@ -25921,7 +25876,7 @@
       ).then((result) => {
         if (result)
           Panel.addUrlChangeWithExecMenuOnceListener(result.keyList, () => {
-            result.reload();
+            return result.reload();
           });
       });
       Panel.execMenuOnce("shieldLeftNavigator-tab-home", () => {
@@ -26551,10 +26506,74 @@
       DouYinHotBlock.init();
     },
   };
+  var waitNodeWithAbort = (selector, timeoutMs, signal) => {
+    if (signal?.aborted) return Promise.resolve(null);
+    const existing = domUtils.selector(selector);
+    if (existing) return Promise.resolve(existing);
+    if (timeoutMs <= 0 || typeof MutationObserver === "undefined" || typeof document === "undefined")
+      return Promise.resolve(null);
+    const observeRoot = document.documentElement || document;
+    return new Promise((resolve) => {
+      let settled = false;
+      let timeoutId;
+      let observer = null;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        if (timeoutId !== void 0) {
+          clearTimeout(timeoutId);
+          timeoutId = void 0;
+        }
+        if (observer) {
+          observer.disconnect();
+          observer = null;
+        }
+        signal?.removeEventListener("abort", onAbort);
+        resolve(value);
+      };
+      const onAbort = () => finish(null);
+      const checkSelector = () => {
+        if (settled) return;
+        if (signal?.aborted) {
+          finish(null);
+          return;
+        }
+        const found = domUtils.selector(selector);
+        if (found) finish(found);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      observer = new MutationObserver(checkSelector);
+      try {
+        observer.observe(observeRoot, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+        });
+      } catch {
+        finish(domUtils.selector(selector) ?? null);
+        return;
+      }
+      timeoutId = setTimeout(() => {
+        finish(domUtils.selector(selector) ?? null);
+      }, timeoutMs);
+      checkSelector();
+    });
+  };
   var ReactUtils = {
-    async waitReactPropsToSet($el, reactPropNameOrNameList, checkOption) {
-      if (!Array.isArray(reactPropNameOrNameList)) reactPropNameOrNameList = [reactPropNameOrNameList];
-      if (!Array.isArray(checkOption)) checkOption = [checkOption];
+    async waitReactPropsToSet($el, reactPropNameOrNameList, checkOption, waitOptions) {
+      const propNameList = Array.isArray(reactPropNameOrNameList) ? reactPropNameOrNameList : [reactPropNameOrNameList];
+      const optionList = Array.isArray(checkOption) ? checkOption : [checkOption];
+      const signal = waitOptions?.signal;
+      const intervalMs = Math.max(10, waitOptions?.intervalMs ?? 250);
+      const timeoutMs = Math.max(0, waitOptions?.timeoutMs ?? 1e4);
+      const deadline = Date.now() + timeoutMs;
+      if (signal?.aborted)
+        return optionList.map((option) => ({
+          status: "aborted",
+          option,
+          $el: null,
+          inst: null,
+        }));
       function getTarget() {
         let __target__ = null;
         if (typeof $el === "string") __target__ = domUtils.selector($el);
@@ -26563,12 +26582,47 @@
         return __target__;
       }
       if (typeof $el === "string") {
-        if (!(await domUtils.waitNode($el, 1e4))) return;
+        const __$el = await waitNodeWithAbort($el, timeoutMs, signal);
+        if (signal?.aborted)
+          return optionList.map((option) => ({
+            status: "aborted",
+            option,
+            $el: null,
+            inst: null,
+          }));
+        if (!__$el)
+          return optionList.map((option) => {
+            if (typeof option.failWait === "function")
+              try {
+                option.failWait(true);
+              } catch (error) {
+                log.error(error);
+              }
+            return {
+              status: "timeout",
+              option,
+              $el: null,
+              inst: null,
+            };
+          });
       }
-      checkOption.forEach((option) => {
+      const batchController = new AbortController();
+      const batchSignal = batchController.signal;
+      const onExternalAbort = () => {
+        if (!batchController.signal.aborted) batchController.abort();
+      };
+      signal?.addEventListener("abort", onExternalAbort, { once: true });
+      const waitOneOption = (option) => {
+        if (signal?.aborted || batchSignal.aborted)
+          return Promise.resolve({
+            status: "aborted",
+            option,
+            $el: null,
+            inst: null,
+          });
         if (typeof option.msg === "string") log.info(option.msg);
-        const checkTarget = function () {
-          let $target = getTarget();
+        const checkTarget = () => {
+          const $target = getTarget();
           if ($target == null)
             return {
               status: false,
@@ -26584,12 +26638,12 @@
               inst: null,
               $el: $target,
             };
-          const findPropNameIndex = Array.from(reactPropNameOrNameList).findIndex((__propName__) => {
+          const findPropNameIndex = propNameList.findIndex((__propName__) => {
             const reactPropInst = reactInst[__propName__];
             if (!reactPropInst) return false;
             return Boolean(option.check(reactPropInst, $target));
           });
-          const reactPropInst = reactInst[reactPropNameOrNameList[findPropNameIndex]];
+          const reactPropInst = reactInst[propNameList[findPropNameIndex]];
           return {
             status: findPropNameIndex !== -1,
             isTimeout: false,
@@ -26597,23 +26651,108 @@
             $el: $target,
           };
         };
-        utils
-          .waitPropertyByInterval(
-            () => {
-              return getTarget();
-            },
-            () => checkTarget().status,
-            250,
-            1e4
-          )
-          .then(() => {
-            const checkTargetResult = checkTarget();
-            if (checkTargetResult.status) {
-              const reactInst = checkTargetResult.inst;
-              option.set(reactInst, checkTargetResult.$el);
-            } else if (typeof option.failWait === "function") option.failWait(checkTargetResult.isTimeout);
-          });
-      });
+        const remainingTimeoutMs = Math.max(0, deadline - Date.now());
+        return new Promise((resolve, reject) => {
+          let settled = false;
+          let intervalId;
+          let timeoutId;
+          const clearTimers = () => {
+            if (intervalId !== void 0) {
+              clearInterval(intervalId);
+              intervalId = void 0;
+            }
+            if (timeoutId !== void 0) {
+              clearTimeout(timeoutId);
+              timeoutId = void 0;
+            }
+            batchSignal.removeEventListener("abort", onAbort);
+          };
+          const finishResolve = (result) => {
+            if (settled) return;
+            settled = true;
+            clearTimers();
+            resolve(result);
+          };
+          const finishReject = (error) => {
+            if (settled) return;
+            settled = true;
+            clearTimers();
+            reject(error);
+          };
+          const onAbort = () => {
+            finishResolve({
+              status: "aborted",
+              option,
+              $el: null,
+              inst: null,
+            });
+          };
+          const tryMatch = (isFinalCheck) => {
+            if (settled) return;
+            if (signal?.aborted || batchSignal.aborted) {
+              onAbort();
+              return;
+            }
+            let result;
+            try {
+              result = checkTarget();
+            } catch (error) {
+              finishReject(error);
+              return;
+            }
+            if (result.status) {
+              settled = true;
+              clearTimers();
+              try {
+                option.set(result.inst, result.$el);
+              } catch (error) {
+                reject(error);
+                return;
+              }
+              resolve({
+                status: "matched",
+                option,
+                $el: result.$el,
+                inst: result.inst,
+              });
+              return;
+            }
+            if (isFinalCheck) {
+              settled = true;
+              clearTimers();
+              try {
+                if (typeof option.failWait === "function") option.failWait(result.isTimeout);
+              } catch (error) {
+                reject(error);
+                return;
+              }
+              resolve({
+                status: result.isTimeout ? "timeout" : "no-react",
+                option,
+                $el: result.$el,
+                inst: result.inst,
+              });
+            }
+          };
+          tryMatch(remainingTimeoutMs === 0);
+          if (settled) return;
+          batchSignal.addEventListener("abort", onAbort, { once: true });
+          intervalId = setInterval(() => {
+            tryMatch(false);
+          }, intervalMs);
+          timeoutId = setTimeout(() => {
+            tryMatch(true);
+          }, remainingTimeoutMs);
+        });
+      };
+      try {
+        return await Promise.all(optionList.map((option) => waitOneOption(option)));
+      } catch (error) {
+        if (!batchController.signal.aborted) batchController.abort();
+        throw error;
+      } finally {
+        signal?.removeEventListener("abort", onExternalAbort);
+      }
     },
   };
   var DouYinVideoElementAutoHideInjectAttr = "data-is-inject-mouse-hide";
@@ -26672,6 +26811,31 @@
       Panel.removeValueChangeListener(listenerId);
     });
     const elementStates = new Map();
+    const observerTarget = document.body || document.documentElement;
+    const uninjectedSelectors = selectors.map(
+      (selector) => `${selector.trim()}:not([${DouYinVideoElementAutoHideInjectAttr}])`
+    );
+    const uninjectedSelector = uninjectedSelectors.join(", ");
+    const attrRestoreObserver =
+      typeof MutationObserver !== "undefined"
+        ? new MutationObserver((records) => {
+            if (DouYinRouter.isLive()) return;
+            for (let index = 0; index < records.length; index++) {
+              const target = records[index].target;
+              const state = elementStates.get(target);
+              if (!state) continue;
+              if (!target.isConnected) {
+                state.cleanup();
+                continue;
+              }
+              if (!target.hasAttribute("data-is-inject-mouse-hide") && target.matches(uninjectedSelector)) {
+                target.setAttribute(DouYinVideoElementAutoHideInjectAttr, "");
+                state.show();
+                state.hide(true);
+              }
+            }
+          })
+        : null;
     const sharedInterObserver = new IntersectionObserver(
       (entries) => {
         DouYinPerformance.measure("player.observer.elementAutoHide.intersection", () => {
@@ -26696,11 +26860,6 @@
         if (!$el.isConnected) state.cleanup();
       });
     };
-    const observerTarget = document.body || document.documentElement;
-    const uninjectedSelectors = selectors.map(
-      (selector) => `${selector.trim()}:not([${DouYinVideoElementAutoHideInjectAttr}])`
-    );
-    const uninjectedSelector = uninjectedSelectors.join(", ");
     const collectAutoHideElements = (batch) => {
       if (!candidateScan)
         return DouYinMutationScheduler.collectElements(batch, uninjectedSelectors, { root: observerTarget });
@@ -26785,6 +26944,10 @@
             };
             elementStates.set($el, state);
             sharedInterObserver.observe($el);
+            attrRestoreObserver?.observe($el, {
+              attributes: true,
+              attributeFilter: [DouYinVideoElementAutoHideInjectAttr],
+            });
           });
         },
         () => ({
@@ -26794,6 +26957,7 @@
         })
       );
     };
+    const gateSelectors = candidateScan?.selectors ?? selectors;
     const stopObserver = DouYinMutationScheduler.register({
       id: createElementAutoHideTaskId(delayTimeKey, selectors),
       scope: "player",
@@ -26802,15 +26966,19 @@
         subtree: true,
         childList: true,
       },
-      mutationSelectors: selectors,
+      mutationSelectors: gateSelectors,
       immediate: true,
       minIntervalMs: 100,
       priority: "idle",
       run: scanAutoHideElements,
-      meta: () => ({ selectorCount: selectors.length }),
+      meta: () => ({
+        selectorCount: selectors.length,
+        gateSelectorCount: gateSelectors.length,
+      }),
     });
     result.push(() => {
       stopObserver();
+      attrRestoreObserver?.disconnect();
       [...elementStates.values()].forEach((state) => {
         state.cleanup();
       });
@@ -28167,6 +28335,301 @@
       );
     },
   };
+  var PLAYER_ROOT_SELECTOR = ".basePlayerContainer, .xgplayer, .douyin-player";
+  var ACTIVE_FEED_VIDEO_SELECTOR = '[data-e2e="feed-active-video"]';
+  var PLAYER_CONTROLS_SELECTOR = "xg-right-grid, .douyin-player-controls-right, xg-controls, .douyin-player-controls";
+  var findFiberProp = (startFiber, propName) => {
+    const found = utils.queryProperty(startFiber, (target) => {
+      if (typeof target.memoizedProps === "object" && target.memoizedProps != null) {
+        const value = target.memoizedProps[propName];
+        if (typeof value === "object" && value != null)
+          return {
+            isFind: true,
+            data: value,
+          };
+      }
+      if (typeof target.return === "object" && target.return != null)
+        return {
+          isFind: false,
+          data: target.return,
+        };
+      return {
+        isFind: false,
+        data: null,
+      };
+    });
+    return found && typeof found === "object" ? found : null;
+  };
+  var extractAwemeInfoFromElement = ($element) => {
+    if (!$element) return null;
+    const selfFiber = utils.getReactInstance($element)?.reactFiber;
+    const parentFiber = $element.parentElement ? utils.getReactInstance($element.parentElement)?.reactFiber : void 0;
+    const $basePlayerContainer = $element.closest(".basePlayerContainer");
+    const containerFiber = $basePlayerContainer ? utils.getReactInstance($basePlayerContainer)?.reactFiber : void 0;
+    const candidateFibers = [];
+    for (const fiber of [selfFiber, parentFiber, containerFiber])
+      if (fiber && !candidateFibers.includes(fiber)) candidateFibers.push(fiber);
+    if (!candidateFibers.length) return null;
+    for (let index = 0; index < candidateFibers.length; index++) {
+      const found = findFiberProp(candidateFibers[index], "awemeInfo");
+      if (found) return found;
+    }
+    for (let index = 0; index < candidateFibers.length; index++) {
+      const found = findFiberProp(candidateFibers[index], "originData");
+      if (found) return found;
+    }
+    return null;
+  };
+  var resolvePlayerRootFromElement = ($el) => {
+    if (!$el) return null;
+    const $base = $el.closest(".basePlayerContainer");
+    if ($base) return $base;
+    const $player = $el.closest(".xgplayer, .douyin-player");
+    if ($player) return $player;
+    if ($el instanceof HTMLElement && $el.matches(PLAYER_ROOT_SELECTOR)) return $el;
+    return $el.querySelector(PLAYER_ROOT_SELECTOR);
+  };
+  var DouYinPlayerRuntime = class extends EventTarget {
+    current = null;
+    instances = new WeakMap();
+    recentPlayedVideo = null;
+    lastDispatchedRoot = null;
+    lastDispatchedAwemeId = void 0;
+    lastDispatchedVideo = null;
+    visibleRatios = new Map();
+    interObserver = null;
+    stopMediaListeners = null;
+    activeRefCount = 0;
+    isVideoActivelyPlaying(video) {
+      if (!video || !video.isConnected || DouYinUtils.isVideoEmptySrc(video)) return false;
+      return video.paused === false && video.ended !== true;
+    }
+    isElementVisible(el) {
+      if (!el || !el.isConnected) return false;
+      const observedRatio = this.visibleRatios.get(el);
+      if (observedRatio !== void 0) return observedRatio > 0;
+      if (typeof el.getBoundingClientRect === "function") {
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return false;
+        const viewportWidth = typeof window !== "undefined" ? window.innerWidth || 0 : 0;
+        const viewportHeight = typeof window !== "undefined" ? window.innerHeight || 0 : 0;
+        if (viewportWidth > 0 && viewportHeight > 0)
+          return rect.bottom > 0 && rect.right > 0 && rect.top < viewportHeight && rect.left < viewportWidth;
+      }
+      return true;
+    }
+    extractVideoTarget(event) {
+      const target = event.target;
+      if (typeof HTMLVideoElement !== "undefined" && target instanceof HTMLVideoElement) return target;
+      if (
+        target &&
+        typeof target === "object" &&
+        "tagName" in target &&
+        String(target.tagName).toUpperCase() === "VIDEO"
+      )
+        return target;
+      return null;
+    }
+    start() {
+      this.activeRefCount++;
+      if (this.activeRefCount === 1) this.attachRuntimeListeners();
+      let cleaned = false;
+      return () => {
+        if (cleaned) return;
+        cleaned = true;
+        this.activeRefCount = Math.max(0, this.activeRefCount - 1);
+        if (this.activeRefCount === 0) this.detachRuntimeListeners();
+      };
+    }
+    attachRuntimeListeners() {
+      if (typeof document === "undefined") return;
+      const onVideoPlay = (event) => {
+        const video = this.extractVideoTarget(event);
+        if (video) this.setActiveFromVideo(video);
+      };
+      const onVideoLoadedMetadata = (event) => {
+        const video = this.extractVideoTarget(event);
+        if (!video || !video.isConnected) return;
+        if (this.isVideoActivelyPlaying(video)) {
+          this.setActiveFromVideo(video);
+          return;
+        }
+        if (this.isVideoActivelyPlaying(this.recentPlayedVideo)) return;
+        const root = resolvePlayerRootFromElement(video) ?? video.parentElement;
+        if (root && (video.closest(ACTIVE_FEED_VIDEO_SELECTOR) != null || this.isElementVisible(root)))
+          this.setActiveFromVideo(video);
+      };
+      document.addEventListener("play", onVideoPlay, true);
+      document.addEventListener("loadedmetadata", onVideoLoadedMetadata, true);
+      this.stopMediaListeners = () => {
+        document.removeEventListener("play", onVideoPlay, true);
+        document.removeEventListener("loadedmetadata", onVideoLoadedMetadata, true);
+      };
+      if (typeof IntersectionObserver !== "undefined")
+        this.interObserver = new IntersectionObserver(
+          (entries) => {
+            let changed = false;
+            for (let index = 0; index < entries.length; index++) {
+              const entry = entries[index];
+              const target = entry.target;
+              if (!target.isConnected || !entry.isIntersecting) {
+                if (this.visibleRatios.delete(target)) changed = true;
+              } else {
+                this.visibleRatios.set(target, entry.intersectionRatio);
+                changed = true;
+              }
+            }
+            if (
+              changed &&
+              (!this.current || !this.current.root.isConnected || !this.visibleRatios.has(this.current.root))
+            )
+              this.resolveCurrent();
+          },
+          {
+            root: null,
+            threshold: [0.25, 0.6, 0.85],
+          }
+        );
+    }
+    detachRuntimeListeners() {
+      this.stopMediaListeners?.();
+      this.stopMediaListeners = null;
+      this.interObserver?.disconnect();
+      this.interObserver = null;
+      this.visibleRatios.clear();
+      this.recentPlayedVideo = null;
+      this.lastDispatchedRoot = null;
+      this.lastDispatchedAwemeId = void 0;
+      this.lastDispatchedVideo = null;
+      if (this.current) {
+        this.current.abortController.abort();
+        this.current = null;
+      }
+    }
+    observeRoot(root) {
+      if (!root || !this.interObserver) return;
+      this.interObserver.observe(root);
+    }
+    getOrCreateContext(root, videoHint) {
+      let context = this.instances.get(root);
+      if (!context || context.abortController.signal.aborted) {
+        context = {
+          root,
+          video: videoHint ?? root.querySelector("video"),
+          controls: root.querySelector(PLAYER_CONTROLS_SELECTOR),
+          awemeId: extractAwemeInfoFromElement(root)?.awemeId,
+          abortController: new AbortController(),
+        };
+        this.instances.set(root, context);
+        this.observeRoot(root);
+      } else {
+        if (videoHint && videoHint.isConnected) context.video = videoHint;
+        else if (!context.video || !context.video.isConnected) context.video = root.querySelector("video");
+        if (!context.controls || !context.controls.isConnected)
+          context.controls = root.querySelector(PLAYER_CONTROLS_SELECTOR);
+        const nextAwemeId = extractAwemeInfoFromElement(root)?.awemeId;
+        if (nextAwemeId) context.awemeId = nextAwemeId;
+      }
+      return context;
+    }
+    getContextForElement($el) {
+      const root = resolvePlayerRootFromElement($el);
+      if (!root) return null;
+      return this.getOrCreateContext(root);
+    }
+    promoteCurrent(nextContext) {
+      if (!nextContext) return null;
+      const unchanged =
+        this.current != null &&
+        this.lastDispatchedRoot === nextContext.root &&
+        this.lastDispatchedAwemeId === nextContext.awemeId &&
+        this.lastDispatchedVideo === nextContext.video;
+      this.current = nextContext;
+      if (unchanged) return nextContext;
+      this.lastDispatchedRoot = nextContext.root;
+      this.lastDispatchedAwemeId = nextContext.awemeId;
+      this.lastDispatchedVideo = nextContext.video;
+      if (typeof Event !== "undefined") this.dispatchEvent(new Event("activechange"));
+      return nextContext;
+    }
+    setActiveFromVideo(video) {
+      if (!video || !video.isConnected) return null;
+      this.recentPlayedVideo = video;
+      const root = resolvePlayerRootFromElement(video) ?? video.parentElement;
+      if (!root) return null;
+      return this.promoteCurrent(this.getOrCreateContext(root, video));
+    }
+    resolveCurrent() {
+      const recentVideoRoot =
+        this.recentPlayedVideo && this.recentPlayedVideo.isConnected
+          ? (resolvePlayerRootFromElement(this.recentPlayedVideo) ?? this.recentPlayedVideo.parentElement)
+          : null;
+      const isRecentPlayingAndVisible =
+        recentVideoRoot != null &&
+        this.isVideoActivelyPlaying(this.recentPlayedVideo) &&
+        this.isElementVisible(recentVideoRoot);
+      if (typeof document !== "undefined") {
+        const matches = Array.from(document.querySelectorAll(ACTIVE_FEED_VIDEO_SELECTOR)).filter(
+          ($el) => $el && $el.isConnected
+        );
+        if (!matches.length) {
+          const single = document.querySelector(ACTIVE_FEED_VIDEO_SELECTOR);
+          if (single && single.isConnected) matches.push(single);
+        }
+        if (matches.length > 0) {
+          let bestRoot = null;
+          let bestScore = -1;
+          for (let index = 0; index < matches.length; index++) {
+            const $match = matches[index];
+            const $root = resolvePlayerRootFromElement($match) ?? $match;
+            const $video = $root.querySelector("video");
+            const score =
+              (this.isVideoActivelyPlaying($video) ? 4 : 0) +
+              (this.isElementVisible($root) ? 2 : 0) +
+              (index > 0 ? 1 : 0);
+            if (score >= bestScore) {
+              bestScore = score;
+              bestRoot = $root;
+            }
+          }
+          if (bestRoot) {
+            if (isRecentPlayingAndVisible && recentVideoRoot !== bestRoot && bestScore < 4)
+              return this.promoteCurrent(this.getOrCreateContext(recentVideoRoot, this.recentPlayedVideo));
+            return this.promoteCurrent(this.getOrCreateContext(bestRoot));
+          }
+        }
+      }
+      if (
+        recentVideoRoot &&
+        this.recentPlayedVideo &&
+        !DouYinUtils.isVideoEmptySrc(this.recentPlayedVideo) &&
+        (this.isVideoActivelyPlaying(this.recentPlayedVideo) || this.isElementVisible(recentVideoRoot))
+      )
+        return this.promoteCurrent(this.getOrCreateContext(recentVideoRoot, this.recentPlayedVideo));
+      let bestRoot = null;
+      let bestRatio = 0;
+      for (const [root, ratio] of this.visibleRatios.entries()) {
+        if (!root.isConnected) {
+          this.visibleRatios.delete(root);
+          continue;
+        }
+        if (ratio > bestRatio) {
+          bestRatio = ratio;
+          bestRoot = root;
+        }
+      }
+      if (bestRoot) return this.promoteCurrent(this.getOrCreateContext(bestRoot));
+      if (this.current && this.current.root.isConnected && this.isElementVisible(this.current.root))
+        return this.promoteCurrent(this.getOrCreateContext(this.current.root));
+      this.current = null;
+      return null;
+    }
+    reset() {
+      this.activeRefCount = 0;
+      this.detachRuntimeListeners();
+    }
+  };
+  var douYinPlayerRuntime = new DouYinPlayerRuntime();
   var GestureBack = class {
     isBacking = false;
     config;
@@ -28919,6 +29382,86 @@
       ).off,
     ];
   }
+  var LIVE_RAWDATA_FIELDS = [
+    "liveStreamRoomId",
+    "liveStreamRoomTitle",
+    "liveStreamNickName",
+    "liveStreamRoomUserCount",
+    "liveStreamRoomDynamicSpliceLabel",
+  ];
+  var VIDEO_TAG_FIELDS = ["videoTag", "videoTagId"];
+  var SERIES_FIELDS = ["isSeriesInfo", "seriesInfoName", "seriesInfoContentTypes"];
+  var MIX_FIELDS = ["isMixInfo", "mixInfoName", "mixInfoDesc"];
+  var PRODUCT_FIELDS = ["isProduct", "productId", "productTitle"];
+  var MUSIC_PLAY_FIELDS = ["musicUrl", "musicBackUrlList"];
+  var needsField = (requiredFields, field) => {
+    return requiredFields == null || requiredFields.has(field);
+  };
+  var needsAnyField = (requiredFields, fields) => {
+    if (requiredFields == null) return true;
+    for (let index = 0; index < fields.length; index++) if (requiredFields.has(fields[index])) return true;
+    return false;
+  };
+  var isNonEmptyObject = (value) => {
+    return typeof value === "object" && value != null && !Array.isArray(value) && Object.keys(value).length > 0;
+  };
+  var getVideoBitRateDedupKey = (item) => {
+    return [
+      item.width ?? "",
+      item.height ?? "",
+      item.fps ?? "",
+      item.format ?? "",
+      item.isH265 ?? "",
+      item.qualityType ?? "",
+    ].join(":");
+  };
+  var shouldReplaceVideoBitRateItem = (existing, candidate) => {
+    if (candidate.dataSize !== existing.dataSize) return candidate.dataSize > existing.dataSize;
+    return (candidate.bitRate ?? 0) > (existing.bitRate ?? 0);
+  };
+  var finalizeVideoBitRateList = (items) => {
+    const dedupMap = new Map();
+    for (let index = 0; index < items.length; index++) {
+      const item = items[index];
+      const key = getVideoBitRateDedupKey(item);
+      const existing = dedupMap.get(key);
+      if (!existing || shouldReplaceVideoBitRateItem(existing, item)) dedupMap.set(key, item);
+    }
+    const result = Array.from(dedupMap.values(), (item) => {
+      if (typeof item.url === "string" && item.url.startsWith("http:")) item.url = item.url.replace("http:", "");
+      return item;
+    });
+    result.sort((a, b) => {
+      const widthDiff = (b.width ?? 0) - (a.width ?? 0);
+      if (widthDiff !== 0) return widthDiff;
+      const heightDiff = (b.height ?? 0) - (a.height ?? 0);
+      if (heightDiff !== 0) return heightDiff;
+      return (b.dataSize ?? 0) - (a.dataSize ?? 0);
+    });
+    return result;
+  };
+  var isNetworkAwemeAds = (awemeInfoWithNetWork, showLog = false) => {
+    if (!awemeInfoWithNetWork || typeof awemeInfoWithNetWork !== "object") return false;
+    if (awemeInfoWithNetWork.is_ads) {
+      if (showLog) log.success("广告: is_ads is true");
+      return true;
+    }
+    if (typeof awemeInfoWithNetWork.raw_ad_data === "string" && utils.isNotNull(awemeInfoWithNetWork.raw_ad_data)) {
+      if (showLog) log.success("广告: raw_ad_data is not null");
+      return true;
+    }
+    if (typeof awemeInfoWithNetWork.web_raw_data === "string") {
+      const web_raw_data = utils.toJSON(awemeInfoWithNetWork.web_raw_data);
+      if (typeof web_raw_data?.brand_ad === "string") {
+        const is_ad = utils.toJSON(web_raw_data.brand_ad)?.is_ad;
+        if (is_ad) {
+          if (showLog) log.success("广告: web_raw_data.brand_ad.is_ad is " + is_ad);
+          return true;
+        }
+      }
+    }
+    return false;
+  };
   var AwemeInfoTransformer = class {
     getTemplateData() {
       return {
@@ -28934,6 +29477,7 @@
         createTime: void 0,
         uid: void 0,
         desc: void 0,
+        originDesc: void 0,
         width: 0,
         height: 0,
         textExtra: [],
@@ -28970,92 +29514,77 @@
         pictureList: [],
       };
     }
-    parseAwemeInfoDictData(awemeInfo, from, showLog = false) {
+    parseAwemeInfoDictData(awemeInfo, from, showLog = false, requiredFields) {
       const data = this.getTemplateData();
       if (from === "network") {
         const awemeInfoWithNetWork = awemeInfo;
         const authorInfo = awemeInfoWithNetWork?.author;
         const statistics = awemeInfoWithNetWork?.statistics;
         const video = awemeInfoWithNetWork?.video;
-        data.nickname = String(authorInfo?.nickname ?? "");
-        data.uid = String(authorInfo?.uid ?? "");
-        data.desc = String(awemeInfoWithNetWork.desc ?? "");
-        data.originDesc = data.desc.replace(/ #(.+) /g, "").replace(/#(.+)/g, "");
-        data.width = typeof video?.width === "number" ? video?.width : 0;
-        data.height = typeof video?.height === "number" ? video?.height : 0;
-        data.musicAlbum = awemeInfoWithNetWork?.music?.album;
-        data.musicAuthor = awemeInfoWithNetWork?.music?.author;
-        data.musicDuration = awemeInfoWithNetWork?.music?.duration ?? 0;
-        data.musicTitle = awemeInfoWithNetWork?.music?.title;
-        data.collectCount = statistics?.collect_count ?? 0;
-        data.commentCount = statistics?.comment_count ?? 0;
-        data.diggCount = statistics?.digg_count ?? 0;
-        data.shareCount = statistics?.share_count ?? 0;
-        data.duration = video?.duration;
         data.awemeId = awemeInfoWithNetWork.aweme_id;
-        data.authorCustomVerify = authorInfo?.custom_verify || "";
-        data.authorEnterpriseVerifyReason = authorInfo?.enterprise_verify_reason || "";
+        if (needsField(requiredFields, "nickname")) data.nickname = String(authorInfo?.nickname ?? "");
+        if (needsField(requiredFields, "uid")) data.uid = String(authorInfo?.uid ?? "");
+        const needDesc = needsField(requiredFields, "desc");
+        const needOriginDesc = needsField(requiredFields, "originDesc");
+        if (needDesc || needOriginDesc) {
+          const descText = String(awemeInfoWithNetWork.desc ?? "");
+          if (needDesc) data.desc = descText;
+          if (needOriginDesc) data.originDesc = descText.replace(/ #(.+) /g, "").replace(/#(.+)/g, "");
+        }
+        if (needsField(requiredFields, "width")) data.width = typeof video?.width === "number" ? video.width : 0;
+        if (needsField(requiredFields, "height")) data.height = typeof video?.height === "number" ? video.height : 0;
+        if (needsField(requiredFields, "musicAlbum")) data.musicAlbum = awemeInfoWithNetWork?.music?.album;
+        if (needsField(requiredFields, "musicAuthor")) data.musicAuthor = awemeInfoWithNetWork?.music?.author;
+        if (needsField(requiredFields, "musicDuration"))
+          data.musicDuration = awemeInfoWithNetWork?.music?.duration ?? 0;
+        if (needsField(requiredFields, "musicTitle")) data.musicTitle = awemeInfoWithNetWork?.music?.title;
+        if (needsField(requiredFields, "collectCount")) data.collectCount = statistics?.collect_count ?? 0;
+        if (needsField(requiredFields, "commentCount")) data.commentCount = statistics?.comment_count ?? 0;
+        if (needsField(requiredFields, "diggCount")) data.diggCount = statistics?.digg_count ?? 0;
+        if (needsField(requiredFields, "shareCount")) data.shareCount = statistics?.share_count ?? 0;
+        if (needsField(requiredFields, "duration")) data.duration = video?.duration;
+        if (needsField(requiredFields, "authorCustomVerify")) data.authorCustomVerify = authorInfo?.custom_verify || "";
+        if (needsField(requiredFields, "authorEnterpriseVerifyReason"))
+          data.authorEnterpriseVerifyReason = authorInfo?.enterprise_verify_reason || "";
         data.isPicture = awemeInfoWithNetWork.aweme_type === 68;
-        data.isFollow = Boolean(authorInfo?.follow_status);
-        if (typeof awemeInfoWithNetWork.create_time === "number") {
+        if (needsField(requiredFields, "isFollow")) data.isFollow = Boolean(authorInfo?.follow_status);
+        if (needsField(requiredFields, "createTime") && typeof awemeInfoWithNetWork.create_time === "number") {
           data.createTime = awemeInfoWithNetWork.create_time;
           if (data.createTime > 0 && data.createTime < 0xe8d4a51000) data.createTime = data.createTime * 1e3;
         }
-        data.isAds = [
-          () => {
-            if (awemeInfoWithNetWork.is_ads) {
-              if (showLog) log.success("广告: is_ads is true");
-              return true;
-            }
-          },
-          () => {
-            if (
-              typeof awemeInfoWithNetWork?.raw_ad_data === "string" &&
-              utils.isNotNull(awemeInfoWithNetWork.raw_ad_data)
-            ) {
-              if (showLog) log.success("广告: raw_ad_data is not null");
-              return true;
-            }
-          },
-          () => {
-            if (typeof awemeInfoWithNetWork?.web_raw_data === "string") {
-              const web_raw_data = utils.toJSON(awemeInfoWithNetWork?.web_raw_data);
-              if (typeof web_raw_data?.brand_ad === "string") {
-                const is_ad = utils.toJSON(web_raw_data.brand_ad)?.is_ad;
-                if (is_ad) {
-                  if (showLog) log.success("广告: web_raw_data.brand_ad.is_ad is " + is_ad);
-                  return true;
-                }
-              }
-            }
-          },
-        ].some((it) => it());
-        if (typeof awemeInfoWithNetWork?.cell_room === "object" && awemeInfoWithNetWork?.cell_room != null) {
+        if (needsField(requiredFields, "isAds")) data.isAds = isNetworkAwemeAds(awemeInfoWithNetWork, showLog);
+        if (
+          (needsField(requiredFields, "isLive") || needsAnyField(requiredFields, LIVE_RAWDATA_FIELDS)) &&
+          typeof awemeInfoWithNetWork?.cell_room === "object" &&
+          awemeInfoWithNetWork?.cell_room != null
+        ) {
           data.isLive = true;
           if (showLog) log.success("直播间: cell_room is not null");
-          let rawdata;
-          if (typeof awemeInfoWithNetWork.cell_room.rawdata === "string")
-            rawdata = utils.toJSON(awemeInfoWithNetWork.cell_room.rawdata);
-          if (typeof rawdata == "object" && rawdata != null) {
-            data.liveStreamRoomId = rawdata?.owner?.web_rid;
-            data.liveStreamRoomTitle = rawdata?.title;
-            data.liveStreamNickName = rawdata?.owner?.nickname;
-            data.liveStreamRoomUserCount = rawdata?.user_count;
-            data.liveStreamRoomDynamicSpliceLabel = rawdata?.dynamic_label?.splice_label?.text;
-            if (typeof data.liveStreamRoomId !== "string") data.liveStreamRoomId = void 0;
-            if (typeof data.liveStreamRoomTitle !== "string") data.liveStreamRoomTitle = void 0;
-            if (typeof data.liveStreamNickName !== "string") data.liveStreamNickName = void 0;
-            if (typeof data.liveStreamRoomUserCount !== "number") data.liveStreamRoomUserCount = void 0;
-            if (typeof data.liveStreamRoomDynamicSpliceLabel !== "string")
-              data.liveStreamRoomDynamicSpliceLabel = void 0;
+          if (needsAnyField(requiredFields, LIVE_RAWDATA_FIELDS)) {
+            let rawdata;
+            if (typeof awemeInfoWithNetWork.cell_room.rawdata === "string")
+              rawdata = utils.toJSON(awemeInfoWithNetWork.cell_room.rawdata);
+            if (typeof rawdata == "object" && rawdata != null) {
+              data.liveStreamRoomId = rawdata?.owner?.web_rid;
+              data.liveStreamRoomTitle = rawdata?.title;
+              data.liveStreamNickName = rawdata?.owner?.nickname;
+              data.liveStreamRoomUserCount = rawdata?.user_count;
+              data.liveStreamRoomDynamicSpliceLabel = rawdata?.dynamic_label?.splice_label?.text;
+              if (typeof data.liveStreamRoomId !== "string") data.liveStreamRoomId = void 0;
+              if (typeof data.liveStreamRoomTitle !== "string") data.liveStreamRoomTitle = void 0;
+              if (typeof data.liveStreamNickName !== "string") data.liveStreamNickName = void 0;
+              if (typeof data.liveStreamRoomUserCount !== "number") data.liveStreamRoomUserCount = void 0;
+              if (typeof data.liveStreamRoomDynamicSpliceLabel !== "string")
+                data.liveStreamRoomDynamicSpliceLabel = void 0;
+            }
           }
         }
-        if (Array.isArray(awemeInfoWithNetWork?.text_extra))
+        if (needsField(requiredFields, "textExtra") && Array.isArray(awemeInfoWithNetWork?.text_extra))
           awemeInfoWithNetWork.text_extra.forEach((item) => {
             const tagName = item?.hashtag_name;
             if (typeof tagName === "string" && tagName.trim() != "") data.textExtra.push(tagName);
           });
-        if (Array.isArray(awemeInfoWithNetWork.video_tag))
+        if (needsAnyField(requiredFields, VIDEO_TAG_FIELDS) && Array.isArray(awemeInfoWithNetWork.video_tag))
           awemeInfoWithNetWork.video_tag.forEach((item) => {
             const tagName = item?.tag_name;
             const tagId = item?.tag_id;
@@ -29065,59 +29594,50 @@
               if (tagTdStr.trim() != "" && tagTdStr != "0") data.videoTagId.push(tagTdStr);
             }
           });
-        const risk_infos = awemeInfoWithNetWork?.risk_infos;
-        if (
-          (typeof risk_infos?.content === "string" && risk_infos?.content.trim() === "") ||
-          typeof risk_infos?.content !== "string"
-        )
-          data.riskInfoContent = void 0;
-        else data.riskInfoContent = risk_infos?.content;
-        const series_info = awemeInfoWithNetWork?.series_info;
-        if (typeof series_info === "object" && series_info != null) {
-          if (typeof series_info?.series_name === "string") data.seriesInfoName = series_info?.series_name;
-          const series_content_types = series_info?.series_content_types;
-          if (Array.isArray(series_content_types))
-            series_content_types.forEach((it) => {
-              const __seriesInfoName = it.name;
-              data.seriesInfoContentTypes.push(__seriesInfoName);
-            });
-          if (data.seriesInfoName != null && series_content_types != null) data.isSeriesInfo = true;
+        if (needsField(requiredFields, "riskInfoContent")) {
+          const risk_infos = awemeInfoWithNetWork?.risk_infos;
+          if (
+            (typeof risk_infos?.content === "string" && risk_infos?.content.trim() === "") ||
+            typeof risk_infos?.content !== "string"
+          )
+            data.riskInfoContent = void 0;
+          else data.riskInfoContent = risk_infos?.content;
         }
-        const mixInfo = awemeInfoWithNetWork?.mix_info;
-        if (typeof mixInfo === "object" && utils.isNotNull(mixInfo)) {
-          data.mixInfoName = mixInfo?.mix_name;
-          data.mixInfoDesc = mixInfo?.desc;
+        if (needsAnyField(requiredFields, SERIES_FIELDS)) {
+          const series_info = awemeInfoWithNetWork?.series_info;
+          if (typeof series_info === "object" && series_info != null) {
+            if (typeof series_info?.series_name === "string") data.seriesInfoName = series_info?.series_name;
+            const series_content_types = series_info?.series_content_types;
+            if (Array.isArray(series_content_types))
+              series_content_types.forEach((it) => {
+                const __seriesInfoName = it.name;
+                data.seriesInfoContentTypes.push(__seriesInfoName);
+              });
+            if (data.seriesInfoName != null && series_content_types != null) data.isSeriesInfo = true;
+          }
+        }
+        if (needsAnyField(requiredFields, MIX_FIELDS)) {
+          const mixInfo = awemeInfoWithNetWork?.mix_info;
+          if (isNonEmptyObject(mixInfo)) {
+            data.isMixInfo = true;
+            data.mixInfoName = mixInfo.mix_name;
+            data.mixInfoDesc = mixInfo.desc;
+          }
         }
         const parseVideoBitRateList = (bitRateList, cover) => {
-          let data = [];
-          if (!Array.isArray(bitRateList)) return data;
+          const list = [];
+          if (!Array.isArray(bitRateList)) return list;
           bitRateList.forEach((item) => {
             let url = "";
             const backUrl = [];
             const url_list = item?.play_addr?.url_list;
-            if (
-              Array.isArray(url_list) &&
-              url_list.length > 0 &&
-              typeof url_list[0] === "string" &&
-              utils.isNotNull(url_list[0])
-            )
-              url = url_list[0];
-            if (
-              Array.isArray(url_list) &&
-              url_list.length > 0 &&
-              typeof url_list[0] === "string" &&
-              utils.isNotNull(url_list[0])
-            )
-              backUrl.push(
-                ...url_list
-                  .map((it) => {
-                    if (typeof it !== "string") return;
-                    if (it === url) return;
-                    return it;
-                  })
-                  .filter((it) => it != null)
-              );
-            else backUrl.length = 0;
+            if (Array.isArray(url_list))
+              for (let index = 0; index < url_list.length; index++) {
+                const candidateUrl = url_list[index];
+                if (typeof candidateUrl !== "string" || !utils.isNotNull(candidateUrl)) continue;
+                if (!url) url = candidateUrl;
+                else if (candidateUrl !== url && !backUrl.includes(candidateUrl)) backUrl.push(candidateUrl);
+              }
             const videoBitRateListItem = {
               cover,
               bitRate: item.bit_rate,
@@ -29132,103 +29652,96 @@
               url,
               backUrl,
             };
-            data.push(videoBitRateListItem);
+            list.push(videoBitRateListItem);
           });
-          for (let index = 0; index < data.length; index++) {
-            const item = data[index];
-            for (let index2 = 0; index2 < data.length; index2++) {
-              const item2 = data[index2];
-              if (item === item2) continue;
-              if (item.width === item2.width && item.height === item2.height && item.fps === item2.fps) {
-                if (item.dataSize > item2.dataSize) {
-                  data.splice(index2, 1);
-                  index2--;
-                  if (index > index2) index--;
-                }
-              }
-            }
-          }
-          data = data.map((item) => {
-            if (item.url.startsWith("http:")) item.url = item.url.replace("http:", "");
-            return item;
-          });
-          utils.sortListByProperty(data, (it) => it.width);
-          return data;
+          return finalizeVideoBitRateList(list);
         };
         if (data.isPicture) {
           data.duration = void 0;
-          const images = awemeInfoWithNetWork?.images;
-          if (Array.isArray(images))
-            data.pictureList = images.map((it) => {
-              let url;
-              if (Array.isArray(it.url_list) && it.url_list.length) url = it.url_list[0];
-              else if (Array.isArray(it.download_url_list) && it.download_url_list.length)
-                url = it.download_url_list[0];
-              const coverUrlList = it?.video?.cover?.url_list;
-              let cover = url;
-              if (
-                coverUrlList != null &&
-                Array.isArray(coverUrlList) &&
-                typeof coverUrlList[0] === "string" &&
-                utils.isNotNull(coverUrlList[0])
-              )
-                cover = coverUrlList[0];
-              const videoBitRateListData = it?.video?.bit_rate;
-              const videoBitRateList = parseVideoBitRateList(videoBitRateListData, cover);
-              return {
-                width: it.width,
-                height: it.height,
-                url,
-                videoBitRateList,
-              };
+          if (needsField(requiredFields, "pictureList")) {
+            const images = awemeInfoWithNetWork?.images;
+            if (Array.isArray(images))
+              data.pictureList = images.map((it) => {
+                let url;
+                if (Array.isArray(it.url_list) && it.url_list.length) url = it.url_list[0];
+                else if (Array.isArray(it.download_url_list) && it.download_url_list.length)
+                  url = it.download_url_list[0];
+                const coverUrlList = it?.video?.cover?.url_list;
+                let cover = url;
+                if (
+                  coverUrlList != null &&
+                  Array.isArray(coverUrlList) &&
+                  typeof coverUrlList[0] === "string" &&
+                  utils.isNotNull(coverUrlList[0])
+                )
+                  cover = coverUrlList[0];
+                const videoBitRateListData = it?.video?.bit_rate;
+                const videoBitRateList = parseVideoBitRateList(videoBitRateListData, cover);
+                return {
+                  width: it.width,
+                  height: it.height,
+                  url,
+                  videoBitRateList,
+                };
+              });
+          }
+        }
+        if (needsField(requiredFields, "suggestWord")) {
+          const suggestWords = awemeInfoWithNetWork?.["suggest_words"]?.suggest_words;
+          if (Array.isArray(suggestWords))
+            suggestWords.forEach((item) => {
+              let words = item?.words;
+              if (Array.isArray(words))
+                words.forEach((wordItem) => {
+                  let word = wordItem?.word;
+                  if (typeof word === "string" && word.trim() !== "") data.suggestWord.push(word);
+                });
+            });
+          data.suggestWord = [...new Set(data.suggestWord)];
+        }
+        if (needsField(requiredFields, "authorAccountCertInfo")) {
+          const authorAccountCertInfoInsStr = authorInfo?.account_cert_info;
+          if (typeof authorAccountCertInfoInsStr === "string") {
+            const authorAccountCertInfoJSON = utils.toJSON(authorAccountCertInfoInsStr);
+            if (typeof authorAccountCertInfoJSON?.label_text === "string")
+              data.authorAccountCertInfo = authorAccountCertInfoJSON.label_text;
+          }
+        }
+        if (needsAnyField(requiredFields, PRODUCT_FIELDS)) {
+          const entertainmentProductInfo = awemeInfoWithNetWork?.entertainment_product_info;
+          if (typeof entertainmentProductInfo === "object" && entertainmentProductInfo != null) {
+            if (typeof entertainmentProductInfo.product_id === "number")
+              data.productId = entertainmentProductInfo.product_id.toString();
+            else if (typeof entertainmentProductInfo.product_id_str === "string")
+              data.productId = entertainmentProductInfo.product_id_str;
+            if (typeof entertainmentProductInfo.title === "string") data.productTitle = entertainmentProductInfo.title;
+            if (
+              typeof entertainmentProductInfo?.buy_schema === "string" ||
+              typeof entertainmentProductInfo?.buy_panel_schema === "string"
+            )
+              data.isProduct = true;
+          }
+        }
+        if (needsField(requiredFields, "videoBitRateList")) {
+          let cover = "";
+          const coverUrlList = awemeInfoWithNetWork?.video?.cover?.url_list;
+          if (typeof cover !== "string" || utils.isNull(cover)) {
+            if (Array.isArray(coverUrlList) && typeof coverUrlList[0] === "string" && utils.isNotNull(coverUrlList[0]))
+              cover = coverUrlList[0];
+          }
+          const videoBitRateListData = awemeInfoWithNetWork?.video?.bit_rate;
+          if (Array.isArray(videoBitRateListData))
+            data.videoBitRateList = parseVideoBitRateList(videoBitRateListData, cover);
+        }
+        if (needsAnyField(requiredFields, MUSIC_PLAY_FIELDS)) {
+          const musicPlayData = awemeInfoWithNetWork?.music?.play_url;
+          data.musicUrl = musicPlayData?.uri;
+          if (Array.isArray(musicPlayData?.url_list))
+            musicPlayData.url_list.forEach((it) => {
+              if (it === data.musicUrl) return;
+              data.musicBackUrlList.push(it);
             });
         }
-        const suggestWords = awemeInfoWithNetWork?.["suggest_words"]?.suggest_words;
-        if (Array.isArray(suggestWords))
-          suggestWords.forEach((item) => {
-            let words = item?.words;
-            if (Array.isArray(words))
-              words.forEach((wordItem) => {
-                let word = wordItem?.word;
-                if (typeof word === "string" && word.trim() !== "") data.suggestWord.push(word);
-              });
-          });
-        data.suggestWord = [...new Set(data.suggestWord)];
-        const authorAccountCertInfoInsStr = authorInfo?.account_cert_info;
-        if (typeof authorAccountCertInfoInsStr === "string") {
-          const authorAccountCertInfoJSON = utils.toJSON(authorAccountCertInfoInsStr);
-          if (typeof authorAccountCertInfoJSON.label_text === "string")
-            data.authorAccountCertInfo = authorAccountCertInfoJSON.label_text;
-        }
-        const entertainmentProductInfo = awemeInfoWithNetWork?.entertainment_product_info;
-        if (typeof entertainmentProductInfo === "object" && entertainmentProductInfo != null) {
-          if (typeof entertainmentProductInfo.product_id === "number")
-            data.productId = entertainmentProductInfo.product_id.toString();
-          else if (typeof entertainmentProductInfo.product_id_str === "string")
-            data.productId = entertainmentProductInfo.product_id_str;
-          if (typeof entertainmentProductInfo.title === "string") data.productTitle = entertainmentProductInfo.title;
-          if (
-            typeof entertainmentProductInfo?.buy_schema === "string" ||
-            typeof entertainmentProductInfo?.buy_panel_schema === "string"
-          )
-            data.isProduct = true;
-        }
-        let cover = "";
-        const coverUrlList = awemeInfoWithNetWork?.video?.cover?.url_list;
-        if (typeof cover !== "string" || utils.isNull(cover)) {
-          if (Array.isArray(coverUrlList) && typeof coverUrlList[0] === "string" && utils.isNotNull(coverUrlList[0]))
-            cover = coverUrlList[0];
-        }
-        const videoBitRateListData = awemeInfoWithNetWork?.video?.bit_rate;
-        if (Array.isArray(videoBitRateListData))
-          data.videoBitRateList = parseVideoBitRateList(videoBitRateListData, cover);
-        const musicPlayData = awemeInfoWithNetWork?.music?.play_url;
-        data.musicUrl = musicPlayData?.uri;
-        if (Array.isArray(musicPlayData?.url_list))
-          musicPlayData.url_list.forEach((it) => {
-            if (it === data.musicUrl) return;
-            data.musicBackUrlList.push(it);
-          });
       } else if (from === "dom") {
         const awemeInfoWithDOM = awemeInfo;
         const authorInfo = awemeInfoWithDOM.authorInfo;
@@ -29243,11 +29756,11 @@
         data.musicAuthor = awemeInfoWithDOM?.music?.author;
         data.musicDuration = awemeInfoWithDOM?.music?.duration ?? 0;
         data.musicTitle = awemeInfoWithDOM?.music?.title;
-        data.collectCount = awemeInfoWithDOM.stats.collectCount;
-        data.commentCount = awemeInfoWithDOM.stats.commentCount;
-        data.diggCount = awemeInfoWithDOM.stats.diggCount;
-        data.shareCount = awemeInfoWithDOM.stats.shareCount;
-        data.duration = video.duration;
+        data.collectCount = awemeInfoWithDOM?.stats?.collectCount ?? 0;
+        data.commentCount = awemeInfoWithDOM?.stats?.commentCount ?? 0;
+        data.diggCount = awemeInfoWithDOM?.stats?.diggCount ?? 0;
+        data.shareCount = awemeInfoWithDOM?.stats?.shareCount ?? 0;
+        data.duration = video?.duration;
         data.awemeId = awemeInfoWithDOM.awemeId;
         data.authorCustomVerify = authorInfo?.customVerify || "";
         data.authorEnterpriseVerifyReason = authorInfo?.enterpriseVerifyReason || "";
@@ -29334,34 +29847,28 @@
             });
           if (data.seriesInfoName != null && seriesContentTypes != null) data.isSeriesInfo = true;
         }
-        let mixInfo = awemeInfoWithDOM?.mixInfo;
-        if (typeof mixInfo === "object" && utils.isNotNull(mixInfo)) {
-          data.mixInfoName = mixInfo?.mixName;
-          data.mixInfoDesc = mixInfo?.desc;
+        const mixInfo = awemeInfoWithDOM?.mixInfo;
+        if (isNonEmptyObject(mixInfo)) {
+          data.isMixInfo = true;
+          data.mixInfoName = mixInfo.mixName;
+          data.mixInfoDesc = mixInfo.desc;
         }
         const parseVideoBitRateList = (bitRateList, cover) => {
-          let data = [];
-          if (!Array.isArray(bitRateList)) return data;
+          const list = [];
+          if (!Array.isArray(bitRateList)) return list;
           bitRateList.forEach((item) => {
-            const url = item.playApi;
+            let url = typeof item?.playApi === "string" && utils.isNotNull(item.playApi) ? item.playApi : "";
             const backUrl = [];
             const url_list = item?.playAddr;
-            if (
-              Array.isArray(item) &&
-              url_list.length > 0 &&
-              typeof url_list[0] === "string" &&
-              utils.isNotNull(url_list[0])
-            )
-              backUrl.push(
-                ...url_list
-                  .map((it) => {
-                    if (typeof it.src !== "string") return;
-                    if (it.src === url) return;
-                    return it.src;
-                  })
-                  .filter((it) => it != null)
-              );
-            else backUrl.length = 0;
+            if (Array.isArray(url_list))
+              for (let index = 0; index < url_list.length; index++) {
+                const entry = url_list[index];
+                const candidateUrl = typeof entry === "string" ? entry : entry?.src;
+                if (typeof candidateUrl === "string" && utils.isNotNull(candidateUrl)) {
+                  if (!url) url = candidateUrl;
+                  else if (candidateUrl !== url && !backUrl.includes(candidateUrl)) backUrl.push(candidateUrl);
+                }
+              }
             const videoBitRateListItem = {
               cover,
               bitRate: item.bitRate,
@@ -29376,28 +29883,9 @@
               url,
               backUrl,
             };
-            data.push(videoBitRateListItem);
+            list.push(videoBitRateListItem);
           });
-          for (let index = 0; index < data.length; index++) {
-            const item = data[index];
-            for (let index2 = 0; index2 < data.length; index2++) {
-              const item2 = data[index2];
-              if (item === item2) continue;
-              if (item.width === item2.width && item.height === item2.height && item.fps === item2.fps) {
-                if (item.dataSize > item2.dataSize) {
-                  data.splice(index2, 1);
-                  index2--;
-                  if (index > index2) index--;
-                }
-              }
-            }
-          }
-          data = data.map((item) => {
-            if (item.url.startsWith("http:")) item.url = item.url.replace("http:", "");
-            return item;
-          });
-          utils.sortListByProperty(data, (it) => it.width);
-          return data;
+          return finalizeVideoBitRateList(list);
         };
         if (data.isPicture) {
           data.duration = void 0;
@@ -29472,6 +29960,154 @@
       return data;
     }
   };
+  var extractStatsProjection = (rawAweme, projection) => {
+    const statistics = rawAweme?.statistics;
+    return {
+      collectCount: statistics?.collect_count ?? projection?.collectCount ?? 0,
+      commentCount: statistics?.comment_count ?? projection?.commentCount ?? 0,
+      diggCount: statistics?.digg_count ?? projection?.diggCount ?? 0,
+      shareCount: statistics?.share_count ?? projection?.shareCount ?? 0,
+    };
+  };
+  var extractColdRecord = (awemeId, rawAweme, statsProjection, projection) => ({
+    awemeId,
+    statsProjection,
+    nickname: projection?.nickname ?? rawAweme?.author?.nickname,
+    desc: projection?.desc ?? rawAweme?.desc,
+    isLive: projection?.isLive ?? (typeof rawAweme?.cell_room === "object" && rawAweme.cell_room != null),
+    isAds: projection?.isAds ?? isNetworkAwemeAds(rawAweme),
+    isPicture: projection?.isPicture ?? rawAweme?.aweme_type === 68,
+    isMixInfo:
+      projection?.isMixInfo ??
+      (typeof rawAweme?.mix_info === "object" &&
+        rawAweme.mix_info != null &&
+        Object.keys(rawAweme.mix_info).length > 0),
+    isSeriesInfo:
+      projection?.isSeriesInfo ??
+      (typeof rawAweme?.series_info === "object" &&
+        rawAweme.series_info != null &&
+        typeof rawAweme.series_info.series_name === "string" &&
+        rawAweme.series_info.series_content_types != null),
+    isProduct:
+      projection?.isProduct ??
+      (typeof rawAweme?.entertainment_product_info?.buy_schema === "string" ||
+        typeof rawAweme?.entertainment_product_info?.buy_panel_schema === "string"),
+  });
+  var AwemeStore = class {
+    hotCache = new Map();
+    coldCache = new Map();
+    transformer;
+    constructor(transformer = new AwemeInfoTransformer()) {
+      this.transformer = transformer;
+    }
+    recordNetworkAweme(rawAweme, options) {
+      const awemeId = options?.awemeId ?? rawAweme?.aweme_id ?? options?.projection?.awemeId;
+      if (typeof awemeId !== "string" || !awemeId) return false;
+      const statsProjection = extractStatsProjection(rawAweme, options?.projection);
+      const fullConversion = options?.isFullProjection ? options.projection : void 0;
+      if (this.hotCache.has(awemeId)) this.hotCache.delete(awemeId);
+      this.hotCache.set(awemeId, {
+        awemeId,
+        rawAweme,
+        statsProjection,
+        fullConversion,
+      });
+      if (this.coldCache.has(awemeId)) this.coldCache.delete(awemeId);
+      this.coldCache.set(awemeId, extractColdRecord(awemeId, rawAweme, statsProjection, fullConversion));
+      return true;
+    }
+    trim(coldMaxLength = 500, hotMaxLength = 64) {
+      const normalizedColdMax = Math.max(0, coldMaxLength);
+      const normalizedHotMax = Math.max(0, Math.min(hotMaxLength, normalizedColdMax));
+      const startedAt = DouYinPerformance.isEnabled() ? performance.now() : void 0;
+      let hotRemoved = 0;
+      while (this.hotCache.size > normalizedHotMax) {
+        const oldest = this.hotCache.keys().next();
+        if (oldest.done) break;
+        this.hotCache.delete(oldest.value);
+        hotRemoved++;
+      }
+      let coldRemoved = 0;
+      while (this.coldCache.size > normalizedColdMax) {
+        const oldest = this.coldCache.keys().next();
+        if (oldest.done) break;
+        this.coldCache.delete(oldest.value);
+        coldRemoved++;
+      }
+      if (startedAt != null && (hotRemoved > 0 || coldRemoved > 0))
+        DouYinPerformance.record("aweme.store.trim", performance.now() - startedAt, {
+          hotMaxLength: normalizedHotMax,
+          coldMaxLength: normalizedColdMax,
+          hotRemoved,
+          coldRemoved,
+          hotRemaining: this.hotCache.size,
+          coldRemaining: this.coldCache.size,
+        });
+      return {
+        hotRemoved,
+        coldRemoved,
+      };
+    }
+    has(awemeId) {
+      return this.hotCache.has(awemeId) || this.coldCache.has(awemeId);
+    }
+    hasHot(awemeId) {
+      return this.hotCache.has(awemeId);
+    }
+    getRawAweme(awemeId) {
+      return this.hotCache.get(awemeId)?.rawAweme;
+    }
+    getStatsProjection(awemeId) {
+      return this.hotCache.get(awemeId)?.statsProjection ?? this.coldCache.get(awemeId)?.statsProjection;
+    }
+    getColdRecord(awemeId) {
+      return this.coldCache.get(awemeId);
+    }
+    getFullConversionInfo(awemeId) {
+      const hot = this.hotCache.get(awemeId);
+      if (!hot) return;
+      if (!hot.fullConversion)
+        hot.fullConversion = this.transformer.parseAwemeInfoDictData(hot.rawAweme, "network", false);
+      return hot.fullConversion;
+    }
+    getResourceProjection(awemeId) {
+      const conversion = this.getFullConversionInfo(awemeId);
+      if (!conversion) return;
+      return {
+        videoBitRateList: conversion.videoBitRateList,
+        pictureList: conversion.pictureList,
+        musicUrl: conversion.musicUrl,
+        musicBackUrlList: conversion.musicBackUrlList,
+        musicAlbum: conversion.musicAlbum,
+        musicAuthor: conversion.musicAuthor,
+        musicTitle: conversion.musicTitle,
+        musicDuration: conversion.musicDuration,
+      };
+    }
+    getHotEntry(awemeId) {
+      const hot = this.hotCache.get(awemeId);
+      if (!hot) return;
+      const transformAwemeInfo = this.getFullConversionInfo(awemeId);
+      return {
+        awemeInfo: hot.rawAweme,
+        transformAwemeInfo,
+      };
+    }
+    get hotSize() {
+      return this.hotCache.size;
+    }
+    get coldSize() {
+      return this.coldCache.size;
+    }
+    clear() {
+      this.hotCache.clear();
+      this.coldCache.clear();
+    }
+  };
+  var douYinAwemeStore = new AwemeStore();
+  DouYinPerformance.registerBenchmarkReset("awemeStore", () => {
+    douYinAwemeStore.clear();
+  });
   var stringifyError = (error) => {
     if (error instanceof Error) return `${error.name}: ${error.message}`;
     if (typeof error === "string") return error;
@@ -29534,52 +30170,97 @@
     ruleAttemptCount: 0,
     dynamicConditionAttemptCount: 0,
     customFunctionAttemptCount: 0,
+    itemAwaitCount: 0,
+    customFunctionAwaitCount: 0,
     awaitCount: 0,
+    sliceCount: 0,
     ruleCpuMs: 0,
     maxRuleSliceMs: 0,
     lastRuleSliceMs: 0,
     slowRuleSliceCount: 0,
   });
   var FILTER_RULE_SLOW_THRESHOLD_MS = 16;
+  var DEFAULT_NETWORK_CUSTOM_FUNCTION_TIMEOUT_MS = 3e3;
+  var DEFAULT_DOM_CUSTOM_FUNCTION_TIMEOUT_MS = 1e4;
+  var computeCpuPerAttemptMs = (ruleCpuMs, ruleAttemptCount) => {
+    if (ruleAttemptCount <= 0) return 0;
+    return Number((ruleCpuMs / ruleAttemptCount).toFixed(4));
+  };
+  var runWithTimeout = async (promise, timeoutMs, errorMessage) => {
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) return promise;
+    let timerId;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise((_, reject) => {
+          timerId = setTimeout(() => {
+            reject(new Error(errorMessage));
+          }, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timerId !== void 0) clearTimeout(timerId);
+    }
+  };
   var commitRuleMatchAggregate = (metrics) => {
-    if (metrics.ruleAttemptCount <= 0) return;
-    DouYinPerformance.recordAggregate(
-      "filter.rule.match",
-      {
-        count: metrics.ruleAttemptCount,
-        totalMs: metrics.ruleCpuMs,
-        maxMs: metrics.maxRuleSliceMs,
-        lastMs: metrics.lastRuleSliceMs,
-        slowCount: metrics.slowRuleSliceCount,
-      },
-      {
+    if (metrics.ruleAttemptCount <= 0 && metrics.sliceCount <= 0) return;
+    const cpuPerAttemptMs = computeCpuPerAttemptMs(metrics.ruleCpuMs, metrics.ruleAttemptCount);
+    if (metrics.ruleAttemptCount > 0)
+      DouYinPerformance.increment("filter.rule.attempts", metrics.ruleAttemptCount, {
         scopeName: metrics.scopeName,
         ruleCount: metrics.ruleCount,
         itemCount: metrics.itemCount,
         evaluatedAwemeCount: metrics.evaluatedAwemeCount,
-        dynamicConditionAttemptCount: metrics.dynamicConditionAttemptCount,
-        customFunctionAttemptCount: metrics.customFunctionAttemptCount,
-        awaitCount: metrics.awaitCount,
-      }
-    );
+        cpuPerAttemptMs,
+      });
+    if (metrics.sliceCount > 0)
+      DouYinPerformance.recordAggregate(
+        "filter.rule.cpuSlice",
+        {
+          count: metrics.sliceCount,
+          totalMs: metrics.ruleCpuMs,
+          maxMs: metrics.maxRuleSliceMs,
+          lastMs: metrics.lastRuleSliceMs,
+          slowCount: metrics.slowRuleSliceCount,
+        },
+        {
+          scopeName: metrics.scopeName,
+          ruleCount: metrics.ruleCount,
+          itemCount: metrics.itemCount,
+          evaluatedAwemeCount: metrics.evaluatedAwemeCount,
+          ruleAttemptCount: metrics.ruleAttemptCount,
+          cpuPerAttemptMs,
+          dynamicConditionAttemptCount: metrics.dynamicConditionAttemptCount,
+          customFunctionAttemptCount: metrics.customFunctionAttemptCount,
+          itemAwaitCount: metrics.itemAwaitCount,
+          customFunctionAwaitCount: metrics.customFunctionAwaitCount,
+          awaitCount: metrics.awaitCount,
+        }
+      );
   };
   var flushFilterBatchPerfMetrics = (metrics) => {
     if (!metrics || !DouYinPerformance.isEnabled()) return;
+    const cpuPerAttemptMs = computeCpuPerAttemptMs(metrics.ruleCpuMs, metrics.ruleAttemptCount);
     commitRuleMatchAggregate(metrics);
     DouYinPerformance.record(`filter.response.${metrics.scopeName}.ruleCpu`, metrics.ruleCpuMs, {
       scopeName: metrics.scopeName,
       ruleCount: metrics.ruleCount,
       itemCount: metrics.itemCount,
       evaluatedAwemeCount: metrics.evaluatedAwemeCount,
+      sliceCount: metrics.sliceCount,
       ruleAttemptCount: metrics.ruleAttemptCount,
+      cpuPerAttemptMs,
       dynamicConditionAttemptCount: metrics.dynamicConditionAttemptCount,
       customFunctionAttemptCount: metrics.customFunctionAttemptCount,
+      itemAwaitCount: metrics.itemAwaitCount,
+      customFunctionAwaitCount: metrics.customFunctionAwaitCount,
       awaitCount: metrics.awaitCount,
     });
     DouYinPerformance.increment(`filter.response.${metrics.scopeName}.ruleAttempts`, metrics.ruleAttemptCount, {
       scopeName: metrics.scopeName,
       ruleCount: metrics.ruleCount,
       evaluatedAwemeCount: metrics.evaluatedAwemeCount,
+      cpuPerAttemptMs,
     });
     if (metrics.dynamicConditionAttemptCount > 0)
       DouYinPerformance.increment(
@@ -29593,57 +30274,78 @@
         metrics.customFunctionAttemptCount,
         { scopeName: metrics.scopeName }
       );
+    if (metrics.itemAwaitCount > 0)
+      DouYinPerformance.increment(`filter.response.${metrics.scopeName}.itemAwaitCount`, metrics.itemAwaitCount, {
+        scopeName: metrics.scopeName,
+        ruleCount: metrics.ruleCount,
+      });
+    if (metrics.customFunctionAwaitCount > 0)
+      DouYinPerformance.increment(
+        `filter.response.${metrics.scopeName}.customFunctionAwaitCount`,
+        metrics.customFunctionAwaitCount,
+        {
+          scopeName: metrics.scopeName,
+          ruleCount: metrics.ruleCount,
+        }
+      );
     DouYinPerformance.increment(`filter.response.${metrics.scopeName}.awaitCount`, metrics.awaitCount, {
       scopeName: metrics.scopeName,
       ruleCount: metrics.ruleCount,
+      itemAwaitCount: metrics.itemAwaitCount,
+      customFunctionAwaitCount: metrics.customFunctionAwaitCount,
     });
   };
   var recordRuleCpuSlice = (metrics, sliceStartedAt) => {
     const elapsedMs = performance.now() - sliceStartedAt;
+    metrics.sliceCount++;
     metrics.ruleCpuMs += elapsedMs;
     metrics.lastRuleSliceMs = elapsedMs;
     if (elapsedMs > metrics.maxRuleSliceMs) metrics.maxRuleSliceMs = elapsedMs;
     if (elapsedMs >= FILTER_RULE_SLOW_THRESHOLD_MS) metrics.slowRuleSliceCount++;
   };
-  var normalizeRuleNameList = (ruleName) => (Array.isArray(ruleName) ? ruleName : [ruleName]);
-  var parseNumberComparator = (ruleValue) => {
-    const trimRuleValue = ruleValue.trim();
-    const compareNumberMatch = trimRuleValue.match(/(\d+)/);
-    if (!compareNumberMatch) return null;
-    const compareNumber = Number(compareNumberMatch[1]);
-    if (trimRuleValue.startsWith(">="))
-      return {
-        operator: ">=",
-        value: compareNumber,
-      };
-    if (trimRuleValue.startsWith(">"))
-      return {
-        operator: ">",
-        value: compareNumber,
-      };
-    if (trimRuleValue.startsWith("<="))
-      return {
-        operator: "<=",
-        value: compareNumber,
-      };
-    if (trimRuleValue.startsWith("<"))
-      return {
-        operator: "<",
-        value: compareNumber,
-      };
-    if (trimRuleValue.startsWith("="))
-      return {
-        operator: "=",
-        value: compareNumber,
-      };
-    return null;
+  var NUMBER_COMPARATOR_REGEXP = /^\s*(>=|>|<=|<|=)\s*(-?\d+(?:\.\d+)?)\s*$/;
+  var normalizeRuleNameList = (ruleName) => {
+    if (Array.isArray(ruleName)) return ruleName;
+    return ruleName ? [ruleName] : [];
   };
-  var createStringRuleValue = (ruleValue, isFunctionHandler) => {
-    if (isFunctionHandler) return ruleValue;
+  var parseNumberComparator = (ruleValue) => {
+    const match = NUMBER_COMPARATOR_REGEXP.exec(ruleValue);
+    if (!match) return null;
+    const operator = match[1];
+    const compareNumber = Number(match[2]);
+    if (!Number.isFinite(compareNumber)) return null;
+    return {
+      operator,
+      value: compareNumber,
+    };
+  };
+  var validateDeclarativeRulePattern = (option) => {
+    if (option.isFunctionHandler) return null;
+    if (typeof option.ruleValue !== "string") return null;
     try {
-      return new RegExp(ruleValue);
-    } catch {
-      return ruleValue;
+      new RegExp(option.ruleValue);
+      return null;
+    } catch (error) {
+      return error instanceof Error ? error : new Error(String(error));
+    }
+  };
+  var compileStringMatcher = (ruleValue, isFunctionHandler) => {
+    if (isFunctionHandler || ruleValue == null) return null;
+    if (ruleValue instanceof RegExp)
+      return {
+        kind: "regexp",
+        regexp: ruleValue,
+      };
+    try {
+      return {
+        kind: "regexp",
+        regexp: new RegExp(ruleValue),
+      };
+    } catch (error) {
+      return {
+        kind: "invalid",
+        error: error instanceof Error ? error : new Error(String(error)),
+      };
     }
   };
   var prepareFilterRuleOption = (option) => {
@@ -29651,11 +30353,12 @@
     const ruleValue = option.ruleValue;
     return {
       option,
+      fields: normalizeRuleNameList(option.ruleName),
       isFunctionHandler,
       rawRuleValue: ruleValue,
-      stringRuleValue: createStringRuleValue(ruleValue, isFunctionHandler),
-      numberComparator: isFunctionHandler ? null : parseNumberComparator(ruleValue),
-      booleanRuleValue: isFunctionHandler ? void 0 : ruleValue.trim(),
+      stringMatcher: compileStringMatcher(ruleValue, isFunctionHandler),
+      numberComparator: !isFunctionHandler && typeof ruleValue === "string" ? parseNumberComparator(ruleValue) : null,
+      booleanRuleValue: !isFunctionHandler && typeof ruleValue === "string" ? ruleValue.trim() : void 0,
     };
   };
   var compareNumberValue = (videoInfoValue, comparator) => {
@@ -29675,11 +30378,17 @@
   var FilterRuleEngine = class {
     transformer;
     diagnosticsStore;
+    networkCustomFunctionTimeoutMs;
+    domCustomFunctionTimeoutMs;
     handlerFunctionMap = new Map();
     preparedRulePlanMap = new Map();
-    constructor(transformer = new AwemeInfoTransformer(), diagnosticsStore = filterDiagnosticsStore) {
+    reportedInvalidRegexKeys = new Set();
+    constructor(transformer = new AwemeInfoTransformer(), diagnosticsStore = filterDiagnosticsStore, options = {}) {
       this.transformer = transformer;
       this.diagnosticsStore = diagnosticsStore;
+      this.networkCustomFunctionTimeoutMs =
+        options.customFunctionTimeoutMs?.network ?? DEFAULT_NETWORK_CUSTOM_FUNCTION_TIMEOUT_MS;
+      this.domCustomFunctionTimeoutMs = options.customFunctionTimeoutMs?.dom ?? DEFAULT_DOM_CUSTOM_FUNCTION_TIMEOUT_MS;
     }
     invalidateRule(ruleUuid) {
       if (!ruleUuid) {
@@ -29691,39 +30400,62 @@
       Array.from(this.handlerFunctionMap.keys()).forEach((key) => {
         if (key.startsWith(keyPrefix)) this.handlerFunctionMap.delete(key);
       });
+      Array.from(this.reportedInvalidRegexKeys).forEach((key) => {
+        if (key.startsWith(keyPrefix)) this.reportedInvalidRegexKeys.delete(key);
+      });
+      this.diagnosticsStore.clearRule(ruleUuid);
     }
     invalidateAll() {
       this.handlerFunctionMap.clear();
       this.preparedRulePlanMap.clear();
+      this.reportedInvalidRegexKeys.clear();
+      this.diagnosticsStore.clearAll();
     }
     clearDiagnostics() {
       this.diagnosticsStore.clearAll();
+      this.reportedInvalidRegexKeys.clear();
     }
     prepareRulePlan(rules) {
       const cachedPlan = this.preparedRulePlanMap.get(rules);
       if (cachedPlan) return cachedPlan;
       let hasAsyncHandler = false;
+      const requiredFields = new Set();
       const plan = {
         rules: rules.map((rule) => {
           const mainOption = prepareFilterRuleOption(rule.data);
           const dynamicOptions = Array.isArray(rule.dynamicData)
             ? rule.dynamicData.map((option) => prepareFilterRuleOption(option))
             : [];
+          for (let index = 0; index < mainOption.fields.length; index++) requiredFields.add(mainOption.fields[index]);
+          for (let dynIndex = 0; dynIndex < dynamicOptions.length; dynIndex++) {
+            const dynFields = dynamicOptions[dynIndex].fields;
+            for (let fieldIndex = 0; fieldIndex < dynFields.length; fieldIndex++)
+              requiredFields.add(dynFields[fieldIndex]);
+          }
           const ruleHasAsyncHandler =
             mainOption.isFunctionHandler || dynamicOptions.some((dynamicOption) => dynamicOption.isFunctionHandler);
           if (ruleHasAsyncHandler) hasAsyncHandler = true;
           return {
             rule,
-            ruleNameList: normalizeRuleNameList(rule.data.ruleName),
             mainOption,
             dynamicOptions,
             hasAsyncHandler: ruleHasAsyncHandler,
           };
         }),
         hasAsyncHandler,
+        requiredFields,
+        requiresFullProjection: hasAsyncHandler,
       };
       this.preparedRulePlanMap.set(rules, plan);
       return plan;
+    }
+    inspectRulePlan(rules) {
+      const plan = this.prepareRulePlan(rules);
+      return {
+        hasAsyncHandler: plan.hasAsyncHandler,
+        requiredFields: plan.requiredFields,
+        requiresFullProjection: plan.requiresFullProjection,
+      };
     }
     hasAsyncHandler(rules) {
       if (!rules.length) return false;
@@ -29749,13 +30481,38 @@
         ...extraLogData,
       });
     }
+    recordDeclarativeRuleError(rule, scopeName, awemeId, ruleValue, error) {
+      this.diagnosticsStore.recordError(
+        rule,
+        {
+          scope: scopeName,
+          awemeId,
+        },
+        error
+      );
+      const dedupKey = `${rule.uuid}:${String(ruleValue ?? "")}`;
+      if (!this.reportedInvalidRegexKeys.has(dedupKey)) {
+        this.reportedInvalidRegexKeys.add(dedupKey);
+        log.error("视频过滤器规则: 正则表达式无效，已跳过该规则", {
+          ruleUuid: rule.uuid,
+          ruleName: rule.name,
+          ruleValue,
+          scopeName,
+          error,
+        });
+      }
+    }
     buildRuleCheckConfig(videoInfoKey, videoInfoValue, preparedOption, awemeInfo, transformAwemeInfo, rule, scopeName) {
       return {
         videoInfoKey,
         videoInfoValue,
-        ruleKey: preparedOption.option.ruleName,
+        ruleKey: videoInfoKey,
         ruleValue: preparedOption.rawRuleValue,
-        stringRuleValue: preparedOption.stringRuleValue,
+        stringRuleValue:
+          preparedOption.stringMatcher?.kind === "regexp"
+            ? preparedOption.stringMatcher.regexp
+            : preparedOption.rawRuleValue,
+        stringMatcher: preparedOption.stringMatcher,
         numberComparator: preparedOption.numberComparator,
         booleanRuleValue: preparedOption.booleanRuleValue,
         awemeInfo,
@@ -29764,25 +30521,35 @@
         scopeName,
       };
     }
-    checkDeclarativeRule(videoInfoValue, prepared, createLazyConfig) {
+    checkDeclarativeRule(videoInfoValue, prepared, createLazyConfig, onInvalidMatcher) {
       if (videoInfoValue == null) return false;
       const rawRuleValue = prepared.rawRuleValue;
       if (rawRuleValue == null) return false;
       if (typeof videoInfoValue === "string") {
-        const ruleValue = prepared.stringRuleValue ?? rawRuleValue;
-        if (ruleValue instanceof RegExp) return ruleValue.test(videoInfoValue);
-        return Boolean(videoInfoValue.match(ruleValue));
+        const matcher = prepared.stringMatcher;
+        if (!matcher) return false;
+        if (matcher.kind === "invalid") {
+          onInvalidMatcher?.(matcher.error);
+          return false;
+        }
+        if (matcher.kind === "regexp") return matcher.regexp.test(videoInfoValue);
+        return videoInfoValue.includes(matcher.text);
       }
       if (typeof videoInfoValue === "object") {
         if (Array.isArray(videoInfoValue)) {
-          const ruleValue = prepared.stringRuleValue ?? rawRuleValue;
-          if (ruleValue instanceof RegExp)
+          const matcher = prepared.stringMatcher;
+          if (!matcher) return false;
+          if (matcher.kind === "invalid") {
+            onInvalidMatcher?.(matcher.error);
+            return false;
+          }
+          if (matcher.kind === "regexp")
             for (let index = 0; index < videoInfoValue.length; index++) {
               const awemeInfoDictValue = videoInfoValue[index];
               if (
                 typeof awemeInfoDictValue === "string" &&
                 awemeInfoDictValue.length > 0 &&
-                ruleValue.test(awemeInfoDictValue)
+                matcher.regexp.test(awemeInfoDictValue)
               )
                 return true;
             }
@@ -29792,7 +30559,7 @@
               if (
                 typeof awemeInfoDictValue === "string" &&
                 awemeInfoDictValue.length > 0 &&
-                awemeInfoDictValue.match(ruleValue)
+                awemeInfoDictValue.includes(matcher.text)
               )
                 return true;
             }
@@ -29802,9 +30569,18 @@
       if (typeof videoInfoValue === "number") {
         if (prepared.numberComparator) return compareNumberValue(videoInfoValue, prepared.numberComparator);
         if (typeof rawRuleValue === "string") {
-          if (!rawRuleValue.trim().match(/(\d+)/)) {
+          const ruleValue = rawRuleValue.trim();
+          if (
+            !(
+              ruleValue.startsWith(">=") ||
+              ruleValue.startsWith(">") ||
+              ruleValue.startsWith("<=") ||
+              ruleValue.startsWith("<") ||
+              ruleValue.startsWith("=")
+            )
+          ) {
             log.warn(
-              "过滤器-解析比较大小的数字失败: ",
+              "视频过滤器-未经允许的比较符号: ",
               createLazyConfig?.() ?? {
                 videoInfoValue,
                 ruleValue: rawRuleValue,
@@ -29813,7 +30589,7 @@
             return false;
           }
           log.warn(
-            "视频过滤器-未经允许的比较符号: ",
+            "过滤器-解析比较大小的数字失败: ",
             createLazyConfig?.() ?? {
               videoInfoValue,
               ruleValue: rawRuleValue,
@@ -29836,6 +30612,7 @@
       if (config.videoInfoValue == null || config.ruleValue == null) return false;
       if (metrics) {
         metrics.customFunctionAttemptCount++;
+        metrics.customFunctionAwaitCount++;
         metrics.awaitCount++;
       }
       const data = {
@@ -29844,6 +30621,8 @@
         awemeInfo: config.awemeInfo,
       };
       const functionCacheKey = `${config.rule.uuid}:${ruleDynamicOption.ruleValue}`;
+      const timeoutMs =
+        config.scopeName === "dom" ? this.domCustomFunctionTimeoutMs : this.networkCustomFunctionTimeoutMs;
       let handlerFunction;
       let handlerResult;
       try {
@@ -29862,12 +30641,21 @@
           });
           this.handlerFunctionMap.set(functionCacheKey, handlerFunction);
         }
-        handlerResult = await DouYinPerformance.measure("filter.rule.customFunction", () => handlerFunction(data), {
-          scopeName: config.scopeName,
-          ruleUuid: config.rule.uuid,
-          ruleName: config.rule.name,
-          ruleKey: config.ruleKey,
-        });
+        handlerResult = await DouYinPerformance.measure(
+          "filter.rule.customFunction",
+          () =>
+            runWithTimeout(
+              Promise.resolve(handlerFunction(data)),
+              timeoutMs,
+              `视频过滤器规则: 自定义函数执行超时 (${timeoutMs}ms)`
+            ),
+          {
+            scopeName: config.scopeName,
+            ruleUuid: config.rule.uuid,
+            ruleName: config.rule.name,
+            ruleKey: config.ruleKey,
+          }
+        );
       } catch (error) {
         this.recordFunctionRuleError(config, ruleDynamicOption, error);
         return false;
@@ -29887,14 +30675,16 @@
           return await this.checkFunctionRule(config, ruleDynamicOption);
         const preparedOption = {
           option: ruleDynamicOption,
+          fields: normalizeRuleNameList(ruleDynamicOption.ruleName),
           isFunctionHandler: false,
           rawRuleValue: config.ruleValue,
-          stringRuleValue:
-            config.stringRuleValue !== void 0
-              ? config.stringRuleValue
-              : config.ruleValue instanceof RegExp
-                ? config.ruleValue
-                : createStringRuleValue(config.ruleValue, false),
+          stringMatcher:
+            config.stringMatcher !== void 0
+              ? config.stringMatcher
+              : compileStringMatcher(
+                  config.stringRuleValue !== void 0 ? config.stringRuleValue : config.ruleValue,
+                  false
+                ),
           numberComparator:
             config.numberComparator !== void 0
               ? config.numberComparator
@@ -29908,13 +30698,34 @@
                 ? config.ruleValue.trim()
                 : void 0,
         };
-        return this.checkDeclarativeRule(config.videoInfoValue, preparedOption, () => config);
+        return this.checkDeclarativeRule(
+          config.videoInfoValue,
+          preparedOption,
+          () => config,
+          (error) =>
+            this.recordDeclarativeRuleError(
+              config.rule,
+              config.scopeName,
+              config.transformAwemeInfo.awemeId,
+              preparedOption.rawRuleValue,
+              error
+            )
+        );
       } finally {
         if (matchStartedAt != null)
           DouYinPerformance.recordHot("filter.rule.match", performance.now() - matchStartedAt);
       }
     }
-    logMatchedRule(filterRule, tagKey, tagValue, mainOption, dynamicOptions, awemeInfo, transformAwemeInfo, scopeName) {
+    logMatchedRule(
+      filterRule,
+      tagKey,
+      tagValue,
+      mainOption,
+      matchedDynamicDetails,
+      awemeInfo,
+      transformAwemeInfo,
+      scopeName
+    ) {
       const config = this.buildRuleCheckConfig(
         tagKey,
         tagValue,
@@ -29924,20 +30735,10 @@
         filterRule,
         scopeName
       );
-      if (dynamicOptions.length > 0) {
-        const dynamicConfigList = dynamicOptions.map((dynamicPreparedOption) => {
-          const dynamicTagKey = dynamicPreparedOption.option.ruleName;
-          const dynamicTagValue = transformAwemeInfo[dynamicTagKey];
-          return this.buildRuleCheckConfig(
-            dynamicTagKey,
-            dynamicTagValue,
-            dynamicPreparedOption,
-            awemeInfo,
-            transformAwemeInfo,
-            filterRule,
-            scopeName
-          );
-        });
+      if (matchedDynamicDetails.length > 0) {
+        const dynamicConfigList = matchedDynamicDetails.map(({ preparedOption, field, value }) =>
+          this.buildRuleCheckConfig(field, value, preparedOption, awemeInfo, transformAwemeInfo, filterRule, scopeName)
+        );
         log.success(`视频过滤器-多组 ==> ${filterRule.name}`, {
           transformAwemeInfo,
           config,
@@ -29954,15 +30755,139 @@
         filterRule,
       });
     }
+    evaluateDeclarativeOptionSync(
+      preparedOption,
+      filterRule,
+      awemeInfo,
+      transformAwemeInfo,
+      scopeName,
+      isDynamic,
+      metrics
+    ) {
+      const fields = preparedOption.fields;
+      for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex++) {
+        const field = fields[fieldIndex];
+        if (!Reflect.has(transformAwemeInfo, field)) continue;
+        const fieldValue = transformAwemeInfo[field];
+        if (metrics) {
+          metrics.ruleAttemptCount++;
+          if (isDynamic) metrics.dynamicConditionAttemptCount++;
+        }
+        if (
+          this.checkDeclarativeRule(
+            fieldValue,
+            preparedOption,
+            () =>
+              this.buildRuleCheckConfig(
+                field,
+                fieldValue,
+                preparedOption,
+                awemeInfo,
+                transformAwemeInfo,
+                filterRule,
+                scopeName
+              ),
+            (error) =>
+              this.recordDeclarativeRuleError(
+                filterRule,
+                scopeName,
+                transformAwemeInfo.awemeId,
+                preparedOption.rawRuleValue,
+                error
+              )
+          )
+        )
+          return {
+            matched: true,
+            matchedField: field,
+            matchedValue: fieldValue,
+          };
+      }
+      return { matched: false };
+    }
+    async evaluateOptionAsync(
+      preparedOption,
+      filterRule,
+      awemeInfo,
+      transformAwemeInfo,
+      scopeName,
+      isDynamic,
+      flushSyncSlice,
+      resumeSyncSlice,
+      metrics
+    ) {
+      const fields = preparedOption.fields;
+      for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex++) {
+        const field = fields[fieldIndex];
+        if (!Reflect.has(transformAwemeInfo, field)) continue;
+        const fieldValue = transformAwemeInfo[field];
+        if (metrics) {
+          metrics.ruleAttemptCount++;
+          if (isDynamic) metrics.dynamicConditionAttemptCount++;
+        }
+        let matched;
+        if (preparedOption.isFunctionHandler) {
+          const config = this.buildRuleCheckConfig(
+            field,
+            fieldValue,
+            preparedOption,
+            awemeInfo,
+            transformAwemeInfo,
+            filterRule,
+            scopeName
+          );
+          flushSyncSlice();
+          matched = await this.checkFunctionRule(config, preparedOption.option, metrics);
+          resumeSyncSlice();
+        } else
+          matched = this.checkDeclarativeRule(
+            fieldValue,
+            preparedOption,
+            () =>
+              this.buildRuleCheckConfig(
+                field,
+                fieldValue,
+                preparedOption,
+                awemeInfo,
+                transformAwemeInfo,
+                filterRule,
+                scopeName
+              ),
+            (error) =>
+              this.recordDeclarativeRuleError(
+                filterRule,
+                scopeName,
+                transformAwemeInfo.awemeId,
+                preparedOption.rawRuleValue,
+                error
+              )
+          );
+        if (matched)
+          return {
+            matched: true,
+            matchedField: field,
+            matchedValue: fieldValue,
+          };
+      }
+      return { matched: false };
+    }
     checkAwemeWithPlanSync(plan, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, metrics) {
+      const projectionFields =
+        isQueryAllMatchedFilterRules || plan.requiresFullProjection ? void 0 : plan.requiredFields;
       const transformAwemeInfo = DouYinPerformance.measure(
         `filter.transform.${from}`,
-        () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false),
-        { scopeName }
+        () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false, projectionFields),
+        {
+          scopeName,
+          projectedFieldCount: projectionFields ? projectionFields.size : 0,
+          fullProjection: projectionFields == null,
+        }
       );
       let matchedFilterOption = null;
       const matchedFilterOptionList = [];
       const notMatchedFilterRule = [];
+      const matchedRuleUuids = isQueryAllMatchedFilterRules ? new Set() : void 0;
+      const notMatchedRuleUuids = isQueryAllMatchedFilterRules ? new Set() : void 0;
       const preparedRules = plan.rules;
       let sliceStartedAt;
       if (metrics) {
@@ -29970,72 +30895,74 @@
         sliceStartedAt = performance.now();
       }
       try {
-        outerLoop: for (let index = 0; index < preparedRules.length; index++) {
+        for (let index = 0; index < preparedRules.length; index++) {
           const preparedRule = preparedRules[index];
           const filterRule = preparedRule.rule;
-          const ruleNameList = preparedRule.ruleNameList;
           const mainOption = preparedRule.mainOption;
           const dynamicOptions = preparedRule.dynamicOptions;
-          for (let ruleNameIndex = 0; ruleNameIndex < ruleNameList.length; ruleNameIndex++) {
-            const ruleName = ruleNameList[ruleNameIndex];
-            if (!Reflect.has(transformAwemeInfo, ruleName)) continue;
-            const tagValue = transformAwemeInfo[ruleName];
-            if (metrics) metrics.ruleAttemptCount++;
-            let flag = this.checkDeclarativeRule(tagValue, mainOption, () =>
-              this.buildRuleCheckConfig(
-                ruleName,
-                tagValue,
-                mainOption,
+          const mainMatch = this.evaluateDeclarativeOptionSync(
+            mainOption,
+            filterRule,
+            awemeInfo,
+            transformAwemeInfo,
+            scopeName,
+            false,
+            metrics
+          );
+          let ruleMatched = mainMatch.matched;
+          const matchedDynamicDetails = [];
+          if (ruleMatched && dynamicOptions.length > 0)
+            for (let dynamicIndex = 0; dynamicIndex < dynamicOptions.length; dynamicIndex++) {
+              const dynamicPreparedOption = dynamicOptions[dynamicIndex];
+              const dynamicMatch = this.evaluateDeclarativeOptionSync(
+                dynamicPreparedOption,
+                filterRule,
                 awemeInfo,
                 transformAwemeInfo,
-                filterRule,
-                scopeName
-              )
-            );
-            if (flag && dynamicOptions.length > 0)
-              for (let dynamicIndex = 0; dynamicIndex < dynamicOptions.length; dynamicIndex++) {
-                const dynamicPreparedOption = dynamicOptions[dynamicIndex];
-                const dynamicTagKey = dynamicPreparedOption.option.ruleName;
-                const dynamicTagValue = transformAwemeInfo[dynamicTagKey];
-                if (metrics) {
-                  metrics.ruleAttemptCount++;
-                  metrics.dynamicConditionAttemptCount++;
-                }
-                flag = this.checkDeclarativeRule(dynamicTagValue, dynamicPreparedOption, () =>
-                  this.buildRuleCheckConfig(
-                    dynamicTagKey,
-                    dynamicTagValue,
-                    dynamicPreparedOption,
-                    awemeInfo,
-                    transformAwemeInfo,
-                    filterRule,
-                    scopeName
-                  )
-                );
-                if (!flag) break;
-              }
-            if (flag) {
-              this.logMatchedRule(
-                filterRule,
-                ruleName,
-                tagValue,
-                mainOption,
-                dynamicOptions,
-                awemeInfo,
-                transformAwemeInfo,
-                scopeName
+                scopeName,
+                true,
+                metrics
               );
-              this.diagnosticsStore.recordMatch(filterRule, {
-                scope: scopeName,
-                awemeId: transformAwemeInfo.awemeId,
-                durationMs: sliceStartedAt != null ? performance.now() - sliceStartedAt : void 0,
-              });
-              if (isQueryAllMatchedFilterRules) matchedFilterOptionList.push(filterRule);
-              else {
-                matchedFilterOption = filterRule;
-                break outerLoop;
+              if (!dynamicMatch.matched) {
+                ruleMatched = false;
+                break;
               }
-            } else if (isQueryAllMatchedFilterRules) notMatchedFilterRule.push(filterRule);
+              matchedDynamicDetails.push({
+                preparedOption: dynamicPreparedOption,
+                field: dynamicMatch.matchedField,
+                value: dynamicMatch.matchedValue,
+              });
+            }
+          if (ruleMatched) {
+            this.logMatchedRule(
+              filterRule,
+              mainMatch.matchedField,
+              mainMatch.matchedValue,
+              mainOption,
+              matchedDynamicDetails,
+              awemeInfo,
+              transformAwemeInfo,
+              scopeName
+            );
+            this.diagnosticsStore.recordMatch(filterRule, {
+              scope: scopeName,
+              awemeId: transformAwemeInfo.awemeId,
+              durationMs: sliceStartedAt != null ? performance.now() - sliceStartedAt : void 0,
+            });
+            if (isQueryAllMatchedFilterRules) {
+              if (!matchedRuleUuids.has(filterRule.uuid)) {
+                matchedRuleUuids.add(filterRule.uuid);
+                matchedFilterOptionList.push(filterRule);
+              }
+            } else {
+              matchedFilterOption = filterRule;
+              break;
+            }
+          } else if (isQueryAllMatchedFilterRules) {
+            if (!matchedRuleUuids.has(filterRule.uuid) && !notMatchedRuleUuids.has(filterRule.uuid)) {
+              notMatchedRuleUuids.add(filterRule.uuid);
+              notMatchedFilterRule.push(filterRule);
+            }
           }
         }
       } finally {
@@ -30050,14 +30977,22 @@
       };
     }
     async checkAwemeWithPlanAsync(plan, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, metrics) {
+      const projectionFields =
+        isQueryAllMatchedFilterRules || plan.requiresFullProjection ? void 0 : plan.requiredFields;
       const transformAwemeInfo = DouYinPerformance.measure(
         `filter.transform.${from}`,
-        () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false),
-        { scopeName }
+        () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false, projectionFields),
+        {
+          scopeName,
+          projectedFieldCount: projectionFields ? projectionFields.size : 0,
+          fullProjection: projectionFields == null,
+        }
       );
       let matchedFilterOption = null;
       const matchedFilterOptionList = [];
       const notMatchedFilterRule = [];
+      const matchedRuleUuids = isQueryAllMatchedFilterRules ? new Set() : void 0;
+      const notMatchedRuleUuids = isQueryAllMatchedFilterRules ? new Set() : void 0;
       const preparedRules = plan.rules;
       let sliceStartedAt;
       if (metrics) {
@@ -30074,101 +31009,78 @@
         if (metrics) sliceStartedAt = performance.now();
       };
       try {
-        outerLoop: for (let index = 0; index < preparedRules.length; index++) {
+        for (let index = 0; index < preparedRules.length; index++) {
           const preparedRule = preparedRules[index];
           const filterRule = preparedRule.rule;
-          const ruleNameList = preparedRule.ruleNameList;
           const mainOption = preparedRule.mainOption;
           const dynamicOptions = preparedRule.dynamicOptions;
-          for (let ruleNameIndex = 0; ruleNameIndex < ruleNameList.length; ruleNameIndex++) {
-            const ruleName = ruleNameList[ruleNameIndex];
-            if (!Reflect.has(transformAwemeInfo, ruleName)) continue;
-            const tagValue = transformAwemeInfo[ruleName];
-            if (metrics) metrics.ruleAttemptCount++;
-            let flag;
-            if (mainOption.isFunctionHandler) {
-              const config = this.buildRuleCheckConfig(
-                ruleName,
-                tagValue,
-                mainOption,
+          const mainMatch = await this.evaluateOptionAsync(
+            mainOption,
+            filterRule,
+            awemeInfo,
+            transformAwemeInfo,
+            scopeName,
+            false,
+            flushSyncSlice,
+            resumeSyncSlice,
+            metrics
+          );
+          let ruleMatched = mainMatch.matched;
+          const matchedDynamicDetails = [];
+          if (ruleMatched && dynamicOptions.length > 0)
+            for (let dynamicIndex = 0; dynamicIndex < dynamicOptions.length; dynamicIndex++) {
+              const dynamicPreparedOption = dynamicOptions[dynamicIndex];
+              const dynamicMatch = await this.evaluateOptionAsync(
+                dynamicPreparedOption,
+                filterRule,
                 awemeInfo,
                 transformAwemeInfo,
-                filterRule,
-                scopeName
+                scopeName,
+                true,
+                flushSyncSlice,
+                resumeSyncSlice,
+                metrics
               );
-              flushSyncSlice();
-              flag = await this.checkFunctionRule(config, mainOption.option, metrics);
-              resumeSyncSlice();
-            } else
-              flag = this.checkDeclarativeRule(tagValue, mainOption, () =>
-                this.buildRuleCheckConfig(
-                  ruleName,
-                  tagValue,
-                  mainOption,
-                  awemeInfo,
-                  transformAwemeInfo,
-                  filterRule,
-                  scopeName
-                )
-              );
-            if (flag && dynamicOptions.length > 0)
-              for (let dynamicIndex = 0; dynamicIndex < dynamicOptions.length; dynamicIndex++) {
-                const dynamicPreparedOption = dynamicOptions[dynamicIndex];
-                const dynamicTagKey = dynamicPreparedOption.option.ruleName;
-                const dynamicTagValue = transformAwemeInfo[dynamicTagKey];
-                if (metrics) {
-                  metrics.ruleAttemptCount++;
-                  metrics.dynamicConditionAttemptCount++;
-                }
-                if (dynamicPreparedOption.isFunctionHandler) {
-                  const dynamicConfig = this.buildRuleCheckConfig(
-                    dynamicTagKey,
-                    dynamicTagValue,
-                    dynamicPreparedOption,
-                    awemeInfo,
-                    transformAwemeInfo,
-                    filterRule,
-                    scopeName
-                  );
-                  flushSyncSlice();
-                  flag = await this.checkFunctionRule(dynamicConfig, dynamicPreparedOption.option, metrics);
-                  resumeSyncSlice();
-                } else
-                  flag = this.checkDeclarativeRule(dynamicTagValue, dynamicPreparedOption, () =>
-                    this.buildRuleCheckConfig(
-                      dynamicTagKey,
-                      dynamicTagValue,
-                      dynamicPreparedOption,
-                      awemeInfo,
-                      transformAwemeInfo,
-                      filterRule,
-                      scopeName
-                    )
-                  );
-                if (!flag) break;
+              if (!dynamicMatch.matched) {
+                ruleMatched = false;
+                break;
               }
-            if (flag) {
-              this.logMatchedRule(
-                filterRule,
-                ruleName,
-                tagValue,
-                mainOption,
-                dynamicOptions,
-                awemeInfo,
-                transformAwemeInfo,
-                scopeName
-              );
-              this.diagnosticsStore.recordMatch(filterRule, {
-                scope: scopeName,
-                awemeId: transformAwemeInfo.awemeId,
-                durationMs: sliceStartedAt != null ? performance.now() - sliceStartedAt : void 0,
+              matchedDynamicDetails.push({
+                preparedOption: dynamicPreparedOption,
+                field: dynamicMatch.matchedField,
+                value: dynamicMatch.matchedValue,
               });
-              if (isQueryAllMatchedFilterRules) matchedFilterOptionList.push(filterRule);
-              else {
-                matchedFilterOption = filterRule;
-                break outerLoop;
+            }
+          if (ruleMatched) {
+            this.logMatchedRule(
+              filterRule,
+              mainMatch.matchedField,
+              mainMatch.matchedValue,
+              mainOption,
+              matchedDynamicDetails,
+              awemeInfo,
+              transformAwemeInfo,
+              scopeName
+            );
+            this.diagnosticsStore.recordMatch(filterRule, {
+              scope: scopeName,
+              awemeId: transformAwemeInfo.awemeId,
+              durationMs: sliceStartedAt != null ? performance.now() - sliceStartedAt : void 0,
+            });
+            if (isQueryAllMatchedFilterRules) {
+              if (!matchedRuleUuids.has(filterRule.uuid)) {
+                matchedRuleUuids.add(filterRule.uuid);
+                matchedFilterOptionList.push(filterRule);
               }
-            } else if (isQueryAllMatchedFilterRules) notMatchedFilterRule.push(filterRule);
+            } else {
+              matchedFilterOption = filterRule;
+              break;
+            }
+          } else if (isQueryAllMatchedFilterRules) {
+            if (!matchedRuleUuids.has(filterRule.uuid) && !notMatchedRuleUuids.has(filterRule.uuid)) {
+              notMatchedRuleUuids.add(filterRule.uuid);
+              notMatchedFilterRule.push(filterRule);
+            }
           }
         }
       } finally {
@@ -30274,7 +31186,7 @@
       if (ruleUuid) return this.ruleEngine.getDiagnostics(ruleUuid);
       return this.ruleEngine.getDiagnostics();
     }
-    async sendDislikeVideo(rule, awemeInfo) {}
+    sendDislikeVideo(_rule, _awemeInfo) {}
     removeAweme(...args) {
       if (args.length === 1) {
         const $video = args[0];
@@ -30654,16 +31566,36 @@
     }
     return true;
   };
+  var findInvalidRuleRegexError = (rule) => {
+    const mainError = validateDeclarativeRulePattern(rule.data);
+    if (mainError) return mainError;
+    if (Array.isArray(rule.dynamicData))
+      for (let index = 0; index < rule.dynamicData.length; index++) {
+        const dynamicError = validateDeclarativeRulePattern(rule.dynamicData[index]);
+        if (dynamicError) return dynamicError;
+      }
+    return null;
+  };
   var validateImportRules = (data) => {
     const validRules = [];
     const skippedRules = [];
     data.forEach((item, index) => {
-      if (validateImportRule(item)) validRules.push(item);
-      else
+      if (!validateImportRule(item)) {
         skippedRules.push({
           index,
           reason: `第 ${index + 1} 条规则缺少必要字段或字段类型不正确`,
         });
+        return;
+      }
+      const regexError = findInvalidRuleRegexError(item);
+      if (regexError) {
+        skippedRules.push({
+          index,
+          reason: `第 ${index + 1} 条规则包含非法正则表达式（${regexError.message}）`,
+        });
+        return;
+      }
+      validRules.push(item);
     });
     return {
       validRules,
@@ -30993,7 +31925,7 @@
     },
     trimNetworkAwemeInfoMap(maxLength) {
       const items = this.networkAwemeInfoMap.getItems();
-      const normalizedMaxLength = Math.max(0, maxLength);
+      const normalizedMaxLength = Math.max(0, Math.min(maxLength, 64));
       if (items.size - normalizedMaxLength <= 0) return 0;
       const startedAt = DouYinPerformance.isEnabled() ? performance.now() : void 0;
       let removedCount = 0;
@@ -31020,6 +31952,7 @@
       this.networkAwemeInfoMap.clear();
       this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.clear();
       this.__networkAwemeCacheSeq = 0;
+      douYinAwemeStore.clear();
       this.__filterBase?.clearRuleDiagnostics();
     },
     getFilterRules(scopeName, useEnableRule = true) {
@@ -31083,40 +32016,204 @@
   var isThenable = (value) => {
     return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
   };
-  function registerVideoFilterNetworkHook(state = DouYinVideoFilterState) {
-    const filterBase = state.filterBase;
+  var isObjectRecord = (value) => {
+    return typeof value === "object" && value != null;
+  };
+  var awemeListAdapter = {
+    id: "xhr_hook_callback_1",
+    mutateResponse: true,
+    getEntries(data) {
+      return Array.isArray(data?.aweme_list) ? data.aweme_list : null;
+    },
+    inspectEntry(entry) {
+      if (!isObjectRecord(entry)) return { kind: "skip" };
+      return {
+        kind: "aweme",
+        aweme: entry,
+      };
+    },
+  };
+  var followDataAdapter = {
+    id: "xhr_hook_callback_2",
+    mutateResponse: true,
+    getEntries(data) {
+      return Array.isArray(data?.data) ? data.data : null;
+    },
+    inspectEntry(entry) {
+      if (!isObjectRecord(entry)) return { kind: "skip" };
+      const rawAweme = isObjectRecord(entry["aweme"]) ? entry["aweme"] : null;
+      const rawCellRoom = isObjectRecord(entry["cell_room"]) ? entry["cell_room"] : null;
+      if (!rawAweme && !rawCellRoom) return { kind: "skip" };
+      return {
+        kind: "aweme",
+        aweme: rawCellRoom
+          ? {
+              ...(rawAweme ?? {}),
+              cell_room: rawCellRoom,
+            }
+          : rawAweme,
+      };
+    },
+  };
+  var RESPONSE_ROUTE_LIST = [
+    {
+      scopeName: "xhr-tab",
+      pathPrefixes: ["/aweme/v1/web/tab/feed"],
+      adapter: awemeListAdapter,
+    },
+    {
+      scopeName: "xhr-userHome",
+      pathPrefixes: ["/aweme/v1/web/aweme/post/"],
+      adapter: awemeListAdapter,
+    },
+    {
+      scopeName: "xhr-mix",
+      pathPrefixes: ["/aweme/v1/web/mix/aweme/"],
+      adapter: awemeListAdapter,
+    },
+    {
+      scopeName: "xhr-related",
+      pathPrefixes: ["/aweme/v1/web/aweme/related/"],
+      adapter: awemeListAdapter,
+    },
+    {
+      scopeName: "xhr-follow",
+      pathPrefixes: ["/aweme/v1/web/follow/feed"],
+      adapter: followDataAdapter,
+    },
+    {
+      scopeName: "xhr-familiar",
+      pathPrefixes: ["/aweme/v1/web/familiar/feed"],
+      adapter: followDataAdapter,
+    },
+    {
+      scopeName: "xhr-module",
+      pathPrefixes: ["/aweme/v1/web/module/feed"],
+      adapter: {
+        id: "xhr_hook_callback_3",
+        mutateResponse: true,
+        getEntries(data) {
+          return Array.isArray(data?.cards) ? data.cards : null;
+        },
+        inspectEntry(entry, scopeName) {
+          if (!isObjectRecord(entry)) return { kind: "skip" };
+          const rawAwemeField = entry["aweme"];
+          if (typeof rawAwemeField === "string") {
+            if (rawAwemeField.trim() === "") return { kind: "skip" };
+            const parsed = DouYinPerformance.measure(
+              `filter.response.${scopeName}.jsonParse`,
+              () => utils.toJSON(rawAwemeField),
+              { nestedField: "cards.aweme" }
+            );
+            if (!isObjectRecord(parsed) || Array.isArray(parsed) || Object.keys(parsed).length === 0)
+              return { kind: "skip" };
+            return {
+              kind: "aweme",
+              aweme: parsed,
+            };
+          }
+          if (isObjectRecord(rawAwemeField) && !Array.isArray(rawAwemeField) && Object.keys(rawAwemeField).length > 0)
+            return {
+              kind: "aweme",
+              aweme: rawAwemeField,
+            };
+          return { kind: "skip" };
+        },
+      },
+    },
+    {
+      scopeName: "xhr-module",
+      pathPrefixes: ["/aweme/v2/web/module/feed"],
+      adapter: awemeListAdapter,
+    },
+    {
+      scopeName: "xhr-search",
+      pathPrefixes: ["/aweme/v1/web/general/search/single/", "/aweme/v1/web/search/item/"],
+      adapter: {
+        id: "xhr_hook_callback_4",
+        mutateResponse: true,
+        getEntries(data) {
+          return Array.isArray(data?.data) ? data.data : null;
+        },
+        inspectEntry(entry) {
+          if (!isObjectRecord(entry)) return { kind: "skip" };
+          const rawAwemeInfo = entry["aweme_info"];
+          if (isObjectRecord(rawAwemeInfo))
+            return {
+              kind: "aweme",
+              aweme: rawAwemeInfo,
+            };
+          const rawMixInfo = entry["aweme_mix_info"];
+          if (isObjectRecord(rawMixInfo) && Array.isArray(rawMixInfo["mix_items"]))
+            return {
+              kind: "mix",
+              mixItems: rawMixInfo["mix_items"],
+            };
+          return { kind: "skip" };
+        },
+      },
+    },
+    {
+      scopeName: "xhr-video",
+      pathPrefixes: ["/aweme/v1/web/aweme/detail/"],
+      adapter: {
+        id: "xhr_hook_callback_5",
+        mutateResponse: false,
+        getEntries(data) {
+          const detail = data?.["aweme_detail"];
+          return isObjectRecord(detail) ? [detail] : null;
+        },
+        inspectEntry(entry) {
+          return {
+            kind: "aweme",
+            aweme: entry,
+          };
+        },
+      },
+    },
+  ];
+  var pipelineHostsByHooker = new WeakMap();
+  var getNetworkAwemeInfoMaxLength = () => (window.innerWidth > 768 ? 500 : 250);
+  var createPipelineRunner = (host) => {
     const createNetworkAwemeInfoBatch = () => ({ recordedCount: 0 });
-    const getNetworkAwemeInfoMaxLength = () => (window.innerWidth > 768 ? 500 : 250);
-    const flushNetworkAwemeInfoBatch = (batch) => {
+    const flushNetworkAwemeInfoBatch = (batch, filterState) => {
       if (batch.recordedCount === 0) return;
       const maxLength = getNetworkAwemeInfoMaxLength();
-      state.trimNetworkAwemeInfoMap(maxLength);
-      DouYinPerformance.gauge("filter.cache.networkAwemeInfoMap.size", state.networkAwemeInfoMap.length, {
+      host.awemeStore.trim(maxLength, 64);
+      filterState?.trimNetworkAwemeInfoMap(maxLength);
+      DouYinPerformance.gauge("filter.cache.networkAwemeInfoMap.size", host.awemeStore.coldSize, {
         maxLength,
+        hotSize: host.awemeStore.hotSize,
         recordedCount: batch.recordedCount,
       });
     };
-    const checkFilterCallBack = (awemeFilterInfoResult, batch) => {
-      if (state.onlyShowFilteredVideo.value) {
+    const checkFilterCallBack = (filterState, rawAweme, awemeFilterInfoResult, batch, isFullProjection) => {
+      if (Boolean(filterState.onlyShowFilteredVideo?.value)) {
         awemeFilterInfoResult.isFilter = !awemeFilterInfoResult.isFilter;
         if (
           typeof awemeFilterInfoResult.transformAwemeInfo.awemeId === "string" &&
           awemeFilterInfoResult.matchedFilterRule
         ) {
           const filterOptionList =
-            state.isFilterAwemeInfoListWithOnlyShowFilteredVideo.get(
+            filterState.isFilterAwemeInfoListWithOnlyShowFilteredVideo.get(
               awemeFilterInfoResult.transformAwemeInfo.awemeId
             ) || [];
           filterOptionList.push(awemeFilterInfoResult.matchedFilterRule);
-          state.isFilterAwemeInfoListWithOnlyShowFilteredVideo.set(
+          filterState.isFilterAwemeInfoListWithOnlyShowFilteredVideo.set(
             awemeFilterInfoResult.transformAwemeInfo.awemeId,
             filterOptionList
           );
         }
       }
-      if (typeof awemeFilterInfoResult.transformAwemeInfo.awemeId === "string") {
-        state.setNetworkAwemeInfo(awemeFilterInfoResult.transformAwemeInfo.awemeId, {
-          awemeInfo: awemeFilterInfoResult.awemeInfo,
+      const awemeId = awemeFilterInfoResult.transformAwemeInfo.awemeId ?? rawAweme?.aweme_id;
+      if (typeof awemeId === "string" && awemeId) {
+        host.awemeStore.recordNetworkAweme(rawAweme, {
+          awemeId,
+          projection: awemeFilterInfoResult.transformAwemeInfo,
+          isFullProjection,
+        });
+        filterState.setNetworkAwemeInfo(awemeId, {
+          awemeInfo: rawAweme,
           transformAwemeInfo: awemeFilterInfoResult.transformAwemeInfo,
         });
         batch.recordedCount++;
@@ -31160,6 +32257,7 @@
       DouYinPerformance.increment(`filter.response.${scopeName}.filtered`, result.filter, { count: result.count });
     };
     const finalizeResponseBatch = (
+      filterState,
       scopeName,
       response,
       data,
@@ -31172,95 +32270,215 @@
       flushFilterBatchPerfMetrics(batchPerfMetrics);
       if (logPrefix && filterInfo.filter)
         log.info(`${logPrefix} ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`);
-      flushNetworkAwemeInfoBatch(batch);
+      flushNetworkAwemeInfoBatch(batch, filterState);
       recordFilterResponseResult(scopeName, filterInfo);
       if (shouldWriteResponse) writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
     };
-    const processAwemeList = (scopeName, logPrefix, response, data, list, extractAwemeInfo, filterRules) => {
+    const collectEntriesToAwemeStore = (adapter, scopeName, entries) => {
+      const batch = createNetworkAwemeInfoBatch();
+      for (let index = 0; index < entries.length; index++) {
+        const spec = adapter.inspectEntry(entries[index], scopeName);
+        if (spec.kind === "aweme") {
+          if (host.awemeStore.recordNetworkAweme(spec.aweme)) batch.recordedCount++;
+        } else if (spec.kind === "mix")
+          for (let mixIndex = 0; mixIndex < spec.mixItems.length; mixIndex++) {
+            const mixItem = spec.mixItems[mixIndex];
+            if (isObjectRecord(mixItem) && host.awemeStore.recordNetworkAweme(mixItem)) batch.recordedCount++;
+          }
+      }
+      flushNetworkAwemeInfoBatch(batch, null);
+    };
+    const processAdapterResponse = (filterState, adapter, scopeName, response, data, entries, filterRules) => {
+      const filterBase = filterState.filterBase;
       const batch = createNetworkAwemeInfoBatch();
       const filterInfo = {
         filter: 0,
-        count: list.length,
+        count: 0,
       };
       const batchPerfMetrics = DouYinPerformance.isEnabled()
-        ? createFilterBatchPerfMetrics(scopeName, filterRules.length, list.length)
+        ? createFilterBatchPerfMetrics(scopeName, filterRules.length, entries.length)
         : void 0;
-      if (!filterBase.hasAsyncHandler(filterRules)) {
+      const hasAsyncRules = filterBase.hasAsyncHandler(filterRules);
+      const logPrefix = adapter.mutateResponse ? adapter.id : void 0;
+      if (!hasAsyncRules) {
         DouYinPerformance.measure(
           `filter.response.${scopeName}.awemeLoop`,
           () => {
-            for (let index = 0; index < list.length; index++) {
-              const awemeInfo = extractAwemeInfo(list[index]);
-              const filterResult = filterBase.checkAwemeInfoIsFilterSync(
-                filterRules,
-                awemeInfo,
-                "network",
-                false,
-                scopeName,
-                batchPerfMetrics
-              );
-              checkFilterCallBack(filterResult, batch);
-              if (filterResult.isFilter) {
-                filterInfo.filter++;
-                filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-                filterBase.removeAweme(list, index--);
+            let write = 0;
+            for (let read = 0; read < entries.length; read++) {
+              const entry = entries[read];
+              const spec = adapter.inspectEntry(entry, scopeName);
+              let removeEntry = false;
+              if (spec.kind === "aweme") {
+                filterInfo.count++;
+                const filterResult = filterBase.checkAwemeInfoIsFilterSync(
+                  filterRules,
+                  spec.aweme,
+                  "network",
+                  false,
+                  scopeName,
+                  batchPerfMetrics
+                );
+                checkFilterCallBack(filterState, spec.aweme, filterResult, batch, false);
+                if (filterResult.isFilter) {
+                  filterInfo.filter++;
+                  filterBase.sendDislikeVideo(filterResult.matchedFilterRule, spec.aweme);
+                  removeEntry = adapter.mutateResponse;
+                }
+              } else if (spec.kind === "mix") {
+                const mixItems = spec.mixItems;
+                let mixWrite = 0;
+                let mixFilteredCount = 0;
+                for (let mixRead = 0; mixRead < mixItems.length; mixRead++) {
+                  const mixItem = mixItems[mixRead];
+                  if (!isObjectRecord(mixItem)) {
+                    mixItems[mixWrite++] = mixItem;
+                    continue;
+                  }
+                  filterInfo.count++;
+                  const filterResult = filterBase.checkAwemeInfoIsFilterSync(
+                    filterRules,
+                    mixItem,
+                    "network",
+                    false,
+                    scopeName,
+                    batchPerfMetrics
+                  );
+                  checkFilterCallBack(filterState, mixItem, filterResult, batch, false);
+                  if (filterResult.isFilter) {
+                    mixFilteredCount++;
+                    filterInfo.filter++;
+                    filterBase.sendDislikeVideo(filterResult.matchedFilterRule, mixItem);
+                  } else mixItems[mixWrite++] = mixItem;
+                }
+                if (adapter.mutateResponse) {
+                  mixItems.length = mixWrite;
+                  if (mixFilteredCount > 0 && mixItems.length === 0) removeEntry = true;
+                }
               }
+              if (!removeEntry) entries[write++] = entry;
             }
+            if (adapter.mutateResponse) entries.length = write;
           },
-          { count: filterInfo.count }
+          () => ({ count: filterInfo.count })
         );
-        finalizeResponseBatch(scopeName, response, data, batch, filterInfo, batchPerfMetrics, logPrefix);
+        finalizeResponseBatch(
+          filterState,
+          scopeName,
+          response,
+          data,
+          batch,
+          filterInfo,
+          batchPerfMetrics,
+          logPrefix,
+          adapter.mutateResponse
+        );
         return;
       }
       return (async () => {
         await DouYinPerformance.measure(
           `filter.response.${scopeName}.awemeLoop`,
           async () => {
-            for (let index = 0; index < list.length; index++) {
-              const awemeInfo = extractAwemeInfo(list[index]);
-              if (batchPerfMetrics) batchPerfMetrics.awaitCount++;
-              const filterResult = await filterBase.checkAwemeInfoIsFilter(
-                filterRules,
-                awemeInfo,
-                "network",
-                false,
-                scopeName,
-                batchPerfMetrics
-              );
-              checkFilterCallBack(filterResult, batch);
-              if (filterResult.isFilter) {
-                filterInfo.filter++;
-                filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-                filterBase.removeAweme(list, index--);
+            let write = 0;
+            for (let read = 0; read < entries.length; read++) {
+              const entry = entries[read];
+              const spec = adapter.inspectEntry(entry, scopeName);
+              let removeEntry = false;
+              if (spec.kind === "aweme") {
+                filterInfo.count++;
+                if (batchPerfMetrics) {
+                  batchPerfMetrics.itemAwaitCount++;
+                  batchPerfMetrics.awaitCount++;
+                }
+                const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                  filterRules,
+                  spec.aweme,
+                  "network",
+                  false,
+                  scopeName,
+                  batchPerfMetrics
+                );
+                checkFilterCallBack(filterState, spec.aweme, filterResult, batch, true);
+                if (filterResult.isFilter) {
+                  filterInfo.filter++;
+                  filterBase.sendDislikeVideo(filterResult.matchedFilterRule, spec.aweme);
+                  removeEntry = adapter.mutateResponse;
+                }
+              } else if (spec.kind === "mix") {
+                const mixItems = spec.mixItems;
+                let mixWrite = 0;
+                let mixFilteredCount = 0;
+                for (let mixRead = 0; mixRead < mixItems.length; mixRead++) {
+                  const mixItem = mixItems[mixRead];
+                  if (!isObjectRecord(mixItem)) {
+                    mixItems[mixWrite++] = mixItem;
+                    continue;
+                  }
+                  filterInfo.count++;
+                  if (batchPerfMetrics) {
+                    batchPerfMetrics.itemAwaitCount++;
+                    batchPerfMetrics.awaitCount++;
+                  }
+                  const filterResult = await filterBase.checkAwemeInfoIsFilter(
+                    filterRules,
+                    mixItem,
+                    "network",
+                    false,
+                    scopeName,
+                    batchPerfMetrics
+                  );
+                  checkFilterCallBack(filterState, mixItem, filterResult, batch, true);
+                  if (filterResult.isFilter) {
+                    mixFilteredCount++;
+                    filterInfo.filter++;
+                    filterBase.sendDislikeVideo(filterResult.matchedFilterRule, mixItem);
+                  } else mixItems[mixWrite++] = mixItem;
+                }
+                if (adapter.mutateResponse) {
+                  mixItems.length = mixWrite;
+                  if (mixFilteredCount > 0 && mixItems.length === 0) removeEntry = true;
+                }
               }
+              if (!removeEntry) entries[write++] = entry;
             }
+            if (adapter.mutateResponse) entries.length = write;
           },
-          { count: filterInfo.count }
+          () => ({ count: filterInfo.count })
         );
-        finalizeResponseBatch(scopeName, response, data, batch, filterInfo, batchPerfMetrics, logPrefix);
+        finalizeResponseBatch(
+          filterState,
+          scopeName,
+          response,
+          data,
+          batch,
+          filterInfo,
+          batchPerfMetrics,
+          logPrefix,
+          adapter.mutateResponse
+        );
       })();
     };
-    const xhr_hook_callback_1 = (scopeName, request) => {
+    const hasNonFilterConsumers = () => {
+      for (const { consumerId } of host.consumers.values()) if (consumerId !== "filter") return true;
+      return false;
+    };
+    return (adapter, scopeName, request) => {
       const originResponse = request.response;
       request.response = (response) => {
         const processResponse = () =>
           DouYinPerformance.measure(
             `filter.response.${scopeName}.total`,
             () => {
-              const filterRules = state.getFilterRules(scopeName);
-              if (!filterRules.length) return;
+              const filterState = host.filterState;
+              const filterRules = filterState ? filterState.getFilterRules(scopeName) : [];
+              const shouldCollectOnly = filterRules.length === 0 && hasNonFilterConsumers();
+              if (!filterRules.length && !shouldCollectOnly) return;
               const data = parseResponseData(scopeName, response);
-              const aweme_list = data.aweme_list;
-              if (Array.isArray(aweme_list))
-                return processAwemeList(
-                  scopeName,
-                  "xhr_hook_callback_1",
-                  response,
-                  data,
-                  aweme_list,
-                  (item) => item || {},
-                  filterRules
-                );
+              const entries = adapter.getEntries(data);
+              if (!entries) return;
+              if (filterState && filterRules.length > 0)
+                return processAdapterResponse(filterState, adapter, scopeName, response, data, entries, filterRules);
+              collectEntriesToAwemeStore(adapter, scopeName, entries);
             },
             () => getSafeResponseMeta(scopeName, response.finalUrl)
           );
@@ -31271,573 +32489,161 @@
         return processResponse();
       };
     };
-    const xhr_hook_callback_2 = (scopeName, request) => {
-      request.response = (response) =>
-        DouYinPerformance.measure(
-          `filter.response.${scopeName}.total`,
-          () => {
-            const filterRules = state.getFilterRules(scopeName);
-            if (!filterRules.length) return;
-            const data = parseResponseData(scopeName, response);
-            const aweme_list = data.data;
-            if (Array.isArray(aweme_list))
-              return processAwemeList(
-                scopeName,
-                "xhr_hook_callback_2",
-                response,
-                data,
-                aweme_list,
-                (awemeItem) => {
-                  const awemeInfo = awemeItem["aweme"] || {};
-                  if (typeof awemeItem?.["cell_room"] === "object" && awemeItem?.["cell_room"] != null)
-                    awemeInfo["cell_room"] = awemeItem?.["cell_room"];
-                  return awemeInfo;
-                },
-                filterRules
-              );
-          },
-          () => getSafeResponseMeta(scopeName, response.finalUrl)
-        );
-    };
-    const xhr_hook_callback_3 = (scopeName, request) => {
-      request.response = (response) =>
-        DouYinPerformance.measure(
-          `filter.response.${scopeName}.total`,
-          () => {
-            const filterRules = state.getFilterRules(scopeName);
-            if (!filterRules.length) return;
-            const data = parseResponseData(scopeName, response);
-            const cards = data["cards"];
-            if (Array.isArray(cards))
-              return processAwemeList(
-                scopeName,
-                "xhr_hook_callback_3",
-                response,
-                data,
-                cards,
-                (awemeItem) =>
-                  DouYinPerformance.measure(
-                    `filter.response.${scopeName}.jsonParse`,
-                    () => utils.toJSON(awemeItem?.["aweme"] || "{}"),
-                    { nestedField: "cards.aweme" }
-                  ),
-                filterRules
-              );
-          },
-          () => getSafeResponseMeta(scopeName, response.finalUrl)
-        );
-    };
-    const xhr_hook_callback_4 = (scopeName, request) => {
-      request.response = (response) =>
-        DouYinPerformance.measure(
-          `filter.response.${scopeName}.total`,
-          () => {
-            const filterRules = state.getFilterRules(scopeName);
-            if (!filterRules.length) return;
-            const data = parseResponseData(scopeName, response);
-            const aweme_list = data["data"];
-            if (!Array.isArray(aweme_list)) return;
-            const batch = createNetworkAwemeInfoBatch();
-            const filterInfo = {
-              filter: 0,
-              count: aweme_list.length,
-            };
-            const batchPerfMetrics = DouYinPerformance.isEnabled()
-              ? createFilterBatchPerfMetrics(scopeName, filterRules.length, aweme_list.length)
-              : void 0;
-            if (!filterBase.hasAsyncHandler(filterRules)) {
-              DouYinPerformance.measure(
-                `filter.response.${scopeName}.awemeLoop`,
-                () => {
-                  for (let index = 0; index < aweme_list.length; index++) {
-                    const awemeItem = aweme_list[index];
-                    const awemeInfo = awemeItem["aweme_info"] || {};
-                    const awemeMixInfo = awemeItem?.["aweme_mix_info"];
-                    if (awemeInfo == null && typeof awemeMixInfo && awemeMixInfo != null) {
-                      const awemeMixInfoItems = awemeMixInfo?.["mix_items"];
-                      if (Array.isArray(awemeMixInfoItems)) {
-                        for (let mixIndex = 0; mixIndex < awemeMixInfoItems.length; mixIndex++) {
-                          const mixItem = awemeMixInfoItems[mixIndex];
-                          const filterResult = filterBase.checkAwemeInfoIsFilterSync(
-                            filterRules,
-                            mixItem,
-                            "network",
-                            false,
-                            scopeName,
-                            batchPerfMetrics
-                          );
-                          checkFilterCallBack(filterResult, batch);
-                          if (filterResult.isFilter) {
-                            filterInfo.filter++;
-                            filterBase.sendDislikeVideo(filterResult.matchedFilterRule, mixItem);
-                            filterBase.removeAweme(awemeMixInfoItems, mixIndex--);
-                          }
-                        }
-                        if (awemeMixInfoItems.length === 0) filterBase.removeAweme(aweme_list, index--);
-                      }
-                    } else {
-                      const filterResult = filterBase.checkAwemeInfoIsFilterSync(
-                        filterRules,
-                        awemeInfo,
-                        "network",
-                        false,
-                        scopeName,
-                        batchPerfMetrics
-                      );
-                      checkFilterCallBack(filterResult, batch);
-                      if (filterResult.isFilter) {
-                        filterInfo.filter++;
-                        filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-                        filterBase.removeAweme(aweme_list, index--);
-                      }
-                    }
-                  }
-                },
-                { count: filterInfo.count }
-              );
-              finalizeResponseBatch(
-                scopeName,
-                response,
-                data,
-                batch,
-                filterInfo,
-                batchPerfMetrics,
-                "xhr_hook_callback_4"
-              );
-              return;
-            }
-            return (async () => {
-              await DouYinPerformance.measure(
-                `filter.response.${scopeName}.awemeLoop`,
-                async () => {
-                  for (let index = 0; index < aweme_list.length; index++) {
-                    const awemeItem = aweme_list[index];
-                    const awemeInfo = awemeItem["aweme_info"] || {};
-                    const awemeMixInfo = awemeItem?.["aweme_mix_info"];
-                    if (awemeInfo == null && typeof awemeMixInfo && awemeMixInfo != null) {
-                      const awemeMixInfoItems = awemeMixInfo?.["mix_items"];
-                      if (Array.isArray(awemeMixInfoItems)) {
-                        for (let mixIndex = 0; mixIndex < awemeMixInfoItems.length; mixIndex++) {
-                          const mixItem = awemeMixInfoItems[mixIndex];
-                          if (batchPerfMetrics) batchPerfMetrics.awaitCount++;
-                          const filterResult = await filterBase.checkAwemeInfoIsFilter(
-                            filterRules,
-                            mixItem,
-                            "network",
-                            false,
-                            scopeName,
-                            batchPerfMetrics
-                          );
-                          checkFilterCallBack(filterResult, batch);
-                          if (filterResult.isFilter) {
-                            filterInfo.filter++;
-                            filterBase.sendDislikeVideo(filterResult.matchedFilterRule, mixItem);
-                            filterBase.removeAweme(awemeMixInfoItems, mixIndex--);
-                          }
-                        }
-                        if (awemeMixInfoItems.length === 0) filterBase.removeAweme(aweme_list, index--);
-                      }
-                    } else {
-                      if (batchPerfMetrics) batchPerfMetrics.awaitCount++;
-                      const filterResult = await filterBase.checkAwemeInfoIsFilter(
-                        filterRules,
-                        awemeInfo,
-                        "network",
-                        false,
-                        scopeName,
-                        batchPerfMetrics
-                      );
-                      checkFilterCallBack(filterResult, batch);
-                      if (filterResult.isFilter) {
-                        filterInfo.filter++;
-                        filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-                        filterBase.removeAweme(aweme_list, index--);
-                      }
-                    }
-                  }
-                },
-                { count: filterInfo.count }
-              );
-              finalizeResponseBatch(
-                scopeName,
-                response,
-                data,
-                batch,
-                filterInfo,
-                batchPerfMetrics,
-                "xhr_hook_callback_4"
-              );
-            })();
-          },
-          () => getSafeResponseMeta(scopeName, response.finalUrl)
-        );
-    };
-    const xhr_hook_callback_5 = (scopeName, request) => {
-      request.response = (response) =>
-        DouYinPerformance.measure(
-          `filter.response.${scopeName}.total`,
-          () => {
-            const filterRules = state.getFilterRules(scopeName);
-            if (!filterRules.length) return;
-            const data = parseResponseData(scopeName, response);
-            const awemeInfo = data["aweme_detail"];
-            if (typeof awemeInfo !== "object" || awemeInfo == null) return;
-            const batch = createNetworkAwemeInfoBatch();
-            const batchPerfMetrics = DouYinPerformance.isEnabled()
-              ? createFilterBatchPerfMetrics(scopeName, filterRules.length, 1)
-              : void 0;
-            if (!filterBase.hasAsyncHandler(filterRules)) {
-              const filterResult = DouYinPerformance.measure(
-                `filter.response.${scopeName}.awemeLoop`,
-                () =>
-                  filterBase.checkAwemeInfoIsFilterSync(
-                    filterRules,
-                    awemeInfo,
-                    "network",
-                    false,
-                    scopeName,
-                    batchPerfMetrics
-                  ),
-                { count: 1 }
-              );
-              checkFilterCallBack(filterResult, batch);
-              if (filterResult.isFilter) filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-              finalizeResponseBatch(
-                scopeName,
-                response,
-                data,
-                batch,
-                {
-                  count: 1,
-                  filter: filterResult.isFilter ? 1 : 0,
-                },
-                batchPerfMetrics,
-                void 0,
-                false
-              );
-              return;
-            }
-            return (async () => {
-              if (batchPerfMetrics) batchPerfMetrics.awaitCount++;
-              const filterResult = await DouYinPerformance.measure(
-                `filter.response.${scopeName}.awemeLoop`,
-                () =>
-                  filterBase.checkAwemeInfoIsFilter(
-                    filterRules,
-                    awemeInfo,
-                    "network",
-                    false,
-                    scopeName,
-                    batchPerfMetrics
-                  ),
-                { count: 1 }
-              );
-              checkFilterCallBack(filterResult, batch);
-              if (filterResult.isFilter) filterBase.sendDislikeVideo(filterResult.matchedFilterRule, awemeInfo);
-              finalizeResponseBatch(
-                scopeName,
-                response,
-                data,
-                batch,
-                {
-                  count: 1,
-                  filter: filterResult.isFilter ? 1 : 0,
-                },
-                batchPerfMetrics,
-                void 0,
-                false
-              );
-            })();
-          },
-          () => getSafeResponseMeta(scopeName, response.finalUrl)
-        );
-    };
-    const responseRouteList = [
-      {
-        scopeName: "xhr-tab",
-        pathPrefixes: ["/aweme/v1/web/tab/feed"],
-        registerResponse: xhr_hook_callback_1,
-      },
-      {
-        scopeName: "xhr-userHome",
-        pathPrefixes: ["/aweme/v1/web/aweme/post/"],
-        registerResponse: xhr_hook_callback_1,
-      },
-      {
-        scopeName: "xhr-mix",
-        pathPrefixes: ["/aweme/v1/web/mix/aweme/"],
-        registerResponse: xhr_hook_callback_1,
-      },
-      {
-        scopeName: "xhr-related",
-        pathPrefixes: ["/aweme/v1/web/aweme/related/"],
-        registerResponse: xhr_hook_callback_1,
-      },
-      {
-        scopeName: "xhr-follow",
-        pathPrefixes: ["/aweme/v1/web/follow/feed"],
-        registerResponse: xhr_hook_callback_2,
-      },
-      {
-        scopeName: "xhr-familiar",
-        pathPrefixes: ["/aweme/v1/web/familiar/feed"],
-        registerResponse: xhr_hook_callback_2,
-      },
-      {
-        scopeName: "xhr-module",
-        pathPrefixes: ["/aweme/v1/web/module/feed"],
-        registerResponse: xhr_hook_callback_3,
-      },
-      {
-        scopeName: "xhr-module",
-        pathPrefixes: ["/aweme/v2/web/module/feed"],
-        registerResponse: xhr_hook_callback_1,
-      },
-      {
-        scopeName: "xhr-search",
-        pathPrefixes: ["/aweme/v1/web/general/search/single/", "/aweme/v1/web/search/item/"],
-        registerResponse: xhr_hook_callback_4,
-      },
-      {
-        scopeName: "xhr-video",
-        pathPrefixes: ["/aweme/v1/web/aweme/detail/"],
-        registerResponse: xhr_hook_callback_5,
-      },
-    ];
-    const hookResult = DouYinNetWorkHook.ajaxHooker.hook((request) => {
-      const url = CommonUtil.fixUrl(request.url);
-      const urlInst = new URL(url);
-      const responseRoute = responseRouteList.find((route) =>
-        route.pathPrefixes.some((pathPrefix) => urlInst.pathname.startsWith(pathPrefix))
-      );
-      if (!responseRoute) return;
-      responseRoute.registerResponse(responseRoute.scopeName, request);
-    });
-    return () => {
-      hookResult.remove();
-    };
-  }
-  function addVideoFilterParseButton(options) {
-    const { state, getFilterRules, getRuleViewInstance, getTemplateData, showView } = options;
-    const filterBase = state.filterBase;
-    const onClick = async ($container) => {
-      const reactFiber = utils.getReactInstance($container)?.reactFiber;
-      const awemeInfo =
-        reactFiber?.return?.memoizedProps?.awemeInfo ||
-        reactFiber?.return?.return?.memoizedProps?.awemeInfo ||
-        reactFiber?.return?.memoizedProps?.originData;
-      if (awemeInfo == null) {
-        qmsg.error("未获取到awemeInfo信息");
-        return;
-      }
-      if (typeof awemeInfo !== "object") {
-        qmsg.error("获取到的awemeInfo信息不是对象");
-        return;
-      }
-      let transformAwemeInfo;
-      let isFromNetWork = false;
-      log.info("DOM上的的awemeInfo: ", awemeInfo);
-      const transformAwemeInfoWithDOM = filterBase.parseAwemeInfoDictData(awemeInfo, "dom", false);
-      log.info("DOM上解析出的transformAwemeInfo: ", transformAwemeInfoWithDOM);
-      if (
-        typeof transformAwemeInfoWithDOM.awemeId === "string" &&
-        state.networkAwemeInfoMap.has(transformAwemeInfoWithDOM.awemeId)
-      ) {
-        isFromNetWork = true;
-        const awemeInfoMapData = state.networkAwemeInfoMap.get(transformAwemeInfoWithDOM.awemeId);
-        transformAwemeInfo = awemeInfoMapData.transformAwemeInfo;
-        log.info(`网络请求的awemeInfo: `, awemeInfoMapData.awemeInfo);
-        log.info(`网络请求解析出的transformAwemeInfo: `, awemeInfoMapData.transformAwemeInfo);
-      } else transformAwemeInfo = transformAwemeInfoWithDOM;
-      let targetFilterOption = [];
-      let isHasMatchedRules = false;
-      if (
-        state.onlyShowFilteredVideo.value &&
-        state.isFilterAwemeInfoListWithOnlyShowFilteredVideo.has(transformAwemeInfo.awemeId)
-      ) {
-        isHasMatchedRules = true;
-        const matchedFilterOption = state.isFilterAwemeInfoListWithOnlyShowFilteredVideo.get(
-          transformAwemeInfo.awemeId
-        );
-        targetFilterOption = targetFilterOption.concat(matchedFilterOption);
-      } else {
-        const filterRules = getFilterRules();
-        const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "dom", true, "dom");
-        if (filterResult.matchedFilterRule.length) {
-          isHasMatchedRules = true;
-          targetFilterOption = targetFilterOption.concat(filterResult.matchedFilterRule);
-        } else {
-          isHasMatchedRules = false;
-          targetFilterOption = targetFilterOption.concat(filterResult.notMatchedFilterRule);
-        }
-      }
-      __pops__.confirm({
-        title: {
-          text: `视频awemeInfo（${isFromNetWork ? "NetWork" : "DOM"}）`,
-          position: "center",
-        },
-        content: {
-          text: JSON.stringify(transformAwemeInfo, null, 4).trim(),
-          html: false,
-        },
-        drag: true,
-        btn: {
-          merge: targetFilterOption.length ? true : false,
-          position: targetFilterOption.length ? "space-between" : "flex-end",
-          ok: {
-            enable: true,
-            text: "添加过滤规则",
-            callback: () => {
-              getRuleViewInstance().showEditView(false, getTemplateData());
-            },
-          },
-          cancel: {
-            enable: true,
-            text: "规则管理器",
-            callback: () => {
-              showView();
-            },
-          },
-          other: {
-            enable: Boolean(targetFilterOption.length),
-            text: `${isHasMatchedRules ? "" : "非"}命中的规则(${targetFilterOption.length})`,
-            type: isHasMatchedRules ? "xiaomi-primary" : "violet",
-            callback: () => {
-              getRuleViewInstance().showView((data) => {
-                const find = targetFilterOption.find((it) => {
-                  return data.uuid === it.uuid;
-                });
-                return Boolean(find);
-              });
-            },
-          },
-        },
-        mask: {
-          enable: true,
-          clickEvent: { toClose: true },
-        },
-        width: PanelUISize.setting.width,
-        height: PanelUISize.setting.height,
-        style: `
-				.pops-confirm-content p{
-					white-space: break-spaces;
-				}
-			`,
-      });
-    };
-    const createButton = (isDyPlayer) => {
-      const $btn = domUtils.createElement(isDyPlayer ? "dy-icon" : "xg-icon", {
-        className: "gm-video-filter-parse-btn",
-        innerHTML: `
-        <div class="xgplayer-icon ${isDyPlayer ? "douyin-player-icon" : ""}">
-          <span role="img" class="semi-icon semi-icon-default">
-            <svg
-              viewBox="0 0 32 32"
-              width="1em"
-              height="1em"
-              style="font-size: 32px"
-              xmlns="http://www.w3.org/2000/svg"
-              focusable="false"
-              fill="none">
-              <g>
-                <path
-                  stroke="null"
-                  fill="currentColor"
-                  d="m9.78829,8.17117l1.77477,0l0,1.73974l-1.77477,0l0,4.34935a1.77477,1.73974 0 0 1 -1.77477,1.73974a1.77477,1.73974 0 0 1 1.77477,1.73974l0,4.34935l1.77477,0l0,1.73974l-1.77477,0c-0.9495,-0.23486 -1.77477,-0.78288 -1.77477,-1.73974l0,-3.47948a1.77477,1.73974 0 0 0 -1.77477,-1.73974l-0.88739,0l0,-1.73974l0.88739,0a1.77477,1.73974 0 0 0 1.77477,-1.73974l0,-3.47948a1.77477,1.73974 0 0 1 1.77477,-1.73974m12.42342,0a1.77477,1.73974 0 0 1 1.77477,1.73974l0,3.47948a1.77477,1.73974 0 0 0 1.77477,1.73974l0.88739,0l0,1.73974l-0.88739,0a1.77477,1.73974 0 0 0 -1.77477,1.73974l0,3.47948a1.77477,1.73974 0 0 1 -1.77477,1.73974l-1.77477,0l0,-1.73974l1.77477,0l0,-4.34935a1.77477,1.73974 0 0 1 1.77477,-1.73974a1.77477,1.73974 0 0 1 -1.77477,-1.73974l0,-4.34935l-1.77477,0l0,-1.73974l1.77477,0m-6.21171,10.43844a0.88739,0.86987 0 0 1 0.88739,0.86987a0.88739,0.86987 0 0 1 -0.88739,0.86987a0.88739,0.86987 0 0 1 -0.88739,-0.86987a0.88739,0.86987 0 0 1 0.88739,-0.86987m-3.54955,0a0.88739,0.86987 0 0 1 0.88739,0.86987a0.88739,0.86987 0 0 1 -0.88739,0.86987a0.88739,0.86987 0 0 1 -0.88739,-0.86987a0.88739,0.86987 0 0 1 0.88739,-0.86987m7.0991,0a0.88739,0.86987 0 0 1 0.88739,0.86987a0.88739,0.86987 0 0 1 -0.88739,0.86987a0.88739,0.86987 0 0 1 -0.88739,-0.86987a0.88739,0.86987 0 0 1 0.88739,-0.86987z"
-                  clip-rule="evenodd"
-                  fill-rule="evenodd" />
-              </g>
-            </svg>
-          </span>
-        </div>
-        <div class="xg-tips">解析信息</div>
-				`,
-      });
-      if (isDyPlayer) {
-        $btn.querySelector(".xg-tips")?.remove();
-        const $icon = $btn.querySelector(".xgplayer-icon");
-        $btn.style.display = "flex";
-        $btn.style.alignItems = "center";
-        if ($icon) {
-          $icon.style.height = "auto";
-          $icon.style.lineHeight = "unset";
-        }
-      }
-      return $btn;
-    };
-    const ensureVideoParseButton = ($rightGrid, isDyPlayer, enableVideoDownloadBtn) => {
-      let $btn = $rightGrid.querySelector(".gm-video-filter-parse-btn");
-      if (!$btn) {
-        $btn = createButton(isDyPlayer);
-        domUtils.on($btn, "click", async (event) => {
-          domUtils.preventEvent(event);
-          const $basePlayerContainer = $rightGrid.closest(".basePlayerContainer");
-          if (!$basePlayerContainer) {
-            qmsg.error("获取.basePlayerContainer失败");
-            return;
-          }
-          await onClick($basePlayerContainer);
-        });
-      }
-      if (enableVideoDownloadBtn) {
-        const $downloadBtn = $rightGrid.querySelector(".gm-video-download-btn");
-        if ($downloadBtn) {
-          if ($downloadBtn.nextElementSibling !== $btn) domUtils.after($downloadBtn, $btn);
-        } else if (!$btn.parentElement) domUtils.prepend($rightGrid, $btn);
-      } else if ($rightGrid.firstElementChild !== $btn) domUtils.prepend($rightGrid, $btn);
-    };
-    const videoControlSelectors = [
-      ".basePlayerContainer xg-right-grid",
-      ".basePlayerContainer .douyin-player-controls-right",
-    ];
-    const liveControlSelectors = [
-      '[data-e2e="feed-live"] xg-right-grid',
-      '[data-e2e="feed-live"] .douyin-player-controls-right',
-    ];
-    const pendingHiddenLiveGrids = new Set();
-    const ensureLiveParseButton = ($xgRightGrid) => {
-      if (!$xgRightGrid.isConnected || $xgRightGrid.querySelector(".gm-video-filter-parse-btn")) {
-        pendingHiddenLiveGrids.delete($xgRightGrid);
-        return;
-      }
-      if (!utils.isVisible($xgRightGrid, false)) {
-        pendingHiddenLiveGrids.add($xgRightGrid);
-        return;
-      }
-      pendingHiddenLiveGrids.delete($xgRightGrid);
-      const $gmFilterParseBtn = createButton(false);
-      domUtils.on($gmFilterParseBtn, "click", async (event) => {
-        domUtils.preventEvent(event);
-        const $liveContainer = $xgRightGrid.closest('[data-e2e="feed-live"]');
-        if (!$liveContainer) {
-          qmsg.error(`未找到[data-e2e="feed-live"]`);
+  };
+  function registerNetworkAwemeConsumer(consumerId, options) {
+    const ajaxHooker = options?.ajaxHooker ?? DouYinNetWorkHook.ajaxHooker;
+    let host = pipelineHostsByHooker.get(ajaxHooker);
+    if (!host) {
+      host = {
+        consumers: new Map(),
+        filterState: null,
+        awemeStore: options?.awemeStore ?? douYinAwemeStore,
+        hookResult: null,
+      };
+      const registerAdapterResponse = createPipelineRunner(host);
+      host.hookResult = ajaxHooker.hook((request) => {
+        if (host.consumers.size === 0) return;
+        let urlInst;
+        try {
+          urlInst = new URL(CommonUtil.fixUrl(request.url));
+        } catch {
           return;
         }
-        await onClick($liveContainer);
+        const responseRoute = RESPONSE_ROUTE_LIST.find((route) =>
+          route.pathPrefixes.some((pathPrefix) => urlInst.pathname.startsWith(pathPrefix))
+        );
+        if (!responseRoute) return;
+        registerAdapterResponse(responseRoute.adapter, responseRoute.scopeName, request);
       });
-      domUtils.prepend($xgRightGrid, $gmFilterParseBtn);
+      pipelineHostsByHooker.set(ajaxHooker, host);
+    }
+    if (options?.awemeStore) host.awemeStore = options.awemeStore;
+    if (options?.filterState) host.filterState = options.filterState;
+    const token = Symbol(consumerId);
+    host.consumers.set(token, {
+      consumerId,
+      filterState: options?.filterState,
+    });
+    let cleaned = false;
+    return () => {
+      if (cleaned) return;
+      cleaned = true;
+      host.consumers.delete(token);
+      if (consumerId === "filter") {
+        let nextFilterState = null;
+        host.consumers.forEach((record) => {
+          if (record.consumerId === "filter" && record.filterState) nextFilterState = record.filterState;
+        });
+        host.filterState = nextFilterState;
+      }
+      if (host.consumers.size === 0) {
+        host.hookResult?.remove();
+        host.hookResult = null;
+        pipelineHostsByHooker.delete(ajaxHooker);
+      }
     };
-    const scanParseButtons = (batch) => {
+  }
+  function registerVideoFilterNetworkHook(
+    state = DouYinVideoFilterState,
+    ajaxHooker = DouYinNetWorkHook.ajaxHooker,
+    awemeStore = douYinAwemeStore
+  ) {
+    return registerNetworkAwemeConsumer("filter", {
+      filterState: state,
+      ajaxHooker,
+      awemeStore,
+    });
+  }
+  function showCompleteLikeCommentCollectShareCount() {
+    log.info(`显示点赞、评论、收藏、分享的具体数量`);
+    const unprocessedPlayerSelector = ".basePlayerContainer:not([data-show-full-count])";
+    const countIconSelectors = [
+      '[data-e2e="video-player-digg"]',
+      '[data-e2e="feed-comment-icon"]',
+      '[data-e2e="video-player-collect"]',
+      '[data-e2e="video-player-share"]',
+    ];
+    const updateCountText = ($el, value) => {
+      if (!$el) return;
+      const nextText = String(value ?? 0);
+      if (domUtils.text($el) !== nextText) domUtils.text($el, nextText);
+    };
+    const collectTargetContainers = (batch) => {
+      if (batch.isFullScan) return Array.from($$(".basePlayerContainer"));
+      const containerSet = new Set(DouYinMutationScheduler.collectElements(batch, unprocessedPlayerSelector));
+      DouYinMutationScheduler.collectElements(batch, countIconSelectors).forEach(($icon) => {
+        const $container = $icon.closest(".basePlayerContainer");
+        if ($container) containerSet.add($container);
+      });
+      if (
+        DouYinRouter.isVideo() &&
+        DouYinMutationScheduler.collectElements(batch, '[data-e2e="detail-video-info"]').length > 0
+      )
+        $$(".basePlayerContainer").forEach(($container) => {
+          containerSet.add($container);
+        });
+      return Array.from(containerSet);
+    };
+    const scanFullCounts = (batch) => {
       let candidateCount = 0;
       DouYinPerformance.measure(
-        "filter.parseButton.scan",
+        "player.showFullCounts.scan",
         () => {
           if (DouYinRouter.isLive()) return;
-          const enableVideoDownloadBtn = Boolean(Panel.getValue("dy-video-downloader-addDownloadButton"));
-          const videoRightGrids = DouYinMutationScheduler.collectElements(batch, videoControlSelectors);
-          videoRightGrids.forEach(($rightGrid) => {
-            const isDyPlayer = $rightGrid.classList.contains("douyin-player-controls-right");
-            ensureVideoParseButton($rightGrid, isDyPlayer, enableVideoDownloadBtn);
+          const $containers = collectTargetContainers(batch);
+          candidateCount = $containers.length;
+          $containers.forEach(($basePlayerContainer) => {
+            const awemeInfo = extractAwemeInfoFromElement($basePlayerContainer);
+            if (!awemeInfo) return;
+            let counts;
+            const domAwemeId = awemeInfo.awemeId;
+            const networkStats =
+              typeof domAwemeId === "string" ? douYinAwemeStore.getStatsProjection(domAwemeId) : void 0;
+            if (networkStats) counts = networkStats;
+            else
+              counts = {
+                diggCount: awemeInfo.stats?.diggCount ?? 0,
+                commentCount: awemeInfo.stats?.commentCount ?? 0,
+                collectCount: awemeInfo.stats?.collectCount ?? 0,
+                shareCount: awemeInfo.stats?.shareCount ?? 0,
+              };
+            let $digg, $comment, $collect, $share;
+            if (DouYinRouter.isVideo()) {
+              $digg = $(
+                '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(1) > span:not(:has(>*))'
+              );
+              $comment = $(
+                '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(2) > span:not(:has(>*))'
+              );
+              $collect = $(
+                '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(3) > span:not(:has(>*))'
+              );
+              $share = $(
+                '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(4) > span:not(:has(>*))'
+              );
+            } else {
+              $digg = $basePlayerContainer.querySelector(
+                '[data-e2e="video-player-digg"] > div:last-child:not(:has(>*))'
+              );
+              $comment = $basePlayerContainer.querySelector(
+                '[data-e2e="feed-comment-icon"] > div:last-child:not(:has(>*))'
+              );
+              $collect = $basePlayerContainer.querySelector(
+                '[data-e2e="video-player-collect"] > div:last-child:not(:has(>*))'
+              );
+              $share = $basePlayerContainer.querySelector(
+                '[data-e2e="video-player-share"] > div:last-child:not(:has(>*))'
+              );
+            }
+            if (!$digg && !$comment && !$collect && !$share) return;
+            const processedMark = typeof domAwemeId === "string" && domAwemeId ? domAwemeId : "true";
+            if ($basePlayerContainer.getAttribute("data-show-full-count") !== processedMark)
+              $basePlayerContainer.setAttribute("data-show-full-count", processedMark);
+            updateCountText($digg, counts.diggCount);
+            updateCountText($comment, counts.commentCount);
+            updateCountText($collect, counts.collectCount);
+            updateCountText($share, counts.shareCount);
           });
-          if (pendingHiddenLiveGrids.size > 0)
-            Array.from(pendingHiddenLiveGrids).forEach(($grid) => {
-              ensureLiveParseButton($grid);
-            });
-          const liveRightGrids = DouYinMutationScheduler.collectElements(batch, liveControlSelectors);
-          liveRightGrids.forEach(($xgRightGrid) => {
-            ensureLiveParseButton($xgRightGrid);
-          });
-          candidateCount = videoRightGrids.length + liveRightGrids.length;
         },
         () => ({
           pathname: window.location.pathname,
@@ -31846,83 +32652,30 @@
         })
       );
     };
+    const stopNetworkCollector = registerNetworkAwemeConsumer("counts");
     const stopObserver = DouYinMutationScheduler.register({
-      id: "filter.parseButton",
-      scope: "filter",
+      id: "player.showFullCounts",
+      scope: "player",
       target: document,
       config: {
         subtree: true,
         childList: true,
       },
-      mutationSelectors: [
-        ".basePlayerContainer xg-right-grid",
-        '[data-e2e="feed-live"] xg-right-grid',
-        ".douyin-player-controls-right",
-      ],
+      mutationSelectors: [".basePlayerContainer", '[data-e2e="detail-video-info"]'],
       immediate: true,
-      minIntervalMs: 100,
+      minIntervalMs: 150,
       priority: "idle",
-      run: scanParseButtons,
+      run: scanFullCounts,
       meta: () => ({ pathname: window.location.pathname }),
     });
-    return [
-      addStyle(`
-      xg-icon .xg-tips,
-      [data-e2e="living-container"] .gm-video-filter-parse-btn{
-        display: none;
-      }
-			.basePlayerContainer .gm-video-filter-parse-btn{
-				margin-left: 4px;
-			}
-			.basePlayerContainer .gm-video-filter-parse-btn .semi-icon{
-				display: flex;
-				justify-content: center;
-				align-items: center;
-			}
-      /* 修复搜索结果单列页面 解析按钮的高度错位 */
-      .searchControl33px .xg-right-grid xg-icon.gm-video-filter-parse-btn span svg{
-				transform: translateY(-6px) !important;
-			}`),
-      () => {
-        pendingHiddenLiveGrids.clear();
-        domUtils.remove(".gm-video-filter-parse-btn");
-        stopObserver();
-      },
-    ];
-  }
-  var UIButton = function (
-    text,
-    description,
-    buttonText,
-    buttonIcon,
-    buttonIsRightIcon,
-    buttonIconIsLoading,
-    buttonType,
-    clickCallBack,
-    afterAddToUListCallBack,
-    disable
-  ) {
-    const result = {
-      text,
-      type: "button",
-      attributes: {},
-      props: {},
-      description,
-      buttonIcon,
-      buttonIsRightIcon,
-      buttonIconIsLoading,
-      buttonType,
-      buttonText,
-      callback(event) {
-        if (typeof clickCallBack === "function") clickCallBack(event);
-      },
-      afterAddToUListCallBack,
+    return () => {
+      stopNetworkCollector();
+      stopObserver();
+      $$(".basePlayerContainer[data-show-full-count]").forEach(($el) => {
+        $el.removeAttribute("data-show-full-count");
+      });
     };
-    Reflect.set(result.attributes, ATTRIBUTE_INIT, () => {
-      result.disable = Boolean(typeof disable === "function" ? disable() : disable);
-    });
-    return result;
-  };
+  }
   var ShortCut = class ShortCut {
     static #waitPressCount = 0;
     KEY = "short-cut";
@@ -32213,1884 +32966,230 @@
         this.#data.currentWaitEnterPressInstanceHandler();
     }
   };
-  var UIButtonShortCut = function (
-    text,
-    description,
-    key,
-    defaultValue,
-    defaultButtonText,
-    buttonType = "default",
-    shortCut,
-    afterEnterShortCutCallBack
-  ) {
-    const __defaultButtonText = typeof defaultButtonText === "function" ? defaultButtonText() : defaultButtonText;
-    if (typeof defaultValue === "object" && defaultValue != null) shortCut.initConfig(key, defaultValue);
-    const getButtonText = () => {
-      return shortCut.getShowText(key, __defaultButtonText);
-    };
-    const result = UIButton(text, description, getButtonText, "keyboard", false, false, buttonType, async (event) => {
-      if (event instanceof PointerEvent && event.x === 0 && event.y === 0) return;
-      const $btn = event.target.closest(".pops-panel-button")?.querySelector("span");
-      if (shortCut.isWaitKeyboardPress()) {
-        qmsg.warning("请先执行当前的录入操作");
-        return;
+  var DouYinVideoPlayerShortcutRegistry = {
+    shortCut: new ShortCut("video-short-cut"),
+    rateMap: ["0.75", "1", "1.25", "1.5", "1.75", "2", "3"],
+    hasOption(key) {
+      return this.shortCut.hasOption(key);
+    },
+    getShowText(key, defaultValue = "") {
+      return this.shortCut.getShowText(key, defaultValue);
+    },
+  };
+  var VIDEO_CONTROL_SELECTORS = [
+    ".basePlayerContainer xg-right-grid",
+    ".basePlayerContainer .douyin-player-controls-right",
+  ];
+  var LIVE_CONTROL_SELECTORS = [
+    '[data-e2e="feed-live"] xg-right-grid',
+    '[data-e2e="feed-live"] .douyin-player-controls-right',
+  ];
+  var CONTROL_WAKE_SELECTORS = [
+    ".basePlayerContainer xg-right-grid",
+    '[data-e2e="feed-live"] xg-right-grid',
+    ".douyin-player-controls-right",
+  ];
+  var extensions = new Map();
+  var pendingHiddenLiveGrids = new Set();
+  var sortedExtensionsCache = [];
+  var hasLiveExtensionCache = false;
+  var stopObserver = null;
+  var liveVisibilityObserver = null;
+  var clearPendingHiddenLiveGrids = () => {
+    pendingHiddenLiveGrids.clear();
+    liveVisibilityObserver?.disconnect();
+    liveVisibilityObserver = null;
+  };
+  var pruneDisconnectedHiddenLiveGrids = () => {
+    if (pendingHiddenLiveGrids.size === 0) return;
+    pendingHiddenLiveGrids.forEach(($grid) => {
+      if (!$grid.isConnected) {
+        pendingHiddenLiveGrids.delete($grid);
+        liveVisibilityObserver?.unobserve($grid);
       }
-      if (shortCut.hasOptionValue(key)) {
-        shortCut.emptyOption(key);
-        qmsg.success("清空快捷键");
-      } else {
-        const $loading = qmsg.loading("请按下快捷键...", {
-          showClose: true,
-          onClose() {
-            shortCut.cancelEnterShortcutKeys();
-          },
-        });
-        const {
-          status,
-          canceled,
-          option,
-          key: isUsedKey,
-          localConflictOptions,
-        } = await shortCut.enterShortcutKeys(key);
-        $loading.close();
-        if (canceled) return;
-        if (status) {
-          if (typeof afterEnterShortCutCallBack === "function") {
-            const flag = await afterEnterShortCutCallBack(option, shortCut);
-            if (typeof flag === "boolean" && !flag) {
-              shortCut.deleteOption(key);
-              return;
-            }
+    });
+    if (pendingHiddenLiveGrids.size === 0 && liveVisibilityObserver) {
+      liveVisibilityObserver.disconnect();
+      liveVisibilityObserver = null;
+    }
+  };
+  var ensureLiveVisibilityObserver = () => {
+    if (liveVisibilityObserver || typeof IntersectionObserver === "undefined") return liveVisibilityObserver;
+    liveVisibilityObserver = new IntersectionObserver((entries) => {
+      for (let index = 0; index < entries.length; index++) {
+        const entry = entries[index];
+        const $grid = entry.target;
+        if (!$grid.isConnected) {
+          pendingHiddenLiveGrids.delete($grid);
+          liveVisibilityObserver?.unobserve($grid);
+          continue;
+        }
+        if (entry.isIntersecting && !DouYinRouter.isLive() && hasLiveExtensionCache)
+          mountExtensionsOnRoot($grid, "live");
+      }
+      if (pendingHiddenLiveGrids.size === 0 && liveVisibilityObserver) {
+        liveVisibilityObserver.disconnect();
+        liveVisibilityObserver = null;
+      }
+    });
+    return liveVisibilityObserver;
+  };
+  var refreshExtensionCache = () => {
+    sortedExtensionsCache = Array.from(extensions.values()).sort((a, b) => a.order - b.order);
+    hasLiveExtensionCache = sortedExtensionsCache.some((ext) => (ext.targetKinds ?? ["video"]).includes("live"));
+    if (!hasLiveExtensionCache) clearPendingHiddenLiveGrids();
+  };
+  var mountExtensionsOnRoot = (controlsRoot, targetKind) => {
+    if (!controlsRoot.isConnected) {
+      pendingHiddenLiveGrids.delete(controlsRoot);
+      liveVisibilityObserver?.unobserve(controlsRoot);
+      return 0;
+    }
+    if (targetKind === "live" && !utils.isVisible(controlsRoot, false)) {
+      if (!pendingHiddenLiveGrids.has(controlsRoot)) {
+        pendingHiddenLiveGrids.add(controlsRoot);
+        ensureLiveVisibilityObserver()?.observe(controlsRoot);
+      }
+      return 0;
+    }
+    if (pendingHiddenLiveGrids.delete(controlsRoot)) liveVisibilityObserver?.unobserve(controlsRoot);
+    const isDyPlayer = controlsRoot.classList.contains("douyin-player-controls-right");
+    const context = {
+      controlsRoot,
+      playerRoot:
+        targetKind === "live"
+          ? controlsRoot.closest('[data-e2e="feed-live"]')
+          : controlsRoot.closest(".basePlayerContainer"),
+      isDyPlayer,
+      targetKind,
+    };
+    const mountedElements = [];
+    for (let index = 0; index < sortedExtensionsCache.length; index++) {
+      const ext = sortedExtensionsCache[index];
+      if (!(ext.targetKinds ?? ["video"]).includes(targetKind)) continue;
+      const mounted = ext.mount(context);
+      if (mounted) mountedElements.push(mounted);
+    }
+    let previous = null;
+    for (let index = 0; index < mountedElements.length; index++) {
+      const $el = mountedElements[index];
+      if (previous == null) {
+        if (controlsRoot.firstElementChild !== $el) controlsRoot.prepend($el);
+      } else if (previous.nextElementSibling !== $el) previous.after($el);
+      previous = $el;
+    }
+    return mountedElements.length;
+  };
+  var scanControlExtensions = (batch) => {
+    let candidateCount = 0;
+    let mountedCount = 0;
+    DouYinPerformance.measure(
+      "player.controlExtensions.scan",
+      () => {
+        pruneDisconnectedHiddenLiveGrids();
+        if (DouYinRouter.isLive() || sortedExtensionsCache.length === 0) return;
+        const videoRightGrids = DouYinMutationScheduler.collectElements(batch, VIDEO_CONTROL_SELECTORS);
+        for (let index = 0; index < videoRightGrids.length; index++)
+          mountedCount += mountExtensionsOnRoot(videoRightGrids[index], "video");
+        candidateCount += videoRightGrids.length;
+        if (hasLiveExtensionCache) {
+          const processedLiveGrids = new Set();
+          if (pendingHiddenLiveGrids.size > 0)
+            Array.from(pendingHiddenLiveGrids).forEach(($grid) => {
+              processedLiveGrids.add($grid);
+              mountedCount += mountExtensionsOnRoot($grid, "live");
+            });
+          const liveRightGrids = DouYinMutationScheduler.collectElements(batch, LIVE_CONTROL_SELECTORS);
+          for (let index = 0; index < liveRightGrids.length; index++) {
+            const $grid = liveRightGrids[index];
+            if (processedLiveGrids.has($grid)) continue;
+            processedLiveGrids.add($grid);
+            mountedCount += mountExtensionsOnRoot($grid, "live");
           }
-          log.success("录入快捷键", option);
-          qmsg.success("录入成功");
-        } else {
-          const conflictKeyText = localConflictOptions.map((item) => item.key).join("、") || isUsedKey;
-          qmsg.error(`快捷键 ${shortCut.translateKeyboardValueToButtonText(option)} 已被 ${conflictKeyText} 占用`);
-        }
-      }
-      domUtils.html($btn, getButtonText());
-    });
-    result.attributes = {};
-    Reflect.set(result.attributes, ATTRIBUTE_INIT, () => {
-      return false;
-    });
-    return result;
-  };
-  var UIOwn = function (createLIElement, initConfig, searchConfig, attr, props, afterAddToUListCallBack) {
-    const result = {
-      type: "own",
-      attributes: attr || {},
-      props: props || {},
-      createLIElement,
-      afterAddToUListCallBack,
-    };
-    if (typeof initConfig === "object" && initConfig !== null && Object.keys(initConfig).length > 0)
-      Reflect.set(result.attributes, ATTRIBUTE_INIT_MORE_VALUE, initConfig);
-    else Reflect.set(result.attributes, ATTRIBUTE_INIT, () => false);
-    if (typeof searchConfig === "object" && searchConfig !== null)
-      Reflect.set(result.attributes, ATTRIBUTE_PLUGIN_SEARCH_CONFIG, searchConfig);
-    return result;
-  };
-  var UISelect = function (text, key, defaultValue, data, selectCallBack, description, valueChangeCallBack) {
-    const result = {
-      text,
-      type: "select",
-      description,
-      attributes: {},
-      props: {},
-      getValue() {
-        return this.props[PROPS_STORAGE_API].get(key, defaultValue);
-      },
-      callback(isSelectedInfo) {
-        if (isSelectedInfo == null) return;
-        const value = isSelectedInfo.value;
-        log.info(`选择：${isSelectedInfo.text}`);
-        if (typeof selectCallBack === "function") {
-          if (selectCallBack(isSelectedInfo)) return;
-        }
-        this.props[PROPS_STORAGE_API].set(key, value);
-        if (typeof valueChangeCallBack === "function") valueChangeCallBack(isSelectedInfo);
-      },
-      data,
-    };
-    Reflect.set(result.attributes, ATTRIBUTE_KEY, key);
-    Reflect.set(result.attributes, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
-    PanelComponents.initComponentsStorageApi("select", result, {
-      get(key, defaultValue) {
-        return Panel.getValue(key, defaultValue);
-      },
-      set(key, value) {
-        Panel.setValue(key, value);
-      },
-    });
-    return result;
-  };
-  var UISelectMultiple = function (
-    text,
-    key,
-    defaultValue,
-    data,
-    selectCallBack,
-    description,
-    placeholder = "请至少选择一个选项",
-    selectConfirmDialogDetails,
-    valueChangeCallBack
-  ) {
-    let selectData = [];
-    if (typeof data === "function") selectData = data();
-    else selectData = data;
-    const result = {
-      text,
-      type: "select-multiple",
-      description,
-      placeholder,
-      attributes: {},
-      props: {},
-      getValue() {
-        return this.props[PROPS_STORAGE_API].get(key, defaultValue);
-      },
-      selectConfirmDialogConfig: selectConfirmDialogDetails,
-      callback(selectInfo) {
-        const storageApiValue = this.props[PROPS_STORAGE_API];
-        const value = [];
-        selectInfo.forEach((selectedInfo) => {
-          value.push(selectedInfo.value);
-        });
-        log.info(`多选-选择：`, value);
-        if (typeof selectCallBack === "function") {
-          if (selectCallBack(selectInfo)) return;
-        }
-        storageApiValue.set(key, value);
-        if (typeof valueChangeCallBack === "function") valueChangeCallBack(selectInfo);
-      },
-      data: selectData,
-    };
-    Reflect.set(result.attributes, ATTRIBUTE_KEY, key);
-    Reflect.set(result.attributes, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
-    PanelComponents.initComponentsStorageApi("select-multiple", result, {
-      get(key, defaultValue) {
-        return Panel.getValue(key, defaultValue);
-      },
-      set(key, value) {
-        Panel.setValue(key, value);
-      },
-    });
-    return result;
-  };
-  var UISlider = function (
-    text,
-    key,
-    defaultValue,
-    min,
-    max,
-    changeCallback,
-    getToolTipContent,
-    description,
-    step,
-    valueChangeCallBack
-  ) {
-    const result = {
-      text,
-      type: "slider",
-      description,
-      attributes: {},
-      props: {},
-      getValue() {
-        return this.props[PROPS_STORAGE_API].get(key, defaultValue);
-      },
-      getToolTipContent(value) {
-        if (typeof getToolTipContent === "function") return getToolTipContent(value);
-        else return `${value}`;
-      },
-      callback(event, value) {
-        if (typeof changeCallback === "function") {
-          if (changeCallback(event, value)) return;
-        }
-        this.props[PROPS_STORAGE_API].set(key, value);
-        if (typeof valueChangeCallBack === "function") valueChangeCallBack(event, value);
-      },
-      min,
-      max,
-      step,
-    };
-    Reflect.set(result.attributes, ATTRIBUTE_KEY, key);
-    Reflect.set(result.attributes, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
-    PanelComponents.initComponentsStorageApi("slider", result, {
-      get(key, defaultValue) {
-        return Panel.getValue(key, defaultValue);
-      },
-      set(key, value) {
-        Panel.setValue(key, value);
-      },
-    });
-    return result;
-  };
-  var UISwitch = function (
-    text,
-    key,
-    defaultValue = false,
-    clickCallBack,
-    description,
-    afterAddToUListCallBack,
-    disabled,
-    valueChangeCallBack,
-    shortCutOption
-  ) {
-    if (shortCutOption && typeof shortCutOption.defaultValue === "object" && shortCutOption.defaultValue != null) {
-      const shortCutKey = shortCutOption.key ?? key;
-      shortCutOption.handler.add({
-        key: shortCutKey,
-        name: text,
-      });
-      shortCutOption.handler.shortCut.initConfig(shortCutKey, shortCutOption.defaultValue);
-    }
-    const result = {
-      text,
-      type: "switch",
-      description,
-      disabled,
-      attributes: {},
-      props: {},
-      getValue() {
-        return this.props[PROPS_STORAGE_API].get(key, defaultValue);
-      },
-      callback(event, __value) {
-        const value = Boolean(__value);
-        log.success(`${value ? "开启" : "关闭"} ${text}`);
-        if (typeof clickCallBack === "function") {
-          if (clickCallBack(event, value)) return;
-        }
-        this.props[PROPS_STORAGE_API].set(key, value);
-        if (typeof valueChangeCallBack === "function") valueChangeCallBack(event, value);
-      },
-      afterAddToUListCallBack: (...args) => {
-        afterAddToUListCallBack?.(...args);
-        if (shortCutOption) {
-          const shortCut = shortCutOption.handler.shortCut;
-          const shortCutKey = shortCutOption.key ?? key;
-          const [_, container] = args;
-          const $leftMainText = container.target?.querySelector(".pops-panel-item-left-main-text");
-          if (!$leftMainText) return;
-          const renderKeyboard = () => {
-            const tooltipShowText = shortCutOption.handler.shortCut.getShowText(shortCutKey, "暂未录入快捷键");
-            const $wrapper = domUtils.createElement(
-              "div",
-              {
-                className: "pops-switch-shortcut-wrapper",
-                innerHTML: `
-              <i class="pops-bottom-icon" is-loading="false">
-                <svg viewBox="0 0 1123 1024" xmlns="http://www.w3.org/2000/svg" data-type="keyboard">
-                  <path d="M1014.122186 1024H109.753483A109.753483 109.753483 0 0 1 0 914.246517V392.917471a109.753483 109.753483 0 0 1 109.753483-109.753484h904.368703a109.753483 109.753483 0 0 1 109.753484 109.753484v521.329046a109.753483 109.753483 0 0 1-109.753484 109.753483zM109.753483 370.966774a21.950697 21.950697 0 0 0-21.950696 21.950697v521.329046a21.950697 21.950697 0 0 0 21.950696 21.950696h904.368703a21.950697 21.950697 0 0 0 21.950697-21.950696V392.917471a21.950697 21.950697 0 0 0-21.950697-21.950697z"></path>
-                  <path d="M687.056806 891.198285H307.309753a43.901393 43.901393 0 0 1 0-87.802787h379.747053a43.901393 43.901393 0 0 1 0 87.802787zM175.605573 803.395498a43.901393 43.901393 0 1 0 43.901394 43.901394 43.901393 43.901393 0 0 0-43.901394-43.901394zM432.428725 414.868167a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM561.937835 414.868167a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM690.349411 414.868167a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM818.760986 414.868167a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM947.172562 414.868167a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM175.605573 546.572347a43.901393 43.901393 0 1 0 43.901394 43.901394 43.901393 43.901393 0 0 0-43.901394-43.901394zM304.017149 546.572347a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM432.428725 546.572347a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM561.937835 546.572347a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM690.349411 546.572347a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM818.760986 546.572347a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM818.760986 803.395498a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM175.605573 678.276527a43.901393 43.901393 0 1 0 43.901394 43.901394 43.901393 43.901393 0 0 0-43.901394-43.901394zM304.017149 678.276527a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM432.428725 678.276527a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM561.937835 678.276527a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM948.270096 803.395498a43.901393 43.901393 0 1 0 43.901394 43.901394 43.901393 43.901393 0 0 0-43.901394-43.901394z"></path>
-                  <path d="M881.320472 766.079314H689.251876a43.901393 43.901393 0 0 1 0-87.802787h192.068596a21.950697 21.950697 0 0 0 21.950696-21.950696v-65.85209a43.901393 43.901393 0 0 1 87.802787 0v65.85209a109.753483 109.753483 0 0 1-109.753483 109.753483zM305.114684 502.670954H175.605573a43.901393 43.901393 0 0 1 0-87.802787h129.509111a43.901393 43.901393 0 0 1 0 87.802787zM563.03537 365.4791a43.901393 43.901393 0 0 1-43.901394-43.901394v-105.363344A109.753483 109.753483 0 0 1 628.88746 106.460879h61.461951a21.950697 21.950697 0 0 0 21.950696-21.950697V43.901393a43.901393 43.901393 0 0 1 87.802787 0v40.608789a109.753483 109.753483 0 0 1-109.753483 109.753484h-61.461951a21.950697 21.950697 0 0 0-21.950697 21.950696v105.363344a43.901393 43.901393 0 0 1-43.901393 43.901394z"></path>
-                </svg>
-              </i>
-            `,
-              },
-              { style: "margin-right: 5px;display: inline-flex;" }
-            );
-            const $icon = $wrapper.querySelector(".pops-bottom-icon");
-            domUtils.on(
-              $icon,
-              "click",
-              function (evt) {
-                shortCutOption.handler.shortCut.deleteOption(shortCutKey);
-                $tooltip.toolTip.offEvent();
-                $tooltip.toolTip.close();
-                $tooltip.toolTip.destory();
-                $wrapper.remove();
-              },
-              { once: true }
-            );
-            const $tooltip = __pops__.tooltip({
-              $target: $icon,
-              content: () => {
-                return tooltipShowText;
-              },
-              className: "github-tooltip",
-              isFixed: true,
-              only: true,
-            });
-            domUtils.empty($leftMainText);
-            domUtils.append($leftMainText, $wrapper, text);
-          };
-          __pops__.rightClickMenu({
-            $target: $leftMainText,
-            only: true,
-            data: [
-              {
-                text: () => {
-                  if (shortCutOption.handler.shortCut.hasOption(shortCutKey)) return "修改快捷键";
-                  else return "添加快捷键";
-                },
-                icon: __pops__.config.iconSVG.keyboard,
-                callback(clickEvent, contextMenuEvent, $li, $listenerRootNode) {
-                  if (shortCut.isWaitKeyboardPress()) {
-                    qmsg.warning("请先执行当前的录入操作");
-                    return;
-                  }
-                  const $loading = qmsg.loading("请按下快捷键...", {
-                    showClose: true,
-                    onClose() {
-                      shortCut.cancelEnterShortcutKeys();
-                    },
-                  });
-                  shortCut
-                    .enterShortcutKeys(shortCutKey)
-                    .then(({ status, canceled, option, key: isUsedKey, localConflictOptions }) => {
-                      $loading.close();
-                      if (canceled) return;
-                      if (status) {
-                        log.success("录入快捷键", option);
-                        qmsg.success("录入成功");
-                        renderKeyboard();
-                      } else {
-                        const conflictKeyText = localConflictOptions.map((item) => item.key).join("、") || isUsedKey;
-                        qmsg.error(
-                          `快捷键 ${shortCut.translateKeyboardValueToButtonText(option)} 已被 ${conflictKeyText} 占用`
-                        );
-                      }
-                    });
-                },
-              },
-            ],
-          });
-          if (!shortCut.hasOption(shortCutKey)) return;
-          renderKeyboard();
+          candidateCount += liveRightGrids.length;
         }
       },
-    };
-    Reflect.set(result.attributes, ATTRIBUTE_KEY, key);
-    Reflect.set(result.attributes, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
-    PanelComponents.initComponentsStorageApi("switch", result, {
-      get(key, defaultValue) {
-        return Panel.getValue(key, defaultValue);
-      },
-      set(key, value) {
-        Panel.setValue(key, value);
-      },
-    });
-    return result;
+      () => ({
+        pathname: window.location.pathname,
+        extensionCount: sortedExtensionsCache.length,
+        candidateCount,
+        mountedCount,
+        isFullScan: batch.isFullScan,
+      })
+    );
   };
-  var UITextArea = function (
-    text,
-    key,
-    defaultValue,
-    description,
-    changeCallback,
-    placeholder = "",
-    disabled,
-    valueChangeCallBack
-  ) {
-    const result = {
-      text,
-      type: "textarea",
-      attributes: {},
-      props: {},
-      description,
-      placeholder,
-      disabled,
-      getValue() {
-        const value = this.props[PROPS_STORAGE_API].get(key, defaultValue);
-        if (Array.isArray(value)) return value.join("\n");
-        return value;
-      },
-      callback(event, value) {
-        if (typeof changeCallback === "function") {
-          if (changeCallback(event, value)) return;
-        }
-        this.props[PROPS_STORAGE_API].set(key, value);
-        if (typeof valueChangeCallBack === "function") valueChangeCallBack(event, value);
-      },
-    };
-    Reflect.set(result.attributes, ATTRIBUTE_KEY, key);
-    Reflect.set(result.attributes, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
-    PanelComponents.initComponentsStorageApi("switch", result, {
-      get(key, defaultValue) {
-        return Panel.getValue(key, defaultValue);
-      },
-      set(key, value) {
-        Panel.setValue(key, value);
-      },
-    });
-    return result;
-  };
-  var PanelComponents = {
-    $data: {
-      __storeApiFn: null,
-      get storeApiValue() {
-        if (!this.__storeApiFn) this.__storeApiFn = new utils$1.Dictionary();
-        return this.__storeApiFn;
-      },
-    },
-    getStorageApi(type) {
-      if (!this.hasStorageApi(type)) return;
-      return this.$data.storeApiValue.get(type);
-    },
-    hasStorageApi(type) {
-      return this.$data.storeApiValue.has(type);
-    },
-    setStorageApi(type, storageApiValue) {
-      this.$data.storeApiValue.set(type, storageApiValue);
-    },
-    initComponentsStorageApi(type, config, storageApiValue) {
-      let propsStorageApi;
-      if (this.hasStorageApi(type)) propsStorageApi = this.getStorageApi(type);
-      else propsStorageApi = storageApiValue;
-      this.setComponentsStorageApiProperty(config, propsStorageApi);
-    },
-    setComponentsStorageApiProperty(config, storageApiValue) {
-      Reflect.set(config.props, PROPS_STORAGE_API, storageApiValue);
-    },
-  };
-  var UIInput = function (
-    text,
-    key,
-    defaultValue,
-    description,
-    changeCallback,
-    placeholder = "",
-    inputType = "text",
-    afterAddToUListCallBack,
-    valueChangeCallback
-  ) {
-    const result = {
-      text,
-      type: "input",
-      inputType,
-      attributes: {},
-      props: {},
-      description,
-      placeholder,
-      afterAddToUListCallBack,
-      getValue() {
-        return this.props[PROPS_STORAGE_API].get(key, defaultValue);
-      },
-      callback(event, value) {
-        const isValid = event.target.validity.valid;
-        if (typeof changeCallback === "function") {
-          if (changeCallback(event, value, isValid)) return;
-        }
-        this.props[PROPS_STORAGE_API].set(key, value);
-        if (typeof valueChangeCallback === "function") valueChangeCallback(event, value, isValid);
-      },
-    };
-    Reflect.set(result.attributes, ATTRIBUTE_KEY, key);
-    Reflect.set(result.attributes, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
-    PanelComponents.initComponentsStorageApi("input", result, {
-      get(key, defaultValue) {
-        return Panel.getValue(key, defaultValue);
-      },
-      set(key, value) {
-        Panel.setValue(key, value);
-      },
-    });
-    return result;
-  };
-  var RuleEditView = class {
-    option;
-    constructor(option) {
-      this.option = option;
-    }
-    async showView() {
-      const $dialog = __pops__.confirm({
-        title: {
-          text: this.option.title,
-          position: "center",
-        },
-        content: {
-          text: `
-        <form class="rule-form-container" onsubmit="return false">
-            <ul class="rule-form-ulist"></ul>
-            <input type="submit" style="display: none;" />
-        </form>
-        `,
-          html: true,
-        },
-        btn: utils.assign(
-          {
-            ok: {
-              callback: async () => {
-                await submitSaveOption();
-              },
-            },
-          },
-          this.option.btn || {},
-          true
-        ),
-        drag: true,
-        mask: { enable: true },
-        style: `
-      ${__pops__.config.cssText.panelCSS}
-      .pops{
-        max-height: 90dvh;
-      }
-      .rule-form-container li{
-        display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        padding: 5px 20px;
-        gap: 10px;
-      }
-      .rule-form-ulist-dynamic{
-        --button-margin-top: 0px;
-        --button-margin-right: 0px;
-        --button-margin-bottom: 0px;
-        --button-margin-left: 0px;
-        display: flex;
-        flex-direction: column;
-        align-items: flex-start;
-        padding: 5px 0px 5px 20px;
-      }
-      .rule-form-ulist-dynamic__inner{
-        width: 100%;
-      }
-      .rule-form-ulist-dynamic__inner-container{
-        display: flex;
-        align-items: center;
-      }
-      .dynamic-forms{
-        width: 100%;
-      }
-      .pops-panel-item-left-main-text{
-        max-width: 150px;
-      }
-      .pops-panel-item-right-text{
-        padding-left: 30px;
-      }
-      .pops-panel-item-right-text,
-      .pops-panel-item-right-main-text{
-        text-overflow: ellipsis;
-        overflow: hidden;
-        white-space: nowrap;
-      }
-      .pops-panel-item-left-desc-text{
-        line-height: normal;
-        margin-top: 6px;
-        font-size: 0.8em;
-        color: rgb(108, 108, 108);
-      }
-
-      ${this.option?.style ?? ""}
-      `,
-        width:
-          typeof this.option.width === "function" ? this.option.width() : window.innerWidth > 500 ? "500px" : "88vw",
-        height:
-          typeof this.option.height === "function" ? this.option.height() : window.innerHeight > 500 ? "500px" : "80vh",
-      });
-      const $form = $dialog.$shadowRoot.querySelector(".rule-form-container");
-      $dialog.$shadowRoot.querySelector("input[type=submit]");
-      const $ulist = $dialog.$shadowRoot.querySelector(".rule-form-ulist");
-      const view = await this.option.getView(await this.option.data());
-      domUtils.append($ulist, view);
-      const submitSaveOption = async () => {
-        if (!(await this.option.onsubmit($form, await this.option.data())).success) return;
-        $dialog.close();
-        if (typeof this.option.dialogCloseCallBack === "function") await this.option.dialogCloseCallBack(true);
-      };
-      return $dialog;
+  var reconcileMountedRootsNow = () => {
+    pruneDisconnectedHiddenLiveGrids();
+    if (typeof document === "undefined" || DouYinRouter.isLive() || sortedExtensionsCache.length === 0) return;
+    const videoRoots = Array.from($$(VIDEO_CONTROL_SELECTORS.join(", ")));
+    for (let index = 0; index < videoRoots.length; index++) mountExtensionsOnRoot(videoRoots[index], "video");
+    if (hasLiveExtensionCache) {
+      const liveRoots = Array.from($$(LIVE_CONTROL_SELECTORS.join(", ")));
+      for (let index = 0; index < liveRoots.length; index++) mountExtensionsOnRoot(liveRoots[index], "live");
     }
   };
-  var RuleView = class {
-    option;
-    constructor(option) {
-      this.option = option;
-    }
-    async showView(filterCallBack) {
-      const $popsConfirm = __pops__.confirm({
-        title: {
-          text: this.option.title,
-          position: "center",
-        },
-        content: {
-          text: `
-        <div class="rule-view-search-container">
-          <div class="pops-panel-select pops-user-select-none" data-mode="native" style="min-width: 50px;">
-            <select class="select-rule-status">
-            </select>
-          </div>
-          <div class="pops-panel-select pops-user-select-none" data-mode="native" style="min-width: 50px;">
-            <select class="select-rule-value">
-            </select>
-          </div>
-          <div class="pops-panel-input pops-user-select-none">
-            <div class="pops-panel-input_inner">
-                <input type="text" placeholder="">
-            </div>
-          </div>
-        </div>
-        <div class="rule-view-container"></div>
-        `,
-          html: true,
-        },
-        style: `
-      ${__pops__.config.cssText.panelCSS}
-      .pops{
-        max-height: 90dvh;
-      }
-      .rule-view-search-container{
-        display: flex;
-        align-items: center;
-        gap: 4px;
-        padding: 4px 8px;
-      }
-      .rule-view-search-container .pops-panel-select{
-        min-width: fit-content;
-        max-width: 60px;
-      }
-      .rule-view-search-container .pops-panel-select select{
-        width: 100%;
-        min-width: auto;
-      }
-      .rule-view-search-container .pops-panel-input{
-        width: 100%;
-      }
-
-
-      .rule-item{
-          display: flex;
-          align-items: center;
-          line-height: normal;
-          font-size: 16px;
-          padding: 4px 8px;
-          gap: 8px;
-      }
-      .rule-name{
-          flex: 1;
-          white-space: nowrap;
-          text-overflow: ellipsis;
-          overflow: hidden;
-      }
-      .rule-controls{
-          display: flex;
-          align-items: center;
-          text-overflow: ellipsis;
-          overflow: hidden;
-          white-space: nowrap;
-          gap: 8px;
-          padding: 0px;
-      }
-      .rule-controls-edit,
-      .rule-controls-delete{
-          width: 16px;
-          height: 16px;
-          cursor: pointer;
-      }
-      `,
-        btn: {
-          merge: true,
-          reverse: false,
-          position: "space-between",
-          ok: {
-            enable: this.option?.bottomControls?.add?.enable || true,
-            type: "primary",
-            text: "添加",
-            callback: async () => {
-              this.showEditView(false, await this.option.getAddData(), $popsConfirm.$shadowRoot);
-            },
-          },
-          close: {
-            enable: true,
-            callback() {
-              $popsConfirm.close();
-            },
-          },
-          cancel: { enable: false },
-          other: {
-            enable: this.option?.bottomControls?.clear?.enable || true,
-            type: "xiaomi-primary",
-            text: `清空所有(${(await this.option.data()).length})`,
-            callback: () => {
-              const $askDialog = __pops__.confirm({
-                title: {
-                  text: "提示",
-                  position: "center",
-                },
-                content: {
-                  text: "确定清空所有的数据？",
-                  html: false,
-                },
-                btn: {
-                  ok: {
-                    enable: true,
-                    callback: async () => {
-                      log.success("清空所有");
-                      if (typeof this.option?.bottomControls?.clear?.callback === "function")
-                        this.option.bottomControls.clear.callback();
-                      if ((await this.option.data()).length) {
-                        qmsg.error("清理失败");
-                        return;
-                      } else qmsg.success("清理成功");
-                      await this.updateDeleteAllBtnText($popsConfirm.$shadowRoot);
-                      this.clearContent($popsConfirm.$shadowRoot);
-                      $askDialog.close();
-                    },
-                  },
-                  cancel: {
-                    text: "取消",
-                    enable: true,
-                  },
-                },
-                mask: { enable: true },
-                width: "300px",
-                height: "200px",
-              });
-            },
-          },
-        },
-        mask: { enable: true },
-        width: window.innerWidth > 500 ? "500px" : "88vw",
-        height: window.innerHeight > 500 ? "500px" : "80vh",
-      });
-      const { $searchContainer, $externalSelect, $ruleValueSelect, $searchInput } = this.parseViewElement(
-        $popsConfirm.$shadowRoot
-      );
-      if (this.option.bottomControls?.filter?.enable) {
-        let externalSelectInfo = null;
-        let ruleValueSelectInfo = null;
-        if (Array.isArray(this.option.bottomControls?.filter?.option))
-          domUtils.append(
-            $externalSelect,
-            this.option.bottomControls?.filter?.option.map((option) => {
-              const $option = domUtils.createElement("option", { innerText: option.name });
-              Reflect.set($option, "data-value", option);
-              return $option;
-            })
-          );
-        if (Array.isArray(this.option.bottomControls?.filter?.inputOption))
-          domUtils.append(
-            $ruleValueSelect,
-            this.option.bottomControls?.filter?.inputOption.map((option) => {
-              const $option = domUtils.createElement("option", { innerText: option.name });
-              Reflect.set($option, "data-value", option);
-              return $option;
-            })
-          );
-        domUtils.on($externalSelect, "change", async () => {
-          const $isSelectedElement = $externalSelect[$externalSelect.selectedIndex];
-          const selectInfo = Reflect.get($isSelectedElement, "data-value");
-          if (typeof selectInfo?.selectedCallBack === "function") selectInfo.selectedCallBack(selectInfo);
-          externalSelectInfo = selectInfo;
-          await execFilter(false);
-        });
-        domUtils.on($ruleValueSelect, "change", async () => {
-          const $isSelectedElement = $ruleValueSelect[$ruleValueSelect.selectedIndex];
-          const selectInfo = Reflect.get($isSelectedElement, "data-value");
-          if (typeof selectInfo?.selectedCallBack === "function") selectInfo.selectedCallBack(selectInfo);
-          ruleValueSelectInfo = selectInfo;
-          await execFilter(false);
-        });
-        domUtils.onInput(
-          $searchInput,
-          utils.debounce(async () => {
-            await execFilter(false);
-          })
-        );
-        const updateSelectData = () => {
-          const $externalSelected = $externalSelect[$externalSelect.selectedIndex];
-          externalSelectInfo = Reflect.get($externalSelected, "data-value");
-          const $ruleValueSelected = $ruleValueSelect[$ruleValueSelect.selectedIndex];
-          ruleValueSelectInfo = Reflect.get($ruleValueSelected, "data-value");
-        };
-        const execFilter = async (isUpdateSelectData) => {
-          this.clearContent($popsConfirm.$shadowRoot);
-          if (isUpdateSelectData) updateSelectData();
-          const allData = await this.option.data();
-          const filteredData = [];
-          const searchText = domUtils.val($searchInput);
-          for (let index = 0; index < allData.length; index++) {
-            const item = allData[index];
-            if (typeof filterCallBack === "function") {
-              const flag = await filterCallBack(item);
-              if (typeof flag === "boolean" && !flag) continue;
-            }
-            if (externalSelectInfo) {
-              const externalFilterResult = await externalSelectInfo?.filterCallBack?.(item);
-              if (typeof externalFilterResult === "boolean" && !externalFilterResult) continue;
-            }
-            if (ruleValueSelectInfo) {
-              let flag = true;
-              if (searchText === "") flag = true;
-              else flag = false;
-              if (!flag) flag = await ruleValueSelectInfo?.filterCallBack?.(item, searchText);
-              if (!flag) continue;
-            }
-            filteredData.push(item);
-          }
-          await this.appendRuleItemElement($popsConfirm.$shadowRoot, filteredData);
-        };
-        if (typeof filterCallBack === "object" && filterCallBack != null) {
-          let externalIndex;
-          if (typeof filterCallBack.external === "number") externalIndex = filterCallBack.external;
-          else
-            externalIndex = Array.from($externalSelect.options).findIndex((option) => {
-              return Reflect.get(option, "data-value").value === filterCallBack.external;
-            });
-          if (externalIndex !== -1) $externalSelect.selectedIndex = externalIndex;
-          let ruleIndex;
-          if (typeof filterCallBack.rule === "number") ruleIndex = filterCallBack.rule;
-          else
-            ruleIndex = Array.from($ruleValueSelect.options).findIndex((option) => {
-              return Reflect.get(option, "data-value").value === filterCallBack.rule;
-            });
-          if (ruleIndex !== -1) $ruleValueSelect.selectedIndex = ruleIndex;
-        }
-        await execFilter(true);
-      } else domUtils.hide($searchContainer, false);
-    }
-    showEditView(isEdit, editData, $parentShadowRoot, $editRuleItemElement, updateDataCallBack, submitCallBack) {
-      let dialogCloseCallBack = async (isSubmit) => {
-        if (isSubmit) {
-          if (typeof submitCallBack === "function") submitCallBack(await this.option.getData(editData));
-        } else {
-          if (!isEdit) await this.option.deleteData(editData);
-          if (typeof updateDataCallBack === "function") updateDataCallBack(await this.option.getData(editData));
-        }
-      };
-      new RuleEditView({
-        title: isEdit ? "编辑" : "添加",
-        data: () => {
-          return editData;
-        },
-        dialogCloseCallBack,
-        getView: async (data) => {
-          return await this.option.itemControls.edit.getView(data, isEdit);
-        },
-        btn: {
-          ok: {
-            enable: true,
-            text: isEdit ? "修改" : "添加",
-          },
-          cancel: {
-            callback: async (detail) => {
-              detail.close();
-              await dialogCloseCallBack(false);
-            },
-          },
-          close: {
-            callback: async (detail) => {
-              detail.close();
-              await dialogCloseCallBack(false);
-            },
-          },
-        },
-        onsubmit: async ($form, data) => {
-          let result = await this.option.itemControls.edit.onsubmit($form, isEdit, data);
-          if (result.success) {
-            if (isEdit) {
-              qmsg.success("修改成功");
-              if ($parentShadowRoot)
-                await this.updateRuleItemElement(result.data, $editRuleItemElement, $parentShadowRoot);
-            } else if ($parentShadowRoot) await this.appendRuleItemElement($parentShadowRoot, result.data);
-          } else if (isEdit) log.error("修改失败");
-          return result;
-        },
-        style: this.option.itemControls.edit.style,
-        width: this.option.itemControls.edit.width,
-        height: this.option.itemControls.edit.height,
-      }).showView();
-    }
-    parseViewElement($shadowRoot) {
-      const $container = $shadowRoot.querySelector(".rule-view-container");
-      const $deleteBtn = $shadowRoot.querySelector(".pops-confirm-btn button.pops-confirm-btn-other");
-      const $searchContainer = $shadowRoot.querySelector(".rule-view-search-container");
-      return {
-        $container,
-        $deleteBtn,
-        $searchContainer,
-        $externalSelect: $searchContainer.querySelector(".pops-panel-select .select-rule-status"),
-        $ruleValueSelect: $searchContainer.querySelector(".pops-panel-select .select-rule-value"),
-        $searchInput: $searchContainer.querySelector(".pops-panel-input input"),
-      };
-    }
-    parseRuleItemElement($ruleElement) {
-      const $enable = $ruleElement.querySelector(".rule-controls-enable");
-      return {
-        $enable,
-        $enableSwitch: $enable.querySelector(".pops-panel-switch"),
-        $enableSwitchInput: $enable.querySelector(".pops-panel-switch__input"),
-        $enableSwitchCore: $enable.querySelector(".pops-panel-switch__core"),
-        $edit: $ruleElement.querySelector(".rule-controls-edit"),
-        $delete: $ruleElement.querySelector(".rule-controls-delete"),
-        data: Reflect.get($ruleElement, "data-rule"),
-      };
-    }
-    async createRuleItemElement(data, $shadowRoot) {
-      const name = await this.option.getDataItemName(data);
-      const $ruleItem = domUtils.createElement("div", {
-        className: "rule-item",
-        innerHTML: `
-			<div class="rule-name">${name}</div>
-			<div class="rule-controls">
-				<div class="rule-controls-enable">
-					<div class="pops-panel-switch">
-						<input class="pops-panel-switch__input" type="checkbox">
-						<span class="pops-panel-switch__core">
-							<div class="pops-panel-switch__action">
-							</div>
-						</span>
-					</div>
-				</div>
-				<div class="rule-controls-edit">
-					${__pops__.config.iconSVG.edit}
-				</div>
-				<div class="rule-controls-delete">
-					${__pops__.config.iconSVG.delete}
-				</div>
-			</div>
-			`,
-      });
-      Reflect.set($ruleItem, "data-rule", data);
-      const switchCheckedClassName = "pops-panel-switch-is-checked";
-      const { $enable, $enableSwitch, $enableSwitchCore, $enableSwitchInput, $delete, $edit } =
-        this.parseRuleItemElement($ruleItem);
-      if (this.option.itemControls.enable.enable) {
-        domUtils.on($enableSwitchCore, "click", async () => {
-          let isChecked = false;
-          if ($enableSwitch.classList.contains(switchCheckedClassName)) {
-            $enableSwitch.classList.remove(switchCheckedClassName);
-            isChecked = false;
-          } else {
-            $enableSwitch.classList.add(switchCheckedClassName);
-            isChecked = true;
-          }
-          $enableSwitchInput.checked = isChecked;
-          await this.option.itemControls.enable.callback(data, isChecked);
-        });
-        if (await this.option.itemControls.enable.getEnable(data)) $enableSwitch.classList.add(switchCheckedClassName);
-      } else $enable.remove();
-      if (this.option.itemControls.edit.enable)
-        domUtils.on($edit, "click", (event) => {
-          domUtils.preventEvent(event);
-          this.showEditView(true, data, $shadowRoot, $ruleItem, (newData) => {
-            data = null;
-            data = newData;
-          });
-        });
-      else $edit.remove();
-      if (this.option.itemControls.delete.enable)
-        domUtils.on($delete, "click", (event) => {
-          domUtils.preventEvent(event);
-          const $askDialog = __pops__.confirm({
-            title: {
-              text: "提示",
-              position: "center",
-            },
-            content: {
-              text: "确定删除该条数据？",
-              html: false,
-            },
-            btn: {
-              ok: {
-                enable: true,
-                callback: async () => {
-                  log.success("删除数据");
-                  if (await this.option.itemControls.delete.deleteCallBack(data)) {
-                    qmsg.success("成功删除该数据");
-                    $ruleItem.remove();
-                    await this.updateDeleteAllBtnText($shadowRoot);
-                    $askDialog.close();
-                  } else qmsg.error("删除该数据失败");
-                },
-              },
-              cancel: {
-                text: "取消",
-                enable: true,
-              },
-            },
-            mask: { enable: true },
-            width: "300px",
-            height: "200px",
-          });
-        });
-      else $delete.remove();
-      return $ruleItem;
-    }
-    async appendRuleItemElement($shadowRoot, data) {
-      const { $container } = this.parseViewElement($shadowRoot);
-      const $ruleItem = [];
-      const iteratorData = Array.isArray(data) ? data : [data];
-      for (let index = 0; index < iteratorData.length; index++) {
-        const item = iteratorData[index];
-        const $item = await this.createRuleItemElement(item, $shadowRoot);
-        $ruleItem.push($item);
-      }
-      domUtils.append($container, $ruleItem);
-      await this.updateDeleteAllBtnText($shadowRoot);
-      return $ruleItem;
-    }
-    async updateRuleContaienrElement($shadowRoot) {
-      this.clearContent($shadowRoot);
-      const data = await this.option.data();
-      await this.appendRuleItemElement($shadowRoot, data);
-      await this.updateDeleteAllBtnText($shadowRoot);
-    }
-    async updateRuleItemElement(data, $oldRuleItem, $shadowRoot) {
-      const $newRuleItem = await this.createRuleItemElement(data, $shadowRoot);
-      $oldRuleItem.after($newRuleItem);
-      $oldRuleItem.remove();
-    }
-    clearContent($shadowRoot) {
-      const { $container } = this.parseViewElement($shadowRoot);
-      domUtils.html($container, "");
-    }
-    setDeleteBtnText($shadowRoot, text, isHTML = false) {
-      const { $deleteBtn } = this.parseViewElement($shadowRoot);
-      if (isHTML) domUtils.html($deleteBtn, text);
-      else domUtils.text($deleteBtn, text);
-    }
-    async updateDeleteAllBtnText($shadowRoot) {
-      let data = await this.option.data();
-      this.setDeleteBtnText($shadowRoot, `清空所有(${data.length})`);
-    }
-  };
-  var generateStorageApi = (data) => {
-    return {
-      get(key, defaultValue) {
-        return data[key] ?? defaultValue;
-      },
-      set(key, value) {
-        data[key] = value;
-      },
-    };
-  };
-  function createVideoFilterRuleView(
-    state = DouYinVideoFilterState,
-    getTemplateData = createVideoFilterRuleTemplateData
-  ) {
-    const panelHandlerComponents = __pops__.fn.PanelHandlerComponents();
-    const ruleViewOption = {
-      title: "视频过滤器",
-      data: () => {
-        return state.videoFilterRuleStorage.getAllRule();
-      },
-      getAddData: () => {
-        return getTemplateData();
-      },
-      getDataItemName: (data) => {
-        const diagnostic = state.filterBase.getRuleDiagnostics(data.uuid);
-        if (!diagnostic) return data.name;
-        return `${data.name}（命中${diagnostic.hitCount}次${diagnostic.lastError ? "，最近错误" : ""}）`;
-      },
-      updateData: (data) => {
-        return state.videoFilterRuleStorage.setRule(data);
-      },
-      deleteData: (data) => {
-        return state.videoFilterRuleStorage.deleteRule(data);
-      },
-      getData: (data) => {
-        return state.videoFilterRuleStorage.getAllRule().find((item) => item.uuid === data.uuid) ?? data;
-      },
-      itemControls: {
-        enable: {
-          enable: true,
-          getEnable(data) {
-            return data.enable;
-          },
-          callback: (data, enable) => {
-            data.enable = enable;
-            ruleViewOption.updateData(data);
-          },
-        },
-        edit: {
-          enable: true,
-          getView: (data, isEdit) => {
-            const $fragment = document.createDocumentFragment();
-            if (!isEdit) data = getTemplateData();
-            const enable_template = UISwitch("启用", "enable", true);
-            Reflect.set(enable_template.props, PROPS_STORAGE_API, generateStorageApi(data));
-            const { $el: $enable } = panelHandlerComponents.createSectionContainerItem_switch(enable_template);
-            const name_template = UIInput("规则名称", "name", "", "", void 0, "必填");
-            Reflect.set(name_template.props, PROPS_STORAGE_API, generateStorageApi(data));
-            const { $el: $name } = panelHandlerComponents.createSectionContainerItem_input(name_template);
-            const scope_template = UISelectMultiple(
-              "作用域",
-              "scope",
-              [],
-              [
-                {
-                  text: "所有",
-                  value: "all",
-                },
-                {
-                  text: "精选",
-                  value: "xhr-module",
-                },
-                {
-                  text: "推荐",
-                  value: "xhr-tab",
-                },
-                {
-                  text: "关注",
-                  value: "xhr-follow",
-                },
-                {
-                  text: "朋友",
-                  value: "xhr-familiar",
-                },
-                {
-                  text: "搜索",
-                  value: "xhr-search",
-                },
-                {
-                  text: "用户主页",
-                  value: "xhr-userHome",
-                },
-                {
-                  text: "混合信息",
-                  value: "xhr-mix",
-                },
-                {
-                  text: "相关推荐",
-                  value: "xhr-related",
-                },
-              ].map((it) => {
-                const result = {
-                  ...it,
-                  value: it.value,
-                };
-                if (result.value !== "all") {
-                }
-                return result;
-              }),
-              void 0,
-              "选择需要在xxx上生效的作用域"
-            );
-            Reflect.set(scope_template.props, PROPS_STORAGE_API, generateStorageApi(data.data));
-            const { $el: $scope } = panelHandlerComponents.createSectionContainerItem_select_multiple(scope_template);
-            const filterBase = state.filterBase;
-            const douYinVideoHandlerInfoKey = Object.keys(filterBase.getTemplateData());
-            const createDynamicItemNode = (storageData) => {
-              const ruleName_template = UISelectMultiple(
-                "属性名",
-                "ruleName",
-                Array.isArray(storageData["ruleName"]) ? storageData["ruleName"] : [storageData["ruleName"]],
-                douYinVideoHandlerInfoKey.map((item) => {
-                  return {
-                    text: item,
-                    value: item,
-                  };
-                }),
-                void 0,
-                "选择需要的属性名 "
-              );
-              Reflect.set(ruleName_template.props, PROPS_STORAGE_API, generateStorageApi(storageData));
-              const { $el: $ruleName } =
-                panelHandlerComponents.createSectionContainerItem_select_multiple(ruleName_template);
-              const isFunctionHandler_template_valueChange = (_, enableValue) => {
-                if (enableValue) {
-                  domUtils.html($ruleValueLeftMainText, `自定义函数`);
-                  domUtils.html($ruleValueLeftDescText, `返回值必须为boolean值`);
-                } else {
-                  domUtils.html($ruleValueLeftMainText, ruleValue_template.text);
-                  domUtils.html($ruleValueLeftDescText, ruleValue_template.description ?? "");
-                }
-              };
-              const isFunctionHandler_template = UISwitch(
-                "是否使用自定义函数处理",
-                "isFunctionHandler",
-                false,
-                void 0,
-                "执行自定义函数来判断是否进行过滤",
-                void 0,
-                false,
-                isFunctionHandler_template_valueChange
-              );
-              Reflect.set(isFunctionHandler_template.props, PROPS_STORAGE_API, generateStorageApi(storageData));
-              const { $el: $ownFunctionHandler } =
-                panelHandlerComponents.createSectionContainerItem_switch(isFunctionHandler_template);
-              const ruleValue_template = UITextArea(
-                "属性值",
-                "ruleValue",
-                "",
-                "如果是字符串，可正则，注意转义",
-                void 0
-              );
-              Reflect.set(ruleValue_template.props, PROPS_STORAGE_API, generateStorageApi(storageData));
-              const { $el: $ruleValue } =
-                panelHandlerComponents.createSectionContainerItem_textarea(ruleValue_template);
-              const $ruleValueLeftMainText = $ruleValue.querySelector(".pops-panel-item-left-main-text");
-              const $ruleValueLeftDescText = $ruleValue.querySelector(".pops-panel-item-left-desc-text");
-              const remarks_template = UITextArea("备注", "remarks", "", "", void 0);
-              Reflect.set(remarks_template.props, PROPS_STORAGE_API, generateStorageApi(storageData));
-              const { $el: $remarks } = panelHandlerComponents.createSectionContainerItem_textarea(remarks_template);
-              if (storageData.isFunctionHandler)
-                isFunctionHandler_template_valueChange(null, isFunctionHandler_template.getValue());
-              return [$ruleName, $ownFunctionHandler, $ruleValue, $remarks];
-            };
-            const $dynamicContainer = domUtils.createElement("div", {
-              className: "rule-form-ulist-dynamic",
-              innerHTML: `
-							<div class="rule-form-ulist-dynamic__inner"></div>
-							<div class="pops-panel-button pops-panel-button-no-icon">
-								<button class="pops-panel-button_inner" type="button" data-type="default">
-									<i class="pops-bottom-icon" is-loading="false"></i>
-									<span class="pops-panel-button-text">添加额外属性</span>
-								</button>
-							</div>
-							`,
-            });
-            const $dynamicInner = $dynamicContainer.querySelector(".rule-form-ulist-dynamic__inner");
-            const $addDynamicButton = $dynamicContainer.querySelector(".pops-panel-button");
-            const addDynamicElementItem = (
-              dynamicData = {
-                ruleName: [],
-                isFunctionHandler: false,
-                ruleValue: "",
-                remarks: "",
-              }
-            ) => {
-              const $dynamicUListContainer = domUtils.createElement("div", {
-                className: "rule-form-ulist-dynamic__inner-container",
-                innerHTML: `
-									<div class="dynamic-control-delete">
-										<div class="pops-panel-button pops-panel-button-no-icon">
-											<button class="pops-panel-button_inner" type="button" data-type="danger">
-												<i class="pops-bottom-icon" is-loading="false"></i>
-												<span class="pops-panel-button-text">×</span>
-											</button>
-										</div>
-									</div>
-									<ul class="dynamic-forms"></ul>
-								`,
-              });
-              const $dynamicDelete = $dynamicUListContainer.querySelector(".dynamic-control-delete");
-              domUtils.on($dynamicDelete, "click", (event) => {
-                domUtils.preventEvent(event);
-                domUtils.remove($dynamicUListContainer);
-                if (Array.isArray(data.dynamicData)) {
-                  const findIndex = data.dynamicData.findIndex((it) => it == dynamicData);
-                  if (findIndex !== -1) data.dynamicData.splice(findIndex, 1);
-                }
-              });
-              const $dynamicUList = $dynamicUListContainer.querySelector(".dynamic-forms");
-              const dynamicItemNodes = createDynamicItemNode(dynamicData);
-              $dynamicUList.append(...dynamicItemNodes);
-              $dynamicInner.appendChild($dynamicUListContainer);
-            };
-            domUtils.on($addDynamicButton, "click", (event) => {
-              domUtils.preventEvent(event);
-              addDynamicElementItem();
-            });
-            if (Array.isArray(data.dynamicData))
-              for (let index = 0; index < data.dynamicData.length; index++) {
-                const moreDataItem = data.dynamicData[index];
-                addDynamicElementItem(moreDataItem);
-              }
-            $fragment.append($enable, $name, $scope, ...createDynamicItemNode(data.data), $dynamicContainer);
-            return $fragment;
-          },
-          onsubmit: async ($form, isEdit, editData) => {
-            const $ulist_li = $form.querySelectorAll(".rule-form-ulist > li");
-            const data = getTemplateData();
-            if (isEdit) data.uuid = editData.uuid;
-            $ulist_li.forEach(($li) => {
-              const viewConfig = Reflect.get($li, panelHandlerComponents.$data.nodeStoreConfigKey);
-              if (!viewConfig) return;
-              const attrs = Reflect.get(viewConfig, "attributes");
-              if (!attrs) return;
-              const storageApi = Reflect.get($li, PROPS_STORAGE_API);
-              const key = Reflect.get(attrs, ATTRIBUTE_KEY);
-              const defaultValue = Reflect.get(attrs, ATTRIBUTE_DEFAULT_VALUE);
-              const value = storageApi.get(key, defaultValue);
-              if (Reflect.has(data, key)) Reflect.set(data, key, value);
-              else if (Reflect.has(data.data, key)) Reflect.set(data.data, key, value);
-              else log.error(`${key}不在数据中`);
-            });
-            $form.querySelectorAll(".rule-form-ulist-dynamic__inner-container").forEach(($inner) => {
-              const dynamicData = {};
-              $inner.querySelectorAll(".dynamic-forms > li").forEach(($li) => {
-                const viewConfig = Reflect.get($li, panelHandlerComponents.$data.nodeStoreConfigKey);
-                if (!viewConfig) return;
-                const attrs = Reflect.get(viewConfig, "attributes");
-                if (!attrs) return;
-                const storageApi = Reflect.get($li, PROPS_STORAGE_API);
-                const key = Reflect.get(attrs, ATTRIBUTE_KEY);
-                const defaultValue = Reflect.get(attrs, ATTRIBUTE_DEFAULT_VALUE);
-                const value = storageApi.get(key, defaultValue);
-                Reflect.set(dynamicData, key, value);
-              });
-              data.dynamicData.push(dynamicData);
-            });
-            if (data.name.trim() === "") {
-              qmsg.error("规则名称不能为空");
-              return {
-                success: false,
-                data,
-              };
-            }
-            if (data.data.scope.length === 0) {
-              qmsg.error("请选择作用域");
-              return {
-                success: false,
-                data,
-              };
-            }
-            if (data.data.ruleName.length === 0) {
-              qmsg.error("请选择属性名");
-              return {
-                success: false,
-                data,
-              };
-            }
-            if (data.data.ruleValue.trim() === "") {
-              qmsg.error((data.data.isFunctionHandler ? "自定义函数" : "属性值") + "不能为空");
-              return {
-                success: false,
-                data,
-              };
-            }
-            let successFlag = false;
-            if (isEdit) successFlag = Boolean(await ruleViewOption.updateData(data));
-            else successFlag = state.videoFilterRuleStorage.addRule(data);
-            return {
-              success: successFlag,
-              data,
-            };
-          },
-          style: `
-          .pops-panel-textarea textarea{
-              height: 150px;
-          }
-					.pops-panel-item-left-desc-text{
-						line-height: normal;
-						margin-top: 6px;
-						font-size: 0.8em;
-						color: rgb(108, 108, 108);
-					}
-					.rule-form-ulist-dynamic{
-						--button-margin-top: 0px;
-						--button-margin-right: 0px;
-						--button-margin-bottom: 0px;
-						--button-margin-left: 0px;
-						display: flex;
-						flex-direction: column;
-						align-items: flex-start;
-						padding: 5px 20px;
-					}
-					.rule-form-ulist-dynamic__inner{
-						width: 100%;
-					}
-					.rule-form-ulist-dynamic__inner-container{
-						display: flex;
-						align-items: center;
-					}
-					.dynamic-forms{
-						width: 100%;
-					}
-					.pops-panel-textarea textarea{
-						height: 60px;
-						min-height: 60px;
-						width: 250px;
-						max-width: 400px;
-						min-width: 250px;
-						resize: auto;
-						transition: unset;
-					}
-          li[data-key="isFunctionHandler"]:has(.pops-panel-switch-is-checked) + li[data-key="ruleValue"] .pops-panel-textarea {
-            flex: 1;
-            justify-items: end;
-          }
-          li[data-key="isFunctionHandler"]:has(.pops-panel-switch-is-checked) + li[data-key="ruleValue"] textarea {
-            height: 200px;
-            width: calc(100% - 100px);
-            max-width: unset;
-          }
-          `,
-          width: () => {
-            return window.innerWidth > 700 ? "700px" : "88vw";
-          },
-        },
-        delete: {
-          enable: true,
-          deleteCallBack: async (data) => {
-            return await ruleViewOption.deleteData(data);
-          },
-        },
-      },
-      bottomControls: {
-        filter: {
-          enable: true,
-          option: [
-            {
-              name: "全部",
-              value: "",
-              selectedCallBack(config) {
-                Panel.setValue("dy-video-ui-rule-filter-option-external-index", config.value);
-              },
-              filterCallBack() {
-                return true;
-              },
-            },
-            {
-              name: "已启用",
-              value: "external-enabled",
-              selectedCallBack(config) {
-                Panel.setValue("dy-video-ui-rule-filter-option-external-index", config.value);
-              },
-              filterCallBack(data) {
-                return data.enable;
-              },
-            },
-            {
-              name: "未启用",
-              value: "external-notEnabled",
-              selectedCallBack(config) {
-                Panel.setValue("dy-video-ui-rule-filter-option-external-index", config.value);
-              },
-              filterCallBack(data) {
-                return !data.enable;
-              },
-            },
-          ],
-          inputOption: [
-            {
-              name: "规则名称",
-              value: "rule-name",
-              selectedCallBack(config) {
-                Panel.setValue("dy-video-ui-rule-filter-option-rule-index", config.value);
-              },
-              filterCallBack(data, searchText) {
-                return Boolean(data.name.match(searchText));
-              },
-            },
-            {
-              name: "属性值",
-              value: "rule-ruleValue",
-              selectedCallBack(config) {
-                Panel.setValue("dy-video-ui-rule-filter-option-rule-index", config.value);
-              },
-              filterCallBack(data, searchText) {
-                return Boolean(data.data.ruleValue.match(searchText));
-              },
-            },
-            {
-              name: "备注",
-              value: "rule-remarks",
-              selectedCallBack(config) {
-                Panel.setValue("dy-video-ui-rule-filter-option-rule-index", config.value);
-              },
-              filterCallBack(data, searchText) {
-                return Boolean(data.data.remarks.match(searchText));
-              },
-            },
-          ],
-        },
-        clear: {
-          enable: true,
-          callback: () => {
-            state.videoFilterRuleStorage.clearAllRule();
-          },
-        },
-      },
-    };
-    return new RuleView(ruleViewOption);
-  }
-  function showVideoFilterRuleView(ruleView) {
-    ruleView.showView({
-      external: Panel.getValue("dy-video-ui-rule-filter-option-external-index"),
-      rule: Panel.getValue("dy-video-ui-rule-filter-option-rule-index"),
-    });
-  }
-  function createVideoFilterRuleTemplateData() {
-    return {
-      uuid: utils.generateUUID(),
-      enable: true,
-      name: "",
-      data: {
-        scope: [],
-        ruleName: "nickname",
-        isFunctionHandler: false,
-        ruleValue: "",
-        remarks: "",
-      },
-      dynamicData: [],
-    };
-  }
-  var DouYinVideoFilter = {
-    $key: { ENABLE_KEY: DOUYIN_VIDEO_FILTER_ENABLE_KEY },
-    $data: DouYinVideoFilterState,
-    init() {
-      if (DouYinRouter.isLive()) {
-        DouYinLifecycle.cleanup("dy-video-filter-network-hook", "feature");
-        DouYinLifecycle.cleanup("dy-video-filter-parse-button", "feature");
-        Panel.deleteExecMenuOnce(this.$key.ENABLE_KEY);
-        Panel.deleteExecMenuOnce(DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key);
-        this.destroyDynamicValues();
-        return;
-      }
-      this.ensureDynamicValues();
-      this.execFilter();
-      domUtils.onReady(() => {
-        if (DouYinRouter.isLive()) return;
-        Panel.execMenuOnce(DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key, () => {
-          return this.registerFeatureLifecycle("dy-video-filter-parse-button", () => this.addParseButton());
-        });
-      });
-    },
-    ensureDynamicValues() {
-      this.$data.ensureDynamicValues();
-    },
-    destroyDynamicValues() {
-      this.$data.destroyDynamicValues();
-    },
-    registerFeatureLifecycle(id, run) {
-      DouYinLifecycle.register(id, "feature", run);
-      return () => {
-        DouYinLifecycle.cleanup(id, "feature");
-      };
-    },
-    trimNetworkAwemeInfoMap(maxLength) {
-      return this.$data.trimNetworkAwemeInfoMap(maxLength);
-    },
-    resetDiagnosticsAndCaches() {
-      this.$data.resetDiagnosticsAndCaches();
-    },
-    getFilterRules(scopeName, useEnableRule = true) {
-      return this.$data.getFilterRules(scopeName, useEnableRule);
-    },
-    execFilter() {
-      Panel.execMenuOnce(this.$key.ENABLE_KEY, () => {
-        log.info(`执行视频过滤器`);
-        return this.registerFeatureLifecycle("dy-video-filter-network-hook", () => {
-          return registerVideoFilterNetworkHook(this.$data);
-        });
-      });
-    },
-    addParseButton() {
-      return addVideoFilterParseButton({
-        state: this.$data,
-        getFilterRules: () => this.getFilterRules(),
-        getRuleViewInstance: () => this.getRuleViewInstance(),
-        getTemplateData: () => this.getTemplateData(),
-        showView: () => this.showView(),
-      });
-    },
-    getRuleViewInstance() {
-      return createVideoFilterRuleView(this.$data, () => this.getTemplateData());
-    },
-    showView() {
-      showVideoFilterRuleView(this.getRuleViewInstance());
-    },
-    getTemplateData() {
-      return createVideoFilterRuleTemplateData();
-    },
-  };
-  function showCompleteLikeCommentCollectShareCount() {
-    log.info(`显示点赞、评论、收藏、分享的具体数量`);
-    const unprocessedPlayerSelector = ".basePlayerContainer:not([data-show-full-count])";
-    const countIconSelectors = [
-      '[data-e2e="video-player-digg"]',
-      '[data-e2e="feed-comment-icon"]',
-      '[data-e2e="video-player-collect"]',
-      '[data-e2e="video-player-share"]',
-    ];
-    const updateCountText = ($el, value) => {
-      if (!$el) return;
-      const nextText = String(value ?? 0);
-      if (domUtils.text($el) !== nextText) domUtils.text($el, nextText);
-    };
-    const collectTargetContainers = (batch) => {
-      if (batch.isFullScan) return Array.from($$(".basePlayerContainer"));
-      const containerSet = new Set(DouYinMutationScheduler.collectElements(batch, unprocessedPlayerSelector));
-      DouYinMutationScheduler.collectElements(batch, countIconSelectors).forEach(($icon) => {
-        const $container = $icon.closest(".basePlayerContainer");
-        if ($container) containerSet.add($container);
-      });
-      if (
-        DouYinRouter.isVideo() &&
-        DouYinMutationScheduler.collectElements(batch, '[data-e2e="detail-video-info"]').length > 0
-      )
-        $$(".basePlayerContainer").forEach(($container) => {
-          containerSet.add($container);
-        });
-      return Array.from(containerSet);
-    };
-    const scanFullCounts = (batch) => {
-      let candidateCount = 0;
-      DouYinPerformance.measure(
-        "player.showFullCounts.scan",
-        () => {
-          if (DouYinRouter.isLive()) return;
-          const $containers = collectTargetContainers(batch);
-          candidateCount = $containers.length;
-          $containers.forEach(($basePlayerContainer) => {
-            const basePlayerContainerReactFiber = utils.getReactInstance($basePlayerContainer)?.reactFiber;
-            if (!basePlayerContainerReactFiber) return;
-            const awemeInfo = utils.queryProperty(basePlayerContainerReactFiber, (target) => {
-              if (typeof target.memoizedProps === "object" && target.memoizedProps != null)
-                if (typeof target.memoizedProps.awemeInfo === "object" && target.memoizedProps.awemeInfo != null)
-                  return {
-                    isFind: true,
-                    data: target.memoizedProps.awemeInfo,
-                  };
-                else if (typeof target.return === "object" && target.return != null)
-                  return {
-                    isFind: false,
-                    data: target.return,
-                  };
-                else
-                  return {
-                    isFind: false,
-                    data: null,
-                  };
-              else
-                return {
-                  isFind: false,
-                  data: null,
-                };
-            });
-            if (!awemeInfo) return;
-            let counts;
-            const domAwemeId = awemeInfo.awemeId;
-            if (typeof domAwemeId === "string" && DouYinVideoFilter.$data.networkAwemeInfoMap.has(domAwemeId))
-              counts = DouYinVideoFilter.$data.networkAwemeInfoMap.get(domAwemeId).transformAwemeInfo;
-            else
-              counts = {
-                diggCount: awemeInfo.stats?.diggCount ?? 0,
-                commentCount: awemeInfo.stats?.commentCount ?? 0,
-                collectCount: awemeInfo.stats?.collectCount ?? 0,
-                shareCount: awemeInfo.stats?.shareCount ?? 0,
-              };
-            let $digg, $comment, $collect, $share;
-            if (DouYinRouter.isVideo()) {
-              $digg = $(
-                '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(1) > span:not(:has(>*))'
-              );
-              $comment = $(
-                '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(2) > span:not(:has(>*))'
-              );
-              $collect = $(
-                '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(3) > span:not(:has(>*))'
-              );
-              $share = $(
-                '[data-e2e="detail-video-info"] div:has(>[data-e2e="video-share-icon-container"]) > div:nth-child(4) > span:not(:has(>*))'
-              );
-            } else {
-              $digg = $basePlayerContainer.querySelector(
-                '[data-e2e="video-player-digg"] > div:last-child:not(:has(>*))'
-              );
-              $comment = $basePlayerContainer.querySelector(
-                '[data-e2e="feed-comment-icon"] > div:last-child:not(:has(>*))'
-              );
-              $collect = $basePlayerContainer.querySelector(
-                '[data-e2e="video-player-collect"] > div:last-child:not(:has(>*))'
-              );
-              $share = $basePlayerContainer.querySelector(
-                '[data-e2e="video-player-share"] > div:last-child:not(:has(>*))'
-              );
-            }
-            if (!$digg && !$comment && !$collect && !$share) return;
-            const processedMark = typeof domAwemeId === "string" && domAwemeId ? domAwemeId : "true";
-            if ($basePlayerContainer.getAttribute("data-show-full-count") !== processedMark)
-              $basePlayerContainer.setAttribute("data-show-full-count", processedMark);
-            updateCountText($digg, counts.diggCount);
-            updateCountText($comment, counts.commentCount);
-            updateCountText($collect, counts.collectCount);
-            updateCountText($share, counts.shareCount);
-          });
-        },
-        () => ({
-          pathname: window.location.pathname,
-          candidateCount,
-          isFullScan: batch.isFullScan,
-        })
-      );
-    };
-    const stopObserver = DouYinMutationScheduler.register({
-      id: "player.showFullCounts",
+  var ensureObserverActive = () => {
+    if (stopObserver || typeof document === "undefined") return;
+    stopObserver = DouYinMutationScheduler.register({
+      id: "player.controlExtensions",
       scope: "player",
       target: document,
       config: {
         subtree: true,
         childList: true,
       },
-      mutationSelectors: [".basePlayerContainer", '[data-e2e="detail-video-info"]'],
+      wakeSelectors: CONTROL_WAKE_SELECTORS,
       immediate: true,
-      minIntervalMs: 150,
+      minIntervalMs: 100,
       priority: "idle",
-      run: scanFullCounts,
-      meta: () => ({ pathname: window.location.pathname }),
+      run: scanControlExtensions,
+      meta: () => ({
+        pathname: window.location.pathname,
+        extensionCount: sortedExtensionsCache.length,
+      }),
     });
-    return () => {
-      stopObserver();
-      $$(".basePlayerContainer[data-show-full-count]").forEach(($el) => {
-        $el.removeAttribute("data-show-full-count");
-      });
-    };
-  }
-  var DouYinShortCut = {
-    shortCut: new ShortCut("general-short-cut"),
-    $data: {},
-    init() {
-      this.shortCut.initGlobalKeyboardListener(this.shorCutMapOption(), {
-        capture: true,
-        beforeCallBack() {
-          if (DouYinRouter.isLiveUCenter() || DouYinUtils.isIgnoreKeyboardTarget()) return false;
-          return { onlyStopPropagation: true };
-        },
-      });
-    },
-    shorCutMapOption() {
-      return {
-        "shortcut-shieldLeftNavigator": {
-          callback() {
-            log.info("触发快捷键 ==> 【屏蔽】左侧导航栏");
-            const KEY = "shieldLeftNavigator";
-            const enable = Panel.getValue(KEY);
-            Panel.setValue(KEY, !enable);
-          },
-        },
+  };
+  var PlayerControlExtensionRegistry = {
+    register(extension) {
+      const existing = extensions.get(extension.id);
+      if (existing) existing.unmount?.();
+      const hadObserver = stopObserver != null;
+      extensions.set(extension.id, extension);
+      refreshExtensionCache();
+      ensureObserverActive();
+      if (hadObserver) reconcileMountedRootsNow();
+      let cleaned = false;
+      return () => {
+        if (cleaned) return;
+        cleaned = true;
+        if (extensions.get(extension.id) === extension) {
+          extensions.delete(extension.id);
+          refreshExtensionCache();
+          extension.unmount?.();
+        }
+        if (extensions.size === 0) {
+          stopObserver?.();
+          stopObserver = null;
+          clearPendingHiddenLiveGrids();
+        }
       };
     },
-  };
-  var DouYinVideoPlayerShortCut = {
-    shortCut: new ShortCut("video-short-cut"),
-    $data: { rateMap: ["0.75", "1", "1.25", "1.5", "1.75", "2", "3"] },
-    init() {
-      this.shortCut.initGlobalKeyboardListener(this.shorCutMapOption(), {
-        capture: true,
-        beforeCallBack() {
-          if (DouYinRouter.isLive() || DouYinUtils.isIgnoreKeyboardTarget()) return false;
-          return { onlyStopPropagation: true };
-        },
-      });
+    reconcileNow() {
+      reconcileMountedRootsNow();
     },
-    shorCutMapOption() {
-      return {
-        "dy-video-rate-low": {
-          callback() {
-            log.info("触发快捷键 ==> 调用倍速：小");
-            const currentRate = _unsafeWindow.sessionStorage.getItem("player_playbackratio") ?? "1";
-            const findIndex = DouYinVideoPlayerShortCut.$data.rateMap.findIndex((rate) => {
-              return rate === currentRate;
-            });
-            if (findIndex === 0) {
-              log.warn("触发快捷键 ==> 已是最小倍速: " + currentRate);
-              return;
-            }
-            const prevRate = DouYinVideoPlayerShortCut.$data.rateMap[findIndex - 1];
-            log.info("触发快捷键 ==> 设置倍速: " + prevRate);
-            DouYinVideoPlayer.chooseVideoRate(prevRate);
-          },
-        },
-        "dy-video-rate-up": {
-          callback() {
-            log.info("触发快捷键 ==> 调用倍速：大");
-            const currentRate = _unsafeWindow.sessionStorage.getItem("player_playbackratio") ?? "1";
-            const findIndex = DouYinVideoPlayerShortCut.$data.rateMap.findIndex((rate) => {
-              return rate === currentRate;
-            });
-            if (findIndex === DouYinVideoPlayerShortCut.$data.rateMap.length - 1) {
-              log.warn("触发快捷键 ==> 已是最大倍速: " + currentRate);
-              return;
-            }
-            const nextRate = DouYinVideoPlayerShortCut.$data.rateMap[findIndex + 1];
-            log.info("触发快捷键 ==> 设置倍速: " + nextRate);
-            DouYinVideoPlayer.chooseVideoRate(nextRate);
-          },
-        },
-        "dy-video-shortcut-immersionMode": {
-          callback() {
-            let value = Panel.getValue(
-              DouYinVideoPlayerSettingRegistry.fullScreen.key,
-              DouYinVideoPlayerSettingRegistry.fullScreen.defaultValue
-            );
-            if (typeof value === "boolean") value = !value;
-            else value = true;
-            log.info("触发快捷键 ==> 沉浸模式：" + value);
-            Panel.setValue(DouYinVideoPlayerSettingRegistry.fullScreen.key, value);
-          },
-        },
-        "dy-video-shortcut-immersionMode-bottomInfoWrap-rightToolBar": {
-          callback() {
-            let value = Panel.getValue(
-              DouYinVideoPlayerSettingRegistry.fullScreen.key,
-              DouYinVideoPlayerSettingRegistry.fullScreen.defaultValue
-            );
-            const defaultValue = "bottomInfoWrap-rightToolBar";
-            if (value === defaultValue) value = false;
-            else value = defaultValue;
-            log.info("触发快捷键 ==> 沉浸模式：" + value);
-            Panel.setValue(DouYinVideoPlayerSettingRegistry.fullScreen.key, value);
-          },
-        },
-        "dy-video-shortcut-changeVideoMuted": {
-          callback() {
-            log.info(`触发快捷键 ==> 切换静音状态`);
-            $$("video[src]").forEach(($video) => {
-              if (DouYinUtils.isVideoEmptySrc($video)) return;
-              const muted = !$video.muted;
-              log.success(`切换video标签的静音状态为 ${muted}`);
-              $video.muted = muted;
-            });
-          },
-        },
-        "dy-video-shortcut-parseVideo": {
-          callback() {
-            log.info(`触发快捷键 ==> 视频解析`);
-            const videosInViewVideoList = DouYinElementUtil.getInViewVideo();
-            const $shareList = $$('[data-e2e="video-player-share"]');
-            const playerShareInViewList = DouYinElementUtil.getInViewNode($shareList);
-            if (!videosInViewVideoList.length && !playerShareInViewList.length) {
-              log.error("未找到在可视区域内的视频/图文");
-              return;
-            }
-            const $el = videosInViewVideoList?.[0]?.$el || playerShareInViewList?.[0]?.$el;
-            DouYinVideoPlayer.supportVideoDownloader($el);
-          },
-        },
-        "dy-video-shortcut-playbackRate": {
-          callback() {
-            log.info("触发快捷键 ==> 倍速播放");
-            const enable = !Panel.getValue(
-              DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key,
-              DouYinVideoPlayerSettingRegistry.playbackRateEnabled.defaultValue
-            );
-            const rate = Panel.getValue(
-              DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
-              DouYinVideoPlayerSettingRegistry.playbackRateValue.defaultValue
-            );
-            if (enable) {
-              if (utils.isNull(rate)) {
-                qmsg.error("请先选择固定倍速");
-                return;
-              }
-              qmsg.success("开启倍速：" + rate);
-            } else qmsg.info("关闭倍速");
-            Panel.setValue(DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key, enable);
-          },
-        },
-        "dy-video-shortcut-nextChapter": {
-          callback() {
-            log.info("触发快捷键 ==> 下一章");
-            const $video = DouYinElementUtil.getInViewVideo()[0]?.$el;
-            if (!$video) {
-              qmsg.error("未找到在可视区域内的视频");
-              return;
-            }
-            const $container = $video.closest(".xgplayer, .douyin-player") || $video.closest(".basePlayerContainer");
-            if (!$container) {
-              qmsg.error("未找到视频容器");
-              return;
-            }
-            const $nextChapter = domUtils?.selector(
-              '[data-e2e="chapter-container"] span:contains("下一章")',
-              $container
-            );
-            if (!$nextChapter) {
-              qmsg.error("未找到【下一章】");
-              return;
-            }
-            $nextChapter.click();
-          },
-        },
-      };
+    getRegisteredIds() {
+      return sortedExtensionsCache.map((ext) => ext.id);
+    },
+    clearAll() {
+      const list = Array.from(extensions.values());
+      extensions.clear();
+      refreshExtensionCache();
+      list.forEach((ext) => ext.unmount?.());
+      stopObserver?.();
+      stopObserver = null;
+      clearPendingHiddenLiveGrids();
     },
   };
-  DouYinShortCut.shortCut.addOtherShortCutInstance(DouYinVideoPlayerShortCut.shortCut);
-  DouYinVideoPlayerShortCut.shortCut.addOtherShortCutInstance(DouYinShortCut.shortCut);
   function supportVideoDownloader($parseNode) {
     log.info("视频下载支持");
     const showParseInfoDialog = (data) => {
@@ -34132,12 +33231,19 @@
             },
             downloadFileName
           );
-          downloadFileName = downloadFileName + "." + downloadInfo.format;
+          const downloadFormat = downloadInfo.format || "mp4";
+          downloadFileName = downloadFileName + "." + downloadFormat;
+          const extraTags = [
+            downloadInfo.isH265 === 1 ? "H.265" : downloadInfo.isH265 === 0 ? "H.264" : "",
+            downloadInfo.format ? downloadInfo.format.toUpperCase() : "",
+          ]
+            .filter(Boolean)
+            .join(" / ");
           showParseVideoInfoHTML += `
           <div class="dy-link-item">
             <div class="dy-link-item-name">
               <span>清晰度信息：</span>
-              <span>${videoQualityInfo} - ${videoQualityTransform}</span>
+              <span>${videoQualityInfo} - ${videoQualityTransform}${extraTags ? ` (${extraTags})` : ""}</span>
             </div>
             <div class="dy-link-item-size">
               <span>视频大小：</span>
@@ -34145,7 +33251,7 @@
             </div>
             <div class="dy-link-item-download-uri">
               <span>下载地址：</span>
-              <a href="${downloadInfo.url}" data-format="mp4" data-file-name="${downloadFileName}" download="${downloadFileName}">${downloadInfo.url}</a>
+              <a href="${downloadInfo.url}" data-format="${downloadFormat}" data-file-name="${downloadFileName}" download="${downloadFileName}">${downloadInfo.url}</a>
             </div>
             ${
               downloadInfo.backUrl.length
@@ -34155,7 +33261,7 @@
                 ${downloadInfo.backUrl
                   .map((url, index) => {
                     return `
-                    <a href="${url}" data-format="mp4" data-file-name="${downloadFileName}" download="${downloadFileName}">地址${index + 1}</a>
+                    <a href="${url}" data-format="${downloadFormat}" data-file-name="${downloadFileName}" download="${downloadFileName}">地址${index + 1}</a>
                   `;
                   })
                   .join("，")}
@@ -34498,7 +33604,7 @@
             </span>
           </div>
           <div class="xg-tips">下载${
-            DouYinVideoPlayerShortCut.shortCut.hasOption("dy-video-shortcut-parseVideo")
+            DouYinVideoPlayerShortcutRegistry.hasOption("dy-video-shortcut-parseVideo")
               ? `<span class="shortcutKey" style="
               vertical-align: baseline;
               color: var(--color-bg-toast);
@@ -34513,7 +33619,7 @@
               font-size: 13px;
               font-weight: 500;
               line-height: 21px;
-              display: inline-flex;">${DouYinVideoPlayerShortCut.shortCut.getShowText("dy-video-shortcut-parseVideo", "")}</span>`
+              display: inline-flex;">${DouYinVideoPlayerShortcutRegistry.getShowText("dy-video-shortcut-parseVideo", "")}</span>`
               : ""
           }</div>
 				`,
@@ -34530,66 +33636,28 @@
         }
         return $btn;
       };
-      const ensureDownloadButton = ($rightGrid, isDyPlayer) => {
-        let $btn = $rightGrid.querySelector(".gm-video-download-btn");
-        if (!$btn) {
-          $btn = createButton(isDyPlayer);
-          domUtils.on($btn, "click", async (event) => {
-            domUtils.preventEvent(event);
-            await onClick($btn);
-          });
-        }
-        if ($rightGrid.firstElementChild !== $btn) {
-          domUtils.prepend($rightGrid, $btn);
-          return true;
-        }
-        return false;
-      };
-      const controlGridSelectors = [
-        ".basePlayerContainer xg-right-grid",
-        ".basePlayerContainer .douyin-player-controls-right",
-      ];
-      const scanDownloadButtons = (batch) => {
-        let candidateCount = 0;
-        let insertedCount = 0;
-        DouYinPerformance.measure(
-          "player.downloadButton.scan",
-          () => {
-            if (DouYinRouter.isLive()) return;
-            const rightGrids = DouYinMutationScheduler.collectElements(batch, controlGridSelectors);
-            candidateCount = rightGrids.length;
-            rightGrids.forEach(($rightGrid) => {
-              const isDyPlayer = $rightGrid.classList.contains("douyin-player-controls-right");
-              if (ensureDownloadButton($rightGrid, isDyPlayer)) insertedCount++;
+      const unregisterExtension = PlayerControlExtensionRegistry.register({
+        id: "download",
+        order: 10,
+        targetKinds: ["video"],
+        mount({ controlsRoot, isDyPlayer }) {
+          let $btn = controlsRoot.querySelector(".gm-video-download-btn");
+          if (!$btn) {
+            $btn = createButton(isDyPlayer);
+            domUtils.on($btn, "click", async (event) => {
+              domUtils.preventEvent(event);
+              await onClick($btn);
             });
-          },
-          () => ({
-            pathname: window.location.pathname,
-            candidateCount,
-            insertedCount,
-            isFullScan: batch.isFullScan,
-          })
-        );
-      };
-      const stopObserver = DouYinMutationScheduler.register({
-        id: "player.downloadButton",
-        scope: "player",
-        target: document,
-        config: {
-          subtree: true,
-          childList: true,
+          }
+          return $btn;
         },
-        mutationSelectors: controlGridSelectors,
-        immediate: true,
-        minIntervalMs: 100,
-        priority: "idle",
-        run: scanDownloadButtons,
-        meta: () => ({ pathname: window.location.pathname }),
+        unmount() {
+          domUtils.remove(`.${downloadButtonClassName}`);
+        },
       });
       return {
         off() {
-          stopObserver();
-          domUtils.remove(`.${downloadButtonClassName}`);
+          unregisterExtension();
         },
       };
     };
@@ -34598,58 +33666,28 @@
         qmsg.error("无法解析直播video的下载信息");
         return;
       }
-      const parentReactFilber = utils.getReactInstance($click?.parentElement)?.reactFiber;
-      const $basePlayerContainer = $click.closest(".basePlayerContainer");
-      const basePlayerContainerReactFiber = utils.getReactInstance($basePlayerContainer)?.reactFiber;
-      if (!parentReactFilber && !basePlayerContainerReactFiber) {
-        log.error($click, parentReactFilber, $basePlayerContainer, basePlayerContainerReactFiber);
-        qmsg.error("获取rectFiber属性失败");
-        return;
-      }
       try {
-        const awemeInfo = utils.queryProperty(parentReactFilber || basePlayerContainerReactFiber, (target) => {
-          if (typeof target.memoizedProps === "object" && target.memoizedProps != null)
-            if (typeof target.memoizedProps.awemeInfo === "object" && target.memoizedProps.awemeInfo != null)
-              return {
-                isFind: true,
-                data: target.memoizedProps.awemeInfo,
-              };
-            else if (typeof target.return === "object" && target.return != null)
-              return {
-                isFind: false,
-                data: target.return,
-              };
-            else
-              return {
-                isFind: false,
-                data: null,
-              };
-          else
-            return {
-              isFind: false,
-              data: null,
-            };
-        });
+        const awemeInfo = extractAwemeInfoFromElement($click);
         if (!awemeInfo) {
-          log.error($click, parentReactFilber, basePlayerContainerReactFiber);
+          log.error($click);
           qmsg.error("获取awemeInfo属性失败");
           return;
         }
         log.info("DOM上的的awemeInfo：", awemeInfo);
         let transformAwemeInfo;
         let isFromNetWork = false;
-        const transformAwemeInfoWithDOM = new DouYinVideoFilterBase().parseAwemeInfoDictData(awemeInfo, "dom", true);
-        log.info("DOM上解析出的transformAwemeInfo：", transformAwemeInfoWithDOM);
-        if (
-          typeof transformAwemeInfoWithDOM.awemeId === "string" &&
-          DouYinVideoFilter.$data.networkAwemeInfoMap.has(transformAwemeInfoWithDOM.awemeId)
-        ) {
+        const domAwemeId = awemeInfo.awemeId;
+        const hotNetworkEntry = typeof domAwemeId === "string" ? douYinAwemeStore.getHotEntry(domAwemeId) : void 0;
+        if (hotNetworkEntry) {
           isFromNetWork = true;
-          const awemeInfoMapData = DouYinVideoFilter.$data.networkAwemeInfoMap.get(transformAwemeInfoWithDOM.awemeId);
-          transformAwemeInfo = awemeInfoMapData.transformAwemeInfo;
-          log.info(`网络请求的awemeInfo: `, awemeInfoMapData.awemeInfo);
-          log.info(`网络请求解析出的transformAwemeInfo: `, awemeInfoMapData.transformAwemeInfo);
-        } else transformAwemeInfo = transformAwemeInfoWithDOM;
+          transformAwemeInfo = hotNetworkEntry.transformAwemeInfo;
+          log.info(`网络请求的awemeInfo: `, hotNetworkEntry.awemeInfo);
+          log.info(`网络请求解析出的transformAwemeInfo: `, hotNetworkEntry.transformAwemeInfo);
+        } else {
+          const transformAwemeInfoWithDOM = new DouYinVideoFilterBase().parseAwemeInfoDictData(awemeInfo, "dom", true);
+          log.info("DOM上解析出的transformAwemeInfo：", transformAwemeInfoWithDOM);
+          transformAwemeInfo = transformAwemeInfoWithDOM;
+        }
         if (transformAwemeInfo.nickname == null) transformAwemeInfo.nickname = "未知作者";
         if (transformAwemeInfo.desc == null) transformAwemeInfo.desc = "未知视频文案";
         let videoDownloadUrlList = [];
@@ -34741,18 +33779,26 @@
         },
         { capture: true }
       );
-      Panel.execMenuOnce(
-        [DouYinVideoPlayerSettingRegistry.parseVideo.key, "dy-video-downloader-addDownloadButton"],
+      const stopNetworkCollector = registerNetworkAwemeConsumer("downloader");
+      const downloadBtnKeys = [
+        DouYinVideoPlayerSettingRegistry.parseVideo.key,
+        "dy-video-downloader-addDownloadButton",
+      ];
+      Panel.execMenuOnce(downloadBtnKeys, () => {
+        const { off } = addDownloadButton();
+        return [
+          () => {
+            off();
+          },
+        ];
+      });
+      return [
+        listener.off,
+        stopNetworkCollector,
         () => {
-          const { off } = addDownloadButton();
-          return [
-            () => {
-              off();
-            },
-          ];
-        }
-      );
-      return [listener.off];
+          Panel.deleteExecMenuOnce(downloadBtnKeys);
+        },
+      ];
     }
   }
   var DouYinElement = {
@@ -34841,12 +33887,8 @@
     } else log.warn("未知mode参数: " + mode);
     return result;
   }
-  function autoEnterElementFullScreen(userKeyBoard = false, isWebSiteFullScreen = true) {
-    if (DouYinVideoPlayerState.isWaitEnterFullScreen) {
-      log.warn(`已存在等待进入全屏...`);
-      return;
-    }
-    DouYinVideoPlayerState.isWaitEnterFullScreen = true;
+  function autoEnterElementFullScreen(userKeyBoard = false, isWebSiteFullScreen = true, options) {
+    if (options?.signal?.aborted) return () => {};
     if (userKeyBoard) {
       const keydownEvent = new KeyboardEvent(
         "keydown",
@@ -34865,35 +33907,83 @@
             }
       );
       domUtils.emit(document.body || document, keydownEvent, { disableHook: true });
-      DouYinVideoPlayerState.isWaitEnterFullScreen = false;
       log.success(`成功自动进入${isWebSiteFullScreen ? "网页" : ""}全屏:使用快捷键触发的方式`);
-    } else
-      domUtils.onReady(() => {
-        ReactUtils.waitReactPropsToSet(
-          () => {
-            if (isWebSiteFullScreen)
-              if (DouYinRouter.isLive()) return $(DouYinElement.liveWebsiteFullScreen());
-              else return $(DouYinElement.videoFullScreen()) || $(DouYinElement.searchPageActiveVideoFullScreen());
-            else if (DouYinRouter.isLive())
-              return $(DouYinElement.liveFullScreen()) || $(DouYinElement.liveQuitFullScreen());
-            else return $(DouYinElement.activeVideoFullScreen());
+      return () => {};
+    }
+    if (DouYinVideoPlayerState.isWaitEnterFullScreen) {
+      log.warn(`已存在等待进入全屏...`);
+      return () => {};
+    }
+    DouYinVideoPlayerState.isWaitEnterFullScreen = true;
+    const controller = new AbortController();
+    const externalSignal = options?.signal;
+    const startRouteSnapshot = DouYinRouter.getSnapshot();
+    let ownsWaitFlag = true;
+    const releaseWaitFlag = () => {
+      if (!ownsWaitFlag) return;
+      ownsWaitFlag = false;
+      DouYinVideoPlayerState.isWaitEnterFullScreen = false;
+    };
+    const onExternalAbort = () => {
+      cancel();
+    };
+    const cancel = () => {
+      externalSignal?.removeEventListener("abort", onExternalAbort);
+      if (!controller.signal.aborted) controller.abort();
+      releaseWaitFlag();
+    };
+    externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
+    domUtils.onReady(() => {
+      if (controller.signal.aborted) {
+        releaseWaitFlag();
+        return;
+      }
+      ReactUtils.waitReactPropsToSet(
+        () => {
+          if (controller.signal.aborted) return null;
+          if (isWebSiteFullScreen)
+            if (DouYinRouter.isLive()) return $(DouYinElement.liveWebsiteFullScreen());
+            else return $(DouYinElement.videoFullScreen()) || $(DouYinElement.searchPageActiveVideoFullScreen());
+          else if (DouYinRouter.isLive())
+            return $(DouYinElement.liveFullScreen()) || $(DouYinElement.liveQuitFullScreen());
+          else return $(DouYinElement.activeVideoFullScreen());
+        },
+        "reactProps",
+        {
+          check(reactInstance) {
+            return typeof reactInstance?.onClick === "function";
           },
-          "reactProps",
-          {
-            check(reactInstance) {
-              return typeof reactInstance?.onClick === "function";
-            },
-            set: (reactInstance, $target) => {
-              DouYinVideoPlayerState.isWaitEnterFullScreen = false;
-              log.success(`成功自动进入${isWebSiteFullScreen ? "网页" : ""}全屏：通过点击按钮触发的方式`);
-              $target.click();
-            },
-            failWait: () => {
-              DouYinVideoPlayerState.isWaitEnterFullScreen = false;
-            },
-          }
-        );
-      });
+          set: (_reactInstance, $target) => {
+            externalSignal?.removeEventListener("abort", onExternalAbort);
+            releaseWaitFlag();
+            if (controller.signal.aborted || !$target.isConnected) return;
+            const currentSnapshot = DouYinRouter.getSnapshot();
+            if (
+              currentSnapshot.href !== startRouteSnapshot.href ||
+              currentSnapshot.isLive !== startRouteSnapshot.isLive
+            )
+              return;
+            const $targetPlayerRoot = $target.closest(".basePlayerContainer, .xgplayer, .douyin-player");
+            if ($targetPlayerRoot && !$targetPlayerRoot.isConnected) return;
+            log.success(`成功自动进入${isWebSiteFullScreen ? "网页" : ""}全屏：通过点击按钮触发的方式`);
+            $target.click();
+          },
+          failWait: () => {
+            externalSignal?.removeEventListener("abort", onExternalAbort);
+            releaseWaitFlag();
+          },
+        },
+        { signal: controller.signal }
+      )
+        .catch((error) => {
+          log.error("自动进入全屏等待失败", error);
+        })
+        .finally(() => {
+          externalSignal?.removeEventListener("abort", onExternalAbort);
+          releaseWaitFlag();
+        });
+    });
+    return cancel;
   }
   function doubleClickAction(action) {
     const isWebSiteFullScreen = action === "website-fullscreen";
@@ -35048,218 +34138,160 @@
       waitToRemovePauseDialog.destory,
     ];
   }
+  var QUALITY_SESSION_KEY = "MANUAL_SWITCH";
+  var HIGH_CLARITY_REAL = Object.freeze([
+    "adapt_lowest_4_1",
+    "normal_1080_0",
+    "adapt_lowest_1440_1",
+    "low_720_0",
+    "normal_720_0",
+    "low_540_0",
+    "normal_540_0",
+    "adapt_lowest_1080_1",
+    "lower_540_0",
+    "adapt_low_540_0",
+    "720_2_1",
+    "540_2_1",
+    "540_3_1",
+  ]);
+  var STANDARD_CLARITY_REAL = Object.freeze([
+    "normal_1080_0",
+    "normal_1080_0",
+    "normal_720_0",
+    "low_720_0",
+    "normal_540_0",
+    "low_720_0",
+    "low_540_0",
+    "low_540_0",
+    "lower_540_0",
+    "adapt_low_540_0",
+    "adapt_low_540_0",
+    "adapt_lowest_1080_1",
+    "720_2_1",
+    "720_2_1",
+    "720_3_1",
+    "540_2_1",
+    "720_3_1",
+    "540_2_1",
+    "720_4_1",
+    "720_4_1",
+    "540_3_1",
+    "540_3_1",
+  ]);
+  var VIDEO_QUALITY_DEFINITIONS = Object.freeze([
+    {
+      done: 1,
+      gearClarity: "20",
+      qualityType: 72,
+      gearName: "超清 4K",
+      gearType: -2,
+      clarityReal: HIGH_CLARITY_REAL,
+    },
+    {
+      done: 1,
+      gearClarity: "10",
+      qualityType: 7,
+      gearName: "超清 2K",
+      gearType: -1,
+      clarityReal: HIGH_CLARITY_REAL,
+    },
+    {
+      done: 1,
+      gearClarity: "5",
+      gearName: "高清 1080P",
+      gearType: 1,
+      clarityReal: STANDARD_CLARITY_REAL,
+      qualityType: 1,
+    },
+    {
+      done: 1,
+      gearClarity: "4",
+      gearName: "高清 720P",
+      gearType: 2,
+      clarityReal: STANDARD_CLARITY_REAL,
+      qualityType: 10,
+    },
+    {
+      done: 1,
+      gearClarity: "3",
+      gearName: "标清 540P",
+      gearType: 3,
+      clarityReal: STANDARD_CLARITY_REAL,
+      qualityType: 20,
+    },
+    {
+      done: 1,
+      gearClarity: "2",
+      gearName: "极速",
+      gearType: 4,
+      qualityType: 21,
+    },
+    {
+      done: 1,
+      gearClarity: "0",
+      gearName: "智能",
+      gearType: 0,
+      clarityReal: STANDARD_CLARITY_REAL,
+    },
+    {
+      done: -999,
+      gearClarity: "-999",
+      gearName: "无",
+      gearType: -999,
+    },
+  ]);
+  var VIDEO_QUALITY_BY_GEAR_TYPE = new Map(
+    VIDEO_QUALITY_DEFINITIONS.map((definition) => [
+      definition.gearType,
+      {
+        definition,
+        serialized: JSON.stringify(definition),
+      },
+    ])
+  );
+  var syncVideoQualityStorage = (definition, serialized) => {
+    const localQualityStr = _unsafeWindow.sessionStorage.getItem(QUALITY_SESSION_KEY);
+    if (localQualityStr) {
+      if (utils.toJSON(localQualityStr)?.["gearName"] === definition.gearName) return;
+    }
+    _unsafeWindow.sessionStorage.setItem(QUALITY_SESSION_KEY, serialized);
+  };
   function chooseQuality(mode = 0) {
     log.info("选择视频清晰度: " + mode);
-    const QualitySessionKey = "MANUAL_SWITCH";
-    const choose = [
-      {
-        done: 1,
-        gearClarity: "20",
-        qualityType: 72,
-        gearName: "超清 4K",
-        gearType: -2,
-        clarityReal: [
-          "adapt_lowest_4_1",
-          "normal_1080_0",
-          "adapt_lowest_1440_1",
-          "low_720_0",
-          "normal_720_0",
-          "low_540_0",
-          "normal_540_0",
-          "adapt_lowest_1080_1",
-          "lower_540_0",
-          "adapt_low_540_0",
-          "720_2_1",
-          "540_2_1",
-          "540_3_1",
-        ],
-      },
-      {
-        done: 1,
-        gearClarity: "10",
-        qualityType: 7,
-        gearName: "超清 2K",
-        gearType: -1,
-        clarityReal: [
-          "adapt_lowest_4_1",
-          "normal_1080_0",
-          "adapt_lowest_1440_1",
-          "low_720_0",
-          "normal_720_0",
-          "low_540_0",
-          "normal_540_0",
-          "adapt_lowest_1080_1",
-          "lower_540_0",
-          "adapt_low_540_0",
-          "720_2_1",
-          "540_2_1",
-          "540_3_1",
-        ],
-      },
-      {
-        done: 1,
-        gearClarity: "5",
-        gearName: "高清 1080P",
-        gearType: 1,
-        clarityReal: [
-          "normal_1080_0",
-          "normal_1080_0",
-          "normal_720_0",
-          "low_720_0",
-          "normal_540_0",
-          "low_720_0",
-          "low_540_0",
-          "low_540_0",
-          "lower_540_0",
-          "adapt_low_540_0",
-          "adapt_low_540_0",
-          "adapt_lowest_1080_1",
-          "720_2_1",
-          "720_2_1",
-          "720_3_1",
-          "540_2_1",
-          "720_3_1",
-          "540_2_1",
-          "720_4_1",
-          "720_4_1",
-          "540_3_1",
-          "540_3_1",
-        ],
-        qualityType: 1,
-      },
-      {
-        done: 1,
-        gearClarity: "4",
-        gearName: "高清 720P",
-        gearType: 2,
-        clarityReal: [
-          "normal_1080_0",
-          "normal_1080_0",
-          "normal_720_0",
-          "low_720_0",
-          "normal_540_0",
-          "low_720_0",
-          "low_540_0",
-          "low_540_0",
-          "lower_540_0",
-          "adapt_low_540_0",
-          "adapt_low_540_0",
-          "adapt_lowest_1080_1",
-          "720_2_1",
-          "720_2_1",
-          "720_3_1",
-          "540_2_1",
-          "720_3_1",
-          "540_2_1",
-          "720_4_1",
-          "720_4_1",
-          "540_3_1",
-          "540_3_1",
-        ],
-        qualityType: 10,
-      },
-      {
-        done: 1,
-        gearClarity: "3",
-        gearName: "标清 540P",
-        gearType: 3,
-        clarityReal: [
-          "normal_1080_0",
-          "normal_1080_0",
-          "normal_720_0",
-          "low_720_0",
-          "normal_540_0",
-          "low_720_0",
-          "low_540_0",
-          "low_540_0",
-          "lower_540_0",
-          "adapt_low_540_0",
-          "adapt_low_540_0",
-          "adapt_lowest_1080_1",
-          "720_2_1",
-          "720_2_1",
-          "720_3_1",
-          "540_2_1",
-          "720_3_1",
-          "540_2_1",
-          "720_4_1",
-          "720_4_1",
-          "540_3_1",
-          "540_3_1",
-        ],
-        qualityType: 20,
-      },
-      {
-        done: 1,
-        gearClarity: "2",
-        gearName: "极速",
-        gearType: 4,
-        qualityType: 21,
-      },
-      {
-        done: 1,
-        gearClarity: "0",
-        gearName: "智能",
-        gearType: 0,
-        clarityReal: [
-          "normal_1080_0",
-          "normal_1080_0",
-          "normal_720_0",
-          "low_720_0",
-          "normal_540_0",
-          "low_720_0",
-          "low_540_0",
-          "low_540_0",
-          "lower_540_0",
-          "adapt_low_540_0",
-          "adapt_low_540_0",
-          "adapt_lowest_1080_1",
-          "720_2_1",
-          "720_2_1",
-          "720_3_1",
-          "540_2_1",
-          "720_3_1",
-          "540_2_1",
-          "720_4_1",
-          "720_4_1",
-          "540_3_1",
-          "540_3_1",
-        ],
-      },
-      {
-        done: -999,
-        gearClarity: "-999",
-        gearName: "无",
-        gearType: -999,
-      },
-    ].find((item) => item.gearType === mode);
-    const setVideoQuality = function (value, valueStr) {
-      const localQualityStr = _unsafeWindow.sessionStorage.getItem(QualitySessionKey);
-      if (localQualityStr) {
-        if (utils.toJSON(localQualityStr)?.["gearName"] === value.gearName) return;
-      }
-      _unsafeWindow.sessionStorage.setItem(QualitySessionKey, valueStr);
+    const entry = VIDEO_QUALITY_BY_GEAR_TYPE.get(mode);
+    if (!entry) {
+      log.error("该清晰度不存在: " + mode);
+      return;
+    }
+    const { definition, serialized } = entry;
+    if (definition.gearName === "无") return;
+    syncVideoQualityStorage(definition, serialized);
+    const onActivePlayerChange = () => {
+      if (DouYinRouter.isLive()) return;
+      syncVideoQualityStorage(definition, serialized);
     };
-    if (choose) {
-      if (choose.gearName === "无") return;
-      const chooseStr = JSON.stringify(choose);
-      const intervalId = setInterval(() => {
-        setVideoQuality(choose, chooseStr);
-      }, 200);
-      const timeoutId = setTimeout(() => {
-        clearInterval(intervalId);
-      }, 1 * 1e3);
-      log.success("设置当前视频的清晰度: " + choose.gearName);
-      return () => {
-        clearInterval(intervalId);
-        clearTimeout(timeoutId);
-      };
-    } else log.error("该清晰度不存在: " + mode);
+    douYinPlayerRuntime.addEventListener("activechange", onActivePlayerChange);
+    log.success("设置当前视频的清晰度: " + definition.gearName);
+    return () => {
+      douYinPlayerRuntime.removeEventListener("activechange", onActivePlayerChange);
+    };
   }
   var PLAYBACK_RATE_SESSION_KEY = "player_playbackratio";
   var PLAYBACK_SETTING_SELECTORS = ["xg-icon.xgplayer-playback-setting", ".douyin-player-playback-setting"];
+  var INNER_PLAYER_ROOT_SELECTOR = ".xgplayer, .douyin-player";
+  var OUTER_PLAYER_ROOT_SELECTOR = ".basePlayerContainer";
+  var findPlayerVideoForElement = ($el) => {
+    const $innerRoot = $el.closest(INNER_PLAYER_ROOT_SELECTOR);
+    if ($innerRoot) {
+      const $innerVideo = $innerRoot.querySelector("video");
+      if ($innerVideo) return $innerVideo;
+    }
+    const $outerRoot = $el.closest(OUTER_PLAYER_ROOT_SELECTOR);
+    if ($outerRoot) return $outerRoot.querySelector("video");
+    return null;
+  };
   var applyRateToPlaybackSetting = ($playbackSetting, numericRate, ignoreLive = false) => {
-    const $video = DouYinElementUtil.findUpward($playbackSetting, "video");
+    const $video = findPlayerVideoForElement($playbackSetting);
     if ($video && (!ignoreLive || !$video.closest('[data-e2e="feed-live"]'))) $video.playbackRate = numericRate;
     const updatePlayBackRatio =
       utils.getReactInstance($playbackSetting).reactContainer?.memoizedState?.element?.props?.xgCase
@@ -35383,15 +34415,36 @@
     ];
   }
   function registerVideoPlayerSettingBindings(target) {
+    const runCleanupResult = (cleanup) => {
+      if (typeof cleanup === "function") cleanup();
+      else if (Array.isArray(cleanup))
+        cleanup.forEach((fn) => {
+          if (typeof fn === "function") fn();
+        });
+    };
     const registerRouteQuality = () => {
       DouYinLifecycle.register("dy-video-choose-quality", "route", () => {
         if (DouYinRouter.isLive()) return;
-        return target.chooseQuality(
+        let activeQualityCleanup = target.chooseQuality(
           Panel.getValue(
             DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key,
             DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.defaultValue
           )
         );
+        const listenerId = Panel.addValueChangeListener(
+          DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key,
+          (_key, newValue) => {
+            runCleanupResult(activeQualityCleanup);
+            activeQualityCleanup = void 0;
+            if (DouYinRouter.isLive()) return;
+            activeQualityCleanup = target.chooseQuality(newValue);
+          }
+        );
+        return () => {
+          Panel.removeValueChangeListener(listenerId);
+          runCleanupResult(activeQualityCleanup);
+          activeQualityCleanup = void 0;
+        };
       });
     };
     Panel.execMenuOnce(
@@ -35403,9 +34456,15 @@
       void 0,
       true
     );
-    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.parseVideo.key, () => {
-      return target.supportVideoDownloader();
-    });
+    Panel.execMenuOnce(
+      DouYinVideoPlayerSettingRegistry.parseVideo.key,
+      () => {
+        if (DouYinRouter.isLive()) return;
+        return target.supportVideoDownloader();
+      },
+      void 0,
+      true
+    );
     Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.hookCopyLinkButton.key, () => {
       return target.hookCopyLinkButton();
     });
@@ -35413,7 +34472,10 @@
       VIDEO_PLAYER_AUTO_ENTER_FULLSCREEN_SETTING_KEYS,
       () => {
         if (DouYinRouter.isLive()) return;
-        target.autoEnterElementFullScreen();
+        DouYinLifecycle.register("dy-video-auto-enter-fullscreen", "route", ({ signal }) => {
+          if (DouYinRouter.isLive()) return;
+          return target.autoEnterElementFullScreen(false, true, { signal });
+        });
       },
       (keyList) => {
         const [mainKey, childKey] = keyList;
@@ -35470,7 +34532,6 @@
       return target.playerCollectShowScroll();
     });
     domUtils.onReady(() => {
-      registerRouteQuality();
       Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key, () => {
         return target.waitToRemovePauseDialog();
       });
@@ -35495,14 +34556,220 @@
       Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.commentTimeJump.key, () => {
         return target.commentTimeJump();
       });
-      Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.showLikeCommentCollectShareCount.key, () => {
-        return target.showCompleteLikeCommentCollectShareCount();
-      });
+      Panel.execMenuOnce(
+        DouYinVideoPlayerSettingRegistry.showLikeCommentCollectShareCount.key,
+        () => {
+          if (DouYinRouter.isLive()) return;
+          return target.showCompleteLikeCommentCollectShareCount();
+        },
+        void 0,
+        true
+      );
     });
   }
+  var DouYinShortCut = {
+    shortCut: new ShortCut("general-short-cut"),
+    $data: {},
+    init() {
+      this.shortCut.initGlobalKeyboardListener(this.shorCutMapOption(), {
+        capture: true,
+        beforeCallBack() {
+          if (DouYinRouter.isLiveUCenter() || DouYinUtils.isIgnoreKeyboardTarget()) return false;
+          return { onlyStopPropagation: true };
+        },
+      });
+    },
+    shorCutMapOption() {
+      return {
+        "shortcut-shieldLeftNavigator": {
+          callback() {
+            log.info("触发快捷键 ==> 【屏蔽】左侧导航栏");
+            const KEY = "shieldLeftNavigator";
+            const enable = Panel.getValue(KEY);
+            Panel.setValue(KEY, !enable);
+          },
+        },
+      };
+    },
+  };
+  var DouYinVideoPlayerCommands = {
+    setRate(rate = "1") {
+      return chooseVideoRate(rate);
+    },
+    openDownloader($parseNode) {
+      if ($parseNode) return supportVideoDownloader($parseNode);
+      const activeContext = douYinPlayerRuntime.resolveCurrent();
+      if (activeContext?.root) return supportVideoDownloader(activeContext.root);
+      const videosInViewVideoList = DouYinElementUtil.getInViewVideo();
+      const $shareList = $$('[data-e2e="video-player-share"]');
+      const playerShareInViewList = DouYinElementUtil.getInViewNode($shareList);
+      if (!videosInViewVideoList.length && !playerShareInViewList.length) {
+        log.error("未找到在可视区域内的视频/图文");
+        return;
+      }
+      return supportVideoDownloader(videosInViewVideoList?.[0]?.$el || playerShareInViewList?.[0]?.$el);
+    },
+    toggleMute() {
+      const activeVideo = douYinPlayerRuntime.resolveCurrent()?.video;
+      if (activeVideo && activeVideo.isConnected && !DouYinUtils.isVideoEmptySrc(activeVideo)) {
+        const muted = !activeVideo.muted;
+        log.success(`切换当前活动video标签的静音状态为 ${muted}`);
+        activeVideo.muted = muted;
+        return;
+      }
+      $$("video[src]").forEach(($video) => {
+        if (DouYinUtils.isVideoEmptySrc($video)) return;
+        const muted = !$video.muted;
+        log.success(`切换video标签的静音状态为 ${muted}`);
+        $video.muted = muted;
+      });
+    },
+    enterFullscreen(userKeyBoard = false, isWebSiteFullScreen = true, options) {
+      return autoEnterElementFullScreen(userKeyBoard, isWebSiteFullScreen, options);
+    },
+    nextChapter() {
+      let $container = douYinPlayerRuntime.resolveCurrent()?.root ?? null;
+      if (!$container) {
+        const $video = DouYinElementUtil.getInViewVideo()[0]?.$el;
+        if (!$video) {
+          qmsg.error("未找到在可视区域内的视频");
+          return;
+        }
+        $container = $video.closest(".xgplayer, .douyin-player") || $video.closest(".basePlayerContainer");
+      }
+      if (!$container) {
+        qmsg.error("未找到视频容器");
+        return;
+      }
+      const $nextChapter = domUtils?.selector('[data-e2e="chapter-container"] span:contains("下一章")', $container);
+      if (!$nextChapter) {
+        qmsg.error("未找到【下一章】");
+        return;
+      }
+      $nextChapter.click();
+    },
+  };
+  var DouYinVideoPlayerShortCut = {
+    shortCut: DouYinVideoPlayerShortcutRegistry.shortCut,
+    $data: { rateMap: DouYinVideoPlayerShortcutRegistry.rateMap },
+    init() {
+      this.shortCut.initGlobalKeyboardListener(this.shorCutMapOption(), {
+        capture: true,
+        beforeCallBack() {
+          if (DouYinRouter.isLive() || DouYinUtils.isIgnoreKeyboardTarget()) return false;
+          return { onlyStopPropagation: true };
+        },
+      });
+    },
+    shorCutMapOption() {
+      return {
+        "dy-video-rate-low": {
+          callback() {
+            log.info("触发快捷键 ==> 调用倍速：小");
+            const currentRate = _unsafeWindow.sessionStorage.getItem("player_playbackratio") ?? "1";
+            const findIndex = DouYinVideoPlayerShortCut.$data.rateMap.findIndex((rate) => {
+              return rate === currentRate;
+            });
+            if (findIndex <= 0) {
+              log.warn("触发快捷键 ==> 已是最小倍速: " + currentRate);
+              return;
+            }
+            const prevRate = DouYinVideoPlayerShortCut.$data.rateMap[findIndex - 1];
+            log.info("触发快捷键 ==> 设置倍速: " + prevRate);
+            DouYinVideoPlayerCommands.setRate(prevRate);
+          },
+        },
+        "dy-video-rate-up": {
+          callback() {
+            log.info("触发快捷键 ==> 调用倍速：大");
+            const currentRate = _unsafeWindow.sessionStorage.getItem("player_playbackratio") ?? "1";
+            const findIndex = DouYinVideoPlayerShortCut.$data.rateMap.findIndex((rate) => {
+              return rate === currentRate;
+            });
+            if (findIndex === -1 || findIndex === DouYinVideoPlayerShortCut.$data.rateMap.length - 1) {
+              log.warn("触发快捷键 ==> 已是最大倍速: " + currentRate);
+              return;
+            }
+            const nextRate = DouYinVideoPlayerShortCut.$data.rateMap[findIndex + 1];
+            log.info("触发快捷键 ==> 设置倍速: " + nextRate);
+            DouYinVideoPlayerCommands.setRate(nextRate);
+          },
+        },
+        "dy-video-shortcut-immersionMode": {
+          callback() {
+            let value = Panel.getValue(
+              DouYinVideoPlayerSettingRegistry.fullScreen.key,
+              DouYinVideoPlayerSettingRegistry.fullScreen.defaultValue
+            );
+            if (typeof value === "boolean") value = !value;
+            else value = true;
+            log.info("触发快捷键 ==> 沉浸模式：" + value);
+            Panel.setValue(DouYinVideoPlayerSettingRegistry.fullScreen.key, value);
+          },
+        },
+        "dy-video-shortcut-immersionMode-bottomInfoWrap-rightToolBar": {
+          callback() {
+            let value = Panel.getValue(
+              DouYinVideoPlayerSettingRegistry.fullScreen.key,
+              DouYinVideoPlayerSettingRegistry.fullScreen.defaultValue
+            );
+            const defaultValue = "bottomInfoWrap-rightToolBar";
+            if (value === defaultValue) value = false;
+            else value = defaultValue;
+            log.info("触发快捷键 ==> 沉浸模式：" + value);
+            Panel.setValue(DouYinVideoPlayerSettingRegistry.fullScreen.key, value);
+          },
+        },
+        "dy-video-shortcut-changeVideoMuted": {
+          callback() {
+            log.info(`触发快捷键 ==> 切换静音状态`);
+            DouYinVideoPlayerCommands.toggleMute();
+          },
+        },
+        "dy-video-shortcut-parseVideo": {
+          callback() {
+            log.info(`触发快捷键 ==> 视频解析`);
+            DouYinVideoPlayerCommands.openDownloader();
+          },
+        },
+        "dy-video-shortcut-playbackRate": {
+          callback() {
+            log.info("触发快捷键 ==> 倍速播放");
+            const enable = !Panel.getValue(
+              DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key,
+              DouYinVideoPlayerSettingRegistry.playbackRateEnabled.defaultValue
+            );
+            const rate = Panel.getValue(
+              DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
+              DouYinVideoPlayerSettingRegistry.playbackRateValue.defaultValue
+            );
+            if (enable) {
+              if (utils.isNull(rate)) {
+                qmsg.error("请先选择固定倍速");
+                return;
+              }
+              qmsg.success("开启倍速：" + rate);
+            } else qmsg.info("关闭倍速");
+            Panel.setValue(DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key, enable);
+          },
+        },
+        "dy-video-shortcut-nextChapter": {
+          callback() {
+            log.info("触发快捷键 ==> 下一章");
+            DouYinVideoPlayerCommands.nextChapter();
+          },
+        },
+      };
+    },
+  };
+  DouYinShortCut.shortCut.addOtherShortCutInstance(DouYinVideoPlayerShortCut.shortCut);
+  DouYinVideoPlayerShortCut.shortCut.addOtherShortCutInstance(DouYinShortCut.shortCut);
   var DouYinVideoPlayer = {
     $flag: DouYinVideoPlayerState,
     init() {
+      DouYinLifecycle.register("dy-video-player-runtime", "route", () => {
+        return douYinPlayerRuntime.start();
+      });
       DouYinVideoBlock.init();
       Panel.onceExec("dy-short-cut", () => {
         DouYinVideoPlayerShortCut.init();
@@ -35514,8 +34781,8 @@
     fullScreen(mode) {
       return fullScreen(mode);
     },
-    autoEnterElementFullScreen(userKeyBoard = false, isWebSiteFullScreen = true) {
-      return autoEnterElementFullScreen(userKeyBoard, isWebSiteFullScreen);
+    autoEnterElementFullScreen(userKeyBoard = false, isWebSiteFullScreen = true, options) {
+      return autoEnterElementFullScreen(userKeyBoard, isWebSiteFullScreen, options);
     },
     doubleClickAction(action) {
       return doubleClickAction(action);
@@ -37905,6 +37172,1861 @@
       DouYinLifecycle.register("dy-video-block-css", "route", () => addStyle(block_default$5));
     },
   };
+  function addVideoFilterParseButton(options) {
+    const { state, getFilterRules, getRuleViewInstance, getTemplateData, showView } = options;
+    const filterBase = state.filterBase;
+    const onClick = async ($container) => {
+      const awemeInfo = extractAwemeInfoFromElement($container);
+      if (awemeInfo == null) {
+        qmsg.error("未获取到awemeInfo信息");
+        return;
+      }
+      if (typeof awemeInfo !== "object") {
+        qmsg.error("获取到的awemeInfo信息不是对象");
+        return;
+      }
+      let transformAwemeInfo;
+      let isFromNetWork = false;
+      log.info("DOM上的的awemeInfo: ", awemeInfo);
+      const transformAwemeInfoWithDOM = filterBase.parseAwemeInfoDictData(awemeInfo, "dom", false);
+      log.info("DOM上解析出的transformAwemeInfo: ", transformAwemeInfoWithDOM);
+      const domAwemeId = transformAwemeInfoWithDOM.awemeId;
+      const hotNetworkEntry = typeof domAwemeId === "string" ? douYinAwemeStore.getHotEntry(domAwemeId) : void 0;
+      if (hotNetworkEntry) {
+        isFromNetWork = true;
+        transformAwemeInfo = hotNetworkEntry.transformAwemeInfo;
+        log.info(`网络请求的awemeInfo: `, hotNetworkEntry.awemeInfo);
+        log.info(`网络请求解析出的transformAwemeInfo: `, hotNetworkEntry.transformAwemeInfo);
+      } else if (typeof domAwemeId === "string" && state.networkAwemeInfoMap.has(domAwemeId)) {
+        isFromNetWork = true;
+        const awemeInfoMapData = state.networkAwemeInfoMap.get(domAwemeId);
+        transformAwemeInfo = filterBase.parseAwemeInfoDictData(awemeInfoMapData.awemeInfo, "network", false);
+        log.info(`网络请求的awemeInfo: `, awemeInfoMapData.awemeInfo);
+        log.info(`网络请求解析出的transformAwemeInfo: `, transformAwemeInfo);
+      } else transformAwemeInfo = transformAwemeInfoWithDOM;
+      let targetFilterOption = [];
+      let isHasMatchedRules = false;
+      if (
+        Boolean(state.onlyShowFilteredVideo?.value) &&
+        state.isFilterAwemeInfoListWithOnlyShowFilteredVideo.has(transformAwemeInfo.awemeId)
+      ) {
+        isHasMatchedRules = true;
+        const matchedFilterOption = state.isFilterAwemeInfoListWithOnlyShowFilteredVideo.get(
+          transformAwemeInfo.awemeId
+        );
+        targetFilterOption = targetFilterOption.concat(matchedFilterOption);
+      } else {
+        const filterRules = getFilterRules();
+        const filterResult = await filterBase.checkAwemeInfoIsFilter(filterRules, awemeInfo, "dom", true, "dom");
+        if (filterResult.matchedFilterRule.length) {
+          isHasMatchedRules = true;
+          targetFilterOption = targetFilterOption.concat(filterResult.matchedFilterRule);
+        } else {
+          isHasMatchedRules = false;
+          targetFilterOption = targetFilterOption.concat(filterResult.notMatchedFilterRule);
+        }
+      }
+      __pops__.confirm({
+        title: {
+          text: `视频awemeInfo（${isFromNetWork ? "NetWork" : "DOM"}）`,
+          position: "center",
+        },
+        content: {
+          text: JSON.stringify(transformAwemeInfo, null, 4).trim(),
+          html: false,
+        },
+        drag: true,
+        btn: {
+          merge: targetFilterOption.length ? true : false,
+          position: targetFilterOption.length ? "space-between" : "flex-end",
+          ok: {
+            enable: true,
+            text: "添加过滤规则",
+            callback: () => {
+              getRuleViewInstance().showEditView(false, getTemplateData());
+            },
+          },
+          cancel: {
+            enable: true,
+            text: "规则管理器",
+            callback: () => {
+              showView();
+            },
+          },
+          other: {
+            enable: Boolean(targetFilterOption.length),
+            text: `${isHasMatchedRules ? "" : "非"}命中的规则(${targetFilterOption.length})`,
+            type: isHasMatchedRules ? "xiaomi-primary" : "violet",
+            callback: () => {
+              getRuleViewInstance().showView((data) => {
+                const find = targetFilterOption.find((it) => {
+                  return data.uuid === it.uuid;
+                });
+                return Boolean(find);
+              });
+            },
+          },
+        },
+        mask: {
+          enable: true,
+          clickEvent: { toClose: true },
+        },
+        width: PanelUISize.setting.width,
+        height: PanelUISize.setting.height,
+        style: `
+				.pops-confirm-content p{
+					white-space: break-spaces;
+				}
+			`,
+      });
+    };
+    const createButton = (isDyPlayer) => {
+      const $btn = domUtils.createElement(isDyPlayer ? "dy-icon" : "xg-icon", {
+        className: "gm-video-filter-parse-btn",
+        innerHTML: `
+        <div class="xgplayer-icon ${isDyPlayer ? "douyin-player-icon" : ""}">
+          <span role="img" class="semi-icon semi-icon-default">
+            <svg
+              viewBox="0 0 32 32"
+              width="1em"
+              height="1em"
+              style="font-size: 32px"
+              xmlns="http://www.w3.org/2000/svg"
+              focusable="false"
+              fill="none">
+              <g>
+                <path
+                  stroke="null"
+                  fill="currentColor"
+                  d="m9.78829,8.17117l1.77477,0l0,1.73974l-1.77477,0l0,4.34935a1.77477,1.73974 0 0 1 -1.77477,1.73974a1.77477,1.73974 0 0 1 1.77477,1.73974l0,4.34935l1.77477,0l0,1.73974l-1.77477,0c-0.9495,-0.23486 -1.77477,-0.78288 -1.77477,-1.73974l0,-3.47948a1.77477,1.73974 0 0 0 -1.77477,-1.73974l-0.88739,0l0,-1.73974l0.88739,0a1.77477,1.73974 0 0 0 1.77477,-1.73974l0,-3.47948a1.77477,1.73974 0 0 1 1.77477,-1.73974m12.42342,0a1.77477,1.73974 0 0 1 1.77477,1.73974l0,3.47948a1.77477,1.73974 0 0 0 1.77477,1.73974l0.88739,0l0,1.73974l-0.88739,0a1.77477,1.73974 0 0 0 -1.77477,1.73974l0,3.47948a1.77477,1.73974 0 0 1 -1.77477,1.73974l-1.77477,0l0,-1.73974l1.77477,0l0,-4.34935a1.77477,1.73974 0 0 1 1.77477,-1.73974a1.77477,1.73974 0 0 1 -1.77477,-1.73974l0,-4.34935l-1.77477,0l0,-1.73974l1.77477,0m-6.21171,10.43844a0.88739,0.86987 0 0 1 0.88739,0.86987a0.88739,0.86987 0 0 1 -0.88739,0.86987a0.88739,0.86987 0 0 1 -0.88739,-0.86987a0.88739,0.86987 0 0 1 0.88739,-0.86987m-3.54955,0a0.88739,0.86987 0 0 1 0.88739,0.86987a0.88739,0.86987 0 0 1 -0.88739,0.86987a0.88739,0.86987 0 0 1 -0.88739,-0.86987a0.88739,0.86987 0 0 1 0.88739,-0.86987m7.0991,0a0.88739,0.86987 0 0 1 0.88739,0.86987a0.88739,0.86987 0 0 1 -0.88739,0.86987a0.88739,0.86987 0 0 1 -0.88739,-0.86987a0.88739,0.86987 0 0 1 0.88739,-0.86987z"
+                  clip-rule="evenodd"
+                  fill-rule="evenodd" />
+              </g>
+            </svg>
+          </span>
+        </div>
+        <div class="xg-tips">解析信息</div>
+				`,
+      });
+      if (isDyPlayer) {
+        $btn.querySelector(".xg-tips")?.remove();
+        const $icon = $btn.querySelector(".xgplayer-icon");
+        $btn.style.display = "flex";
+        $btn.style.alignItems = "center";
+        if ($icon) {
+          $icon.style.height = "auto";
+          $icon.style.lineHeight = "unset";
+        }
+      }
+      return $btn;
+    };
+    const stopNetworkCollector = registerNetworkAwemeConsumer("parseButton");
+    const unregisterExtension = PlayerControlExtensionRegistry.register({
+      id: "filter-info",
+      order: 20,
+      targetKinds: ["video", "live"],
+      mount({ controlsRoot, isDyPlayer, targetKind }) {
+        let $btn = controlsRoot.querySelector(".gm-video-filter-parse-btn");
+        if (!$btn) {
+          $btn = createButton(targetKind === "live" ? false : isDyPlayer);
+          domUtils.on($btn, "click", async (event) => {
+            domUtils.preventEvent(event);
+            const containerSelector = targetKind === "live" ? '[data-e2e="feed-live"]' : ".basePlayerContainer";
+            const $targetContainer = controlsRoot.closest(containerSelector);
+            if (!$targetContainer) {
+              qmsg.error(`未找到${containerSelector}`);
+              return;
+            }
+            try {
+              await onClick($targetContainer);
+            } catch (error) {
+              log.error("视频过滤器解析信息失败", error);
+              qmsg.error(`解析视频信息失败：${error instanceof Error ? error.message : String(error)}`);
+            }
+          });
+        }
+        return $btn;
+      },
+      unmount() {
+        domUtils.remove(".gm-video-filter-parse-btn");
+      },
+    });
+    return [
+      addStyle(`
+      xg-icon .xg-tips,
+      [data-e2e="living-container"] .gm-video-filter-parse-btn{
+        display: none;
+      }
+			.basePlayerContainer .gm-video-filter-parse-btn{
+				margin-left: 4px;
+			}
+			.basePlayerContainer .gm-video-filter-parse-btn .semi-icon{
+				display: flex;
+				justify-content: center;
+				align-items: center;
+			}
+      /* 修复搜索结果单列页面 解析按钮的高度错位 */
+      .searchControl33px .xg-right-grid xg-icon.gm-video-filter-parse-btn span svg{
+				transform: translateY(-6px) !important;
+			}`),
+      () => {
+        stopNetworkCollector();
+        unregisterExtension();
+      },
+    ];
+  }
+  var UIButton = function (
+    text,
+    description,
+    buttonText,
+    buttonIcon,
+    buttonIsRightIcon,
+    buttonIconIsLoading,
+    buttonType,
+    clickCallBack,
+    afterAddToUListCallBack,
+    disable
+  ) {
+    const result = {
+      text,
+      type: "button",
+      attributes: {},
+      props: {},
+      description,
+      buttonIcon,
+      buttonIsRightIcon,
+      buttonIconIsLoading,
+      buttonType,
+      buttonText,
+      callback(event) {
+        if (typeof clickCallBack === "function") clickCallBack(event);
+      },
+      afterAddToUListCallBack,
+    };
+    Reflect.set(result.attributes, ATTRIBUTE_INIT, () => {
+      result.disable = Boolean(typeof disable === "function" ? disable() : disable);
+    });
+    return result;
+  };
+  var UIButtonShortCut = function (
+    text,
+    description,
+    key,
+    defaultValue,
+    defaultButtonText,
+    buttonType = "default",
+    shortCut,
+    afterEnterShortCutCallBack
+  ) {
+    const __defaultButtonText = typeof defaultButtonText === "function" ? defaultButtonText() : defaultButtonText;
+    if (typeof defaultValue === "object" && defaultValue != null) shortCut.initConfig(key, defaultValue);
+    const getButtonText = () => {
+      return shortCut.getShowText(key, __defaultButtonText);
+    };
+    const result = UIButton(text, description, getButtonText, "keyboard", false, false, buttonType, async (event) => {
+      if (event instanceof PointerEvent && event.x === 0 && event.y === 0) return;
+      const $btn = event.target.closest(".pops-panel-button")?.querySelector("span");
+      if (shortCut.isWaitKeyboardPress()) {
+        qmsg.warning("请先执行当前的录入操作");
+        return;
+      }
+      if (shortCut.hasOptionValue(key)) {
+        shortCut.emptyOption(key);
+        qmsg.success("清空快捷键");
+      } else {
+        const $loading = qmsg.loading("请按下快捷键...", {
+          showClose: true,
+          onClose() {
+            shortCut.cancelEnterShortcutKeys();
+          },
+        });
+        const {
+          status,
+          canceled,
+          option,
+          key: isUsedKey,
+          localConflictOptions,
+        } = await shortCut.enterShortcutKeys(key);
+        $loading.close();
+        if (canceled) return;
+        if (status) {
+          if (typeof afterEnterShortCutCallBack === "function") {
+            const flag = await afterEnterShortCutCallBack(option, shortCut);
+            if (typeof flag === "boolean" && !flag) {
+              shortCut.deleteOption(key);
+              return;
+            }
+          }
+          log.success("录入快捷键", option);
+          qmsg.success("录入成功");
+        } else {
+          const conflictKeyText = localConflictOptions.map((item) => item.key).join("、") || isUsedKey;
+          qmsg.error(`快捷键 ${shortCut.translateKeyboardValueToButtonText(option)} 已被 ${conflictKeyText} 占用`);
+        }
+      }
+      domUtils.html($btn, getButtonText());
+    });
+    result.attributes = {};
+    Reflect.set(result.attributes, ATTRIBUTE_INIT, () => {
+      return false;
+    });
+    return result;
+  };
+  var UIOwn = function (createLIElement, initConfig, searchConfig, attr, props, afterAddToUListCallBack) {
+    const result = {
+      type: "own",
+      attributes: attr || {},
+      props: props || {},
+      createLIElement,
+      afterAddToUListCallBack,
+    };
+    if (typeof initConfig === "object" && initConfig !== null && Object.keys(initConfig).length > 0)
+      Reflect.set(result.attributes, ATTRIBUTE_INIT_MORE_VALUE, initConfig);
+    else Reflect.set(result.attributes, ATTRIBUTE_INIT, () => false);
+    if (typeof searchConfig === "object" && searchConfig !== null)
+      Reflect.set(result.attributes, ATTRIBUTE_PLUGIN_SEARCH_CONFIG, searchConfig);
+    return result;
+  };
+  var UISelect = function (text, key, defaultValue, data, selectCallBack, description, valueChangeCallBack) {
+    const result = {
+      text,
+      type: "select",
+      description,
+      attributes: {},
+      props: {},
+      getValue() {
+        return this.props[PROPS_STORAGE_API].get(key, defaultValue);
+      },
+      callback(isSelectedInfo) {
+        if (isSelectedInfo == null) return;
+        const value = isSelectedInfo.value;
+        log.info(`选择：${isSelectedInfo.text}`);
+        if (typeof selectCallBack === "function") {
+          if (selectCallBack(isSelectedInfo)) return;
+        }
+        this.props[PROPS_STORAGE_API].set(key, value);
+        if (typeof valueChangeCallBack === "function") valueChangeCallBack(isSelectedInfo);
+      },
+      data,
+    };
+    Reflect.set(result.attributes, ATTRIBUTE_KEY, key);
+    Reflect.set(result.attributes, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
+    PanelComponents.initComponentsStorageApi("select", result, {
+      get(key, defaultValue) {
+        return Panel.getValue(key, defaultValue);
+      },
+      set(key, value) {
+        Panel.setValue(key, value);
+      },
+    });
+    return result;
+  };
+  var UISelectMultiple = function (
+    text,
+    key,
+    defaultValue,
+    data,
+    selectCallBack,
+    description,
+    placeholder = "请至少选择一个选项",
+    selectConfirmDialogDetails,
+    valueChangeCallBack
+  ) {
+    let selectData = [];
+    if (typeof data === "function") selectData = data();
+    else selectData = data;
+    const result = {
+      text,
+      type: "select-multiple",
+      description,
+      placeholder,
+      attributes: {},
+      props: {},
+      getValue() {
+        return this.props[PROPS_STORAGE_API].get(key, defaultValue);
+      },
+      selectConfirmDialogConfig: selectConfirmDialogDetails,
+      callback(selectInfo) {
+        const storageApiValue = this.props[PROPS_STORAGE_API];
+        const value = [];
+        selectInfo.forEach((selectedInfo) => {
+          value.push(selectedInfo.value);
+        });
+        log.info(`多选-选择：`, value);
+        if (typeof selectCallBack === "function") {
+          if (selectCallBack(selectInfo)) return;
+        }
+        storageApiValue.set(key, value);
+        if (typeof valueChangeCallBack === "function") valueChangeCallBack(selectInfo);
+      },
+      data: selectData,
+    };
+    Reflect.set(result.attributes, ATTRIBUTE_KEY, key);
+    Reflect.set(result.attributes, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
+    PanelComponents.initComponentsStorageApi("select-multiple", result, {
+      get(key, defaultValue) {
+        return Panel.getValue(key, defaultValue);
+      },
+      set(key, value) {
+        Panel.setValue(key, value);
+      },
+    });
+    return result;
+  };
+  var UISlider = function (
+    text,
+    key,
+    defaultValue,
+    min,
+    max,
+    changeCallback,
+    getToolTipContent,
+    description,
+    step,
+    valueChangeCallBack
+  ) {
+    const result = {
+      text,
+      type: "slider",
+      description,
+      attributes: {},
+      props: {},
+      getValue() {
+        return this.props[PROPS_STORAGE_API].get(key, defaultValue);
+      },
+      getToolTipContent(value) {
+        if (typeof getToolTipContent === "function") return getToolTipContent(value);
+        else return `${value}`;
+      },
+      callback(event, value) {
+        if (typeof changeCallback === "function") {
+          if (changeCallback(event, value)) return;
+        }
+        this.props[PROPS_STORAGE_API].set(key, value);
+        if (typeof valueChangeCallBack === "function") valueChangeCallBack(event, value);
+      },
+      min,
+      max,
+      step,
+    };
+    Reflect.set(result.attributes, ATTRIBUTE_KEY, key);
+    Reflect.set(result.attributes, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
+    PanelComponents.initComponentsStorageApi("slider", result, {
+      get(key, defaultValue) {
+        return Panel.getValue(key, defaultValue);
+      },
+      set(key, value) {
+        Panel.setValue(key, value);
+      },
+    });
+    return result;
+  };
+  var UISwitch = function (
+    text,
+    key,
+    defaultValue = false,
+    clickCallBack,
+    description,
+    afterAddToUListCallBack,
+    disabled,
+    valueChangeCallBack,
+    shortCutOption
+  ) {
+    if (shortCutOption && typeof shortCutOption.defaultValue === "object" && shortCutOption.defaultValue != null) {
+      const shortCutKey = shortCutOption.key ?? key;
+      shortCutOption.handler.add({
+        key: shortCutKey,
+        name: text,
+      });
+      shortCutOption.handler.shortCut.initConfig(shortCutKey, shortCutOption.defaultValue);
+    }
+    const result = {
+      text,
+      type: "switch",
+      description,
+      disabled,
+      attributes: {},
+      props: {},
+      getValue() {
+        return this.props[PROPS_STORAGE_API].get(key, defaultValue);
+      },
+      callback(event, __value) {
+        const value = Boolean(__value);
+        log.success(`${value ? "开启" : "关闭"} ${text}`);
+        if (typeof clickCallBack === "function") {
+          if (clickCallBack(event, value)) return;
+        }
+        this.props[PROPS_STORAGE_API].set(key, value);
+        if (typeof valueChangeCallBack === "function") valueChangeCallBack(event, value);
+      },
+      afterAddToUListCallBack: (...args) => {
+        afterAddToUListCallBack?.(...args);
+        if (shortCutOption) {
+          const shortCut = shortCutOption.handler.shortCut;
+          const shortCutKey = shortCutOption.key ?? key;
+          const [_, container] = args;
+          const $leftMainText = container.target?.querySelector(".pops-panel-item-left-main-text");
+          if (!$leftMainText) return;
+          const renderKeyboard = () => {
+            const tooltipShowText = shortCutOption.handler.shortCut.getShowText(shortCutKey, "暂未录入快捷键");
+            const $wrapper = domUtils.createElement(
+              "div",
+              {
+                className: "pops-switch-shortcut-wrapper",
+                innerHTML: `
+              <i class="pops-bottom-icon" is-loading="false">
+                <svg viewBox="0 0 1123 1024" xmlns="http://www.w3.org/2000/svg" data-type="keyboard">
+                  <path d="M1014.122186 1024H109.753483A109.753483 109.753483 0 0 1 0 914.246517V392.917471a109.753483 109.753483 0 0 1 109.753483-109.753484h904.368703a109.753483 109.753483 0 0 1 109.753484 109.753484v521.329046a109.753483 109.753483 0 0 1-109.753484 109.753483zM109.753483 370.966774a21.950697 21.950697 0 0 0-21.950696 21.950697v521.329046a21.950697 21.950697 0 0 0 21.950696 21.950696h904.368703a21.950697 21.950697 0 0 0 21.950697-21.950696V392.917471a21.950697 21.950697 0 0 0-21.950697-21.950697z"></path>
+                  <path d="M687.056806 891.198285H307.309753a43.901393 43.901393 0 0 1 0-87.802787h379.747053a43.901393 43.901393 0 0 1 0 87.802787zM175.605573 803.395498a43.901393 43.901393 0 1 0 43.901394 43.901394 43.901393 43.901393 0 0 0-43.901394-43.901394zM432.428725 414.868167a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM561.937835 414.868167a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM690.349411 414.868167a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM818.760986 414.868167a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM947.172562 414.868167a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM175.605573 546.572347a43.901393 43.901393 0 1 0 43.901394 43.901394 43.901393 43.901393 0 0 0-43.901394-43.901394zM304.017149 546.572347a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM432.428725 546.572347a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM561.937835 546.572347a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM690.349411 546.572347a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM818.760986 546.572347a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM818.760986 803.395498a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM175.605573 678.276527a43.901393 43.901393 0 1 0 43.901394 43.901394 43.901393 43.901393 0 0 0-43.901394-43.901394zM304.017149 678.276527a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM432.428725 678.276527a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM561.937835 678.276527a43.901393 43.901393 0 1 0 43.901393 43.901394 43.901393 43.901393 0 0 0-43.901393-43.901394zM948.270096 803.395498a43.901393 43.901393 0 1 0 43.901394 43.901394 43.901393 43.901393 0 0 0-43.901394-43.901394z"></path>
+                  <path d="M881.320472 766.079314H689.251876a43.901393 43.901393 0 0 1 0-87.802787h192.068596a21.950697 21.950697 0 0 0 21.950696-21.950696v-65.85209a43.901393 43.901393 0 0 1 87.802787 0v65.85209a109.753483 109.753483 0 0 1-109.753483 109.753483zM305.114684 502.670954H175.605573a43.901393 43.901393 0 0 1 0-87.802787h129.509111a43.901393 43.901393 0 0 1 0 87.802787zM563.03537 365.4791a43.901393 43.901393 0 0 1-43.901394-43.901394v-105.363344A109.753483 109.753483 0 0 1 628.88746 106.460879h61.461951a21.950697 21.950697 0 0 0 21.950696-21.950697V43.901393a43.901393 43.901393 0 0 1 87.802787 0v40.608789a109.753483 109.753483 0 0 1-109.753483 109.753484h-61.461951a21.950697 21.950697 0 0 0-21.950697 21.950696v105.363344a43.901393 43.901393 0 0 1-43.901393 43.901394z"></path>
+                </svg>
+              </i>
+            `,
+              },
+              { style: "margin-right: 5px;display: inline-flex;" }
+            );
+            const $icon = $wrapper.querySelector(".pops-bottom-icon");
+            domUtils.on(
+              $icon,
+              "click",
+              function (evt) {
+                shortCutOption.handler.shortCut.deleteOption(shortCutKey);
+                $tooltip.toolTip.offEvent();
+                $tooltip.toolTip.close();
+                $tooltip.toolTip.destory();
+                $wrapper.remove();
+              },
+              { once: true }
+            );
+            const $tooltip = __pops__.tooltip({
+              $target: $icon,
+              content: () => {
+                return tooltipShowText;
+              },
+              className: "github-tooltip",
+              isFixed: true,
+              only: true,
+            });
+            domUtils.empty($leftMainText);
+            domUtils.append($leftMainText, $wrapper, text);
+          };
+          __pops__.rightClickMenu({
+            $target: $leftMainText,
+            only: true,
+            data: [
+              {
+                text: () => {
+                  if (shortCutOption.handler.shortCut.hasOption(shortCutKey)) return "修改快捷键";
+                  else return "添加快捷键";
+                },
+                icon: __pops__.config.iconSVG.keyboard,
+                callback(clickEvent, contextMenuEvent, $li, $listenerRootNode) {
+                  if (shortCut.isWaitKeyboardPress()) {
+                    qmsg.warning("请先执行当前的录入操作");
+                    return;
+                  }
+                  const $loading = qmsg.loading("请按下快捷键...", {
+                    showClose: true,
+                    onClose() {
+                      shortCut.cancelEnterShortcutKeys();
+                    },
+                  });
+                  shortCut
+                    .enterShortcutKeys(shortCutKey)
+                    .then(({ status, canceled, option, key: isUsedKey, localConflictOptions }) => {
+                      $loading.close();
+                      if (canceled) return;
+                      if (status) {
+                        log.success("录入快捷键", option);
+                        qmsg.success("录入成功");
+                        renderKeyboard();
+                      } else {
+                        const conflictKeyText = localConflictOptions.map((item) => item.key).join("、") || isUsedKey;
+                        qmsg.error(
+                          `快捷键 ${shortCut.translateKeyboardValueToButtonText(option)} 已被 ${conflictKeyText} 占用`
+                        );
+                      }
+                    });
+                },
+              },
+            ],
+          });
+          if (!shortCut.hasOption(shortCutKey)) return;
+          renderKeyboard();
+        }
+      },
+    };
+    Reflect.set(result.attributes, ATTRIBUTE_KEY, key);
+    Reflect.set(result.attributes, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
+    PanelComponents.initComponentsStorageApi("switch", result, {
+      get(key, defaultValue) {
+        return Panel.getValue(key, defaultValue);
+      },
+      set(key, value) {
+        Panel.setValue(key, value);
+      },
+    });
+    return result;
+  };
+  var UITextArea = function (
+    text,
+    key,
+    defaultValue,
+    description,
+    changeCallback,
+    placeholder = "",
+    disabled,
+    valueChangeCallBack
+  ) {
+    const result = {
+      text,
+      type: "textarea",
+      attributes: {},
+      props: {},
+      description,
+      placeholder,
+      disabled,
+      getValue() {
+        const value = this.props[PROPS_STORAGE_API].get(key, defaultValue);
+        if (Array.isArray(value)) return value.join("\n");
+        return value;
+      },
+      callback(event, value) {
+        if (typeof changeCallback === "function") {
+          if (changeCallback(event, value)) return;
+        }
+        this.props[PROPS_STORAGE_API].set(key, value);
+        if (typeof valueChangeCallBack === "function") valueChangeCallBack(event, value);
+      },
+    };
+    Reflect.set(result.attributes, ATTRIBUTE_KEY, key);
+    Reflect.set(result.attributes, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
+    PanelComponents.initComponentsStorageApi("switch", result, {
+      get(key, defaultValue) {
+        return Panel.getValue(key, defaultValue);
+      },
+      set(key, value) {
+        Panel.setValue(key, value);
+      },
+    });
+    return result;
+  };
+  var PanelComponents = {
+    $data: {
+      __storeApiFn: null,
+      get storeApiValue() {
+        if (!this.__storeApiFn) this.__storeApiFn = new utils$1.Dictionary();
+        return this.__storeApiFn;
+      },
+    },
+    getStorageApi(type) {
+      if (!this.hasStorageApi(type)) return;
+      return this.$data.storeApiValue.get(type);
+    },
+    hasStorageApi(type) {
+      return this.$data.storeApiValue.has(type);
+    },
+    setStorageApi(type, storageApiValue) {
+      this.$data.storeApiValue.set(type, storageApiValue);
+    },
+    initComponentsStorageApi(type, config, storageApiValue) {
+      let propsStorageApi;
+      if (this.hasStorageApi(type)) propsStorageApi = this.getStorageApi(type);
+      else propsStorageApi = storageApiValue;
+      this.setComponentsStorageApiProperty(config, propsStorageApi);
+    },
+    setComponentsStorageApiProperty(config, storageApiValue) {
+      Reflect.set(config.props, PROPS_STORAGE_API, storageApiValue);
+    },
+  };
+  var UIInput = function (
+    text,
+    key,
+    defaultValue,
+    description,
+    changeCallback,
+    placeholder = "",
+    inputType = "text",
+    afterAddToUListCallBack,
+    valueChangeCallback
+  ) {
+    const result = {
+      text,
+      type: "input",
+      inputType,
+      attributes: {},
+      props: {},
+      description,
+      placeholder,
+      afterAddToUListCallBack,
+      getValue() {
+        return this.props[PROPS_STORAGE_API].get(key, defaultValue);
+      },
+      callback(event, value) {
+        const isValid = event.target.validity.valid;
+        if (typeof changeCallback === "function") {
+          if (changeCallback(event, value, isValid)) return;
+        }
+        this.props[PROPS_STORAGE_API].set(key, value);
+        if (typeof valueChangeCallback === "function") valueChangeCallback(event, value, isValid);
+      },
+    };
+    Reflect.set(result.attributes, ATTRIBUTE_KEY, key);
+    Reflect.set(result.attributes, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
+    PanelComponents.initComponentsStorageApi("input", result, {
+      get(key, defaultValue) {
+        return Panel.getValue(key, defaultValue);
+      },
+      set(key, value) {
+        Panel.setValue(key, value);
+      },
+    });
+    return result;
+  };
+  var RuleEditView = class {
+    option;
+    constructor(option) {
+      this.option = option;
+    }
+    async showView() {
+      const $dialog = __pops__.confirm({
+        title: {
+          text: this.option.title,
+          position: "center",
+        },
+        content: {
+          text: `
+        <form class="rule-form-container" onsubmit="return false">
+            <ul class="rule-form-ulist"></ul>
+            <input type="submit" style="display: none;" />
+        </form>
+        `,
+          html: true,
+        },
+        btn: utils.assign(
+          {
+            ok: {
+              callback: async () => {
+                await submitSaveOption();
+              },
+            },
+          },
+          this.option.btn || {},
+          true
+        ),
+        drag: true,
+        mask: { enable: true },
+        style: `
+      ${__pops__.config.cssText.panelCSS}
+      .pops{
+        max-height: 90dvh;
+      }
+      .rule-form-container li{
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        padding: 5px 20px;
+        gap: 10px;
+      }
+      .rule-form-ulist-dynamic{
+        --button-margin-top: 0px;
+        --button-margin-right: 0px;
+        --button-margin-bottom: 0px;
+        --button-margin-left: 0px;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        padding: 5px 0px 5px 20px;
+      }
+      .rule-form-ulist-dynamic__inner{
+        width: 100%;
+      }
+      .rule-form-ulist-dynamic__inner-container{
+        display: flex;
+        align-items: center;
+      }
+      .dynamic-forms{
+        width: 100%;
+      }
+      .pops-panel-item-left-main-text{
+        max-width: 150px;
+      }
+      .pops-panel-item-right-text{
+        padding-left: 30px;
+      }
+      .pops-panel-item-right-text,
+      .pops-panel-item-right-main-text{
+        text-overflow: ellipsis;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+      .pops-panel-item-left-desc-text{
+        line-height: normal;
+        margin-top: 6px;
+        font-size: 0.8em;
+        color: rgb(108, 108, 108);
+      }
+
+      ${this.option?.style ?? ""}
+      `,
+        width:
+          typeof this.option.width === "function" ? this.option.width() : window.innerWidth > 500 ? "500px" : "88vw",
+        height:
+          typeof this.option.height === "function" ? this.option.height() : window.innerHeight > 500 ? "500px" : "80vh",
+      });
+      const $form = $dialog.$shadowRoot.querySelector(".rule-form-container");
+      $dialog.$shadowRoot.querySelector("input[type=submit]");
+      const $ulist = $dialog.$shadowRoot.querySelector(".rule-form-ulist");
+      const view = await this.option.getView(await this.option.data());
+      domUtils.append($ulist, view);
+      const submitSaveOption = async () => {
+        if (!(await this.option.onsubmit($form, await this.option.data())).success) return;
+        $dialog.close();
+        if (typeof this.option.dialogCloseCallBack === "function") await this.option.dialogCloseCallBack(true);
+      };
+      return $dialog;
+    }
+  };
+  var RuleView = class {
+    option;
+    constructor(option) {
+      this.option = option;
+    }
+    async showView(filterCallBack) {
+      const $popsConfirm = __pops__.confirm({
+        title: {
+          text: this.option.title,
+          position: "center",
+        },
+        content: {
+          text: `
+        <div class="rule-view-search-container">
+          <div class="pops-panel-select pops-user-select-none" data-mode="native" style="min-width: 50px;">
+            <select class="select-rule-status">
+            </select>
+          </div>
+          <div class="pops-panel-select pops-user-select-none" data-mode="native" style="min-width: 50px;">
+            <select class="select-rule-value">
+            </select>
+          </div>
+          <div class="pops-panel-input pops-user-select-none">
+            <div class="pops-panel-input_inner">
+                <input type="text" placeholder="">
+            </div>
+          </div>
+        </div>
+        <div class="rule-view-container"></div>
+        `,
+          html: true,
+        },
+        style: `
+      ${__pops__.config.cssText.panelCSS}
+      .pops{
+        max-height: 90dvh;
+      }
+      .rule-view-search-container{
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 8px;
+      }
+      .rule-view-search-container .pops-panel-select{
+        min-width: fit-content;
+        max-width: 60px;
+      }
+      .rule-view-search-container .pops-panel-select select{
+        width: 100%;
+        min-width: auto;
+      }
+      .rule-view-search-container .pops-panel-input{
+        width: 100%;
+      }
+
+
+      .rule-item{
+          display: flex;
+          align-items: center;
+          line-height: normal;
+          font-size: 16px;
+          padding: 4px 8px;
+          gap: 8px;
+      }
+      .rule-name{
+          flex: 1;
+          white-space: nowrap;
+          text-overflow: ellipsis;
+          overflow: hidden;
+      }
+      .rule-controls{
+          display: flex;
+          align-items: center;
+          text-overflow: ellipsis;
+          overflow: hidden;
+          white-space: nowrap;
+          gap: 8px;
+          padding: 0px;
+      }
+      .rule-controls-edit,
+      .rule-controls-delete{
+          width: 16px;
+          height: 16px;
+          cursor: pointer;
+      }
+      `,
+        btn: {
+          merge: true,
+          reverse: false,
+          position: "space-between",
+          ok: {
+            enable: this.option?.bottomControls?.add?.enable || true,
+            type: "primary",
+            text: "添加",
+            callback: async () => {
+              this.showEditView(false, await this.option.getAddData(), $popsConfirm.$shadowRoot);
+            },
+          },
+          close: {
+            enable: true,
+            callback() {
+              $popsConfirm.close();
+            },
+          },
+          cancel: { enable: false },
+          other: {
+            enable: this.option?.bottomControls?.clear?.enable || true,
+            type: "xiaomi-primary",
+            text: `清空所有(${(await this.option.data()).length})`,
+            callback: () => {
+              const $askDialog = __pops__.confirm({
+                title: {
+                  text: "提示",
+                  position: "center",
+                },
+                content: {
+                  text: "确定清空所有的数据？",
+                  html: false,
+                },
+                btn: {
+                  ok: {
+                    enable: true,
+                    callback: async () => {
+                      log.success("清空所有");
+                      if (typeof this.option?.bottomControls?.clear?.callback === "function")
+                        this.option.bottomControls.clear.callback();
+                      if ((await this.option.data()).length) {
+                        qmsg.error("清理失败");
+                        return;
+                      } else qmsg.success("清理成功");
+                      await this.updateDeleteAllBtnText($popsConfirm.$shadowRoot);
+                      this.clearContent($popsConfirm.$shadowRoot);
+                      $askDialog.close();
+                    },
+                  },
+                  cancel: {
+                    text: "取消",
+                    enable: true,
+                  },
+                },
+                mask: { enable: true },
+                width: "300px",
+                height: "200px",
+              });
+            },
+          },
+        },
+        mask: { enable: true },
+        width: window.innerWidth > 500 ? "500px" : "88vw",
+        height: window.innerHeight > 500 ? "500px" : "80vh",
+      });
+      const { $searchContainer, $externalSelect, $ruleValueSelect, $searchInput } = this.parseViewElement(
+        $popsConfirm.$shadowRoot
+      );
+      if (this.option.bottomControls?.filter?.enable) {
+        let externalSelectInfo = null;
+        let ruleValueSelectInfo = null;
+        if (Array.isArray(this.option.bottomControls?.filter?.option))
+          domUtils.append(
+            $externalSelect,
+            this.option.bottomControls?.filter?.option.map((option) => {
+              const $option = domUtils.createElement("option", { innerText: option.name });
+              Reflect.set($option, "data-value", option);
+              return $option;
+            })
+          );
+        if (Array.isArray(this.option.bottomControls?.filter?.inputOption))
+          domUtils.append(
+            $ruleValueSelect,
+            this.option.bottomControls?.filter?.inputOption.map((option) => {
+              const $option = domUtils.createElement("option", { innerText: option.name });
+              Reflect.set($option, "data-value", option);
+              return $option;
+            })
+          );
+        domUtils.on($externalSelect, "change", async () => {
+          const $isSelectedElement = $externalSelect[$externalSelect.selectedIndex];
+          const selectInfo = Reflect.get($isSelectedElement, "data-value");
+          if (typeof selectInfo?.selectedCallBack === "function") selectInfo.selectedCallBack(selectInfo);
+          externalSelectInfo = selectInfo;
+          await execFilter(false);
+        });
+        domUtils.on($ruleValueSelect, "change", async () => {
+          const $isSelectedElement = $ruleValueSelect[$ruleValueSelect.selectedIndex];
+          const selectInfo = Reflect.get($isSelectedElement, "data-value");
+          if (typeof selectInfo?.selectedCallBack === "function") selectInfo.selectedCallBack(selectInfo);
+          ruleValueSelectInfo = selectInfo;
+          await execFilter(false);
+        });
+        domUtils.onInput(
+          $searchInput,
+          utils.debounce(async () => {
+            await execFilter(false);
+          })
+        );
+        const updateSelectData = () => {
+          const $externalSelected = $externalSelect[$externalSelect.selectedIndex];
+          externalSelectInfo = Reflect.get($externalSelected, "data-value");
+          const $ruleValueSelected = $ruleValueSelect[$ruleValueSelect.selectedIndex];
+          ruleValueSelectInfo = Reflect.get($ruleValueSelected, "data-value");
+        };
+        const execFilter = async (isUpdateSelectData) => {
+          this.clearContent($popsConfirm.$shadowRoot);
+          if (isUpdateSelectData) updateSelectData();
+          const allData = await this.option.data();
+          const filteredData = [];
+          const searchText = domUtils.val($searchInput);
+          for (let index = 0; index < allData.length; index++) {
+            const item = allData[index];
+            if (typeof filterCallBack === "function") {
+              const flag = await filterCallBack(item);
+              if (typeof flag === "boolean" && !flag) continue;
+            }
+            if (externalSelectInfo) {
+              const externalFilterResult = await externalSelectInfo?.filterCallBack?.(item);
+              if (typeof externalFilterResult === "boolean" && !externalFilterResult) continue;
+            }
+            if (ruleValueSelectInfo) {
+              let flag = true;
+              if (searchText === "") flag = true;
+              else flag = false;
+              if (!flag) flag = await ruleValueSelectInfo?.filterCallBack?.(item, searchText);
+              if (!flag) continue;
+            }
+            filteredData.push(item);
+          }
+          await this.appendRuleItemElement($popsConfirm.$shadowRoot, filteredData);
+        };
+        if (typeof filterCallBack === "object" && filterCallBack != null) {
+          let externalIndex;
+          if (typeof filterCallBack.external === "number") externalIndex = filterCallBack.external;
+          else
+            externalIndex = Array.from($externalSelect.options).findIndex((option) => {
+              return Reflect.get(option, "data-value").value === filterCallBack.external;
+            });
+          if (externalIndex !== -1) $externalSelect.selectedIndex = externalIndex;
+          let ruleIndex;
+          if (typeof filterCallBack.rule === "number") ruleIndex = filterCallBack.rule;
+          else
+            ruleIndex = Array.from($ruleValueSelect.options).findIndex((option) => {
+              return Reflect.get(option, "data-value").value === filterCallBack.rule;
+            });
+          if (ruleIndex !== -1) $ruleValueSelect.selectedIndex = ruleIndex;
+        }
+        await execFilter(true);
+      } else domUtils.hide($searchContainer, false);
+    }
+    showEditView(isEdit, editData, $parentShadowRoot, $editRuleItemElement, updateDataCallBack, submitCallBack) {
+      let dialogCloseCallBack = async (isSubmit) => {
+        if (isSubmit) {
+          if (typeof submitCallBack === "function") submitCallBack(await this.option.getData(editData));
+        } else {
+          if (!isEdit) await this.option.deleteData(editData);
+          if (typeof updateDataCallBack === "function") updateDataCallBack(await this.option.getData(editData));
+        }
+      };
+      new RuleEditView({
+        title: isEdit ? "编辑" : "添加",
+        data: () => {
+          return editData;
+        },
+        dialogCloseCallBack,
+        getView: async (data) => {
+          return await this.option.itemControls.edit.getView(data, isEdit);
+        },
+        btn: {
+          ok: {
+            enable: true,
+            text: isEdit ? "修改" : "添加",
+          },
+          cancel: {
+            callback: async (detail) => {
+              detail.close();
+              await dialogCloseCallBack(false);
+            },
+          },
+          close: {
+            callback: async (detail) => {
+              detail.close();
+              await dialogCloseCallBack(false);
+            },
+          },
+        },
+        onsubmit: async ($form, data) => {
+          let result = await this.option.itemControls.edit.onsubmit($form, isEdit, data);
+          if (result.success) {
+            if (isEdit) {
+              qmsg.success("修改成功");
+              if ($parentShadowRoot)
+                await this.updateRuleItemElement(result.data, $editRuleItemElement, $parentShadowRoot);
+            } else if ($parentShadowRoot) await this.appendRuleItemElement($parentShadowRoot, result.data);
+          } else if (isEdit) log.error("修改失败");
+          return result;
+        },
+        style: this.option.itemControls.edit.style,
+        width: this.option.itemControls.edit.width,
+        height: this.option.itemControls.edit.height,
+      }).showView();
+    }
+    parseViewElement($shadowRoot) {
+      const $container = $shadowRoot.querySelector(".rule-view-container");
+      const $deleteBtn = $shadowRoot.querySelector(".pops-confirm-btn button.pops-confirm-btn-other");
+      const $searchContainer = $shadowRoot.querySelector(".rule-view-search-container");
+      return {
+        $container,
+        $deleteBtn,
+        $searchContainer,
+        $externalSelect: $searchContainer.querySelector(".pops-panel-select .select-rule-status"),
+        $ruleValueSelect: $searchContainer.querySelector(".pops-panel-select .select-rule-value"),
+        $searchInput: $searchContainer.querySelector(".pops-panel-input input"),
+      };
+    }
+    parseRuleItemElement($ruleElement) {
+      const $enable = $ruleElement.querySelector(".rule-controls-enable");
+      return {
+        $enable,
+        $enableSwitch: $enable.querySelector(".pops-panel-switch"),
+        $enableSwitchInput: $enable.querySelector(".pops-panel-switch__input"),
+        $enableSwitchCore: $enable.querySelector(".pops-panel-switch__core"),
+        $edit: $ruleElement.querySelector(".rule-controls-edit"),
+        $delete: $ruleElement.querySelector(".rule-controls-delete"),
+        data: Reflect.get($ruleElement, "data-rule"),
+      };
+    }
+    async createRuleItemElement(data, $shadowRoot) {
+      const name = await this.option.getDataItemName(data);
+      const $ruleItem = domUtils.createElement("div", {
+        className: "rule-item",
+        innerHTML: `
+			<div class="rule-name">${name}</div>
+			<div class="rule-controls">
+				<div class="rule-controls-enable">
+					<div class="pops-panel-switch">
+						<input class="pops-panel-switch__input" type="checkbox">
+						<span class="pops-panel-switch__core">
+							<div class="pops-panel-switch__action">
+							</div>
+						</span>
+					</div>
+				</div>
+				<div class="rule-controls-edit">
+					${__pops__.config.iconSVG.edit}
+				</div>
+				<div class="rule-controls-delete">
+					${__pops__.config.iconSVG.delete}
+				</div>
+			</div>
+			`,
+      });
+      Reflect.set($ruleItem, "data-rule", data);
+      const switchCheckedClassName = "pops-panel-switch-is-checked";
+      const { $enable, $enableSwitch, $enableSwitchCore, $enableSwitchInput, $delete, $edit } =
+        this.parseRuleItemElement($ruleItem);
+      if (this.option.itemControls.enable.enable) {
+        domUtils.on($enableSwitchCore, "click", async () => {
+          let isChecked = false;
+          if ($enableSwitch.classList.contains(switchCheckedClassName)) {
+            $enableSwitch.classList.remove(switchCheckedClassName);
+            isChecked = false;
+          } else {
+            $enableSwitch.classList.add(switchCheckedClassName);
+            isChecked = true;
+          }
+          $enableSwitchInput.checked = isChecked;
+          await this.option.itemControls.enable.callback(data, isChecked);
+        });
+        if (await this.option.itemControls.enable.getEnable(data)) $enableSwitch.classList.add(switchCheckedClassName);
+      } else $enable.remove();
+      if (this.option.itemControls.edit.enable)
+        domUtils.on($edit, "click", (event) => {
+          domUtils.preventEvent(event);
+          this.showEditView(true, data, $shadowRoot, $ruleItem, (newData) => {
+            data = null;
+            data = newData;
+          });
+        });
+      else $edit.remove();
+      if (this.option.itemControls.delete.enable)
+        domUtils.on($delete, "click", (event) => {
+          domUtils.preventEvent(event);
+          const $askDialog = __pops__.confirm({
+            title: {
+              text: "提示",
+              position: "center",
+            },
+            content: {
+              text: "确定删除该条数据？",
+              html: false,
+            },
+            btn: {
+              ok: {
+                enable: true,
+                callback: async () => {
+                  log.success("删除数据");
+                  if (await this.option.itemControls.delete.deleteCallBack(data)) {
+                    qmsg.success("成功删除该数据");
+                    $ruleItem.remove();
+                    await this.updateDeleteAllBtnText($shadowRoot);
+                    $askDialog.close();
+                  } else qmsg.error("删除该数据失败");
+                },
+              },
+              cancel: {
+                text: "取消",
+                enable: true,
+              },
+            },
+            mask: { enable: true },
+            width: "300px",
+            height: "200px",
+          });
+        });
+      else $delete.remove();
+      return $ruleItem;
+    }
+    async appendRuleItemElement($shadowRoot, data) {
+      const { $container } = this.parseViewElement($shadowRoot);
+      const $ruleItem = [];
+      const iteratorData = Array.isArray(data) ? data : [data];
+      for (let index = 0; index < iteratorData.length; index++) {
+        const item = iteratorData[index];
+        const $item = await this.createRuleItemElement(item, $shadowRoot);
+        $ruleItem.push($item);
+      }
+      domUtils.append($container, $ruleItem);
+      await this.updateDeleteAllBtnText($shadowRoot);
+      return $ruleItem;
+    }
+    async updateRuleContaienrElement($shadowRoot) {
+      this.clearContent($shadowRoot);
+      const data = await this.option.data();
+      await this.appendRuleItemElement($shadowRoot, data);
+      await this.updateDeleteAllBtnText($shadowRoot);
+    }
+    async updateRuleItemElement(data, $oldRuleItem, $shadowRoot) {
+      const $newRuleItem = await this.createRuleItemElement(data, $shadowRoot);
+      $oldRuleItem.after($newRuleItem);
+      $oldRuleItem.remove();
+    }
+    clearContent($shadowRoot) {
+      const { $container } = this.parseViewElement($shadowRoot);
+      domUtils.html($container, "");
+    }
+    setDeleteBtnText($shadowRoot, text, isHTML = false) {
+      const { $deleteBtn } = this.parseViewElement($shadowRoot);
+      if (isHTML) domUtils.html($deleteBtn, text);
+      else domUtils.text($deleteBtn, text);
+    }
+    async updateDeleteAllBtnText($shadowRoot) {
+      let data = await this.option.data();
+      this.setDeleteBtnText($shadowRoot, `清空所有(${data.length})`);
+    }
+  };
+  var generateStorageApi = (data) => {
+    return {
+      get(key, defaultValue) {
+        return data[key] ?? defaultValue;
+      },
+      set(key, value) {
+        data[key] = value;
+      },
+    };
+  };
+  function createVideoFilterRuleView(
+    state = DouYinVideoFilterState,
+    getTemplateData = createVideoFilterRuleTemplateData
+  ) {
+    const panelHandlerComponents = __pops__.fn.PanelHandlerComponents();
+    const ruleViewOption = {
+      title: "视频过滤器",
+      data: () => {
+        return state.videoFilterRuleStorage.getAllRule();
+      },
+      getAddData: () => {
+        return getTemplateData();
+      },
+      getDataItemName: (data) => {
+        const diagnostic = state.filterBase.getRuleDiagnostics(data.uuid);
+        if (!diagnostic) return data.name;
+        return `${data.name}（命中${diagnostic.hitCount}次${diagnostic.lastError ? "，最近错误" : ""}）`;
+      },
+      updateData: (data) => {
+        return state.videoFilterRuleStorage.setRule(data);
+      },
+      deleteData: (data) => {
+        return state.videoFilterRuleStorage.deleteRule(data);
+      },
+      getData: (data) => {
+        return state.videoFilterRuleStorage.getAllRule().find((item) => item.uuid === data.uuid) ?? data;
+      },
+      itemControls: {
+        enable: {
+          enable: true,
+          getEnable(data) {
+            return data.enable;
+          },
+          callback: (data, enable) => {
+            data.enable = enable;
+            ruleViewOption.updateData(data);
+          },
+        },
+        edit: {
+          enable: true,
+          getView: (data, isEdit) => {
+            const $fragment = document.createDocumentFragment();
+            if (!isEdit) data = getTemplateData();
+            const enable_template = UISwitch("启用", "enable", true);
+            Reflect.set(enable_template.props, PROPS_STORAGE_API, generateStorageApi(data));
+            const { $el: $enable } = panelHandlerComponents.createSectionContainerItem_switch(enable_template);
+            const name_template = UIInput("规则名称", "name", "", "", void 0, "必填");
+            Reflect.set(name_template.props, PROPS_STORAGE_API, generateStorageApi(data));
+            const { $el: $name } = panelHandlerComponents.createSectionContainerItem_input(name_template);
+            const scope_template = UISelectMultiple(
+              "作用域",
+              "scope",
+              [],
+              [
+                {
+                  text: "所有",
+                  value: "all",
+                },
+                {
+                  text: "精选",
+                  value: "xhr-module",
+                },
+                {
+                  text: "推荐",
+                  value: "xhr-tab",
+                },
+                {
+                  text: "关注",
+                  value: "xhr-follow",
+                },
+                {
+                  text: "朋友",
+                  value: "xhr-familiar",
+                },
+                {
+                  text: "搜索",
+                  value: "xhr-search",
+                },
+                {
+                  text: "用户主页",
+                  value: "xhr-userHome",
+                },
+                {
+                  text: "混合信息",
+                  value: "xhr-mix",
+                },
+                {
+                  text: "相关推荐",
+                  value: "xhr-related",
+                },
+              ].map((it) => {
+                const result = {
+                  ...it,
+                  value: it.value,
+                };
+                if (result.value !== "all") {
+                }
+                return result;
+              }),
+              void 0,
+              "选择需要在xxx上生效的作用域"
+            );
+            Reflect.set(scope_template.props, PROPS_STORAGE_API, generateStorageApi(data.data));
+            const { $el: $scope } = panelHandlerComponents.createSectionContainerItem_select_multiple(scope_template);
+            const filterBase = state.filterBase;
+            const douYinVideoHandlerInfoKey = Object.keys(filterBase.getTemplateData());
+            const createDynamicItemNode = (storageData) => {
+              const ruleName_template = UISelectMultiple(
+                "属性名",
+                "ruleName",
+                Array.isArray(storageData["ruleName"]) ? storageData["ruleName"] : [storageData["ruleName"]],
+                douYinVideoHandlerInfoKey.map((item) => {
+                  return {
+                    text: item,
+                    value: item,
+                  };
+                }),
+                void 0,
+                "选择需要的属性名 "
+              );
+              Reflect.set(ruleName_template.props, PROPS_STORAGE_API, generateStorageApi(storageData));
+              const { $el: $ruleName } =
+                panelHandlerComponents.createSectionContainerItem_select_multiple(ruleName_template);
+              const isFunctionHandler_template_valueChange = (_, enableValue) => {
+                if (enableValue) {
+                  domUtils.html($ruleValueLeftMainText, `自定义函数`);
+                  domUtils.html($ruleValueLeftDescText, `返回值必须为boolean值`);
+                } else {
+                  domUtils.html($ruleValueLeftMainText, ruleValue_template.text);
+                  domUtils.html($ruleValueLeftDescText, ruleValue_template.description ?? "");
+                }
+              };
+              const isFunctionHandler_template = UISwitch(
+                "是否使用自定义函数处理",
+                "isFunctionHandler",
+                false,
+                void 0,
+                "执行自定义函数来判断是否进行过滤",
+                void 0,
+                false,
+                isFunctionHandler_template_valueChange
+              );
+              Reflect.set(isFunctionHandler_template.props, PROPS_STORAGE_API, generateStorageApi(storageData));
+              const { $el: $ownFunctionHandler } =
+                panelHandlerComponents.createSectionContainerItem_switch(isFunctionHandler_template);
+              const ruleValue_template = UITextArea(
+                "属性值",
+                "ruleValue",
+                "",
+                "如果是字符串，可正则，注意转义",
+                void 0
+              );
+              Reflect.set(ruleValue_template.props, PROPS_STORAGE_API, generateStorageApi(storageData));
+              const { $el: $ruleValue } =
+                panelHandlerComponents.createSectionContainerItem_textarea(ruleValue_template);
+              const $ruleValueLeftMainText = $ruleValue.querySelector(".pops-panel-item-left-main-text");
+              const $ruleValueLeftDescText = $ruleValue.querySelector(".pops-panel-item-left-desc-text");
+              const remarks_template = UITextArea("备注", "remarks", "", "", void 0);
+              Reflect.set(remarks_template.props, PROPS_STORAGE_API, generateStorageApi(storageData));
+              const { $el: $remarks } = panelHandlerComponents.createSectionContainerItem_textarea(remarks_template);
+              if (storageData.isFunctionHandler)
+                isFunctionHandler_template_valueChange(null, isFunctionHandler_template.getValue());
+              return [$ruleName, $ownFunctionHandler, $ruleValue, $remarks];
+            };
+            const $dynamicContainer = domUtils.createElement("div", {
+              className: "rule-form-ulist-dynamic",
+              innerHTML: `
+							<div class="rule-form-ulist-dynamic__inner"></div>
+							<div class="pops-panel-button pops-panel-button-no-icon">
+								<button class="pops-panel-button_inner" type="button" data-type="default">
+									<i class="pops-bottom-icon" is-loading="false"></i>
+									<span class="pops-panel-button-text">添加额外属性</span>
+								</button>
+							</div>
+							`,
+            });
+            const $dynamicInner = $dynamicContainer.querySelector(".rule-form-ulist-dynamic__inner");
+            const $addDynamicButton = $dynamicContainer.querySelector(".pops-panel-button");
+            const addDynamicElementItem = (
+              dynamicData = {
+                ruleName: [],
+                isFunctionHandler: false,
+                ruleValue: "",
+                remarks: "",
+              }
+            ) => {
+              const $dynamicUListContainer = domUtils.createElement("div", {
+                className: "rule-form-ulist-dynamic__inner-container",
+                innerHTML: `
+									<div class="dynamic-control-delete">
+										<div class="pops-panel-button pops-panel-button-no-icon">
+											<button class="pops-panel-button_inner" type="button" data-type="danger">
+												<i class="pops-bottom-icon" is-loading="false"></i>
+												<span class="pops-panel-button-text">×</span>
+											</button>
+										</div>
+									</div>
+									<ul class="dynamic-forms"></ul>
+								`,
+              });
+              const $dynamicDelete = $dynamicUListContainer.querySelector(".dynamic-control-delete");
+              domUtils.on($dynamicDelete, "click", (event) => {
+                domUtils.preventEvent(event);
+                domUtils.remove($dynamicUListContainer);
+                if (Array.isArray(data.dynamicData)) {
+                  const findIndex = data.dynamicData.findIndex((it) => it == dynamicData);
+                  if (findIndex !== -1) data.dynamicData.splice(findIndex, 1);
+                }
+              });
+              const $dynamicUList = $dynamicUListContainer.querySelector(".dynamic-forms");
+              const dynamicItemNodes = createDynamicItemNode(dynamicData);
+              $dynamicUList.append(...dynamicItemNodes);
+              $dynamicInner.appendChild($dynamicUListContainer);
+            };
+            domUtils.on($addDynamicButton, "click", (event) => {
+              domUtils.preventEvent(event);
+              addDynamicElementItem();
+            });
+            if (Array.isArray(data.dynamicData))
+              for (let index = 0; index < data.dynamicData.length; index++) {
+                const moreDataItem = data.dynamicData[index];
+                addDynamicElementItem(moreDataItem);
+              }
+            $fragment.append($enable, $name, $scope, ...createDynamicItemNode(data.data), $dynamicContainer);
+            return $fragment;
+          },
+          onsubmit: async ($form, isEdit, editData) => {
+            const $ulist_li = $form.querySelectorAll(".rule-form-ulist > li");
+            const data = getTemplateData();
+            if (isEdit) data.uuid = editData.uuid;
+            $ulist_li.forEach(($li) => {
+              const viewConfig = Reflect.get($li, panelHandlerComponents.$data.nodeStoreConfigKey);
+              if (!viewConfig) return;
+              const attrs = Reflect.get(viewConfig, "attributes");
+              if (!attrs) return;
+              const storageApi = Reflect.get($li, PROPS_STORAGE_API);
+              const key = Reflect.get(attrs, ATTRIBUTE_KEY);
+              const defaultValue = Reflect.get(attrs, ATTRIBUTE_DEFAULT_VALUE);
+              const value = storageApi.get(key, defaultValue);
+              if (Reflect.has(data, key)) Reflect.set(data, key, value);
+              else if (Reflect.has(data.data, key)) Reflect.set(data.data, key, value);
+              else log.error(`${key}不在数据中`);
+            });
+            $form.querySelectorAll(".rule-form-ulist-dynamic__inner-container").forEach(($inner) => {
+              const dynamicData = {};
+              $inner.querySelectorAll(".dynamic-forms > li").forEach(($li) => {
+                const viewConfig = Reflect.get($li, panelHandlerComponents.$data.nodeStoreConfigKey);
+                if (!viewConfig) return;
+                const attrs = Reflect.get(viewConfig, "attributes");
+                if (!attrs) return;
+                const storageApi = Reflect.get($li, PROPS_STORAGE_API);
+                const key = Reflect.get(attrs, ATTRIBUTE_KEY);
+                const defaultValue = Reflect.get(attrs, ATTRIBUTE_DEFAULT_VALUE);
+                const value = storageApi.get(key, defaultValue);
+                Reflect.set(dynamicData, key, value);
+              });
+              data.dynamicData.push(dynamicData);
+            });
+            if (data.name.trim() === "") {
+              qmsg.error("规则名称不能为空");
+              return {
+                success: false,
+                data,
+              };
+            }
+            if (data.data.scope.length === 0) {
+              qmsg.error("请选择作用域");
+              return {
+                success: false,
+                data,
+              };
+            }
+            if (data.data.ruleName.length === 0) {
+              qmsg.error("请选择属性名");
+              return {
+                success: false,
+                data,
+              };
+            }
+            if (data.data.ruleValue.trim() === "") {
+              qmsg.error((data.data.isFunctionHandler ? "自定义函数" : "属性值") + "不能为空");
+              return {
+                success: false,
+                data,
+              };
+            }
+            const mainRegexError = validateDeclarativeRulePattern(data.data);
+            if (mainRegexError) {
+              qmsg.error(`主规则正则表达式无效：${mainRegexError.message}`);
+              return {
+                success: false,
+                data,
+              };
+            }
+            if (Array.isArray(data.dynamicData))
+              for (let index = 0; index < data.dynamicData.length; index++) {
+                const dynamicItem = data.dynamicData[index];
+                if (
+                  !(Array.isArray(dynamicItem.ruleName)
+                    ? dynamicItem.ruleName.length > 0
+                    : typeof dynamicItem.ruleName === "string" && dynamicItem.ruleName.trim() !== "")
+                ) {
+                  qmsg.error(`第 ${index + 1} 条额外属性请选择属性名`);
+                  return {
+                    success: false,
+                    data,
+                  };
+                }
+                if (typeof dynamicItem.ruleValue !== "string" || dynamicItem.ruleValue.trim() === "") {
+                  qmsg.error(
+                    `第 ${index + 1} 条额外属性的${dynamicItem.isFunctionHandler ? "自定义函数" : "属性值"}不能为空`
+                  );
+                  return {
+                    success: false,
+                    data,
+                  };
+                }
+                const dynamicRegexError = validateDeclarativeRulePattern(dynamicItem);
+                if (dynamicRegexError) {
+                  qmsg.error(`第 ${index + 1} 条额外属性正则表达式无效：${dynamicRegexError.message}`);
+                  return {
+                    success: false,
+                    data,
+                  };
+                }
+              }
+            let successFlag = false;
+            if (isEdit) successFlag = Boolean(await ruleViewOption.updateData(data));
+            else successFlag = state.videoFilterRuleStorage.addRule(data);
+            return {
+              success: successFlag,
+              data,
+            };
+          },
+          style: `
+          .pops-panel-textarea textarea{
+              height: 150px;
+          }
+					.pops-panel-item-left-desc-text{
+						line-height: normal;
+						margin-top: 6px;
+						font-size: 0.8em;
+						color: rgb(108, 108, 108);
+					}
+					.rule-form-ulist-dynamic{
+						--button-margin-top: 0px;
+						--button-margin-right: 0px;
+						--button-margin-bottom: 0px;
+						--button-margin-left: 0px;
+						display: flex;
+						flex-direction: column;
+						align-items: flex-start;
+						padding: 5px 20px;
+					}
+					.rule-form-ulist-dynamic__inner{
+						width: 100%;
+					}
+					.rule-form-ulist-dynamic__inner-container{
+						display: flex;
+						align-items: center;
+					}
+					.dynamic-forms{
+						width: 100%;
+					}
+					.pops-panel-textarea textarea{
+						height: 60px;
+						min-height: 60px;
+						width: 250px;
+						max-width: 400px;
+						min-width: 250px;
+						resize: auto;
+						transition: unset;
+					}
+          li[data-key="isFunctionHandler"]:has(.pops-panel-switch-is-checked) + li[data-key="ruleValue"] .pops-panel-textarea {
+            flex: 1;
+            justify-items: end;
+          }
+          li[data-key="isFunctionHandler"]:has(.pops-panel-switch-is-checked) + li[data-key="ruleValue"] textarea {
+            height: 200px;
+            width: calc(100% - 100px);
+            max-width: unset;
+          }
+          `,
+          width: () => {
+            return window.innerWidth > 700 ? "700px" : "88vw";
+          },
+        },
+        delete: {
+          enable: true,
+          deleteCallBack: async (data) => {
+            return await ruleViewOption.deleteData(data);
+          },
+        },
+      },
+      bottomControls: {
+        filter: {
+          enable: true,
+          option: [
+            {
+              name: "全部",
+              value: "",
+              selectedCallBack(config) {
+                Panel.setValue("dy-video-ui-rule-filter-option-external-index", config.value);
+              },
+              filterCallBack() {
+                return true;
+              },
+            },
+            {
+              name: "已启用",
+              value: "external-enabled",
+              selectedCallBack(config) {
+                Panel.setValue("dy-video-ui-rule-filter-option-external-index", config.value);
+              },
+              filterCallBack(data) {
+                return data.enable;
+              },
+            },
+            {
+              name: "未启用",
+              value: "external-notEnabled",
+              selectedCallBack(config) {
+                Panel.setValue("dy-video-ui-rule-filter-option-external-index", config.value);
+              },
+              filterCallBack(data) {
+                return !data.enable;
+              },
+            },
+          ],
+          inputOption: [
+            {
+              name: "规则名称",
+              value: "rule-name",
+              selectedCallBack(config) {
+                Panel.setValue("dy-video-ui-rule-filter-option-rule-index", config.value);
+              },
+              filterCallBack(data, searchText) {
+                const text = String(data.name ?? "");
+                try {
+                  return Boolean(text.match(searchText));
+                } catch {
+                  return text.toLowerCase().includes(searchText.toLowerCase());
+                }
+              },
+            },
+            {
+              name: "属性值",
+              value: "rule-ruleValue",
+              selectedCallBack(config) {
+                Panel.setValue("dy-video-ui-rule-filter-option-rule-index", config.value);
+              },
+              filterCallBack(data, searchText) {
+                const text = String(data.data.ruleValue ?? "");
+                try {
+                  return Boolean(text.match(searchText));
+                } catch {
+                  return text.toLowerCase().includes(searchText.toLowerCase());
+                }
+              },
+            },
+            {
+              name: "备注",
+              value: "rule-remarks",
+              selectedCallBack(config) {
+                Panel.setValue("dy-video-ui-rule-filter-option-rule-index", config.value);
+              },
+              filterCallBack(data, searchText) {
+                const text = String(data.data.remarks ?? "");
+                try {
+                  return Boolean(text.match(searchText));
+                } catch {
+                  return text.toLowerCase().includes(searchText.toLowerCase());
+                }
+              },
+            },
+          ],
+        },
+        clear: {
+          enable: true,
+          callback: () => {
+            state.videoFilterRuleStorage.clearAllRule();
+          },
+        },
+      },
+    };
+    return new RuleView(ruleViewOption);
+  }
+  function showVideoFilterRuleView(ruleView) {
+    ruleView.showView({
+      external: Panel.getValue("dy-video-ui-rule-filter-option-external-index"),
+      rule: Panel.getValue("dy-video-ui-rule-filter-option-rule-index"),
+    });
+  }
+  function createVideoFilterRuleTemplateData() {
+    return {
+      uuid: utils.generateUUID(),
+      enable: true,
+      name: "",
+      data: {
+        scope: [],
+        ruleName: "nickname",
+        isFunctionHandler: false,
+        ruleValue: "",
+        remarks: "",
+      },
+      dynamicData: [],
+    };
+  }
+  var DouYinVideoFilter = {
+    $key: { ENABLE_KEY: DOUYIN_VIDEO_FILTER_ENABLE_KEY },
+    $data: DouYinVideoFilterState,
+    init() {
+      if (DouYinRouter.isLive()) {
+        DouYinLifecycle.cleanup("dy-video-filter-network-hook", "feature");
+        DouYinLifecycle.cleanup("dy-video-filter-parse-button", "feature");
+        Panel.deleteExecMenuOnce(this.$key.ENABLE_KEY);
+        Panel.deleteExecMenuOnce(DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key);
+        this.destroyDynamicValues();
+        return;
+      }
+      this.ensureDynamicValues();
+      this.execFilter();
+      domUtils.onReady(() => {
+        if (DouYinRouter.isLive()) return;
+        Panel.execMenuOnce(DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key, () => {
+          return this.registerFeatureLifecycle("dy-video-filter-parse-button", () => this.addParseButton());
+        });
+      });
+    },
+    ensureDynamicValues() {
+      this.$data.ensureDynamicValues();
+    },
+    destroyDynamicValues() {
+      this.$data.destroyDynamicValues();
+    },
+    registerFeatureLifecycle(id, run) {
+      DouYinLifecycle.register(id, "feature", run);
+      return () => {
+        DouYinLifecycle.cleanup(id, "feature");
+      };
+    },
+    trimNetworkAwemeInfoMap(maxLength) {
+      return this.$data.trimNetworkAwemeInfoMap(maxLength);
+    },
+    resetDiagnosticsAndCaches() {
+      this.$data.resetDiagnosticsAndCaches();
+    },
+    getFilterRules(scopeName, useEnableRule = true) {
+      return this.$data.getFilterRules(scopeName, useEnableRule);
+    },
+    execFilter() {
+      Panel.execMenuOnce(this.$key.ENABLE_KEY, () => {
+        log.info(`执行视频过滤器`);
+        return this.registerFeatureLifecycle("dy-video-filter-network-hook", () => {
+          return registerVideoFilterNetworkHook(this.$data);
+        });
+      });
+    },
+    addParseButton() {
+      return addVideoFilterParseButton({
+        state: this.$data,
+        getFilterRules: () => this.getFilterRules(),
+        getRuleViewInstance: () => this.getRuleViewInstance(),
+        getTemplateData: () => this.getTemplateData(),
+        showView: () => this.showView(),
+      });
+    },
+    getRuleViewInstance() {
+      return createVideoFilterRuleView(this.$data, () => this.getTemplateData());
+    },
+    showView() {
+      showVideoFilterRuleView(this.getRuleViewInstance());
+    },
+    getTemplateData() {
+      return createVideoFilterRuleTemplateData();
+    },
+  };
   var DouYinUrlHandler = {
     getVideoUrl(videoId) {
       return "https://www.douyin.com/video/" + videoId;
@@ -38310,31 +39432,62 @@
     listenRouterChange() {
       log.info(`监听Router重载`);
       let url = window.location.href;
+      let routeTransitionGeneration = 0;
+      let routeTransitionChain = Promise.resolve();
       const callback = () => {
         const beforeUrl = url;
         const currentUrl = window.location.href;
         url = currentUrl;
+        const currentGeneration = ++routeTransitionGeneration;
         DouYinRouterChangeData.beforeURL = beforeUrl;
         DouYinRouterChangeData.currentURL = currentUrl;
+        DouYinRouter.refreshSnapshot(currentUrl);
         log.success(`Router Change Before: ` + beforeUrl);
         log.success(`Router Change Now: ` + currentUrl);
-        Panel.emitUrlChangeWithExecMenuOnceEvent({
-          url: currentUrl,
-          beforeUrl,
-        });
+        const getSafePathname = (targetUrl) => {
+          try {
+            return new URL(targetUrl, window.location.origin).pathname;
+          } catch {
+            return targetUrl;
+          }
+        };
+        const routeMeta = {
+          beforePathname: getSafePathname(beforeUrl),
+          currentPathname: getSafePathname(currentUrl),
+        };
         DouYinPerformance.measure(
           "douyin.route.cleanup",
           () => {
             DouYinLifecycle.cleanupScope("route");
           },
-          {
-            beforePathname: new URL(beforeUrl, window.location.origin).pathname,
-            currentPathname: new URL(currentUrl, window.location.origin).pathname,
-          }
+          routeMeta
         );
-        this.init();
+        routeTransitionChain = routeTransitionChain.then(async () => {
+          if (currentGeneration !== routeTransitionGeneration) return;
+          try {
+            await Panel.emitUrlChangeWithExecMenuOnceEvent({
+              url: currentUrl,
+              beforeUrl,
+            });
+            if (currentGeneration !== routeTransitionGeneration) return;
+            DouYinLifecycle.cleanupScope("route");
+            this.init();
+          } catch (error) {
+            log.error("[DouYin] route transition failed", {
+              beforeUrl,
+              currentUrl,
+              error,
+            });
+          }
+        });
       };
-      return [domUtils.on(window, "wb_url_change", callback).off];
+      const listener = domUtils.on(window, "wb_url_change", callback);
+      return [
+        () => {
+          routeTransitionGeneration++;
+          listener.off();
+        },
+      ];
     },
     navSearchClickToNewTab() {
       log.info(`新标签页打开搜索结果`);

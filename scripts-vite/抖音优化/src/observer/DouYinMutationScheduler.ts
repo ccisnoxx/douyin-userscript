@@ -77,6 +77,11 @@ export type DouYinMutationSchedulerTask = {
    * the observer group is relevant.
    */
   mutationSelectors?: string[];
+  /**
+   * Alias for `mutationSelectors`, explicitly distinguishing lightweight wake
+   * selectors from task-internal collect selectors.
+   */
+  wakeSelectors?: string[];
   immediate?: boolean;
   minIntervalMs?: number;
   /**
@@ -109,6 +114,7 @@ type QueueFlushState = {
 type ScheduledTask = DouYinMutationSchedulerTask & {
   group: ObserverGroup;
   cleanup: DouYinMutationSchedulerCleanup;
+  effectiveWakeSelectors: readonly string[] | undefined;
   cleaned: boolean;
   pending: boolean;
   running: boolean;
@@ -118,7 +124,8 @@ type ScheduledTask = DouYinMutationSchedulerTask & {
   priority: DouYinMutationSchedulerPriority;
   pendingFullScan: boolean;
   pendingReason?: DouYinMutationBatchReason;
-  pendingRecords: MutationRecord[];
+  pendingChunks: (readonly MutationRecord[])[];
+  pendingChunkRecordTotal: number;
   pendingRecordCount: number;
 };
 
@@ -127,9 +134,30 @@ type ObserverGroup = {
   configKey: string;
   observer: MutationObserver;
   tasks: Map<string, ScheduledTask>;
+  cachedTasks: ScheduledTask[];
+  cachedScopes: DouYinMutationSchedulerScope[];
+  cachedScopesJoined: string;
+  cachedCallbackKey: string;
+  cachedSingleScope: DouYinMutationSchedulerScope | "common";
+  gateCursor: number;
   frameFlush: QueueFlushState;
   idleFlush: QueueFlushState;
 };
+
+type GateRecordEntry = {
+  record: MutationRecord;
+  targetElement: Element | null;
+  addedContainers: (Element | DocumentFragment)[];
+};
+
+type SelectorProbeResult =
+  | {
+      status: "matched";
+      records: readonly MutationRecord[];
+    }
+  | {
+      status: "timeBudgetExceeded";
+    };
 
 type SchedulerCounterAggregate = {
   count: number;
@@ -212,28 +240,38 @@ const describeTarget = (target: Node | Document) => {
   return target.nodeName || "node";
 };
 
-const getGroupScopes = (group: ObserverGroup) => {
-  return [...new Set([...group.tasks.values()].map((task) => task.scope))].sort();
+const refreshGroupCache = (group: ObserverGroup) => {
+  const tasks = Array.from(group.tasks.values());
+  const scopeSet = new Set<DouYinMutationSchedulerScope>();
+  for (let index = 0; index < tasks.length; index++) {
+    scopeSet.add(tasks[index].scope);
+  }
+  const scopes = Array.from(scopeSet).sort();
+  group.cachedTasks = tasks;
+  group.cachedScopes = scopes;
+  group.cachedScopesJoined = scopes.join(",");
+  group.cachedSingleScope = scopes.length === 1 ? scopes[0] : "common";
+  group.cachedCallbackKey = `observer.scheduler.${group.cachedSingleScope}.callback`;
+  group.gateCursor = tasks.length > 0 ? group.gateCursor % tasks.length : 0;
 };
 
 const getCallbackKey = (group: ObserverGroup) => {
-  const scopes = getGroupScopes(group);
-  return scopes.length === 1 ? `observer.scheduler.${scopes[0]}.callback` : "observer.scheduler.common.callback";
+  return group.cachedCallbackKey;
 };
 
-const getGroupMeta = (group: ObserverGroup, mutations?: MutationRecord[]): DouYinPerformanceMeta => ({
+const getGroupMeta = (group: ObserverGroup, mutations?: readonly MutationRecord[]): DouYinPerformanceMeta => ({
   target: describeTarget(group.target),
   configKey: group.configKey,
   taskCount: group.tasks.size,
   mutationCount: mutations?.length ?? 0,
-  scopes: getGroupScopes(group).join(","),
+  scopes: group.cachedScopesJoined,
 });
 
 const updateActiveTaskGauge = (group: ObserverGroup) => {
   DouYinPerformance.gauge("observer.scheduler.activeTaskCount", group.tasks.size, {
     target: describeTarget(group.target),
     configKey: group.configKey,
-    scopes: getGroupScopes(group).join(","),
+    scopes: group.cachedScopesJoined,
   });
 };
 
@@ -348,15 +386,33 @@ const createMutationBatch = (
 const clearTaskBatch = (task: ScheduledTask) => {
   task.pendingFullScan = false;
   task.pendingReason = undefined;
-  task.pendingRecords = [];
+  task.pendingChunks = [];
+  task.pendingChunkRecordTotal = 0;
   task.pendingRecordCount = 0;
+};
+
+const flattenRecordChunks = (chunks: readonly (readonly MutationRecord[])[]): readonly MutationRecord[] => {
+  if (chunks.length === 0) {
+    return EMPTY_RECORDS;
+  }
+  if (chunks.length === 1) {
+    return chunks[0];
+  }
+  const merged: MutationRecord[] = [];
+  for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
+    const chunk = chunks[chunkIndex];
+    for (let recordIndex = 0; recordIndex < chunk.length; recordIndex++) {
+      merged.push(chunk[recordIndex]);
+    }
+  }
+  return merged;
 };
 
 const takeTaskBatch = (task: ScheduledTask): DouYinMutationBatch => {
   const isFullScan = task.pendingFullScan;
   const reason = task.pendingReason ?? (isFullScan ? "immediate" : "mutation");
   const recordCount = task.pendingRecordCount;
-  const records = isFullScan ? EMPTY_RECORDS : task.pendingRecords;
+  const records = isFullScan ? EMPTY_RECORDS : flattenRecordChunks(task.pendingChunks);
   clearTaskBatch(task);
   return createMutationBatch(isFullScan, reason, recordCount, records, task.group.target);
 };
@@ -378,7 +434,8 @@ const markTaskQueued = (task: ScheduledTask, reason: "immediate" | "mutation") =
     if (reason === "immediate") {
       task.pendingFullScan = true;
       task.pendingReason = "immediate";
-      task.pendingRecords = [];
+      task.pendingChunks = [];
+      task.pendingChunkRecordTotal = 0;
     } else if (!task.pendingFullScan) {
       task.pendingReason = "dirty";
     }
@@ -396,14 +453,15 @@ const markTaskQueued = (task: ScheduledTask, reason: "immediate" | "mutation") =
   if (reason === "immediate") {
     task.pendingFullScan = true;
     task.pendingReason = "immediate";
-    task.pendingRecords = [];
+    task.pendingChunks = [];
+    task.pendingChunkRecordTotal = 0;
   } else if (task.pendingReason == null) {
     task.pendingReason = "mutation";
   }
   return true;
 };
 
-const enqueueTaskMutations = (task: ScheduledTask, mutations: MutationRecord[]) => {
+const enqueueTaskMutations = (task: ScheduledTask, mutations: readonly MutationRecord[]) => {
   const shouldSchedule = markTaskQueued(task, "mutation");
   if (task.cleaned || mutations.length === 0) {
     return shouldSchedule;
@@ -412,15 +470,16 @@ const enqueueTaskMutations = (task: ScheduledTask, mutations: MutationRecord[]) 
   if (task.pendingFullScan) {
     return shouldSchedule;
   }
-  if (task.pendingRecords.length + mutations.length > MAX_PENDING_RECORDS_PER_TASK) {
+  if (task.pendingChunkRecordTotal + mutations.length > MAX_PENDING_RECORDS_PER_TASK) {
     task.pendingFullScan = true;
     task.pendingReason = "overflow";
-    task.pendingRecords = [];
+    task.pendingChunks = [];
+    task.pendingChunkRecordTotal = 0;
     return shouldSchedule;
   }
-  for (let index = 0; index < mutations.length; index++) {
-    task.pendingRecords.push(mutations[index]);
-  }
+  // Store shared chunk reference instead of cloning MutationRecord entries per task.
+  task.pendingChunks.push(mutations);
+  task.pendingChunkRecordTotal += mutations.length;
   return shouldSchedule;
 };
 
@@ -527,7 +586,7 @@ const getTaskRunMeta = (
   ...(task.meta?.() ?? {}),
 });
 
-const validateMutationSelectors = (taskId: string, selectors: string[] | undefined) => {
+const validateMutationSelectors = (taskId: string, selectors: readonly string[] | undefined) => {
   if (!selectors?.length || typeof document === "undefined") {
     return;
   }
@@ -544,91 +603,118 @@ const validateMutationSelectors = (taskId: string, selectors: string[] | undefin
   });
 };
 
+const isDocumentFragment = (node: unknown): node is DocumentFragment => {
+  return typeof DocumentFragment !== "undefined" && node instanceof DocumentFragment;
+};
+
 const elementMatchesSelfOrAncestor = (element: Element, selector: string) => {
   return element.matches(selector) || element.closest(selector) != null;
 };
 
-const targetNodeMatchesMutationSelector = (node: Node, selector: string) => {
-  if (isElement(node)) {
-    return elementMatchesSelfOrAncestor(node, selector);
+const addedContainerMatchesSelector = (container: Element | DocumentFragment, selector: string) => {
+  if (isElement(container)) {
+    return container.matches(selector) || container.querySelector(selector) != null;
   }
-  return node.parentElement != null && elementMatchesSelfOrAncestor(node.parentElement, selector);
+  return container.querySelector(selector) != null;
 };
 
-const addedNodeMatchesMutationSelector = (node: Node, selector: string) => {
-  if (isElement(node)) {
-    return node.matches(selector) || node.querySelector(selector) != null;
-  }
-  return (
-    typeof DocumentFragment !== "undefined" && node instanceof DocumentFragment && node.querySelector(selector) != null
-  );
-};
-
-const mutationMatchesSelectors = (mutation: MutationRecord, selectors: string[]) => {
-  const { addedNodes, target } = mutation;
-  for (let selectorIndex = 0; selectorIndex < selectors.length; selectorIndex++) {
-    const selector = selectors[selectorIndex];
-    if (targetNodeMatchesMutationSelector(target, selector)) {
-      return true;
-    }
+const buildGateBatch = (mutations: readonly MutationRecord[]): GateRecordEntry[] => {
+  const entries: GateRecordEntry[] = new Array(mutations.length);
+  for (let recordIndex = 0; recordIndex < mutations.length; recordIndex++) {
+    const record = mutations[recordIndex];
+    const targetElement = isElement(record.target) ? record.target : record.target.parentElement;
+    const addedContainers: (Element | DocumentFragment)[] = [];
+    const addedNodes = record.addedNodes;
     for (let nodeIndex = 0; nodeIndex < addedNodes.length; nodeIndex++) {
-      if (addedNodeMatchesMutationSelector(addedNodes[nodeIndex], selector)) {
-        return true;
+      const node = addedNodes[nodeIndex];
+      if (isElement(node) || isDocumentFragment(node)) {
+        addedContainers.push(node);
       }
     }
+    entries[recordIndex] = {
+      record,
+      targetElement,
+      addedContainers,
+    };
   }
-  return false;
+  return entries;
 };
 
-type SelectorGateMatchResult =
-  | {
-      status: "matched";
-      mutations: MutationRecord[];
-    }
-  | {
-      status: "gated";
-    }
-  | {
-      status: "timeBudgetExceeded";
-    };
-
-const collectMatchingMutations = (
-  task: ScheduledTask,
-  mutations: MutationRecord[],
+const matchSelectorOnce = (
+  selector: string,
+  gateBatch: readonly GateRecordEntry[],
   gateStartedAt: number
-): SelectorGateMatchResult => {
-  const selectors = task.mutationSelectors;
-  if (!selectors?.length) {
-    return {
-      status: "matched",
-      mutations,
-    };
-  }
+): SelectorProbeResult => {
   let matched: MutationRecord[] | undefined;
-  for (let index = 0; index < mutations.length; index++) {
+  for (let index = 0; index < gateBatch.length; index++) {
     if (index > 0 && performance.now() - gateStartedAt >= SELECTOR_GATE_BUDGET_MS) {
       return {
         status: "timeBudgetExceeded",
       };
     }
-    const mutation = mutations[index];
-    if (mutationMatchesSelectors(mutation, selectors)) {
+    const entry = gateBatch[index];
+    let hit = false;
+    if (entry.targetElement != null && elementMatchesSelfOrAncestor(entry.targetElement, selector)) {
+      hit = true;
+    } else {
+      const addedContainers = entry.addedContainers;
+      for (let containerIndex = 0; containerIndex < addedContainers.length; containerIndex++) {
+        if (addedContainerMatchesSelector(addedContainers[containerIndex], selector)) {
+          hit = true;
+          break;
+        }
+      }
+    }
+    if (hit) {
       if (matched === undefined) {
-        matched = [mutation];
+        matched = [entry.record];
       } else {
-        matched.push(mutation);
+        matched.push(entry.record);
       }
     }
   }
-  if (!matched) {
-    return {
-      status: "gated",
-    };
-  }
   return {
     status: "matched",
-    mutations: matched,
+    records: matched ?? EMPTY_RECORDS,
   };
+};
+
+const mergeMatchedSelectorRecords = (
+  recordLists: readonly (readonly MutationRecord[])[],
+  allMutations: readonly MutationRecord[]
+): readonly MutationRecord[] => {
+  let nonEmptyCount = 0;
+  let lastNonEmpty: readonly MutationRecord[] = EMPTY_RECORDS;
+  for (let index = 0; index < recordLists.length; index++) {
+    if (recordLists[index].length > 0) {
+      nonEmptyCount++;
+      lastNonEmpty = recordLists[index];
+    }
+  }
+  if (nonEmptyCount === 0) {
+    return EMPTY_RECORDS;
+  }
+  if (nonEmptyCount === 1) {
+    return lastNonEmpty;
+  }
+  const matchedSet = new Set<MutationRecord>();
+  for (let listIndex = 0; listIndex < recordLists.length; listIndex++) {
+    const list = recordLists[listIndex];
+    for (let itemIndex = 0; itemIndex < list.length; itemIndex++) {
+      matchedSet.add(list[itemIndex]);
+    }
+  }
+  if (matchedSet.size === allMutations.length) {
+    return allMutations;
+  }
+  const ordered: MutationRecord[] = [];
+  for (let index = 0; index < allMutations.length; index++) {
+    const record = allMutations[index];
+    if (matchedSet.has(record)) {
+      ordered.push(record);
+    }
+  }
+  return ordered;
 };
 
 const scheduleFlush = (group: ObserverGroup, priority: DouYinMutationSchedulerPriority, delayMs: number = 0) => {
@@ -836,10 +922,19 @@ const flushQueue = (group: ObserverGroup, priority: DouYinMutationSchedulerPrior
 };
 
 const handleMutationRecords = (group: ObserverGroup, mutations: MutationRecord[]) => {
+  const tasks = group.cachedTasks;
+  const taskCount = tasks.length;
+  if (taskCount === 0) {
+    return;
+  }
   let checkedTaskCount = 0;
   let matchedTaskCount = 0;
   let gatedTaskCount = 0;
   let bypassedTaskCount = 0;
+  let uniqueSelectorProbeCount = 0;
+  let selectorCacheHitCount = 0;
+  let selectorProbeMs = 0;
+  let enqueueMs = 0;
   let shouldScheduleFrame = false;
   let shouldScheduleIdle = false;
   const bypassByRecordCount = mutations.length > MAX_SELECTOR_GATE_MUTATION_RECORDS;
@@ -853,14 +948,24 @@ const handleMutationRecords = (group: ObserverGroup, mutations: MutationRecord[]
   const bypassedCounterAggregates = diagnosticsEnabled
     ? new Map<DouYinMutationSchedulerScope, SchedulerCounterAggregate>()
     : undefined;
+  const gateStartIndex = group.gateCursor % taskCount;
+  let firstBypassedTaskIndex = -1;
   let gateElapsedMs = 0;
+
   DouYinPerformance.measure(
     getCallbackKey(group),
     () => {
       const gateStartedAt = bypassByRecordCount ? 0 : performance.now();
-      group.tasks.forEach((task) => {
-        let taskMutations: MutationRecord[];
-        const hasSelectorGate = Boolean(task.mutationSelectors?.length);
+      let gateBatch: GateRecordEntry[] | undefined;
+      const selectorResultCache = bypassByRecordCount ? undefined : new Map<string, readonly MutationRecord[]>();
+
+      for (let offset = 0; offset < taskCount; offset++) {
+        const taskIndex = (gateStartIndex + offset) % taskCount;
+        const task = tasks[taskIndex];
+        let taskMutations: readonly MutationRecord[];
+        const selectors = task.effectiveWakeSelectors;
+        const hasSelectorGate = Boolean(selectors?.length);
+
         if (!hasSelectorGate) {
           taskMutations = mutations;
         } else {
@@ -871,6 +976,9 @@ const handleMutationRecords = (group: ObserverGroup, mutations: MutationRecord[]
           ) {
             bypassRemainingTasks = true;
             bypassReason = "timeBudget";
+            if (firstBypassedTaskIndex === -1) {
+              firstBypassedTaskIndex = taskIndex;
+            }
           }
 
           if (bypassRemainingTasks) {
@@ -881,26 +989,61 @@ const handleMutationRecords = (group: ObserverGroup, mutations: MutationRecord[]
             }
           } else {
             checkedTaskCount++;
-            const matchResult = collectMatchingMutations(task, mutations, gateStartedAt);
-            if (matchResult.status === "timeBudgetExceeded") {
+            if (gateBatch === undefined) {
+              gateBatch = buildGateBatch(mutations);
+            }
+            const selectorMatchedLists: (readonly MutationRecord[])[] = [];
+            let budgetExceeded = false;
+            for (let selectorIndex = 0; selectorIndex < selectors!.length; selectorIndex++) {
+              const selector = selectors![selectorIndex];
+              const cachedRecords = selectorResultCache!.get(selector);
+              if (cachedRecords !== undefined) {
+                selectorCacheHitCount++;
+                selectorMatchedLists.push(cachedRecords);
+                continue;
+              }
+              if (uniqueSelectorProbeCount > 0 && performance.now() - gateStartedAt >= SELECTOR_GATE_BUDGET_MS) {
+                budgetExceeded = true;
+                break;
+              }
+              const probeStartedAt = performance.now();
+              const probeResult = matchSelectorOnce(selector, gateBatch, gateStartedAt);
+              selectorProbeMs += performance.now() - probeStartedAt;
+              uniqueSelectorProbeCount++;
+              if (probeResult.status === "timeBudgetExceeded") {
+                budgetExceeded = true;
+                break;
+              }
+              selectorResultCache!.set(selector, probeResult.records);
+              selectorMatchedLists.push(probeResult.records);
+            }
+
+            if (budgetExceeded) {
               bypassRemainingTasks = true;
               bypassReason = "timeBudget";
+              if (firstBypassedTaskIndex === -1) {
+                firstBypassedTaskIndex = taskIndex;
+              }
               taskMutations = mutations;
               bypassedTaskCount++;
               if (bypassedCounterAggregates) {
                 incrementCounterAggregate(bypassedCounterAggregates, task, traceEnabled);
               }
-            } else if (matchResult.status === "gated") {
-              gatedTaskCount++;
-              if (gatedCounterAggregates) {
-                incrementCounterAggregate(gatedCounterAggregates, task, traceEnabled);
-              }
-              return;
             } else {
-              taskMutations = matchResult.mutations;
+              const mergedMutations = mergeMatchedSelectorRecords(selectorMatchedLists, mutations);
+              if (mergedMutations.length === 0) {
+                gatedTaskCount++;
+                if (gatedCounterAggregates) {
+                  incrementCounterAggregate(gatedCounterAggregates, task, traceEnabled);
+                }
+                continue;
+              }
+              taskMutations = mergedMutations;
             }
           }
         }
+
+        const enqueueStartedAt = diagnosticsEnabled ? performance.now() : 0;
         matchedTaskCount++;
         if (enqueueTaskMutations(task, taskMutations)) {
           if (task.priority === "idle") {
@@ -909,8 +1052,53 @@ const handleMutationRecords = (group: ObserverGroup, mutations: MutationRecord[]
             shouldScheduleFrame = true;
           }
         }
-      });
+        if (diagnosticsEnabled) {
+          enqueueMs += performance.now() - enqueueStartedAt;
+        }
+      }
+
+      if (firstBypassedTaskIndex !== -1) {
+        // Start next burst from the first task that missed exact gating due to the 2ms budget;
+        // if the starting task itself exhausted the budget, advance past it to avoid permanent starvation.
+        group.gateCursor =
+          firstBypassedTaskIndex === gateStartIndex && taskCount > 1
+            ? (gateStartIndex + 1) % taskCount
+            : firstBypassedTaskIndex;
+      } else if (taskCount > 1) {
+        group.gateCursor = (gateStartIndex + 1) % taskCount;
+      }
+
       gateElapsedMs = bypassByRecordCount ? 0 : Math.round((performance.now() - gateStartedAt) * 100) / 100;
+
+      const flushScheduleStartedAt = diagnosticsEnabled ? performance.now() : 0;
+      if (shouldScheduleFrame) {
+        scheduleFlush(group, "frame");
+      }
+      if (shouldScheduleIdle) {
+        scheduleFlush(group, "idle");
+      }
+      if (diagnosticsEnabled) {
+        enqueueMs += performance.now() - flushScheduleStartedAt;
+      }
+
+      if (diagnosticsEnabled) {
+        const scopeKey = group.cachedSingleScope;
+        if (uniqueSelectorProbeCount > 0 || selectorCacheHitCount > 0 || selectorProbeMs > 0) {
+          DouYinPerformance.record(`observer.scheduler.${scopeKey}.selectorProbe`, selectorProbeMs, {
+            uniqueSelectorProbeCount,
+            selectorCacheHitCount,
+            mutationCount: mutations.length,
+            checkedTaskCount,
+          });
+        }
+        if (matchedTaskCount > 0) {
+          DouYinPerformance.record(`observer.scheduler.${scopeKey}.enqueue`, enqueueMs, {
+            matchedTaskCount,
+            mutationCount: mutations.length,
+          });
+        }
+      }
+
       if (bypassedCounterAggregates && bypassedCounterAggregates.size > 0 && bypassReason) {
         recordCounterAggregates(
           "gateBypassed",
@@ -929,12 +1117,6 @@ const handleMutationRecords = (group: ObserverGroup, mutations: MutationRecord[]
           reason: "selector",
         });
       }
-      if (shouldScheduleFrame) {
-        scheduleFlush(group, "frame");
-      }
-      if (shouldScheduleIdle) {
-        scheduleFlush(group, "idle");
-      }
     },
     () => {
       const effectiveBypassReason = bypassedTaskCount > 0 ? bypassReason : undefined;
@@ -944,6 +1126,11 @@ const handleMutationRecords = (group: ObserverGroup, mutations: MutationRecord[]
         matchedTaskCount,
         gatedTaskCount,
         bypassedTaskCount,
+        gateStartIndex,
+        uniqueSelectorProbeCount,
+        selectorCacheHitCount,
+        selectorProbeMs: Math.round(selectorProbeMs * 100) / 100,
+        enqueueMs: Math.round(enqueueMs * 100) / 100,
         selectorGateMode:
           effectiveBypassReason === "recordCount"
             ? "bypassed-record-count"
@@ -983,6 +1170,12 @@ const getOrCreateGroup = (target: Node | Document, config: MutationObserverInit)
     configKey,
     observer,
     tasks: new Map<string, ScheduledTask>(),
+    cachedTasks: [],
+    cachedScopes: [],
+    cachedScopesJoined: "",
+    cachedCallbackKey: "observer.scheduler.common.callback",
+    cachedSingleScope: "common",
+    gateCursor: 0,
     frameFlush: {},
     idleFlush: {},
   };
@@ -1003,6 +1196,7 @@ const removeTask = (task: ScheduledTask) => {
   }
   const group = task.group;
   group.tasks.delete(task.id);
+  refreshGroupCache(group);
   updateActiveTaskGauge(group);
 
   if (group.tasks.size === 0) {
@@ -1023,13 +1217,15 @@ const register = (task: DouYinMutationSchedulerTask): DouYinMutationSchedulerCle
     throw new Error("DouYinMutationScheduler task id is required");
   }
 
-  validateMutationSelectors(task.id, task.mutationSelectors);
+  const effectiveWakeSelectors = task.wakeSelectors ?? task.mutationSelectors;
+  validateMutationSelectors(task.id, effectiveWakeSelectors);
   tasksById.get(task.id)?.cleanup();
   const group = getOrCreateGroup(task.target, task.config);
   const priority = task.priority ?? DEFAULT_PRIORITY;
   const scheduledTask: ScheduledTask = {
     ...task,
     group,
+    effectiveWakeSelectors,
     priority,
     cleaned: false,
     pending: false,
@@ -1039,13 +1235,15 @@ const register = (task: DouYinMutationSchedulerTask): DouYinMutationSchedulerCle
     minIntervalMs: Math.max(0, task.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS),
     pendingFullScan: false,
     pendingReason: undefined,
-    pendingRecords: [],
+    pendingChunks: [],
+    pendingChunkRecordTotal: 0,
     pendingRecordCount: 0,
     cleanup: () => removeTask(scheduledTask),
   };
 
   group.tasks.set(task.id, scheduledTask);
   tasksById.set(task.id, scheduledTask);
+  refreshGroupCache(group);
   updateActiveTaskGauge(group);
 
   if (task.immediate) {

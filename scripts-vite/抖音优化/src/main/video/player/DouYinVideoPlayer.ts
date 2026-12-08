@@ -4,8 +4,10 @@
  * This file keeps the stable public entry and setting bindings while behavior
  * lives in focused player modules.
  */
+import { DouYinLifecycle } from "@/lifecycle/DouYinLifecycle";
 import { Panel } from "@components/setting/panel";
 import { DouYinVideoBlock } from "../block/DouYinVideoBlock";
+import { douYinPlayerRuntime } from "./DouYinPlayerRuntime";
 import { DouYinVideoMobileMode } from "./DouYinVideoMobileMode";
 import { DouYinVideoPlayerBlockMouseHoverTip } from "./DouYinVideoPlayerBlockMouseHoverTip";
 import { commentTimeJump as applyCommentTimeJump } from "./DouYinVideoPlayerCommentTimeJump";
@@ -47,6 +49,9 @@ export type { VideoPlayerRate } from "./DouYinVideoPlayerTypes";
 export const DouYinVideoPlayer = {
   $flag: DouYinVideoPlayerState,
   init() {
+    DouYinLifecycle.register("dy-video-player-runtime", "route", () => {
+      return douYinPlayerRuntime.start();
+    });
     DouYinVideoBlock.init();
     Panel.onceExec("dy-short-cut", () => {
       DouYinVideoPlayerShortCut.init();
@@ -58,8 +63,8 @@ export const DouYinVideoPlayer = {
   fullScreen(mode: VideoPlayerFullScreenMode) {
     return applyFullScreen(mode);
   },
-  autoEnterElementFullScreen(userKeyBoard = false, isWebSiteFullScreen = true) {
-    return applyAutoEnterElementFullScreen(userKeyBoard, isWebSiteFullScreen);
+  autoEnterElementFullScreen(userKeyBoard = false, isWebSiteFullScreen = true, options?: { signal?: AbortSignal }) {
+    return applyAutoEnterElementFullScreen(userKeyBoard, isWebSiteFullScreen, options);
   },
   doubleClickAction(action: VideoPlayerDoubleClickAction) {
     return applyDoubleClickAction(action);

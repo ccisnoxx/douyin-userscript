@@ -30,7 +30,7 @@ export const BlockLeftNavigator = {
     ).then((result) => {
       if (result) {
         Panel.addUrlChangeWithExecMenuOnceListener(result.keyList, () => {
-          result.reload();
+          return result.reload();
         });
       }
     });

@@ -10,6 +10,7 @@ import { PanelUISize } from "@components/setting/panel-ui-size";
 import { RuleStorage } from "@components/utils/RuleStorage";
 import Qmsg from "qmsg";
 import type { DouYinVideoFilterRule, DouYinVideoFilterRuleDynamicOption } from "./DouYinVideoFilterTypes";
+import { validateDeclarativeRulePattern } from "./FilterRuleEngine";
 
 type FilterRuleRepositoryOption = {
   onRulesChanged?: (ruleUuid?: string) => void;
@@ -110,18 +111,42 @@ const validateImportRule = (value: unknown): value is DouYinVideoFilterRule => {
   return true;
 };
 
-const validateImportRules = (data: unknown[]) => {
+const findInvalidRuleRegexError = (rule: DouYinVideoFilterRule): Error | null => {
+  const mainError = validateDeclarativeRulePattern(rule.data);
+  if (mainError) {
+    return mainError;
+  }
+  if (Array.isArray(rule.dynamicData)) {
+    for (let index = 0; index < rule.dynamicData.length; index++) {
+      const dynamicError = validateDeclarativeRulePattern(rule.dynamicData[index]);
+      if (dynamicError) {
+        return dynamicError;
+      }
+    }
+  }
+  return null;
+};
+
+export const validateImportRules = (data: unknown[]) => {
   const validRules: DouYinVideoFilterRule[] = [];
   const skippedRules: RuleValidationSkipReason[] = [];
   data.forEach((item, index) => {
-    if (validateImportRule(item)) {
-      validRules.push(item);
-    } else {
+    if (!validateImportRule(item)) {
       skippedRules.push({
         index,
         reason: `第 ${index + 1} 条规则缺少必要字段或字段类型不正确`,
       });
+      return;
     }
+    const regexError = findInvalidRuleRegexError(item);
+    if (regexError) {
+      skippedRules.push({
+        index,
+        reason: `第 ${index + 1} 条规则包含非法正则表达式（${regexError.message}）`,
+      });
+      return;
+    }
+    validRules.push(item);
   });
   return {
     validRules,

@@ -5,9 +5,12 @@
   "description": "过滤广告、过滤直播、可自定义过滤视频的屏蔽关键字、伪装登录、直播屏蔽弹幕、礼物特效等",
   "type": "module",
   "scripts": {
-    "check": "pnpm run format && vue-tsc",
+    "check": "oxfmt . '!dist/**' --check --config ./../../.oxfmtrc.jsonc && vue-tsc --noEmit && node --test tests/*.test.mjs",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
     "dev": "vue-tsc --noEmit && vite --force",
     "format": "oxfmt . --write --config ./../../.oxfmtrc.jsonc",
+    "format:check": "oxfmt . '!dist/**' --check --config ./../../.oxfmtrc.jsonc",
     "format:dist": "oxfmt dist --write --config ./../../.oxfmtrc.jsonc",
     "build": "pnpm run format && vue-tsc --noEmit && vite build && pnpm run format:dist",
     "build:min": "pnpm run format && vue-tsc --noEmit && vite build --minify && pnpm run format:dist",

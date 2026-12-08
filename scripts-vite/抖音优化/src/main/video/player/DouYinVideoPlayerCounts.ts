@@ -1,13 +1,13 @@
 /**
  * Display exact numeric like/comment/collect/share counts on video player items.
  */
-import { $, $$, DOMUtils, log, utils } from "@/env";
+import { $, $$, DOMUtils, log } from "@/env";
 import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
-import type { ReactFiberNode } from "@whitesev/utils/dist/types/src/types/React.js";
-import type { DouYinVideoAwemeInfoWithDOM } from "../../../../types/DouYinVideoType";
-import { DouYinVideoFilter } from "../filter/DouYinVideoFilter";
+import { douYinAwemeStore } from "../aweme/AwemeStore";
+import { registerNetworkAwemeConsumer } from "../filter/DouYinVideoFilterNetwork";
+import { extractAwemeInfoFromElement } from "./DouYinPlayerRuntime";
 
 /**
  * 显示点赞、评论、收藏、分享的具体数量
@@ -68,40 +68,7 @@ export function showCompleteLikeCommentCollectShareCount() {
         const $containers = collectTargetContainers(batch);
         candidateCount = $containers.length;
         $containers.forEach(($basePlayerContainer) => {
-          const basePlayerContainerReactFiber = utils.getReactInstance($basePlayerContainer)?.reactFiber;
-          if (!basePlayerContainerReactFiber) {
-            return;
-          }
-          const awemeInfo = utils.queryProperty<ReactFiberNode, DouYinVideoAwemeInfoWithDOM>(
-            basePlayerContainerReactFiber,
-            (target) => {
-              if (typeof target.memoizedProps === "object" && target.memoizedProps != null) {
-                if (typeof target.memoizedProps.awemeInfo === "object" && target.memoizedProps.awemeInfo != null) {
-                  return {
-                    isFind: true,
-                    data: target.memoizedProps.awemeInfo,
-                  };
-                } else {
-                  if (typeof target.return === "object" && target.return != null) {
-                    return {
-                      isFind: false,
-                      data: target.return,
-                    };
-                  } else {
-                    return {
-                      isFind: false,
-                      data: null,
-                    };
-                  }
-                }
-              } else {
-                return {
-                  isFind: false,
-                  data: null,
-                };
-              }
-            }
-          );
+          const awemeInfo = extractAwemeInfoFromElement($basePlayerContainer);
           if (!awemeInfo) {
             return;
           }
@@ -115,12 +82,12 @@ export function showCompleteLikeCommentCollectShareCount() {
             shareCount?: number;
           };
           const domAwemeId = awemeInfo.awemeId;
-          if (typeof domAwemeId === "string" && DouYinVideoFilter.$data.networkAwemeInfoMap.has(domAwemeId)) {
-            const awemeInfoMapData = DouYinVideoFilter.$data.networkAwemeInfoMap.get(domAwemeId);
-            counts = awemeInfoMapData.transformAwemeInfo;
+          const networkStats =
+            typeof domAwemeId === "string" ? douYinAwemeStore.getStatsProjection(domAwemeId) : undefined;
+          if (networkStats) {
+            counts = networkStats;
             if (import.meta.env.DEV) {
-              log.info(`网络请求的awemeInfo: `, awemeInfoMapData.awemeInfo);
-              log.info(`网络请求解析出的transformAwemeInfo: `, awemeInfoMapData.transformAwemeInfo);
+              log.info(`AwemeStore 网络互动计数: `, networkStats);
             }
           } else {
             counts = {
@@ -185,6 +152,7 @@ export function showCompleteLikeCommentCollectShareCount() {
       })
     );
   };
+  const stopNetworkCollector = registerNetworkAwemeConsumer("counts");
   const stopObserver = DouYinMutationScheduler.register({
     id: "player.showFullCounts",
     scope: "player",
@@ -204,6 +172,7 @@ export function showCompleteLikeCommentCollectShareCount() {
   });
 
   return () => {
+    stopNetworkCollector();
     stopObserver();
     $$<HTMLElement>(".basePlayerContainer[data-show-full-count]").forEach(($el) => {
       $el.removeAttribute("data-show-full-count");

@@ -1,12 +1,47 @@
 import { ApiConfig } from "@/api/ApiConfig";
 import { httpx, log, utils } from "@/env";
 import { DouYinVideoPlayerSettingRegistry } from "@/main/video/player/DouYinVideoPlayerSettingsRegistry";
+import { PatchScope } from "@/utils/PatchScope";
 import { Panel } from "@components/setting/panel";
 import { CommonUtil } from "@components/utils/CommonUtil";
 import { unsafeWindow } from "ViteGM";
 
+const WEBGL_VENDOR = 0x1f00;
+const WEBGL_RENDERER = 0x1f01;
+const WEBGL_UNMASKED_VENDOR = 0x9245;
+const WEBGL_UNMASKED_RENDERER = 0x9246;
+
+export type VideoQualityHookMode = "full" | "menu-only" | "off";
+
+const resolveVideoQualityHookMode = (value: unknown): VideoQualityHookMode => {
+  if (value === "menu-only" || value === "full" || value === "off") {
+    return value;
+  }
+  return value ? "full" : "off";
+};
+
+const findLocalStorageKey = (storage: Storage | null | undefined, prefix: string): string | undefined => {
+  if (!storage) {
+    return undefined;
+  }
+  const ownKey = Object.keys(storage).find((key) => key.startsWith(prefix));
+  if (ownKey) {
+    return ownKey;
+  }
+  if (typeof storage.length === "number" && typeof storage.key === "function") {
+    for (let index = 0; index < storage.length; index++) {
+      const key = storage.key(index);
+      if (typeof key === "string" && key.startsWith(prefix)) {
+        return key;
+      }
+    }
+  }
+  return undefined;
+};
+
 export const DouYinNetWorkHook = {
   __ajaxHooker: null as null | ReturnType<typeof utils.ajaxHooker>,
+  __videoQualityPatchScope: null as null | PatchScope,
   get ajaxHooker(): ReturnType<typeof utils.ajaxHooker> {
     if (this.__ajaxHooker == null) {
       this.__ajaxHooker = utils.ajaxHooker();
@@ -14,8 +49,12 @@ export const DouYinNetWorkHook = {
     return this.__ajaxHooker;
   },
   init() {
-    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.hookHigherQuality.key, () => {
-      return this.hookVideoQuality();
+    Panel.execMenuOnce(DouYinVideoPlayerSettingRegistry.hookHigherQuality.key, (option) => {
+      const mode = resolveVideoQualityHookMode(option.value);
+      if (mode === "off") {
+        return;
+      }
+      return this.hookVideoQuality({ mode });
     });
     Panel.execMenuOnce("dy-hook-recommend-no-user-profile", () => {
       return this.hookRecommendNoUserProfile();
@@ -67,157 +106,210 @@ export const DouYinNetWorkHook = {
   },
   /**
    * 篡改显示视频清晰度，让其显示最高清晰度
+   *
+   * - `menu-only`: 仅修改 AB 配置与响应，解锁 2K/4K 菜单选项，不伪装设备/解码能力
+   * - `full`: 同时解锁菜单与伪装 MediaCapabilities/硬件/WebGL/codec 能力（默认，兼容历史开关）
+   * - `off`: 还原并跳过所有伪装
    */
-  hookVideoQuality() {
-    log.info(`篡改显示视频清晰度，让其显示最高清晰度`);
-
-    const FAKE_RENDERER = "NVIDIA GeForce RTX 4080/PCIe/SSE2";
-    const FAKE_VENDOR = "NVIDIA Corporation";
-
-    // ---------------------------------------------------------------------------
-    // 1) MediaCapabilities.decodingInfo —— 播放器最常用：问"这分辨率+编码能流畅解吗"
-    //    我们让所有带 video 的查询都返回 supported/smooth/powerEfficient = true
-    // ---------------------------------------------------------------------------
-    if (unsafeWindow.MediaCapabilities && unsafeWindow.MediaCapabilities.prototype.decodingInfo) {
-      const orig = unsafeWindow.MediaCapabilities.prototype.decodingInfo;
-      // @ts-expect-error
-      unsafeWindow.MediaCapabilities.prototype.decodingInfo = function (cfg) {
-        if (cfg && cfg.video) {
-          return Promise.resolve({ supported: true, smooth: true, powerEfficient: true });
-        }
-        return orig.call(this, cfg);
-      };
+  hookVideoQuality(options?: {
+    mode?: VideoQualityHookMode;
+    targetWindow?: typeof unsafeWindow;
+    ajaxHooker?: Pick<ReturnType<typeof utils.ajaxHooker>, "hook">;
+  }) {
+    const mode = options?.mode ?? "full";
+    // Prevent stacked wrappers if called again before the prior cleanup ran.
+    this.__videoQualityPatchScope?.restore();
+    this.__videoQualityPatchScope = null;
+    if (mode === "off") {
+      return () => {};
     }
+    log.info(`篡改显示视频清晰度（模式：${mode}），让其显示最高清晰度`);
 
-    // ---------------------------------------------------------------------------
-    // 2) 硬件画像：CPU 核数 / 内存 —— 部分播放器据此打"设备档位"
-    // ---------------------------------------------------------------------------
+    const win = options?.targetWindow ?? unsafeWindow;
+    const ajaxHooker = options?.ajaxHooker ?? this.ajaxHooker;
+
+    const scope = new PatchScope({
+      onError: (error) => {
+        log.error("高画质 Hook 还原失败", error);
+      },
+    });
+    this.__videoQualityPatchScope = scope;
+
+    const patchMethodSafely = <TTarget extends object, TKey extends keyof TTarget>(
+      label: string,
+      target: TTarget | null | undefined,
+      key: TKey,
+      createWrapper: (
+        original: Extract<TTarget[TKey], (...args: any[]) => any>
+      ) => Extract<TTarget[TKey], (...args: any[]) => any>
+    ) => {
+      try {
+        scope.patchMethod(target, key, createWrapper);
+      } catch (e) {
+        log.error(`${label} 伪装失败`, (<Error>e).message);
+      }
+    };
+
     try {
-      Object.defineProperty(unsafeWindow.navigator, "hardwareConcurrency", {
-        configurable: true,
-        get() {
-          return 16;
-        },
-      });
-    } catch (e) {
-      log.error("hardwareConcurrency 伪装失败", (<Error>e).message);
-    }
+      if (mode === "full") {
+        const FAKE_RENDERER = "NVIDIA GeForce RTX 4080/PCIe/SSE2";
+        const FAKE_VENDOR = "NVIDIA Corporation";
 
-    try {
-      Object.defineProperty(unsafeWindow.navigator, "deviceMemory", {
-        configurable: true,
-        get() {
-          return 64;
-        },
-      });
-    } catch (e) {
-      log.error("deviceMemory 伪装失败", (<Error>e).message);
-    }
+        // ---------------------------------------------------------------------------
+        // 1) MediaCapabilities.decodingInfo —— 播放器最常用：问"这分辨率+编码能流畅解吗"
+        //    我们让所有带 video 的查询都返回 supported/smooth/powerEfficient = true
+        // ---------------------------------------------------------------------------
+        patchMethodSafely(
+          "MediaCapabilities.decodingInfo",
+          win.MediaCapabilities?.prototype,
+          "decodingInfo",
+          (orig) => {
+            return function (this: MediaCapabilities, cfg: MediaDecodingConfiguration) {
+              if (cfg && cfg.video) {
+                return Promise.resolve({
+                  supported: true,
+                  smooth: true,
+                  powerEfficient: true,
+                } as MediaCapabilitiesDecodingInfo);
+              }
+              return orig.call(this, cfg);
+            };
+          }
+        );
 
-    // ---------------------------------------------------------------------------
-    // 3) WebGL 显卡型号 —— 播放器可能读 GPU 字符串做黑名单/白名单判断
-    //    覆盖标准 RENDERER(0x1F01)/VENDOR(0x1F00) 与 debug_renderer_info 两种取法
-    // ---------------------------------------------------------------------------
-    function wrapGetParameter(proto: WebGLRenderingContext | WebGL2RenderingContext) {
-      if (!proto || !proto.getParameter) return;
-      const orig = proto.getParameter;
-      proto.getParameter = function (pname) {
+        // ---------------------------------------------------------------------------
+        // 2) 硬件画像：CPU 核数 / 内存 —— 部分播放器据此打"设备档位"
+        // ---------------------------------------------------------------------------
         try {
-          const ext = this.getExtension && this.getExtension("WEBGL_debug_renderer_info");
-          if (ext) {
-            if (pname === ext.UNMASKED_RENDERER_WEBGL) {
-              return FAKE_RENDERER;
+          scope.patchDescriptor(win.navigator, "hardwareConcurrency", {
+            get() {
+              return 16;
+            },
+          });
+        } catch (e) {
+          log.error("hardwareConcurrency 伪装失败", (<Error>e).message);
+        }
+
+        try {
+          scope.patchDescriptor(win.navigator, "deviceMemory", {
+            get() {
+              return 64;
+            },
+          });
+        } catch (e) {
+          log.error("deviceMemory 伪装失败", (<Error>e).message);
+        }
+
+        // ---------------------------------------------------------------------------
+        // 3) WebGL 显卡型号 —— 播放器可能读 GPU 字符串做黑名单/白名单判断
+        //    直接比对标准 enum 常量，避免每次 getParameter() 调用 getExtension()
+        // ---------------------------------------------------------------------------
+        const wrapGetParameter = (label: string, proto: WebGLRenderingContext | WebGL2RenderingContext | undefined) => {
+          patchMethodSafely(label, proto, "getParameter", (orig) => {
+            return function (this: WebGLRenderingContext | WebGL2RenderingContext, pname: GLenum) {
+              if (pname === WEBGL_RENDERER || pname === WEBGL_UNMASKED_RENDERER) {
+                return FAKE_RENDERER;
+              }
+              if (pname === WEBGL_VENDOR || pname === WEBGL_UNMASKED_VENDOR) {
+                return FAKE_VENDOR;
+              }
+              return orig.call(this, pname);
+            };
+          });
+        };
+        wrapGetParameter("WebGLRenderingContext.getParameter", win.WebGLRenderingContext?.prototype);
+        wrapGetParameter("WebGL2RenderingContext.getParameter", win.WebGL2RenderingContext?.prototype);
+
+        // ---------------------------------------------------------------------------
+        // 4) canPlayType / MediaSource.isTypeSupported —— 播放器可能先问"这编码能不能播"
+        // ---------------------------------------------------------------------------
+        patchMethodSafely("HTMLMediaElement.canPlayType", win.HTMLMediaElement?.prototype, "canPlayType", (orig) => {
+          return function (this: HTMLMediaElement, type: string) {
+            if (/hev|hvc|av0|av1|vp0|mp4/i.test(type)) {
+              return "probably";
             }
-            if (pname === ext.UNMASKED_VENDOR_WEBGL) {
-              return FAKE_VENDOR;
+            return orig.call(this, type);
+          };
+        });
+
+        patchMethodSafely("MediaSource.isTypeSupported", win.MediaSource, "isTypeSupported", (orig) => {
+          return function (this: typeof MediaSource, type: string) {
+            if (/hev|hvc|av0|av1|vp0|mp4/i.test(type)) {
+              return true;
             }
+            return orig.call(this, type);
+          };
+        });
+      }
+
+      try {
+        const localAbTestKey = findLocalStorageKey(win.localStorage, "__tea_sdk_ab_version_");
+        if (localAbTestKey && win.localStorage) {
+          const abTestDataStr = win.localStorage.getItem(localAbTestKey);
+          const abTestData = utils.toJSON(abTestDataStr);
+          if (abTestData["data"]) {
+            abTestData["data"]["exposure_defination"] = {
+              val: 1,
+              vid: "",
+            };
+            abTestData["data"]["has_2k"] = {
+              val: 1,
+              vid: "",
+            };
+            abTestData["data"]["has_hdr"] = {
+              val: 1,
+              vid: "",
+            };
+            scope.patchStorage(win.localStorage, localAbTestKey, JSON.stringify(abTestData));
           }
-          if (pname === 0x1f01) {
-            return FAKE_RENDERER;
-          }
-          if (pname === 0x1f00) {
-            return FAKE_VENDOR;
-          }
+        }
+      } catch (e) {
+        log.error("localStorage AB 配置伪装失败", (<Error>e).message);
+      }
+
+      const { remove } = ajaxHooker.hook((request) => {
+        let urlInst: URL;
+        try {
+          urlInst = new URL(CommonUtil.fixUrl(request.url));
         } catch {
-          /* ignore */
+          return;
         }
-        return orig.call(this, pname);
-      };
-    }
-    if (unsafeWindow.WebGLRenderingContext) wrapGetParameter(unsafeWindow.WebGLRenderingContext.prototype);
-    if (unsafeWindow.WebGL2RenderingContext) wrapGetParameter(unsafeWindow.WebGL2RenderingContext.prototype);
-
-    // ---------------------------------------------------------------------------
-    // 4) canPlayType / MediaSource.isTypeSupported —— 播放器可能先问"这编码能不能播"
-    // ---------------------------------------------------------------------------
-    function patchCanPlay(proto: HTMLMediaElement) {
-      if (!proto || !proto.canPlayType) return;
-      const orig = proto.canPlayType;
-      proto.canPlayType = function (type) {
-        if (/hev|hvc|av0|av1|vp0|mp4/i.test(type)) {
-          return "probably";
+        if (urlInst.pathname.startsWith("/service/2/abtest_config/")) {
+          // 这个是 ab test的配置
+          request.response = (response) => {
+            const data = utils.toJSON(response.responseText);
+            if (data["data"]) {
+              // 2k
+              data["data"]["has_2k"] = {
+                val: 1,
+                vid: "",
+              };
+              // 4k 应该是
+              data["data"]["has_hdr"] = {
+                val: 1,
+                vid: "",
+              };
+            }
+            response.responseText = JSON.stringify(data);
+          };
         }
-        return orig.call(this, type);
-      };
-    }
-    patchCanPlay(unsafeWindow.HTMLMediaElement && unsafeWindow.HTMLMediaElement.prototype);
-
-    if (unsafeWindow.MediaSource && unsafeWindow.MediaSource.isTypeSupported) {
-      const orig = unsafeWindow.MediaSource.isTypeSupported;
-      unsafeWindow.MediaSource.isTypeSupported = function (type) {
-        if (/hev|hvc|av0|av1|vp0|mp4/i.test(type)) {
-          return true;
-        }
-        return orig.call(this, type);
-      };
-    }
-    const localAbTestKey = Object.keys(unsafeWindow.localStorage).find((it) => {
-      return it.startsWith("__tea_sdk_ab_version_");
-    });
-    if (localAbTestKey) {
-      const abTestDataStr = unsafeWindow.localStorage.getItem(localAbTestKey);
-      const abTestData = utils.toJSON(abTestDataStr);
-      if (abTestData["data"]) {
-        abTestData["data"]["exposure_defination"] = {
-          val: 1,
-          vid: "",
-        };
-        abTestData["data"]["has_2k"] = {
-          val: 1,
-          vid: "",
-        };
-        abTestData["data"]["has_hdr"] = {
-          val: 1,
-          vid: "",
-        };
-        unsafeWindow.localStorage.setItem(localAbTestKey, JSON.stringify(abTestData));
+      });
+      scope.addCleanup(() => {
+        remove();
+      });
+    } catch (error) {
+      scope.restore();
+      if (this.__videoQualityPatchScope === scope) {
+        this.__videoQualityPatchScope = null;
       }
+      throw error;
     }
-    const { remove } = this.ajaxHooker.hook((request) => {
-      const url = CommonUtil.fixUrl(request.url);
-      const urlInst = new URL(url);
-      if (urlInst.pathname.startsWith("/service/2/abtest_config/")) {
-        // 这个是 ab test的配置
-        request.response = (response) => {
-          const data = utils.toJSON(response.responseText);
-          if (data["data"]) {
-            // 2k
-            data["data"]["has_2k"] = {
-              val: 1,
-              vid: "",
-            };
-            // 4k 应该是
-            data["data"]["has_hdr"] = {
-              val: 1,
-              vid: "",
-            };
-          }
-          response.responseText = JSON.stringify(data);
-        };
-      }
-    });
+
     return () => {
-      remove();
+      scope.restore();
+      if (this.__videoQualityPatchScope === scope) {
+        this.__videoQualityPatchScope = null;
+      }
     };
   },
   /**
