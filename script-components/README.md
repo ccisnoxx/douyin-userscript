@@ -1,1 +1,1 @@
-# `components`是`script-vite`使用的通用组件库
+# `components` 是 `scripts-vite` 使用的共享组件库

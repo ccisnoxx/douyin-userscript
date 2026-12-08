@@ -690,7 +690,7 @@ export const PanelVideoConfig: PopsPanelContentConfig = {
           type: "deepMenu",
           views: [
             {
-              text: '<a href="https://scriptcat.org/zh-CN/script-show-page/2534#:~:text=%E5%B1%8F%E8%94%BD%E8%A7%84%E5%88%99" target="_blank">点击查看规则</a>',
+              text: '<a href="https://github.com/ccisnoxx/douyin-userscript/blob/main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/README.md#%E8%BF%87%E6%BB%A4%E8%A7%84%E5%88%99%E5%AD%97%E6%AE%B5%E8%AF%B4%E6%98%8E" target="_blank" rel="noopener noreferrer">点击查看规则</a>',
               type: "container",
               views: [
                 UISwitch(

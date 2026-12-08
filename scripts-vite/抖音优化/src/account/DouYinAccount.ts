@@ -5,6 +5,9 @@ import { addBlockCSS } from "@components/env.base";
 import { PatchScope } from "@/utils/PatchScope";
 import { DouYinElementUtil } from "../utils/DouYinElementUtil";
 
+const DISGUISE_AVATAR_DATA_URL =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='32' fill='%23161823'/%3E%3Ccircle cx='32' cy='25' r='11' fill='%23fe2c55'/%3E%3Cpath d='M14 54c2.5-10 10-15 18-15s15.5 5 18 15' fill='%2325f4ee'/%3E%3C/svg%3E";
+
 export const DouYinAccount = {
   /**
    * 伪装登录
@@ -31,8 +34,8 @@ export const DouYinAccount = {
       nickname: "乌萨奇", // 昵称
       desc: "除草证3级", // 描述
       gender: 0, // 性别
-      avatarUrl: "https://picshack.net/ib/F9JKlC3yhh.gif", // 头像
-      avatar300Url: "https://picshack.net/ib/F9JKlC3yhh.gif",
+      avatarUrl: DISGUISE_AVATAR_DATA_URL, // 头像
+      avatar300Url: DISGUISE_AVATAR_DATA_URL,
       followStatus: 0,
       followerStatus: 0,
       awemeCount: 0, // 作品数量
