@@ -148,38 +148,9 @@ export class ViteUtils {
         [key: string]: string;
       };
       /** 依赖包 */
-      dependencies: {
-        "@element-plus/icons-vue": string;
-        "@mgdn/bvid": string;
-        "@types/md5": string;
-        "@whitesev/domutils": string;
-        "@whitesev/pops": string;
-        "@whitesev/utils": string;
-        i18next: string;
-        md5: string;
-        pinia: string;
-        qmsg: string;
-        viewerjs: string;
-        vue: string;
-        "vue-demi": string;
-        "vue-router": string;
-        [key: string]: string;
-      };
+      dependencies: Record<string, string>;
       /** dev 依赖包 */
-      devDependencies: {
-        "@types/node": string;
-        "@vitejs/plugin-vue": string;
-        "element-plus": string;
-        typescript: string;
-        "unplugin-auto-import": string;
-        "unplugin-element-plus": string;
-        "unplugin-icons": string;
-        "unplugin-vue-components": string;
-        vite: string;
-        "vite-plugin-monkey": string;
-        "vue-tsc": string;
-        [key: string]: string;
-      };
+      devDependencies: Record<string, string>;
     };
     // 替换掉依赖版本前面的^
     let replaceVersionList = [packageInfo.dependencies, packageInfo.devDependencies];
