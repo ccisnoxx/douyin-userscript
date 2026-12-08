@@ -414,7 +414,7 @@ const GenerateUserConfig = async (option: {
       // 反馈地址
       supportURL: currentGitHubRepoInfo.issuesUrl,
       // 作者
-      author: "WhiteSevs",
+      author: "ccisnoxx",
       // 运行时刻
       "run-at": "document-start",
       // 许可证

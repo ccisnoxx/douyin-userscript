@@ -5,7 +5,7 @@
   "description": "抖音优化油猴脚本",
   "keywords": [],
   "license": "MIT",
-  "author": "WhiteSev",
+  "author": "ccisnoxx",
   "scripts": {
     "format": "pnpm recursive run format",
     "format:dist": "pnpm recursive run format:dist",

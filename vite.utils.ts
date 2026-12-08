@@ -3,8 +3,8 @@ import fs from "fs";
 import { execSync } from "child_process";
 
 const originDirName = __dirname;
-const DEFAULT_GITHUB_REPO = "WhiteSevs/TamperMonkeyScript";
-const DEFAULT_GITHUB_BRANCH = "master";
+const DEFAULT_GITHUB_REPO = "ccisnoxx/douyin-userscript";
+const DEFAULT_GITHUB_BRANCH = "main";
 
 export type GitHubRepoInfo = {
   remoteUrl: string;

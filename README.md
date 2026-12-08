@@ -1,7 +1,8 @@
 # 抖音优化 (douyin-userscript)
 
-基于 [WhiteSevs/TamperMonkeyScript](https://github.com/WhiteSevs/TamperMonkeyScript) 中的「抖音优化」油猴脚本独立维护并持续重构优化。所有运行时依赖均已内联打包进单文件产物，不依赖第三方 `@require` CDN，安装后即可自动检查更新。
+面向抖音网页版（`www.douyin.com`）与抖音直播（`live.douyin.com`）的油猴增强脚本。项目基于 [WhiteSevs/TamperMonkeyScript](https://github.com/WhiteSevs/TamperMonkeyScript) 中的「抖音优化」独立维护并持续重构，采用单文件内联打包（无第三方 `@require` CDN 依赖），支持自动更新与自动化 CI 质量门禁。
 
+[![DouYin Check](https://github.com/ccisnoxx/douyin-userscript/actions/workflows/douyin-check.yml/badge.svg)](https://github.com/ccisnoxx/douyin-userscript/actions/workflows/douyin-check.yml)
 [![GitHub 直连安装](https://img.shields.io/badge/%E6%B2%B9%E7%8C%B4%E4%B8%80%E9%94%AE%E5%AE%89%E8%A3%85-GitHub%20Raw-brightgreen?style=for-the-badge&logo=tampermonkey)](https://raw.githubusercontent.com/ccisnoxx/douyin-userscript/main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js)
 [![国内镜像安装 jsDelivr](https://img.shields.io/badge/%E5%9B%BD%E5%86%85%E9%95%9C%E5%83%8F%E5%AE%89%E8%A3%85-jsDelivr%20Fastly-orange?style=for-the-badge&logo=jsdelivr)](https://fastly.jsdelivr.net/gh/ccisnoxx/douyin-userscript@main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js)
 [![国内镜像安装 ghfast](https://img.shields.io/badge/%E5%9B%BD%E5%86%85%E9%95%9C%E5%83%8F%E5%AE%89%E8%A3%85-ghfast%20%E4%BB%A3%E7%90%86-teal?style=for-the-badge&logo=cloudflare)](https://ghfast.top/https://raw.githubusercontent.com/ccisnoxx/douyin-userscript/main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js)
@@ -9,9 +10,9 @@
 
 ## 快速安装
 
-### 1. 安装脚本管理器扩展
+### 1. 安装脚本管理器
 
-建议在桌面端使用完整的浏览器脚本管理器扩展（API 完整且稳定）：
+建议优先使用桌面端完整脚本管理器扩展，以获得完整的 GM API 兼容与稳定性：
 
 - **Chrome / Edge**：[Tampermonkey（篡改猴）](https://microsoftedge.microsoft.com/addons/detail/%E7%AF%A1%E6%94%B9%E7%8C%B4/iikmkjmpaadaobahmlepeloendndfphd?hl=zh-CN) / [ScriptCat（脚本猫）](https://microsoftedge.microsoft.com/addons/detail/%E8%84%9A%E6%9C%AC%E7%8C%AB/liilgpjgabokdklappibcjfablkpcekh?hl=zh-CN) / [Violentmonkey（暴力猴）](https://microsoftedge.microsoft.com/addons/detail/%E6%9A%B4%E5%8A%9B%E7%8C%B4/eeagobfjdenkkddmbclomhiblgggliao?hl=zh-CN)
 - **Firefox**：[Tampermonkey](https://addons.mozilla.org/zh-CN/firefox/addon/tampermonkey/) / [ScriptCat](https://addons.mozilla.org/zh-CN/firefox/addon/scriptcat/) / [Violentmonkey](https://addons.mozilla.org/zh-CN/firefox/addon/violentmonkey/)
@@ -19,8 +20,8 @@
 
 ### 2. 安装「抖音优化」脚本
 
-- **方式一（推荐）**：直接点击上方任意一键安装按钮（国内网络建议优先选择 **jsDelivr Fastly** 或 **ghfast 代理**），在弹出的脚本管理器安装页面点击 **安装**。
-- **方式二（通过 URL 安装）**：打开油猴管理面板 -> **实用工具** -> **从 URL 安装**，任选下方一条链接粘贴并安装：
+- **一键安装（推荐）**：点击顶部任一安装徽章（国内网络优先选择 **jsDelivr Fastly** 或 **ghfast 代理**），在脚本管理器页面点击 **安装**。
+- **通过 URL 安装**：打开脚本管理器 -> **实用工具** -> **从 URL 安装**，粘贴以下任一地址：
 
 | 线路                        | 安装链接                                                                                                                                                                                   | 说明                                   |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------- |
@@ -30,64 +31,86 @@
 
 ### 3. 自动更新
 
-脚本默认内置指向 GitHub Raw 的 `@downloadURL` 与 `@updateURL`。仓库发布新版本后，脚本管理器会自动检查更新；若当前网络环境无法直连 `raw.githubusercontent.com`，可在油猴该脚本的「设置 -> 更新 -> 更新 URL」中替换为上方 `jsDelivr Fastly` 镜像链接（或在需要更新时直接点击镜像安装按钮覆盖升级）。
+脚本内置指向本仓库 GitHub Raw 的 `@downloadURL` 与 `@updateURL`，发布新版本后脚本管理器会自动检查更新。若无法直连 `raw.githubusercontent.com`，可在脚本管理器的「设置 -> 更新 URL」中替换为 `jsDelivr Fastly` 镜像链接，或直接点击镜像按钮覆盖升级。
 
-## 使用说明
+## 功能概览
 
-1. 安装完成后，访问抖音网页版（`https://www.douyin.com`）或直播页（`https://live.douyin.com`）。
-2. 点击浏览器右上角的脚本管理器图标 -> 在「抖音优化」菜单中点击 **设置**，即可打开可视化配置面板。
-3. **多数屏蔽与增强功能默认按需开启**，请按个人习惯在面板中逐项勾选（修改后大多数样式与功能即时生效，部分网络拦截类配置刷新页面后生效）。
-4. **过滤规则详细字段与自定义函数示例**，请查阅 [scripts-vite/抖音优化/README.md](scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/README.md)。
+安装后访问 [www.douyin.com](https://www.douyin.com) 或 [live.douyin.com](https://live.douyin.com)，点击浏览器右上角脚本管理器图标 -> **设置** 即可按需启用各项功能（大多数开关即时生效，部分网络拦截类选项需刷新页面生效）。
 
-### 主要功能
+| 模块              | 主要能力                                                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 视频过滤与解析    | 按作者、文案、话题、时长、互动数据及广告/直播/短剧/图文/商品等字段自定义规则过滤；支持无水印视频/图文/音频解析下载与评论区时间戳点击跳转         |
+| 播放器增强        | 清晰度记忆与画质解锁、固定倍速、沉浸模式、双击网页全屏/全屏、自动隐藏底栏与右侧工具栏、完整显示点赞/评论/收藏/分享精确数字、禁止自动播放与连播   |
+| 直播间优化        | 直播画质记忆、自动网页全屏、自动关闭聊天室、弹幕/礼物/入场消息正则过滤、精确在线人数显示、屏蔽礼物特效与小黄车、禁用滚轮切房与直播快捷键       |
+| 页面净化与移动端  | 按需屏蔽顶栏、侧栏、搜索悬浮条、评论区与右键菜单；支持竖屏/窄屏手机模式、评论分屏自适应及移动端分享页（视频/图文/用户/音乐/挑战）优化            |
+| 快捷键管理        | 支持通用/视频/直播多分组自定义快捷键（首次录入即刻生效、输入框焦点自动豁免、跨组冲突检测），并可按需禁用抖音原生单键快捷键（不误拦系统组合键）   |
+| 账号与通用工具    | 自动关闭登录弹窗、伪装登录、私信自动续火花、解除页面禁止缩放限制                                                                                 |
 
-- **视频过滤与解析**：按作者、文案、时长、互动数、广告/直播/短剧/图文等属性自定义过滤规则，支持无水印视频/图文/音频解析下载与评论时间戳点击跳转。
-- **播放器增强**：记忆清晰度与固定倍速、沉浸模式、双击网页全屏/全屏、自动隐藏底栏与右侧工具栏、完整显示点赞/评论/收藏/分享具体数值、禁止自动播放与自动连播。
-- **直播间优化**：直播画质记忆、自动网页全屏、自动关闭聊天室、弹幕/礼物/入场消息过滤、显示直播间精确在线人数、屏蔽礼物特效与小黄车、禁用滚轮切房。
-- **页面净化与手机模式**：按需屏蔽顶栏、侧栏、搜索悬浮条、评论区与右键菜单项，支持竖屏/窄屏手机模式与评论分屏自适应。
-- **快捷键管理**：支持自定义通用/视频/直播功能快捷键（首次录入即刻生效、输入框焦点自动豁免、跨分组冲突检测），并可按需禁用抖音原生单键快捷键（不误拦系统 `Ctrl/Cmd` 组合键）。
-- **其他工具**：关闭登录弹窗与伪装登录、私信自动续火花、去除页面禁止缩放限制。
+> 过滤规则可用字段说明与自定义函数写法示例，请参阅 [scripts-vite/抖音优化/README.md](scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/README.md)。
 
-### 相对上游的重点优化
+### 自定义过滤规则安全机制
 
-- 统一生命周期管理（`DouYinLifecycle`）与共享 `MutationObserver` 调度器（`DouYinMutationScheduler`），减少重复观察与内存占用。
-- 加固 SPA 路由切换隔离（首页、推荐、搜索、用户主页、单个视频、笔记、直播间 `/root/live/` 与 `live.douyin.com/ucenter/`），防止样式、观察器、事件监听与手势返回跨页残留。
-- 修复多处异步等待竞态、组合菜单重复监听以及自定义快捷键录入/冲突/焦点误触问题。
-- 所有依赖内联打包进 `dist/抖音优化.user.js`，安装和更新不再受第三方 CDN 可用性影响。
+- 规则按安全级别区分为 **声明式规则**（`declarative`）、**沙箱函数规则**（`sandboxed-function`）与 **本地授权特权函数**（`privileged-local-function`）。
+- 从文件或网络导入的自定义函数规则默认推荐以禁用状态导入，并强制限制为 `sandboxed-function` 且记录来源与内容哈希；沙箱执行期间不暴露 `window`、`unsafeWindow`、`httpx`、`DOMUtils` 等特权对象，传入数据深冻结防止污染后续规则，支持 Web Worker 超时强制终止同步死循环，同时对危险嵌套量词正则启用 ReDoS 防护。
 
-## 仓库目录
+## 架构与核心改进
 
-- `scripts-vite/抖音优化`：抖音优化脚本源码、`README.md` 与 `dist` 构建产物
-- `script-components/components`：共享设置面板、规则管理、快捷键与基础工具组件
-- `lib`：脚本依赖的本地静态资源
+相对上游版本，本仓库完成了系统性重构与稳定性加固：
 
-## 本地开发与构建
+- **声明式生命周期与路由协调**：以 `FeatureRuntime`（租约 token 所有权、`global` / `route-family` / `route-instance` 作用域与实时路由接口）配合 `latest-route-wins` 的 `DouYinRouteCoordinator`，统一管理挂载、卸载与 SPA 路由切换，消除跨页残留与旧路由阻塞。
+- **播放器实例运行时与扩展槽位**：通过 `DouYinPlayerRuntime`（实例 `generation` / `AbortSignal`、root 归属校验与 DOM 邻近视频固定）及 `PlayerControlExtensionRegistry`（独立 `[data-dy-extension-slot]` 槽位与异常恢复），安全适配虚拟列表复用。
+- **高性能过滤与数据存储**：`AwemeStore` 提供冷热分层、真 LRU 活跃固定与不可变读视图；过滤管线采用单次响应编译 `CompiledRulePlan`、稀疏字段投影、consumer 级取消传播与响应级时间预算 fail-open。
+- **共享底层与容错隔离**：`DouYinMutationScheduler` 统一复用 `MutationObserver` 并支持连续失败熔断；`PatchManager` / `PatchScope` 提供动态委托方法栈与 CAS 还原；`ViewportMetaManager` 保留宿主原始 `<meta>` 节点身份与位置。
+- **零外部 CDN 与可复现构建**：全部运行时依赖内联打包进单文件产物，通过 `pnpm-lock.yaml` 与 `packageManager` 锁定依赖，由 GitHub Actions 自动校验。
 
-环境要求：Node.js `>= 22.13.0`、pnpm `>= 10.17.1`。
+## 仓库结构
 
-```bash
-# 安装依赖
-pnpm install
-
-# 构建生产产物（输出至 scripts-vite/抖音优化/dist）
-pnpm build
+```text
+.
+├── scripts-vite/抖音优化/          # 抖音优化脚本源码、测试套件、规则文档与 dist 构建产物
+│   ├── src/                        # 功能模块（runtime / router / observer / main / setting 等）
+│   ├── tests/                      # 基于 node:test 的回归测试与架构守卫
+│   └── dist/                       # 单文件正式构建产物（抖音优化.user.js / 抖音优化.meta.js）
+├── script-components/components/   # 共享设置面板、规则管理、快捷键、类型兼容门面与基础工具
+├── lib/                            # 上游第三方依赖源码参考目录
+├── .github/workflows/              # GitHub Actions 质量门禁工作流（DouYin Check）
+├── package.json                    # Workspace 根配置与锁定依赖声明
+└── pnpm-lock.yaml                  # 锁定的 pnpm 依赖树
 ```
 
-进入脚本目录进行本地开发或类型检查：
+## 本地开发与校验
+
+环境要求：Node.js `>= 22.13.0`、pnpm `10.17.1`（已通过 `packageManager` 声明，可配合 Corepack 使用）。
 
 ```bash
-cd scripts-vite/抖音优化
+# 安装锁定依赖
+pnpm install --frozen-lockfile
 
-# 开发调试
-pnpm dev
+# 运行全套本地质量检查（格式化检查 + vue-tsc 类型检查 + 全部回归测试）
+pnpm --filter douyin run check
 
-# 类型检查
-pnpm exec vue-tsc --noEmit
+# 单独运行类型检查 / 回归测试 / 开发调试
+pnpm --filter douyin run typecheck
+pnpm --filter douyin run test
+pnpm --filter douyin run dev
+
+# 构建正式生产产物（输出至 scripts-vite/抖音优化/dist 并自动格式化产物）
+pnpm --filter douyin run build
 ```
 
 构建脚本会优先读取当前仓库的 `origin` 远端与默认分支，自动生成对应的 `@namespace`、`@supportURL`、`@downloadURL` 与 `@updateURL`。
 
-## 致谢与许可证
+### CI 质量门禁
 
-- 本项目源码衍生自 [WhiteSevs/TamperMonkeyScript](https://github.com/WhiteSevs/TamperMonkeyScript)，感谢原作者 **WhiteSevs** 的开源贡献。
-- 脚本遵循 `GPL-3.0-only` 许可证发布，详见 [LICENSE](LICENSE)。
+[.github/workflows/douyin-check.yml](.github/workflows/douyin-check.yml) 在每次推送或 PR 时并行执行四项独立门禁，并由汇总任务 `check` 把关：
+
+- `format`：`scripts-vite/抖音优化` 与整个 `script-components/components` 的 `oxfmt` 格式校验
+- `typecheck`：`vue-tsc --noEmit` 严格类型检查
+- `test`：`node --test tests/*.test.mjs` 全量回归测试与架构守卫
+- `build`：Vite 生产构建校验
+
+## 作者、致谢与许可证
+
+- **作者 / 维护者**：[ccisnoxx](https://github.com/ccisnoxx)
+- **致谢**：本项目源码衍生自 [WhiteSevs/TamperMonkeyScript](https://github.com/WhiteSevs/TamperMonkeyScript)，感谢原作者 **WhiteSevs** 的开源贡献。
+- **许可证**：遵循 `GPL-3.0-only` 许可证发布，详见 [LICENSE](LICENSE)。
