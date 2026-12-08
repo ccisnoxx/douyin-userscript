@@ -10,7 +10,7 @@ import Components from "unplugin-vue-components/vite";
 import { type Plugin, type UserConfig } from "vite";
 import mkcert from "vite-plugin-mkcert";
 import monkey, { cdn, type MonkeyOption as __MonkeyOption__ } from "vite-plugin-monkey";
-import { GetLib, currentGitHubRepoInfo, ViteUtils, viteUtils } from "../../vite.utils";
+import { currentGitHubRepoInfo, ViteUtils, viteUtils } from "../../vite.utils";
 import { simpleGit } from "simple-git";
 import { getCommandArgv } from "vite-plugin-env-command";
 
@@ -318,64 +318,39 @@ const GenerateUserConfig = async (option: {
     }
   }
 
+  const disableExternalGlobals = option.monkeyOption.disableExternalGlobals ?? false;
+
   /**
    * cdn是提供给vite-plugin-monkey的配置
    *
    * key: {
-   *   cdn: string;
-   *   local: string;
+   *   cdn: string | Promise<string>;
    *   importName?: string;
    * }
-   *
-   * `key`：用于匹配的字符串
-   * `importName`：是在ts中直接import xx from 'xx' 中引用的名称
-   * `cdn`：是提供给vite-plugin-monkey使用的cdn
-   * `local`：是提供给hook使用替换的
    */
-  const externalRequireConfig = {
-    CoverUMD: {
-      local: GetLib("CoverUMD", true),
-    },
-    "@whitesev/utils": {
-      cdn: cdn.jsdelivrFastly("Utils", isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js"),
-      local: `file:///${baseUtils.getAbsolutePath(`./../../lib/Utils/dist/index.umd.${isMinify ? "min." : ""}js`)}`,
-    },
-    "@whitesev/domutils": {
-      cdn: cdn.jsdelivrFastly("DOMUtils", isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js"),
-      local: `file:///${baseUtils.getAbsolutePath(`./../../lib/DOMUtils/dist/index.umd.${isMinify ? "min." : ""}js`)}`,
-    },
-    "@whitesev/pops": {
-      cdn: cdn.jsdelivrFastly("pops", isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js"),
-      local: `file:///${baseUtils.getAbsolutePath(`./../../lib/pops/dist/index.umd.${isMinify ? "min." : ""}js`)}`,
-    },
-    "@whitesev/data-paging": {
-      cdn: cdn.jsdelivrFastly("DataPaging", isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js"),
-      local: `file:///${baseUtils.getAbsolutePath(`./../../lib/DataPaging/dist/index.umd.${isMinify ? "min." : ""}js`)}`,
-    },
-    qmsg: {
-      cdn: cdn.jsdelivrFastly("Qmsg", isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js"),
-      local: `file:///${baseUtils.getAbsolutePath(`./../../lib/Qmsg/dist/index.umd.${isMinify ? "min." : ""}js`)}`,
-    },
-    showdown: {
-      local: GetLib("showdown", true),
-    },
-    "Element-Plus": {
-      cdn: (async () => {
-        const url = await GetLib("element-plus", false);
-        return isMinify ? url : url.replace("min.js", "js");
-      })(),
-      local: `file:///${baseUtils.getAbsolutePath(`./../../lib/Element-Plus/index.full.${isMinify ? "min." : ""}js`)}`,
-    },
-    viewerjs: {
-      cdn: cdn.jsdelivrFastly("Viewer", isMinify ? "dist/viewer.min.js" : "dist/viewer.js"),
-    },
-    "crypto-js": {
-      requireMatch: "/lib/CryptoJS/index.js",
-      local: GetLib("Crypto-JS", true),
-      importName: "crypto-js",
-      cdn: GetLib("Crypto-JS", false),
-    },
-  };
+  const externalRequireConfig: Record<string, { cdn?: any; local?: any; importName?: string; requireMatch?: string }> =
+    disableExternalGlobals
+      ? {}
+      : {
+          "@whitesev/utils": {
+            cdn: cdn.jsdelivrFastly("Utils", isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js"),
+          },
+          "@whitesev/domutils": {
+            cdn: cdn.jsdelivrFastly("DOMUtils", isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js"),
+          },
+          "@whitesev/pops": {
+            cdn: cdn.jsdelivrFastly("pops", isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js"),
+          },
+          "@whitesev/data-paging": {
+            cdn: cdn.jsdelivrFastly("DataPaging", isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js"),
+          },
+          qmsg: {
+            cdn: cdn.jsdelivrFastly("Qmsg", isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js"),
+          },
+          viewerjs: {
+            cdn: cdn.jsdelivrFastly("Viewer", isMinify ? "dist/viewer.min.js" : "dist/viewer.js"),
+          },
+        };
   /**
    * cdn是提供给vite-plugin-monkey的配置
    *
@@ -441,7 +416,7 @@ const GenerateUserConfig = async (option: {
           const result = {};
           for (const [key, value] of Object.entries(externalRequireConfig)) {
             if ("cdn" in value) {
-              const libName = "importName" in value ? value.importName : key;
+              const libName = value.importName ?? key;
               Reflect.set(result, libName, await value.cdn);
             }
           }
@@ -492,7 +467,7 @@ const GenerateUserConfig = async (option: {
           let result = {};
           for (const [key, value] of Object.entries(externalRequireConfig)) {
             if ("local" in value) {
-              const libName = "requireMatch" in value ? value.requireMatch : key;
+              const libName = value.requireMatch ?? key;
               Reflect.set(result, libName, await value.local);
             }
           }
@@ -561,7 +536,6 @@ const GenerateUserConfig = async (option: {
     resolve: {
       alias: {
         "@": inheritUtils.getAbsolutePath("./src"),
-        "@lib": baseUtils.getAbsolutePath("./../../lib"),
         "@components": baseUtils.getAbsolutePath("./src"),
       },
     },
@@ -674,7 +648,6 @@ const GenerateUserConfig = async (option: {
     );
 
     // 添加vue的油猴配置
-    const elementPlus_cdn = await externalRequireConfig["Element-Plus"].cdn;
     const VueMonkeyOption: Partial<__MonkeyOption__> = {
       userscript: {
         resource: {
@@ -698,8 +671,7 @@ const GenerateUserConfig = async (option: {
           "vue-demi": cdn.jsdelivrFastly("VueDemi", "lib/index.iife.min.js"),
           pinia: cdn.jsdelivrFastly("Pinia", "dist/pinia.iife.prod.js"),
           "vue-router": cdn.jsdelivrFastly("VueRouter", "dist/vue-router.global.js"),
-          // "element-plus": cdn.jsdelivrFastly("ElementPlus", "dist/index.full.min.js"),
-          "element-plus": ["ElementPlus", () => elementPlus_cdn],
+          "element-plus": cdn.jsdelivrFastly("ElementPlus", isMinify ? "dist/index.full.min.js" : "dist/index.full.js"),
           "@element-plus/icons-vue": cdn.jsdelivrFastly("ElementPlusIconsVue", "dist/index.iife.min.js"),
         },
       },
@@ -720,18 +692,6 @@ const GenerateUserConfig = async (option: {
   defaultMonkeyOption.userscript!.version = VERSION;
   // 设置构建的文件名
   defaultMonkeyOption.build!.fileName = isMinify ? MIN_FILE_NAME : FILE_NAME;
-  const hasExternalGlobals =
-    typeof defaultMonkeyOption.build?.externalGlobals === "object" &&
-    defaultMonkeyOption.build.externalGlobals != null &&
-    Object.keys(defaultMonkeyOption.build.externalGlobals).length > 0;
-  const hasManualRequire = defaultMonkeyOption.userscript!.require!.length > 0;
-  const hasCoverUMDRequire = defaultMonkeyOption.userscript!.require!.some((item) => {
-    return typeof item === "string" && item.includes("CoverUMD");
-  });
-  // UMD 外链存在时，先屏蔽 module/exports/define，避免库挂错导出目标。
-  if ((hasExternalGlobals || hasManualRequire) && !hasCoverUMDRequire) {
-    defaultMonkeyOption.userscript!.require!.splice(0, 0, await GetLib("CoverUMD"));
-  }
 
   // 其它脚本管理器的Api引用
   const otherGrant = defaultSuperMonkeyOption.userscript.otherGrant;

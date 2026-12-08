@@ -290,7 +290,6 @@ export async function createViteTestRuntime() {
       alias: {
         "@": path.resolve(projectRoot, "src"),
         "@components": path.resolve(repoRoot, "script-components/components/src"),
-        "@lib": path.resolve(repoRoot, "lib"),
       },
     },
     plugins: [

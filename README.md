@@ -72,7 +72,6 @@
 │   ├── tests/                      # 基于 node:test 的回归测试与架构守卫
 │   └── dist/                       # 单文件正式构建产物（抖音优化.user.js / 抖音优化.meta.js）
 ├── script-components/components/   # 共享设置面板、规则管理、快捷键、类型兼容门面与基础工具
-├── lib/                            # 内置第三方依赖源码目录
 ├── .github/workflows/              # GitHub Actions 质量门禁工作流（DouYin Check）
 ├── package.json                    # Workspace 根配置与锁定依赖声明
 └── pnpm-lock.yaml                  # 锁定的 pnpm 依赖树

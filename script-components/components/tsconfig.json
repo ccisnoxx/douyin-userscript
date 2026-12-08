@@ -3,7 +3,6 @@
   "compilerOptions": {
     "paths": {
       "@/*": ["./src/*"],
-      "@lib/*": ["./../../lib/*"],
       "@components/*": ["./src/*"]
     }
   },

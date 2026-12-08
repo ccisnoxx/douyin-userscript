@@ -22,8 +22,6 @@ import { CommonUtil } from "./utils/CommonUtil";
 const utils = Utils.noConflict();
 const domUtils = DOMUtils.noConflict();
 const __pops__ = pops;
-// const showdown: typeof import("@lib/showdown") =
-// 	(monkeyWindow as any).showdown || (unsafeWindow as any).showdown;
 const log = new utils.Log(GM_info, unsafeWindow.console || monkeyWindow.console);
 /**
  * 脚本名
