@@ -1,17 +1,15 @@
-import DOMUtils from "@whitesev/domutils";
 import type {
   DouYinVideoAwemeInfoWithDOM,
   DouYinVideoAwemeInfoWithNetWork,
   DouYinVideoConversionInfo,
 } from "../../../../types/DouYinVideoType";
-import type { DouYinVideoFilterRule, DouYinVideoFilterRuleDynamicOption } from "./DouYinVideoFilterTypes";
+import type { DouYinVideoFilterRule } from "./DouYinVideoFilterTypes";
 import { AwemeInfoTransformer } from "./AwemeInfoTransformer";
 import {
   FilterRuleEngine,
   type CompiledRulePlan,
   type FilterAwemeCheckResult,
   type FilterBatchPerfMetrics,
-  type FilterRuleCheckConfig,
   type FilterRuleExecOptions,
 } from "./FilterRuleEngine";
 import type { FilterRuleDiagnostic } from "./FilterDiagnosticsStore";
@@ -19,10 +17,6 @@ import type { FilterRuleDiagnostic } from "./FilterDiagnosticsStore";
 export class DouYinVideoFilterBase {
   private static readonly transformer = new AwemeInfoTransformer();
   private static readonly ruleEngine = new FilterRuleEngine(DouYinVideoFilterBase.transformer);
-
-  $data = {
-    dislike_request_queue: <string[]>[],
-  };
 
   private get transformer() {
     return DouYinVideoFilterBase.transformer;
@@ -51,20 +45,6 @@ export class DouYinVideoFilterBase {
   ): DouYinVideoConversionInfo {
     return this.transformer.parseAwemeInfoDictData(awemeInfo, from, showLog);
   }
-  /**
-   * 根据视频信息，判断是否需要屏蔽
-   * @param config 校验信息
-   * @param ruleDynamicOption 动态规则的配置信息
-   */
-  async checkFilterWithRule(
-    config: FilterRuleCheckConfig,
-    ruleDynamicOption: DouYinVideoFilterRuleDynamicOption
-  ): Promise<boolean> {
-    return this.ruleEngine.checkFilterWithRule(config, ruleDynamicOption);
-  }
-  hasAsyncHandler(rules: DouYinVideoFilterRule[]): boolean {
-    return this.ruleEngine.hasAsyncHandler(rules);
-  }
   compileRulePlan(rules: readonly DouYinVideoFilterRule[], cacheKey?: string): CompiledRulePlan {
     return this.ruleEngine.compileRulePlan(rules, cacheKey);
   }
@@ -80,7 +60,8 @@ export class DouYinVideoFilterBase {
     from: "dom" | "network",
     isQueryAllMatchedFilterRules?: T,
     scopeName?: string,
-    batchMetrics?: FilterBatchPerfMetrics
+    batchMetrics?: FilterBatchPerfMetrics,
+    reads?: FilterRuleExecOptions["reads"]
   ): FilterAwemeCheckResult<T> {
     return this.ruleEngine.evaluateAwemeWithPlanSync(
       plan,
@@ -88,7 +69,8 @@ export class DouYinVideoFilterBase {
       from,
       isQueryAllMatchedFilterRules,
       scopeName,
-      batchMetrics
+      batchMetrics,
+      reads
     );
   }
   async evaluateAwemeWithPlan<T extends boolean = false>(
@@ -108,26 +90,6 @@ export class DouYinVideoFilterBase {
       scopeName,
       batchMetrics,
       execOptions
-    );
-  }
-  /**
-   * 纯同步检测视频是否可以屏蔽（仅用于不含自定义函数规则的快路径）
-   */
-  checkAwemeInfoIsFilterSync<T extends boolean = false>(
-    rules: DouYinVideoFilterRule[],
-    awemeInfo: DouYinVideoAwemeInfoWithDOM | DouYinVideoAwemeInfoWithNetWork,
-    from: "dom" | "network",
-    isQueryAllMatchedFilterRules?: T,
-    scopeName?: string,
-    batchMetrics?: FilterBatchPerfMetrics
-  ): FilterAwemeCheckResult<T> {
-    return this.ruleEngine.checkAwemeInfoIsFilterSync(
-      rules,
-      awemeInfo,
-      from,
-      isQueryAllMatchedFilterRules,
-      scopeName,
-      batchMetrics
     );
   }
   /**
@@ -156,18 +118,18 @@ export class DouYinVideoFilterBase {
       execOptions
     );
   }
-  invalidateRule(ruleUuid?: string) {
-    this.ruleEngine.invalidateRule(ruleUuid);
+  invalidatePlans(changedIds: string[], retained?: ReadonlySet<string>) {
+    this.ruleEngine.invalidatePlans(changedIds, retained);
   }
-  invalidateAllRules() {
-    this.ruleEngine.invalidateAll();
+  get diagnosticRevision() {
+    return this.ruleEngine.diagnosticRevision;
   }
   clearRuleDiagnostics() {
     this.ruleEngine.clearDiagnostics();
   }
-  getRuleDiagnostics(ruleUuid: string): FilterRuleDiagnostic | undefined;
+  getRuleDiagnostics(ruleUuid: string | DouYinVideoFilterRule): FilterRuleDiagnostic | undefined;
   getRuleDiagnostics(): FilterRuleDiagnostic[];
-  getRuleDiagnostics(ruleUuid?: string) {
+  getRuleDiagnostics(ruleUuid?: string | DouYinVideoFilterRule) {
     if (ruleUuid) {
       return this.ruleEngine.getDiagnostics(ruleUuid);
     }
@@ -180,28 +142,5 @@ export class DouYinVideoFilterBase {
    */
   sendDislikeVideo(_rule: DouYinVideoFilterRule, _awemeInfo: DouYinVideoAwemeInfoWithNetWork): void {
     // Dislike request feature is currently disabled; keep synchronous no-op to avoid per-hit Promise allocation.
-  }
-  /**
-   * 移除视频
-   */
-  removeAweme(videoList: any[], deleteIndex: number): void;
-  removeAweme($video: HTMLElement): void;
-  removeAweme(...args: any[]) {
-    if (args.length === 1) {
-      const $video = args[0];
-      if ($video != null && $video instanceof HTMLElement) {
-        DOMUtils.remove($video);
-      }
-    } else if (args.length === 2) {
-      const videoList = args[0];
-      const deleteIndex = args[1];
-      if (typeof deleteIndex === "number") {
-        const item = videoList[deleteIndex];
-        if (item != null && item instanceof Element) {
-          DOMUtils.remove(item);
-        }
-        videoList.splice(deleteIndex, 1);
-      }
-    }
   }
 }

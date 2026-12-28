@@ -1,75 +1,26 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { createViteTestRuntime } from "./helpers/testRuntime.mjs";
+import { createViteTestRuntime, runFilterResponse } from "./helpers/testRuntime.mjs";
 
 let runtime;
-let registerVideoFilterNetworkHook;
 let DouYinVideoFilterBase;
-let AwemeStore;
-let createAwemeStoreLegacyAdapter;
 
 before(async () => {
   runtime = await createViteTestRuntime();
   await runtime.silenceLogs();
-  ({ registerVideoFilterNetworkHook } = await runtime.load("/src/main/video/filter/DouYinVideoFilterNetwork.ts"));
   ({ DouYinVideoFilterBase } = await runtime.load("/src/main/video/filter/DouYinVideoFilterBase.ts"));
-  ({ AwemeStore, createAwemeStoreLegacyAdapter } = await runtime.load("/src/main/video/aweme/AwemeStore.ts"));
 });
 
 after(async () => {
   await runtime?.close();
 });
 
-const createMockFilterState = (rules, awemeStore) => {
-  const filterBase = new DouYinVideoFilterBase();
-  return {
-    filterBase,
-    enable: { value: true },
-    onlyShowFilteredVideo: { value: false },
-    isFilterAwemeInfoListWithOnlyShowFilteredVideo: new Map(),
-    networkAwemeInfoMap: createAwemeStoreLegacyAdapter(awemeStore),
-    getFilterRules: () => rules,
-    setNetworkAwemeInfo(awemeId, info) {
-      awemeStore.recordNetworkAweme(info.awemeInfo, { awemeId });
-    },
-    trimNetworkAwemeInfoMap() {
-      return 0;
-    },
-  };
-};
-
-const invokeSearchResponse = async (rules, payload) => {
-  let hookCallback;
-  const mockAjaxHooker = {
-    hook(cb) {
-      hookCallback = cb;
-      return { remove() {} };
-    },
-  };
-  const awemeStore = new AwemeStore();
-  const state = createMockFilterState(rules, awemeStore);
-  const cleanup = registerVideoFilterNetworkHook(state, mockAjaxHooker, awemeStore);
-  try {
-    const request = {
-      url: "https://www.douyin.com/aweme/v1/web/general/search/single/?keyword=test",
-      response: undefined,
-    };
-    hookCallback(request);
-    assert.equal(typeof request.response, "function");
-    const response = {
-      finalUrl: request.url,
-      responseText: JSON.stringify(payload),
-    };
-    await request.response(response);
-    return {
-      parsed: JSON.parse(response.responseText),
-      rawText: response.responseText,
-      state,
-    };
-  } finally {
-    cleanup();
-  }
-};
+const invokeSearchResponse = (rules, payload) =>
+  runFilterResponse(runtime, {
+    url: "https://www.douyin.com/aweme/v1/web/general/search/single/?keyword=test",
+    rules,
+    payload,
+  });
 
 const syncDescRule = {
   enable: true,

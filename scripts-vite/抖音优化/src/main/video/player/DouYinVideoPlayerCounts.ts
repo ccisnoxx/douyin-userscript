@@ -101,7 +101,8 @@ export function showCompleteLikeCommentCollectShareCount() {
               return;
             }
           }
-          const { awemeInfo } = douYinPlayerRuntime.resolveAwemeIdentity($basePlayerContainer);
+          // 单纯读取计数不应让隐藏播放器的存活时间依赖计数开关。
+          const { awemeInfo } = douYinPlayerRuntime.resolveAwemeIdentity($basePlayerContainer, "existing");
           if (!awemeInfo) {
             return;
           }
@@ -111,28 +112,14 @@ export function showCompleteLikeCommentCollectShareCount() {
           if (import.meta.env.DEV) {
             log.info("DOM上的的awemeInfo：", awemeInfo);
           }
-          let counts: {
-            diggCount?: number;
-            commentCount?: number;
-            collectCount?: number;
-            shareCount?: number;
-          };
           const domAwemeId = awemeInfo.awemeId;
-          const networkStats =
-            typeof domAwemeId === "string" ? douYinAwemeStore.getStatsProjection(domAwemeId) : undefined;
-          if (networkStats) {
-            counts = networkStats;
-            if (import.meta.env.DEV) {
-              log.info(`AwemeStore 网络互动计数: `, networkStats);
-            }
-          } else {
-            counts = {
-              diggCount: awemeInfo.stats?.diggCount ?? 0,
-              commentCount: awemeInfo.stats?.commentCount ?? 0,
-              collectCount: awemeInfo.stats?.collectCount ?? 0,
-              shareCount: awemeInfo.stats?.shareCount ?? 0,
-            };
-          }
+          const networkStats = typeof domAwemeId === "string" ? douYinAwemeStore.getStats(domAwemeId) : undefined;
+          const counts = {
+            diggCount: networkStats?.diggCount ?? awemeInfo.stats?.diggCount,
+            commentCount: networkStats?.commentCount ?? awemeInfo.stats?.commentCount,
+            collectCount: networkStats?.collectCount ?? awemeInfo.stats?.collectCount,
+            shareCount: networkStats?.shareCount ?? awemeInfo.stats?.shareCount,
+          };
 
           let $digg: HTMLElement | undefined | null,
             $comment: HTMLElement | undefined | null,
@@ -200,6 +187,7 @@ export function showCompleteLikeCommentCollectShareCount() {
   return () => {
     stopNetworkCollector();
     stopObserver();
+    douYinPlayerRuntime.pruneDisconnectedContexts();
     $$<HTMLElement>(".basePlayerContainer[data-show-full-count]").forEach(($el) => {
       $el.removeAttribute("data-show-full-count");
     });

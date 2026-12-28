@@ -10,9 +10,13 @@
  * exposed as sparse projections pretending to be full conversions.
  */
 import { Panel } from "@components/setting/panel";
-import Utils from "@whitesev/utils";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
-import { createAwemeStoreLegacyAdapter, DEFAULT_HOT_AWEME_CACHE_MAX, douYinAwemeStore } from "../aweme/AwemeStore";
+import {
+  type AwemeStore,
+  createAwemeStoreLegacyAdapter,
+  DEFAULT_HOT_AWEME_CACHE_MAX,
+  douYinAwemeStore,
+} from "../aweme/AwemeStore";
 import { DouYinVideoFilterBase } from "./DouYinVideoFilterBase";
 import { DouYinVideoFilterSettingRegistry } from "./DouYinVideoFilterSettingsRegistry";
 import { getFilterRuleCostRank, type CompiledRulePlan } from "./FilterRuleEngine";
@@ -25,7 +29,68 @@ import type {
 
 export const DOUYIN_VIDEO_FILTER_ENABLE_KEY = DouYinVideoFilterSettingRegistry.networkEnable.key;
 
+// 历史接口仍按 ID 返回规则列表。网络命中只在对应作用域的那份热快照存活期间有效。
+class SnapshotRuleMatches {
+  private prefixes = new WeakMap<object, { miss: boolean; fields?: ReadonlySet<string> }>();
+  remember(snapshot: object, miss: boolean, fields?: ReadonlySet<string>) {
+    this.prefixes.set(snapshot, { miss, fields });
+  }
+  prefix(snapshot: object) {
+    return this.prefixes.get(snapshot);
+  }
+  private readonly entries = new Map<
+    string,
+    {
+      rules: DouYinVideoFilterRule[];
+      store?: AwemeStore;
+      snapshot?: ReturnType<AwemeStore["getHotSnapshot"]>;
+    }
+  >();
+
+  set(id: string, rules: DouYinVideoFilterRule[], store?: AwemeStore) {
+    this.entries.set(id, { rules, store, snapshot: store?.getHotSnapshot(id) });
+  }
+
+  get(id: string) {
+    const entry = this.entries.get(id);
+    if (entry?.store && (!entry.snapshot || entry.store.getHotSnapshot(id) !== entry.snapshot)) {
+      this.entries.delete(id);
+      return undefined;
+    }
+    return entry?.rules;
+  }
+
+  has(id: string) {
+    return this.get(id) != null;
+  }
+  keys() {
+    return Array.from(this.entries.keys()).filter((id) => this.has(id));
+  }
+  size() {
+    return this.keys().length;
+  }
+  delete(id: string) {
+    return this.entries.delete(id);
+  }
+  clear() {
+    this.entries.clear();
+    this.prefixes = new WeakMap();
+  }
+}
+
+// 清空诊断只隔离旧统计。完整重置才撤销在途的响应求值与点击。
+let workController = new AbortController();
+
+function abortPendingWork() {
+  const previous = workController;
+  workController = new AbortController();
+  previous.abort();
+}
+
 export const DouYinVideoFilterState = {
+  get resetSignal() {
+    return workController.signal;
+  },
   /**
    * 是否启用
    */
@@ -37,36 +102,33 @@ export const DouYinVideoFilterState = {
   /**
    * 已过滤的视频信息（仅显示被过滤的视频）
    */
-  isFilterAwemeInfoListWithOnlyShowFilteredVideo: new Utils.Dictionary<string, DouYinVideoFilterRule[]>(),
+  isFilterAwemeInfoListWithOnlyShowFilteredVideo: new SnapshotRuleMatches(),
   /**
    * 网络接口的视频信息兼容视图（由 `douYinAwemeStore` 直接支撑，不再重复缓存）
    */
   networkAwemeInfoMap: createAwemeStoreLegacyAdapter(douYinAwemeStore),
-  /**
-   * 是否添加解析按钮
-   */
-  addParseButton: undefined as ReturnType<typeof Panel.getDynamicValue<boolean>> | undefined,
   __videoFilterRuleStorage: null as null | FilterRuleRepository,
   __filterBase: null as null | DouYinVideoFilterBase,
   __filterRuleVersion: 0,
+  __stopRuleListener: undefined as (() => void) | undefined,
+  get ruleVersion(): number {
+    return this.__filterRuleVersion;
+  },
+  invalidateRules(changedIds: string[] = [], retained?: ReadonlySet<string>) {
+    this.__filterRuleVersion++;
+    this.__filterRuleCache = null;
+    this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.clear();
+    this.__filterBase?.invalidatePlans(changedIds, retained);
+  },
   __filterRuleCache: null as null | {
     version: number;
     sortedRules: DouYinVideoFilterRule[];
     filteredRulesByCacheKey: Map<string, DouYinVideoFilterRule[]>;
-    compiledPlanByCacheKey: Map<string, CompiledRulePlan>;
   },
   get videoFilterRuleStorage() {
     if (this.__videoFilterRuleStorage == null) {
       this.__videoFilterRuleStorage = new FilterRuleRepository({
-        onRulesChanged: (ruleUuid) => {
-          this.__filterRuleVersion++;
-          this.__filterRuleCache = null;
-          if (ruleUuid) {
-            this.filterBase.invalidateRule(ruleUuid);
-          } else {
-            this.filterBase.invalidateAllRules();
-          }
-        },
+        onRulesChanged: (ids, retained) => this.invalidateRules(ids, retained),
       });
     }
     return this.__videoFilterRuleStorage;
@@ -77,14 +139,8 @@ export const DouYinVideoFilterState = {
     }
     return this.__filterBase;
   },
-  /**
-   * 视频过滤规则
-   */
-  videoFilterRules: <DouYinVideoFilterRule[]>[],
   ensureDynamicValues() {
-    if (this.addParseButton == null) {
-      this.addParseButton = Panel.getDynamicValue(DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key);
-    }
+    this.__stopRuleListener ??= this.videoFilterRuleStorage.listenForChanges();
     if (this.enable == null) {
       this.enable = Panel.getDynamicValue(DOUYIN_VIDEO_FILTER_ENABLE_KEY);
     }
@@ -93,9 +149,10 @@ export const DouYinVideoFilterState = {
     }
   },
   destroyDynamicValues() {
-    if (this.addParseButton != null) {
-      this.addParseButton.destory();
-      this.addParseButton = undefined;
+    if (this.__stopRuleListener) {
+      this.__stopRuleListener();
+      this.__stopRuleListener = undefined;
+      this.invalidateRules();
     }
     if (this.enable != null) {
       this.enable.destory();
@@ -113,9 +170,17 @@ export const DouYinVideoFilterState = {
   },
   recordOnlyShowFilteredRule(
     awemeId: string,
-    rule: DouYinVideoFilterRule,
-    maxLength: number = DEFAULT_HOT_AWEME_CACHE_MAX
+    rule: DouYinVideoFilterRule | null,
+    maxLength: number = DEFAULT_HOT_AWEME_CACHE_MAX,
+    store?: AwemeStore,
+    fields?: ReadonlySet<string>
   ) {
+    const snapshot = store?.getHotSnapshot(awemeId);
+    if (snapshot) this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.remember(snapshot, !rule, fields);
+    if (!rule) {
+      this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.delete(awemeId);
+      return;
+    }
     const existing = this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.get(awemeId);
     const nextList = existing ? [...existing] : [];
     const existingIndex = nextList.findIndex((item) => item.uuid === rule.uuid);
@@ -128,7 +193,7 @@ export const DouYinVideoFilterState = {
     if (existing) {
       this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.delete(awemeId);
     }
-    this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.set(awemeId, nextList);
+    this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.set(awemeId, nextList, store);
     this.trimOnlyShowFilteredMap(maxLength);
   },
   trimOnlyShowFilteredMap(maxLength: number): number {
@@ -148,11 +213,12 @@ export const DouYinVideoFilterState = {
     return douYinAwemeStore.trim(maxLength, DEFAULT_HOT_AWEME_CACHE_MAX).hotRemoved;
   },
   resetDiagnosticsAndCaches(options?: { clearSharedStore?: boolean }) {
-    this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.clear();
-    if (options?.clearSharedStore) {
-      douYinAwemeStore.clear();
-    }
+    this.invalidateRules();
     this.__filterBase?.clearRuleDiagnostics();
+    if (options?.clearSharedStore) {
+      douYinAwemeStore.clearAll();
+      abortPendingWork();
+    }
   },
   /**
    * 获取按版本与作用域缓存的编译后规则计划（单次响应 O(1) 获取，避免逐视频 fingerprint）。
@@ -165,18 +231,8 @@ export const DouYinVideoFilterState = {
     if (!rules.length) {
       return null;
     }
-    const scopeKey = scopeName ?? "all";
+    const scopeKey = scopeName ?? "*";
     const ruleCacheKey = `${useEnableRule ? "enabled" : "all"}:${scopeKey}`;
-    const ruleCache = this.__filterRuleCache;
-    if (ruleCache && ruleCache.version === this.__filterRuleVersion) {
-      const cachedPlan = ruleCache.compiledPlanByCacheKey.get(ruleCacheKey);
-      if (cachedPlan) {
-        return cachedPlan;
-      }
-      const plan = this.filterBase.compileRulePlan(rules, `v${this.__filterRuleVersion}:${ruleCacheKey}`);
-      ruleCache.compiledPlanByCacheKey.set(ruleCacheKey, plan);
-      return plan;
-    }
     return this.filterBase.compileRulePlan(rules, `v${this.__filterRuleVersion}:${ruleCacheKey}`);
   },
   /**
@@ -185,7 +241,7 @@ export const DouYinVideoFilterState = {
    * @param [useEnableRule=true] 是否使用启用状态的规则，true：启用状态的规则，false：所有规则
    */
   getFilterRules(scopeName?: DouYinVideoFilterRuleOptionScope, useEnableRule: boolean = true) {
-    const scopeKey = scopeName ?? "all";
+    const scopeKey = scopeName ?? "*";
     const rules = DouYinPerformance.measure(`filter.rules.${scopeKey}`, () => {
       if (!this.enable?.value) {
         return [];
@@ -200,7 +256,6 @@ export const DouYinVideoFilterState = {
           version: this.__filterRuleVersion,
           sortedRules,
           filteredRulesByCacheKey: new Map(),
-          compiledPlanByCacheKey: new Map(),
         };
         this.__filterRuleCache = ruleCache;
       }
@@ -210,36 +265,11 @@ export const DouYinVideoFilterState = {
       if (cachedRules) {
         return cachedRules;
       }
-      if (!videoFilterRules.length) {
-        // 无规则，不过滤
-        const emptyRules: DouYinVideoFilterRule[] = [];
-        ruleCache.filteredRulesByCacheKey.set(ruleCacheKey, emptyRules);
-        return emptyRules;
-      }
-      let filteredRules: DouYinVideoFilterRule[];
-      if (typeof scopeName === "string") {
-        // 获取在作用域内的规则（该规则为启用状态）
-        const scopeNameList: DouYinVideoFilterRuleOptionScope[] = Array.isArray(scopeName) ? scopeName : [scopeName];
-        filteredRules = videoFilterRules.filter((it) => {
-          if (typeof useEnableRule === "boolean" && useEnableRule) {
-            if (!it.enable) {
-              return false;
-            }
-          }
-          return (
-            it.data.scope.includes("all") || scopeNameList.findIndex((item) => it.data.scope.includes(item)) !== -1
-          );
-        });
-      } else {
-        filteredRules = videoFilterRules.filter((it) => {
-          if (typeof useEnableRule === "boolean" && useEnableRule) {
-            if (!it.enable) {
-              return false;
-            }
-          }
-          return true;
-        });
-      }
+      const filteredRules = videoFilterRules.filter(
+        (rule) =>
+          (!useEnableRule || rule.enable) &&
+          (scopeName === undefined || rule.data.scope.includes("all") || rule.data.scope.includes(scopeName))
+      );
       ruleCache.filteredRulesByCacheKey.set(ruleCacheKey, filteredRules);
       return filteredRules;
     });
@@ -252,5 +282,7 @@ export const DouYinVideoFilterState = {
 };
 
 DouYinPerformance.registerBenchmarkReset("videoFilterState", () => {
-  DouYinVideoFilterState.resetDiagnosticsAndCaches({ clearSharedStore: true });
+  // 共享仓库由 AwemeStore 自己的重置回调清空。
+  DouYinVideoFilterState.resetDiagnosticsAndCaches();
+  abortPendingWork();
 });

@@ -611,3 +611,38 @@ describe("Static architecture guards after FeatureRuntime migration", () => {
     }
   });
 });
+
+for (const list of [false, true])
+  it("精简 B4 DOM 等待取消、成功和空列表超时 " + list, async (t) => {
+    const { waitNodeWithSignal, waitNodeListWithSignal } = await runtime.load("/src/runtime/FeatureRuntime.ts");
+    const wait = list ? waitNodeListWithSignal : waitNodeWithSignal;
+    const old = globalThis.MutationObserver;
+    t.after(() => {
+      globalThis.MutationObserver = old;
+    });
+    let cb,
+      closed = 0,
+      items = [];
+    const root = { querySelector: () => items[0] ?? null, querySelectorAll: () => items };
+    globalThis.MutationObserver = class {
+      constructor(fn) {
+        cb = fn;
+      }
+      observe(r) {
+        assert.equal(r, root);
+      }
+      disconnect() {
+        closed++;
+      }
+    };
+    const ctrl = new AbortController();
+    const first = wait(".item", { root, signal: ctrl.signal });
+    ctrl.abort();
+    assert.equal(await first, null);
+    assert.equal(await wait(".item", { root, timeoutMs: 1 }), null);
+    const last = wait(".item", { root });
+    items = [{ id: "x" }, { id: "y" }];
+    cb();
+    assert.deepEqual(await last, list ? items : items[0]);
+    assert.equal(closed, 3);
+  });

@@ -4,7 +4,6 @@ import { BlockLeftNavigator } from "./blockLeftNavigator";
 import { blockLeftNavigatorOther } from "./blockLeftNavigatorOther";
 import { BlockSearchFrame } from "./blockSearchFrame";
 import { BlockTopNavigator } from "./blockTopNavigator";
-import { DouYinBlockAdaptation } from "./DouYinBlockAdaptation";
 
 export const DouYinBlock = {
   init() {
@@ -13,7 +12,6 @@ export const DouYinBlock = {
       blockLeftNavigatorOther.init();
       BlockTopNavigator.init();
       BlockSearchFrame.init();
-      DouYinBlockAdaptation.init();
       douYinFeatureRuntime.register(
         defineMenuFeature({
           id: "dy-block-continue-watching-phone-live",

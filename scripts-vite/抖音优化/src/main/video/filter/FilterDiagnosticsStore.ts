@@ -5,6 +5,7 @@
  * matching can be high-frequency and should not write on every aweme.
  */
 import type { DouYinVideoFilterRule } from "./DouYinVideoFilterTypes";
+import { serializeRule } from "./FilterRuleIdentity";
 import { unsafeWindow } from "ViteGM";
 
 export type FilterRuleDiagnostic = {
@@ -43,10 +44,27 @@ const stringifyError = (error: unknown) => {
 };
 
 export class FilterDiagnosticsStore {
+  private generation = 0;
+  get revision() {
+    return this.generation;
+  }
+
   private readonly ruleDiagnostics = new Map<string, FilterRuleDiagnostic>();
 
+  // 只有仓库版本计划的源行在本版本内稳定。直接调用允许原位修改，按当前内容取键。
+  private readonly versionedRows = new WeakMap<DouYinVideoFilterRule, string>();
+
+  bindVersionedRule(rule: DouYinVideoFilterRule) {
+    this.versionedRows.set(rule, serializeRule(rule));
+  }
+
+  private key(rule: DouYinVideoFilterRule) {
+    return this.versionedRows.get(rule) ?? serializeRule(rule);
+  }
+
   private ensureRuleDiagnostic(rule: DouYinVideoFilterRule) {
-    const existed = this.ruleDiagnostics.get(rule.uuid);
+    const key = this.key(rule);
+    const existed = this.ruleDiagnostics.get(key);
     if (existed) {
       existed.name = rule.name;
       return existed;
@@ -56,7 +74,7 @@ export class FilterDiagnosticsStore {
       name: rule.name,
       hitCount: 0,
     };
-    this.ruleDiagnostics.set(rule.uuid, diagnostic);
+    this.ruleDiagnostics.set(key, diagnostic);
     return diagnostic;
   }
 
@@ -88,8 +106,8 @@ export class FilterDiagnosticsStore {
     return diagnostic.consecutiveTimeoutCount;
   }
 
-  resetConsecutiveTimeouts(ruleUuid: string) {
-    const diagnostic = this.ruleDiagnostics.get(ruleUuid);
+  resetConsecutiveTimeouts(rule: DouYinVideoFilterRule) {
+    const diagnostic = this.getRuleDiagnostic(rule);
     if (diagnostic) {
       diagnostic.consecutiveTimeoutCount = 0;
     }
@@ -107,8 +125,11 @@ export class FilterDiagnosticsStore {
     diagnostic.disabledReason = reason;
   }
 
-  getRuleDiagnostic(ruleUuid: string) {
-    return this.ruleDiagnostics.get(ruleUuid);
+  getRuleDiagnostic(target: string | DouYinVideoFilterRule) {
+    if (typeof target !== "string") return this.ruleDiagnostics.get(this.key(target));
+    // 兼容只传 UUID 的调用。重复时不能把一行的诊断显示到另一行。
+    const rows = this.getAll().filter((row) => row.uuid === target);
+    return rows.length === 1 ? rows[0] : undefined;
   }
 
   getAll() {
@@ -116,10 +137,18 @@ export class FilterDiagnosticsStore {
   }
 
   clearRule(ruleUuid: string) {
-    this.ruleDiagnostics.delete(ruleUuid);
+    this.clearChanged([ruleUuid]);
+  }
+
+  clearChanged(ids: readonly string[], retained?: ReadonlySet<string>) {
+    const changed = new Set(ids);
+    for (const [key, row] of this.ruleDiagnostics) {
+      if (changed.has(row.uuid) && !retained?.has(key)) this.ruleDiagnostics.delete(key);
+    }
   }
 
   clearAll() {
+    this.generation++;
     this.ruleDiagnostics.clear();
   }
 }

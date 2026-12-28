@@ -53,16 +53,29 @@ export function createVideoFilterRuleView(
 ) {
   const panelHandlerComponents = pops.fn.PanelHandlerComponents();
   const dynamicOptionSourceMap = new WeakMap<Element, DouYinVideoFilterRuleDynamicOption>();
+  const conflict = () => Qmsg.warning("规则已变化、已删除或 UUID 重复，请重新核对");
+  // 记录展示时无法唯一定位的行，避免另一页删去其中一条后误改幸存记录。
+  const ambiguousRows = new WeakSet<DouYinVideoFilterRule>();
   const ruleViewOption: RuleViewOption<DouYinVideoFilterRule> = {
     title: "视频过滤器",
     data: () => {
-      return state.videoFilterRuleStorage.getAllRule();
+      const rows = state.videoFilterRuleStorage.getAllRule();
+      const seen = new Map<string, DouYinVideoFilterRule>();
+      return rows.map((rule) => {
+        const row = { ...rule };
+        const first = seen.get(row.uuid);
+        if (first) {
+          ambiguousRows.add(first);
+          ambiguousRows.add(row);
+        } else seen.set(row.uuid, row);
+        return row;
+      });
     },
     getAddData: () => {
       return getTemplateData();
     },
     getDataItemName: (data) => {
-      const diagnostic = state.filterBase.getRuleDiagnostics(data.uuid);
+      const diagnostic = state.filterBase.getRuleDiagnostics(data);
       if (!diagnostic) {
         return data.name;
       }
@@ -73,8 +86,11 @@ export function createVideoFilterRuleView(
       return setFlag;
     },
     deleteData: (data) => {
-      const deleteFlag = state.videoFilterRuleStorage.deleteRule(data);
-      return deleteFlag;
+      return !ambiguousRows.has(data) && state.videoFilterRuleStorage.deleteRule(data);
+    },
+    reloadItem: (data) => {
+      const matches = state.videoFilterRuleStorage.getAllRule().filter((item) => item.uuid === data.uuid);
+      return matches.length > 1 ? data : matches[0];
     },
     getData: (data) => {
       const allData = state.videoFilterRuleStorage.getAllRule();
@@ -88,17 +104,15 @@ export function createVideoFilterRuleView(
           return data.enable;
         },
         callback: (data, enable) => {
-          data.enable = enable;
-          ruleViewOption.updateData(data);
+          if (ambiguousRows.has(data) || !state.videoFilterRuleStorage.setEnabled(data.uuid, enable)) conflict();
         },
       },
       edit: {
         enable: true,
         getView: (data, isEdit) => {
           const $fragment = document.createDocumentFragment();
-          if (!isEdit) {
-            data = getTemplateData();
-          }
+          // 表单控件直接写入传入对象，隔离草稿以保留打开时的比较基准。
+          data = isEdit ? structuredClone(data) : getTemplateData();
 
           // 启用
           const enable_template = UISwitch("启用", "enable", true);
@@ -479,7 +493,9 @@ export function createVideoFilterRuleView(
           let successFlag: boolean = false;
           if (isEdit) {
             // 编辑、修改
-            successFlag = Boolean(await ruleViewOption.updateData(data));
+            successFlag =
+              !!editData && !ambiguousRows.has(editData) && state.videoFilterRuleStorage.setRule(data, editData);
+            if (!successFlag) conflict();
           } else {
             // 新增、添加
             successFlag = state.videoFilterRuleStorage.addRule(data);
@@ -545,7 +561,9 @@ export function createVideoFilterRuleView(
       delete: {
         enable: true,
         deleteCallBack: async (data) => {
-          return (await ruleViewOption.deleteData(data))!;
+          const deleted = await ruleViewOption.deleteData(data);
+          if (!deleted) conflict();
+          return Boolean(deleted);
         },
       },
     },
@@ -634,8 +652,15 @@ export function createVideoFilterRuleView(
       },
       clear: {
         enable: true,
-        callback: () => {
-          state.videoFilterRuleStorage.clearAllRule();
+        isCurrent: (displayed) => {
+          if (state.videoFilterRuleStorage.matchesStoredRules(displayed)) return true;
+          Qmsg.warning("规则已变化或格式异常，未清空。请核对最新规则后再确认");
+          return false;
+        },
+        callback: (expected) => {
+          if (state.videoFilterRuleStorage.clearAllRule(expected)) return true;
+          Qmsg.warning("规则已变化或格式异常，未清空。请核对最新规则后再确认");
+          return false;
         },
       },
     },

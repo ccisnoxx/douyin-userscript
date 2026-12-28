@@ -7,14 +7,13 @@ import { DouYinUtils } from "@/utils/DouYinUtils";
 import { Panel } from "@components/setting/panel";
 import Qmsg from "qmsg";
 import { GM_download } from "ViteGM";
-import type { DouYinVideoConversionInfo } from "../../../../types/DouYinVideoType";
 import { douYinAwemeStore } from "../aweme/AwemeStore";
-import { DouYinVideoFilterBase } from "../filter/DouYinVideoFilterBase";
+import { AwemeInfoTransformer } from "../filter/AwemeInfoTransformer";
 import { registerNetworkAwemeConsumer } from "../filter/DouYinVideoFilterNetwork";
 import { douYinPlayerRuntime } from "./DouYinPlayerRuntime";
 import { DouYinVideoPlayerSettingRegistry } from "./DouYinVideoPlayerSettingsRegistry";
 import { DouYinVideoPlayerShortcutRegistry } from "./DouYinVideoPlayerShortcutRegistry";
-import { PlayerControlExtensionRegistry } from "./PlayerControlExtensionRegistry";
+import { PlayerControlExtensionRegistry, removeOrphanButton } from "./PlayerControlExtensionRegistry";
 
 type ParseVideoDownloadInfo = {
   /**
@@ -695,8 +694,7 @@ export function supportVideoDownloader($parseNode?: Element) {
       order: 10,
       targetKinds: ["video"],
       mount({ controlsRoot, isDyPlayer }) {
-        const $orphan = controlsRoot.querySelector<HTMLElement>("." + downloadButtonClassName);
-        $orphan?.remove();
+        removeOrphanButton(controlsRoot, downloadButtonClassName);
         const $btn = createButton(isDyPlayer);
         const listener = DOMUtils.on($btn, "click", async (event) => {
           DOMUtils.preventEvent(event);
@@ -709,9 +707,6 @@ export function supportVideoDownloader($parseNode?: Element) {
             $btn.remove();
           },
         };
-      },
-      unmount() {
-        DOMUtils.remove(`.${downloadButtonClassName}`);
       },
     });
     return {
@@ -736,49 +731,24 @@ export function supportVideoDownloader($parseNode?: Element) {
         return;
       }
       log.info("DOM上的的awemeInfo：", awemeInfo);
-      let transformAwemeInfo: Required<DouYinVideoConversionInfo>;
-      let isFromNetWork = false;
-      const domAwemeId = awemeInfo.awemeId;
-      const hotNetworkEntry = typeof domAwemeId === "string" ? douYinAwemeStore.getHotEntry(domAwemeId) : undefined;
-      if (hotNetworkEntry) {
-        isFromNetWork = true;
-        transformAwemeInfo = hotNetworkEntry.transformAwemeInfo as Required<DouYinVideoConversionInfo>;
-        log.info(`网络请求的awemeInfo: `, hotNetworkEntry.awemeInfo);
-        log.info(`网络请求解析出的transformAwemeInfo: `, hotNetworkEntry.transformAwemeInfo);
-      } else {
-        const filterBase = new DouYinVideoFilterBase();
-        const transformAwemeInfoWithDOM = filterBase.parseAwemeInfoDictData(
-          awemeInfo,
-          "dom",
-          true
-        ) as Required<DouYinVideoConversionInfo>;
-        log.info("DOM上解析出的transformAwemeInfo：", transformAwemeInfoWithDOM);
-        transformAwemeInfo = transformAwemeInfoWithDOM;
-      }
-      if (transformAwemeInfo.nickname == null) {
-        transformAwemeInfo.nickname = "未知作者";
-      }
-      if (transformAwemeInfo.desc == null) {
-        transformAwemeInfo.desc = "未知视频文案";
-      }
-      // 收集到的全部的下载地址
-      let videoDownloadUrlList: ParseVideoDownloadInfo[] = [];
-      let musicDownloadUrlList: ParseMusicDownloadInfo[] = [];
+      const resources =
+        typeof awemeInfo.awemeId === "string" ? douYinAwemeStore.getResources(awemeInfo.awemeId) : undefined;
+      const isFromNetWork = resources !== undefined;
+      const transformAwemeInfo = resources ?? new AwemeInfoTransformer().parseAwemeInfoDictData(awemeInfo, "dom", true);
+      const nickname = transformAwemeInfo.nickname?.trim() ? transformAwemeInfo.nickname : "未知作者";
+      const desc = transformAwemeInfo.desc?.trim() ? transformAwemeInfo.desc : "未知视频文案";
+      const videoDownloadUrlList: ParseVideoDownloadInfo[] = [...transformAwemeInfo.videoBitRateList];
+      const musicDownloadUrlList: ParseMusicDownloadInfo[] = [];
       let pictureDownloadUrlList: ParsePictureDownloadInfo[] = [];
 
-      videoDownloadUrlList = videoDownloadUrlList.concat(
-        transformAwemeInfo.videoBitRateList.map((it) => {
-          return it;
-        })
-      );
       if (typeof transformAwemeInfo.musicUrl === "string" && utils.isNotNull(transformAwemeInfo.musicUrl)) {
         musicDownloadUrlList.push({
           url: transformAwemeInfo.musicUrl,
-          author: transformAwemeInfo.musicAuthor,
-          album: transformAwemeInfo.musicAlbum,
-          title: transformAwemeInfo.musicTitle,
-          duration: transformAwemeInfo.musicDuration,
-          backUrl: transformAwemeInfo.musicBackUrlList,
+          author: transformAwemeInfo.musicAuthor ?? "",
+          album: transformAwemeInfo.musicAlbum ?? "",
+          title: transformAwemeInfo.musicTitle ?? "",
+          duration: transformAwemeInfo.musicDuration ?? 0,
+          backUrl: [...transformAwemeInfo.musicBackUrlList],
         });
       }
       if (Array.isArray(transformAwemeInfo?.pictureList) && transformAwemeInfo.pictureList.length) {
@@ -804,8 +774,8 @@ export function supportVideoDownloader($parseNode?: Element) {
       const videoOrPictureTransformOption: Parameters<typeof transformDownloadFileName>["0"] = {
         downloadTime: downloadTime,
         uid: transformAwemeInfo.uid,
-        nickname: transformAwemeInfo.nickname,
-        desc: transformAwemeInfo.desc,
+        nickname,
+        desc,
         awemeId: transformAwemeInfo.awemeId,
         originDesc: transformAwemeInfo.originDesc,
       };
@@ -815,10 +785,10 @@ export function supportVideoDownloader($parseNode?: Element) {
       // 音乐下载的文件名
       const musicDownloadFileName = transformDownloadFileName(
         {
-          album: transformAwemeInfo.musicAlbum,
-          author: transformAwemeInfo.musicAuthor,
-          title: transformAwemeInfo.musicTitle,
-          duration: transformAwemeInfo.musicDuration,
+          album: transformAwemeInfo.musicAlbum ?? "",
+          author: transformAwemeInfo.musicAuthor ?? "",
+          title: transformAwemeInfo.musicTitle ?? "",
+          duration: transformAwemeInfo.musicDuration ?? 0,
           downloadTime: downloadTime,
         },
         Panel.getValue<string>("dy-video-parseVideoMusic-downloadFileName")
@@ -826,8 +796,8 @@ export function supportVideoDownloader($parseNode?: Element) {
       showParseInfoDialog({
         isFromNetWork,
         videoInfo: {
-          author: transformAwemeInfo.nickname,
-          desc: transformAwemeInfo.desc,
+          author: nickname,
+          desc,
         },
         videoDownloadInfo: {
           fileName: videoDownloadFileName,
@@ -867,7 +837,7 @@ export function supportVideoDownloader($parseNode?: Element) {
     const unregisterDownloadButton = douYinFeatureRuntime.register(
       defineMenuFeature({
         id: "dy-video-downloader-add-button",
-        scope: "route",
+        scope: "route-family",
         keys: downloadBtnKeys,
         matchRoute: isDouYinNonLiveIndexRoute,
         trackValues: false,

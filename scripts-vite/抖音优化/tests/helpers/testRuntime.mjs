@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
@@ -5,6 +6,49 @@ import { createServer } from "vite";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(__dirname, "../..");
 const repoRoot = path.resolve(projectRoot, "../..");
+
+export async function runFilterResponse(runtime, { url, rules, payload, originResponse }) {
+  const { AwemeStore, createAwemeStoreLegacyAdapter } = await runtime.load("/src/main/video/aweme/AwemeStore.ts");
+  const { DouYinVideoFilterBase } = await runtime.load("/src/main/video/filter/DouYinVideoFilterBase.ts");
+  const { registerVideoFilterNetworkHook } = await runtime.load("/src/main/video/filter/DouYinVideoFilterNetwork.ts");
+  const awemeStore = new AwemeStore();
+  const filterBase = new DouYinVideoFilterBase();
+  const state = {
+    filterBase,
+    enable: { value: true },
+    onlyShowFilteredVideo: { value: false },
+    networkAwemeInfoMap: createAwemeStoreLegacyAdapter(awemeStore),
+    getCompiledPlan: () => (rules.length ? filterBase.compileRulePlan(rules) : null),
+  };
+  let hook;
+  const cleanup = registerVideoFilterNetworkHook(
+    state,
+    {
+      hook(cb) {
+        hook = cb;
+        return { remove() {} };
+      },
+    },
+    awemeStore
+  );
+  try {
+    const request = { url, response: originResponse };
+    hook(request);
+    assert.equal(typeof request.response, "function");
+    const initialText = JSON.stringify(payload);
+    const response = { finalUrl: url, responseText: initialText };
+    await request.response(response);
+    return {
+      initialText,
+      responseText: response.responseText,
+      parsed: JSON.parse(response.responseText),
+      state,
+      awemeStore,
+    };
+  } finally {
+    cleanup();
+  }
+}
 
 export class MemoryStorage {
   #map = new Map();
@@ -99,7 +143,10 @@ const createNoopElement = (tagName = "div") => {
 export function ensureBrowserGlobals(initialHref = "https://www.douyin.com/?recommend=1") {
   const parsed = new URL(initialHref);
   if (typeof globalThis.Node === "undefined") {
-    globalThis.Node = class Node {};
+    globalThis.Node = class Node {
+      static DOCUMENT_POSITION_DISCONNECTED = 1;
+      static DOCUMENT_POSITION_FOLLOWING = 4;
+    };
   }
   if (typeof globalThis.Element === "undefined") {
     globalThis.Element = class Element extends globalThis.Node {
@@ -255,10 +302,17 @@ export const GM_info = {
 };
 export const GM_getValue = (key, defaultValue) => (store.has(key) ? store.get(key) : defaultValue);
 export const GM_setValue = (key, value) => {
+  const previous=store.get(key);
   store.set(key, value);
+  for(const listener of listeners.values()) if(listener.key===key)listener.fn(key,previous,value,false);
+};
+export const GM_setValues = values => {
+  for(const [key,value] of Object.entries(values)) GM_setValue(key,value);
 };
 export const GM_deleteValue = (key) => {
+  const previous=store.get(key);
   store.delete(key);
+  for(const listener of listeners.values()) if(listener.key===key)listener.fn(key,previous,undefined,false);
 };
 export const GM_listValues = () => Array.from(store.keys());
 export const GM_registerMenuCommand = () => 1;
@@ -267,8 +321,20 @@ export const GM_xmlhttpRequest = () => ({ abort() {} });
 export const GM_download = () => ({ abort() {} });
 export const GM_getResourceText = () => "";
 export const GM_addStyle = () => null;
-export const GM_addValueChangeListener = () => 1;
-export const GM_removeValueChangeListener = () => {};
+const listeners = new Map();
+let nextListenerId = 0;
+export const GM_addValueChangeListener = (key, fn) => {
+  listeners.set(++nextListenerId, {key,fn});
+  return nextListenerId;
+};
+export const GM_removeValueChangeListener = id => listeners.delete(id);
+export const simulateRemoteChange = (key,value) => {
+  const previous = store.get(key);
+  store.set(key,value);
+  for(const listener of listeners.values()) {
+    if (key===listener.key) listener.fn(key,previous,value,true);
+  }
+};
 `;
 
 export async function createViteTestRuntime() {

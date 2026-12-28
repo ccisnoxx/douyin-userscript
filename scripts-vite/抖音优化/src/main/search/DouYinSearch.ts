@@ -1,6 +1,6 @@
 import { DOMUtils, addStyle, cookieManager, log, utils } from "@/env";
 import { DouYinRouter } from "@/router/DouYinRouter";
-import { defineMenuFeature, douYinFeatureRuntime } from "@/runtime/FeatureRuntime";
+import { defineMenuFeature, douYinFeatureRuntime, waitNodeWithSignal } from "@/runtime/FeatureRuntime";
 import Qmsg from "qmsg";
 import MobileCSS from "./css/mobile.css?raw";
 import { DouYinSearchBlock } from "./DouYinSearchBlock";
@@ -44,7 +44,7 @@ export const DouYinSearch = {
           keys: "mobileMode",
           matchRoute: (route) => route.isSearch,
           trackValues: false,
-          mount: () => this.mobileMode(),
+          mount: ({ signal }) => this.mobileMode(signal),
         }),
         defineMenuFeature({
           id: "dy-search-disable-click-fullscreen",
@@ -80,7 +80,7 @@ export const DouYinSearch = {
       throw new Error(`搜索结果类型错误：${value}`);
     }
     let cleaned = false;
-    DOMUtils.waitNode(typeSelectors[value], 1e4).then(($el) => {
+    waitNodeWithSignal(typeSelectors[value], { signal }).then(($el) => {
       if (cleaned || signal?.aborted || !$el || !DouYinRouter.isSearch()) return;
       $el.click();
     });
@@ -91,7 +91,7 @@ export const DouYinSearch = {
   /**
    * 手机模式
    */
-  mobileMode() {
+  mobileMode(signal?: AbortSignal) {
     log.info("搜索-手机模式");
     let cleaned = false;
     const styleElements: HTMLStyleElement[] = [];
@@ -150,7 +150,7 @@ export const DouYinSearch = {
 		`)
     );
     /* 评论区展开才会出现 */
-    DOMUtils.waitNode<HTMLElement>("#relatedVideoCard", 10000).then(($relatedVideoCard) => {
+    waitNodeWithSignal("#relatedVideoCard", { signal }).then(($relatedVideoCard) => {
       if (cleaned || !$relatedVideoCard) {
         return;
       }

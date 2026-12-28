@@ -1,29 +1,23 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { createViteTestRuntime } from "./helpers/testRuntime.mjs";
+import { createViteTestRuntime, runFilterResponse } from "./helpers/testRuntime.mjs";
 
 let runtime;
-let registerVideoFilterNetworkHook;
 let registerNetworkAwemeConsumer;
-let DouYinVideoFilterBase;
 let FilterRuleEngine;
 let FilterDiagnosticsStore;
 let AwemeInfoTransformer;
 let AwemeStore;
-let createAwemeStoreLegacyAdapter;
 let DouYinPerformance;
 
 before(async () => {
   runtime = await createViteTestRuntime();
   await runtime.silenceLogs();
-  ({ registerVideoFilterNetworkHook, registerNetworkAwemeConsumer } = await runtime.load(
-    "/src/main/video/filter/DouYinVideoFilterNetwork.ts"
-  ));
-  ({ DouYinVideoFilterBase } = await runtime.load("/src/main/video/filter/DouYinVideoFilterBase.ts"));
+  ({ registerNetworkAwemeConsumer } = await runtime.load("/src/main/video/filter/DouYinVideoFilterNetwork.ts"));
   ({ FilterRuleEngine } = await runtime.load("/src/main/video/filter/FilterRuleEngine.ts"));
   ({ FilterDiagnosticsStore } = await runtime.load("/src/main/video/filter/FilterDiagnosticsStore.ts"));
   ({ AwemeInfoTransformer } = await runtime.load("/src/main/video/filter/AwemeInfoTransformer.ts"));
-  ({ AwemeStore, createAwemeStoreLegacyAdapter } = await runtime.load("/src/main/video/aweme/AwemeStore.ts"));
+  ({ AwemeStore } = await runtime.load("/src/main/video/aweme/AwemeStore.ts"));
   ({ DouYinPerformance } = await runtime.load("/src/performance/DouYinPerformance.ts"));
 });
 
@@ -32,59 +26,7 @@ after(async () => {
   await runtime?.close();
 });
 
-const createMockState = (rules, awemeStore) => {
-  const filterBase = new DouYinVideoFilterBase();
-  return {
-    filterBase,
-    enable: { value: true },
-    onlyShowFilteredVideo: { value: false },
-    isFilterAwemeInfoListWithOnlyShowFilteredVideo: new Map(),
-    networkAwemeInfoMap: createAwemeStoreLegacyAdapter(awemeStore),
-    getFilterRules: () => rules,
-    setNetworkAwemeInfo(awemeId, info) {
-      awemeStore.recordNetworkAweme(info.awemeInfo, { awemeId });
-    },
-    trimNetworkAwemeInfoMap() {
-      return 0;
-    },
-  };
-};
-
-const runHookedResponse = async ({ url, rules, payload, originResponse }) => {
-  let hookCallback;
-  const mockAjaxHooker = {
-    hook(cb) {
-      hookCallback = cb;
-      return { remove() {} };
-    },
-  };
-  const awemeStore = new AwemeStore();
-  const state = createMockState(rules, awemeStore);
-  const cleanup = registerVideoFilterNetworkHook(state, mockAjaxHooker, awemeStore);
-  try {
-    const request = {
-      url,
-      response: originResponse,
-    };
-    hookCallback(request);
-    assert.equal(typeof request.response, "function");
-    const initialText = JSON.stringify(payload);
-    const response = {
-      finalUrl: url,
-      responseText: initialText,
-    };
-    await request.response(response);
-    return {
-      initialText,
-      responseText: response.responseText,
-      parsed: JSON.parse(response.responseText),
-      state,
-      awemeStore,
-    };
-  } finally {
-    cleanup();
-  }
-};
+const runHookedResponse = (options) => runFilterResponse(runtime, options);
 
 describe("Unified 5 FilterResponseAdapters & write-pointer compaction", () => {
   it("Type 1 (aweme_list): compacts high hit-rate list cleanly and chains async originResponse", async () => {

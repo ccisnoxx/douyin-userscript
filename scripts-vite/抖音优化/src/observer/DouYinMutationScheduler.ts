@@ -20,7 +20,7 @@ export type DouYinMutationBatchReason = "immediate" | "mutation" | "dirty" | "ov
 
 export type DouYinMutationGateBypassReason = "recordCount" | "timeBudget";
 
-export type DouYinMutationSchedulerErrorPolicy = "log" | "disable-task" | "retry-with-backoff" | "rethrow-dev-only";
+export type DouYinMutationSchedulerErrorPolicy = "log" | "disable-task";
 
 export type DouYinMutationSchedulerTaskDiagnostic = {
   id: string;
@@ -40,6 +40,8 @@ export type DouYinMutationBatch = {
    * incremental nodes (e.g. `immediate: true` initial scan or overflow cap).
    */
   readonly isFullScan: boolean;
+  /** 交付前子树可能已被清空。命中移除选择器或跳过精确筛选时，消费方需复查归属。 */
+  readonly mayHaveRemoval?: boolean;
   /**
    * Primary trigger reason for this run.
    */
@@ -103,6 +105,8 @@ export type DouYinMutationSchedulerTask = {
    * selectors from task-internal collect selectors.
    */
   wakeSelectors?: string[];
+  /** 入队时标记相关卸载。节点可能先失去 class，已登记的元素可按引用匹配。 */
+  removalSelector?: string | ((removed: Element) => boolean);
   immediate?: boolean;
   minIntervalMs?: number;
   /**
@@ -151,7 +155,6 @@ type ScheduledTask = DouYinMutationSchedulerTask & {
   totalErrorCount: number;
   lastError?: unknown;
   lastSuccessfulRun?: number;
-  backoffUntil: number;
   pending: boolean;
   running: boolean;
   dirty: boolean;
@@ -159,6 +162,7 @@ type ScheduledTask = DouYinMutationSchedulerTask & {
   minIntervalMs: number;
   priority: DouYinMutationSchedulerPriority;
   pendingFullScan: boolean;
+  pendingRemoval?: boolean;
   pendingReason?: DouYinMutationBatchReason;
   pendingChunks: (readonly MutationRecord[])[];
   pendingChunkRecordTotal: number;
@@ -206,7 +210,6 @@ const DEFAULT_MIN_INTERVAL_MS = 100;
 const DEFAULT_PRIORITY: DouYinMutationSchedulerPriority = "frame";
 const DEFAULT_ERROR_POLICY: DouYinMutationSchedulerErrorPolicy = "disable-task";
 const DEFAULT_MAX_CONSECUTIVE_ERRORS = 3;
-const MAX_RETRY_BACKOFF_MS = 30000;
 // Selector checks can be more expensive than a coalesced UI scan during large
 // Douyin DOM bursts, especially for player selectors containing :has().
 const MAX_SELECTOR_GATE_MUTATION_RECORDS = 40;
@@ -380,7 +383,8 @@ const createMutationBatch = (
   reason: DouYinMutationBatchReason,
   recordCount: number,
   records: readonly MutationRecord[],
-  targetRoot: Node | Document
+  targetRoot: Node | Document,
+  mayHaveRemoval: boolean | undefined
 ): DouYinMutationBatch => {
   if (isFullScan || records.length === 0) {
     return {
@@ -400,6 +404,7 @@ const createMutationBatch = (
 
   return {
     isFullScan: false,
+    mayHaveRemoval,
     reason,
     recordCount,
     records,
@@ -426,6 +431,7 @@ const createMutationBatch = (
 
 const clearTaskBatch = (task: ScheduledTask) => {
   task.pendingFullScan = false;
+  task.pendingRemoval = false;
   task.pendingReason = undefined;
   task.pendingChunks = [];
   task.pendingChunkRecordTotal = 0;
@@ -454,8 +460,9 @@ const takeTaskBatch = (task: ScheduledTask): DouYinMutationBatch => {
   const reason = task.pendingReason ?? (isFullScan ? "immediate" : "mutation");
   const recordCount = task.pendingRecordCount;
   const records = isFullScan ? EMPTY_RECORDS : flattenRecordChunks(task.pendingChunks);
+  const removed = task.pendingRemoval;
   clearTaskBatch(task);
-  return createMutationBatch(isFullScan, reason, recordCount, records, task.group.target);
+  return createMutationBatch(isFullScan, reason, recordCount, records, task.group.target, removed);
 };
 
 const markTaskQueued = (task: ScheduledTask, reason: "immediate" | "mutation") => {
@@ -502,7 +509,7 @@ const markTaskQueued = (task: ScheduledTask, reason: "immediate" | "mutation") =
   return true;
 };
 
-const enqueueTaskMutations = (task: ScheduledTask, mutations: readonly MutationRecord[]) => {
+const enqueueTaskMutations = (task: ScheduledTask, mutations: readonly MutationRecord[], bypass: boolean) => {
   const shouldSchedule = markTaskQueued(task, "mutation");
   if (task.cleaned || mutations.length === 0) {
     return shouldSchedule;
@@ -517,6 +524,18 @@ const enqueueTaskMutations = (task: ScheduledTask, mutations: readonly MutationR
     task.pendingChunks = [];
     task.pendingChunkRecordTotal = 0;
     return shouldSchedule;
+  }
+  // 只在入队时判断移除。idle 执行前，脱离文档的包装层可能已失去全部子节点。
+  const selector = task.removalSelector;
+  if (selector && !task.pendingRemoval) {
+    task.pendingRemoval = mutations.some(({ removedNodes }) => {
+      if (!removedNodes?.length) return false;
+      if (bypass) return true;
+      return Array.from(removedNodes).some(
+        (node) =>
+          isElement(node) && (typeof selector === "string" ? subtreeMatchesSelector(node, selector) : selector(node))
+      );
+    });
   }
   // Store shared chunk reference instead of cloning MutationRecord entries per task.
   task.pendingChunks.push(mutations);
@@ -618,7 +637,6 @@ const toTaskDiagnostic = (task: ScheduledTask): DouYinMutationSchedulerTaskDiagn
 
 const handleTaskSuccess = (task: ScheduledTask) => {
   task.consecutiveErrorCount = 0;
-  task.backoffUntil = 0;
   task.lastSuccessfulRun = Date.now();
 };
 
@@ -646,22 +664,6 @@ const reportTaskError = (task: ScheduledTask, error: unknown) => {
       reason: task.disabledReason,
       error,
     });
-  } else if (policy === "retry-with-backoff") {
-    const baseMs = Math.max(task.minIntervalMs, 100);
-    const delayMs = Math.min(MAX_RETRY_BACKOFF_MS, baseMs * 2 ** (task.consecutiveErrorCount - 1));
-    task.backoffUntil = performance.now() + delayMs;
-    if (task.consecutiveErrorCount >= task.maxConsecutiveErrors * 2) {
-      task.disabled = true;
-      task.disabledReason = `退避重试连续失败 ${task.consecutiveErrorCount} 次，已熔断暂停`;
-      task.pending = false;
-      task.dirty = false;
-      clearTaskBatch(task);
-    }
-    log.error(`[DouYinMutationScheduler] task "${task.id}" failed (backoff ${delayMs}ms)`, {
-      scope: task.scope,
-      consecutiveErrorCount: task.consecutiveErrorCount,
-      error,
-    });
   } else {
     log.error(`[DouYinMutationScheduler] task "${task.id}" failed`, {
       scope: task.scope,
@@ -674,12 +676,6 @@ const reportTaskError = (task: ScheduledTask, error: unknown) => {
     task.onError?.(error, toTaskDiagnostic(task));
   } catch (callbackError) {
     log.error(`[DouYinMutationScheduler] task "${task.id}" onError handler failed`, callbackError);
-  }
-
-  if (policy === "rethrow-dev-only" && import.meta.env.DEV) {
-    setTimeout(() => {
-      throw error;
-    }, 0);
   }
 };
 
@@ -731,7 +727,7 @@ const elementMatchesSelfOrAncestor = (element: Element, selector: string) => {
   return element.matches(selector) || element.closest(selector) != null;
 };
 
-const addedContainerMatchesSelector = (container: Element | DocumentFragment, selector: string) => {
+const subtreeMatchesSelector = (container: Element | DocumentFragment, selector: string) => {
   if (isElement(container)) {
     return container.matches(selector) || container.querySelector(selector) != null;
   }
@@ -790,7 +786,7 @@ const matchSelectorOnce = (
     } else {
       const addedContainers = entry.addedContainers;
       for (let containerIndex = 0; containerIndex < addedContainers.length; containerIndex++) {
-        if (addedContainerMatchesSelector(addedContainers[containerIndex], selector)) {
+        if (subtreeMatchesSelector(addedContainers[containerIndex], selector)) {
           hit = true;
           break;
         }
@@ -935,9 +931,7 @@ const finishTaskRun = (task: ScheduledTask) => {
     task.pendingReason = task.pendingFullScan ? "overflow" : "dirty";
   }
   const now = performance.now();
-  const minIntervalWait = task.lastRunAt + task.minIntervalMs - now;
-  const backoffWait = task.backoffUntil - now;
-  const remainingWaitMs = Math.max(minIntervalWait, backoffWait);
+  const remainingWaitMs = task.lastRunAt + task.minIntervalMs - now;
   scheduleFlush(task.group, task.priority, remainingWaitMs > 0 ? Math.ceil(remainingWaitMs) : 0);
 };
 
@@ -996,7 +990,7 @@ const rescheduleQueueAfterFlush = (
     if (task.priority !== priority || !task.pending || task.cleaned || task.disabled || task.running) {
       continue;
     }
-    const waitMs = Math.max(task.lastRunAt + task.minIntervalMs - now, task.backoffUntil - now);
+    const waitMs = task.lastRunAt + task.minIntervalMs - now;
     if (waitMs <= 0) {
       scheduleFlush(group, priority, 0);
       return;
@@ -1036,7 +1030,7 @@ const flushQueue = (group: ObserverGroup, priority: DouYinMutationSchedulerPrior
       continue;
     }
     const now = performance.now();
-    const waitMs = Math.max(task.lastRunAt + task.minIntervalMs - now, task.backoffUntil - now);
+    const waitMs = task.lastRunAt + task.minIntervalMs - now;
     if (waitMs > 0) {
       DouYinPerformance.increment(`observer.scheduler.${task.scope}.skipped`, 1, {
         taskId: task.id,
@@ -1197,7 +1191,7 @@ const handleMutationRecords = (group: ObserverGroup, mutations: MutationRecord[]
 
         const enqueueStartedAt = diagnosticsEnabled ? performance.now() : 0;
         matchedTaskCount++;
-        if (enqueueTaskMutations(task, taskMutations)) {
+        if (enqueueTaskMutations(task, taskMutations, bypassRemainingTasks)) {
           if (task.priority === "idle") {
             shouldScheduleIdle = true;
           } else {
@@ -1375,6 +1369,7 @@ const register = (task: DouYinMutationSchedulerTask): DouYinMutationSchedulerCle
 
   const effectiveWakeSelectors = task.wakeSelectors ?? task.mutationSelectors;
   validateMutationSelectors(task.id, effectiveWakeSelectors);
+  if (typeof task.removalSelector === "string") validateMutationSelectors(task.id, [task.removalSelector]);
   tasksById.get(task.id)?.cleanup();
   const group = getOrCreateGroup(task.target, task.config);
   const priority = task.priority ?? DEFAULT_PRIORITY;
@@ -1394,7 +1389,6 @@ const register = (task: DouYinMutationSchedulerTask): DouYinMutationSchedulerCle
     totalErrorCount: 0,
     lastError: undefined,
     lastSuccessfulRun: undefined,
-    backoffUntil: 0,
     pending: false,
     running: false,
     dirty: false,

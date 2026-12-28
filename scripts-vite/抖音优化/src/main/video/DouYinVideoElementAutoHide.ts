@@ -151,17 +151,16 @@ export const DouYinVideoElementAutoHide = (
       : selectors;
   const hoverGroup = extraOptions?.hoverGroup;
   const result: any[] = [];
-  const delayTime = Panel.getDynamicValue<number>(delayTimeKey, Panel.getDefaultValue(delayTimeKey));
-  result.push(delayTime.destory);
+  let delayTime = Panel.getValue<number>(delayTimeKey, Panel.getDefaultValue(delayTimeKey));
 
-  const hideCSSText = (__delayTime__ = delayTime.value) => {
+  const hideCSSText = () => {
     const importantCSSText = opacityIsImportant ? " !important" : "";
-    if (__delayTime__ === 0) {
+    if (delayTime === 0) {
       // 直接隐藏
       return /*css*/ `
             ${selectors.join(",")}{
                 opacity: 0${importantCSSText};
-                transition: ${__delayTime__ === 0 ? "none !important;" : "opacity .3s linear !important;"}
+                transition: none !important;
 
                 &[${opacityHideAttrName}]{
                     opacity: 0${importantCSSText};
@@ -203,11 +202,10 @@ export const DouYinVideoElementAutoHide = (
   };
   const elementStates = new Map<HTMLElement, ElementAutoHideState>();
   const listenerId = Panel.addValueChangeListener(delayTimeKey, (_key, newValue) => {
-    const normalizedDelay =
-      typeof newValue === "number" && Number.isFinite(newValue) ? Math.max(0, newValue) : (delayTime.value ?? 0);
-    DOMUtils.html($style, hideCSSText(normalizedDelay));
+    delayTime = typeof newValue === "number" && Number.isFinite(newValue) ? Math.max(0, newValue) : (delayTime ?? 0);
+    DOMUtils.html($style, hideCSSText());
     [...elementStates.values()].forEach((state) => {
-      state.reschedule(normalizedDelay);
+      state.reschedule(delayTime);
     });
   });
   result.push(() => {
@@ -386,7 +384,7 @@ export const DouYinVideoElementAutoHide = (
               clearTimeout(state.timerId);
               state.timerId = undefined;
               state.pendingHide = false;
-              if (delayTime.value === 0) {
+              if (delayTime === 0) {
                 // 默认隐藏的，强制显示
                 $el.setAttribute(opacityShowAttrName, "");
               } else {
@@ -399,13 +397,13 @@ export const DouYinVideoElementAutoHide = (
             hide(isEnableDelayTime: boolean = false, overrideDelayTime?: number) {
               clearTimeout(state.timerId);
               state.timerId = undefined;
-              const effectiveDelay = overrideDelayTime ?? delayTime.value ?? 0;
+              const effectiveDelay = overrideDelayTime ?? delayTime ?? 0;
               if (isEnableDelayTime && effectiveDelay > 0) {
                 state.pendingHide = true;
                 state.timerId = setTimeout(() => {
                   state.timerId = undefined;
                   state.pendingHide = false;
-                  state.hide(false, delayTime.value ?? 0);
+                  state.hide(false, delayTime ?? 0);
                 }, effectiveDelay);
                 return;
               }

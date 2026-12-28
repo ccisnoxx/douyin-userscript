@@ -98,7 +98,7 @@ after(async () => {
 });
 
 describe("DouYinMutationScheduler gate caching, shared chunks, fairness, and overflow", () => {
-  it("probes each unique selector only once across tasks and shares cached record arrays", async () => {
+  it("probes each unique selector only once across tasks and shares cached record arrays", async (t) => {
     DouYinPerformance.reset();
     DouYinPerformance.enable("trace");
     const target = new FakeElement(["root"]);
@@ -152,7 +152,10 @@ describe("DouYinMutationScheduler gate caching, shared chunks, fairness, and ove
       const rec1 = { type: "childList", target: matchedTarget, addedNodes: [] };
       const rec2 = { type: "childList", target: otherTarget, addedNodes: [] };
 
+      // 只测预算内的缓存共享，避免并行测试的抢占触发下方单独覆盖的超时旁路。
+      const clock = t.mock.method(performance, "now", () => 1000);
       observer.emit([rec1, rec2]);
+      clock.mock.restore();
       await waitMacro(40);
 
       assert.equal(batchesA.length, 1);

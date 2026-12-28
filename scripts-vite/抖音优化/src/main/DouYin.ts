@@ -18,7 +18,6 @@ import Qmsg from "qmsg";
 import { DouYinAccount } from "../account/DouYinAccount";
 import { DouYinHook } from "../hook/DouYinHook";
 import { DouYinBlock } from "./block-frame/DouYinBlock";
-import { DouYinChannel } from "./channel/DouYinChannel";
 import blockCSS from "./css/block.css?raw";
 import { DouYinGestureBackClearHash } from "./DouYinGestureBackConfig";
 import { DouYinRedirect } from "./DouYinRedirect";
@@ -179,11 +178,9 @@ export const DouYin = {
     this.initRouteModule("search", () => DouYinSearch.init());
     this.initRouteModule("user", () => DouYinUser.init());
     this.initRouteModule("video", () => DouYinVideo.init());
-    this.initRouteModule("channel", () => DouYinChannel.init());
     this.initRouteModule("note", () => DouYinNote.init());
     this.initRouteModule("follow", () => DouYinFollow.init());
     this.initRouteModule("hot", () => DouYinHot.init());
-    this.initRouteModule("chat", () => DyChat.init());
   },
   /**
    * 兼容保留：按当前路由协调所有路由模块。

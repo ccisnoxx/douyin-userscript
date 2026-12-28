@@ -22,6 +22,19 @@ import {
 import { DOUYIN_VIDEO_FILTER_ENABLE_KEY, DouYinVideoFilterState } from "./DouYinVideoFilterState";
 import type { DouYinVideoFilterRule, DouYinVideoFilterRuleOptionScope } from "./DouYinVideoFilterTypes";
 
+const networkFeature = defineMenuFeature({
+  id: "dy-video-filter-network-hook",
+  scope: "route-family",
+  order: -10,
+  keys: DOUYIN_VIDEO_FILTER_ENABLE_KEY,
+  matchRoute: isDouYinNonLiveIndexRoute,
+  trackValues: false,
+  mount: () => {
+    log.info(`执行视频过滤器`);
+    return registerVideoFilterNetworkHook(DouYinVideoFilterState);
+  },
+});
+
 export const DouYinVideoFilter = {
   $key: {
     ENABLE_KEY: DOUYIN_VIDEO_FILTER_ENABLE_KEY,
@@ -31,7 +44,7 @@ export const DouYinVideoFilter = {
     douYinFeatureRuntime.registerMany([
       defineActionFeature({
         id: "dy-video-filter-dynamic-values",
-        scope: "route",
+        scope: "route-family",
         order: -20,
         matchRoute: isDouYinNonLiveIndexRoute,
         mount: () => {
@@ -41,21 +54,10 @@ export const DouYinVideoFilter = {
           };
         },
       }),
-      defineMenuFeature({
-        id: "dy-video-filter-network-hook",
-        scope: "route",
-        order: -10,
-        keys: this.$key.ENABLE_KEY,
-        matchRoute: isDouYinNonLiveIndexRoute,
-        trackValues: false,
-        mount: () => {
-          log.info(`执行视频过滤器`);
-          return registerVideoFilterNetworkHook(this.$data);
-        },
-      }),
+      networkFeature,
       defineMenuFeature({
         id: "dy-video-filter-parse-button",
-        scope: "route",
+        scope: "route-family",
         keys: DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key,
         matchRoute: isDouYinNonLiveIndexRoute,
         waitDomReady: true,
@@ -88,20 +90,7 @@ export const DouYinVideoFilter = {
    * 执行过滤
    */
   execFilter() {
-    douYinFeatureRuntime.register(
-      defineMenuFeature({
-        id: "dy-video-filter-network-hook",
-        scope: "route",
-        order: -10,
-        keys: this.$key.ENABLE_KEY,
-        matchRoute: isDouYinNonLiveIndexRoute,
-        trackValues: false,
-        mount: () => {
-          log.info(`执行视频过滤器`);
-          return registerVideoFilterNetworkHook(this.$data);
-        },
-      })
-    );
+    douYinFeatureRuntime.register(networkFeature);
   },
   /**
    * 添加解析按钮
@@ -109,7 +98,7 @@ export const DouYinVideoFilter = {
   addParseButton() {
     return addVideoFilterParseButton({
       state: this.$data,
-      getFilterRules: () => this.getFilterRules(),
+      getFilterRules: (scope) => this.getFilterRules(scope),
       getRuleViewInstance: () => this.getRuleViewInstance(),
       getTemplateData: () => this.getTemplateData(),
       showView: () => this.showView(),

@@ -365,3 +365,205 @@ describe("PreparedRulePlan field projection", () => {
     assert.equal(cold?.isProduct, true);
   });
 });
+
+it("写入后修改原始对象、完整转换和深层读取均不破坏摘要、资源及惰性转换", () => {
+  const store = new AwemeStore();
+  const raw = makeRichAweme("2");
+  function leaf(value) {
+    for (let i = 0; i < 15; i++) value = value.child ??= {};
+    return value;
+  }
+  leaf(raw).a = 42;
+  store.recordNetworkAweme(raw);
+  raw.author.nickname = "edited";
+  raw.statistics.digg_count = 123;
+  leaf(raw).a = 0;
+  Reflect.set(leaf(store.getRawSnapshot("2")), "a", -1);
+  assert.equal(leaf(store.getRawSnapshot("2")).a, 42);
+  assert.equal(store.getSummary("2").nickname, "作者2");
+  assert.equal(store.getRawSnapshot("2").author.nickname, "作者2");
+  assert.equal(store.getStats("2").diggCount, 1002);
+  assert.equal(store.materializeFull("2").diggCount, 1002);
+  const conversion = structuredClone(store.materializeFull("2"));
+  store.recordNetworkAweme(makeRichAweme("2"), { fullConversion: conversion });
+  conversion.videoBitRateList[0].url = "edited";
+  assert.match(store.getResources("2").videoBitRateList[0].url, /v1080/);
+  store.recordNetworkAweme({ aweme_id: "2", statistics: { digg_count: 0 } });
+  assert.equal(store.materializeFull("2").commentCount, 50);
+  assert.equal(store.materializeFull("2").diggCount, 0);
+  assert.equal(store.getStats("2").collectCount, 20);
+  store.recordNetworkAweme({ aweme_id: "missing" }, { fullConversion: { diggCount: 0 } });
+  assert.equal(store.getStats("missing").diggCount, undefined);
+});
+
+it("R-10 下载使用资源和文件名字段，缺省作者与文案不回写快照，保留视频、图文与音乐", async (t) => {
+  const { douYinAwemeStore: store } = await runtime.load("/src/main/video/aweme/AwemeStore.ts");
+  const { supportVideoDownloader } = await runtime.load("/src/main/video/player/DouYinVideoPlayerDownloader.ts");
+  const { douYinPlayerRuntime: player } = await runtime.load("/src/main/video/player/DouYinPlayerRuntime.ts");
+  const { Panel } = await runtime.load("@components/setting/panel");
+  const { pops, DOMUtils } = await runtime.load("/src/env.ts");
+  const { default: Qmsg } = await import("qmsg");
+  const errors = t.mock.method(Qmsg, "error", () => {});
+  const hot = t.mock.method(store, "getHotEntry");
+  const dialog = t.mock.method(pops, "alert", () => ({ $pops: {} }));
+  t.mock.method(DOMUtils, "on", () => ({ off() {} }));
+  t.mock.method(player, "resolveAwemeIdentity", () => ({ awemeInfo: { awemeId: "3" } }));
+  Panel.setDefaultValue("dy-video-parseVideo-downloadFileName", "{uid}-{nickname}-{desc}-{awemeId}");
+  Panel.setDefaultValue("dy-video-parseVideoMusic-downloadFileName", "{author}-{title}");
+  const raw = makeRichAweme("3");
+  store.recordNetworkAweme(raw);
+  const info = {
+    ...store.materializeFull("3"),
+    nickname: undefined,
+    desc: undefined,
+    pictureList: [{ url: "https://cdn.example.com/pic.png", width: 88, height: 66 }],
+  };
+  store.recordNetworkAweme(raw, { fullConversion: info });
+  try {
+    supportVideoDownloader({ closest: () => null });
+    assert.deepEqual(
+      errors.mock.calls.map((c) => c.arguments[0]),
+      []
+    );
+    assert.equal(hot.mock.callCount(), 0);
+    const html = dialog.mock.calls[0].arguments[0].content.text;
+    for (const part of ["uid-3-未知作者-未知视频文案-3", "v1080.mp4", "pic.png", "bgm.mp3", "歌手-BGM"])
+      assert.ok(html.includes(part), part);
+    assert.equal(store.materializeFull("3").nickname, undefined);
+    assert.equal(store.materializeFull("3").desc, undefined);
+    for (const missing of [undefined, "  "]) {
+      const original = makeRichAweme("3");
+      original.author.nickname = missing;
+      original.desc = missing;
+      store.recordNetworkAweme(original);
+      supportVideoDownloader({ closest: () => null });
+      assert.ok(dialog.mock.calls.at(-1).arguments[0].content.text.includes("uid-3-未知作者-未知视频文案-3"));
+      assert.equal(store.getResources("3").desc, missing ?? "");
+      assert.equal(store.getResources("3").nickname, missing ?? "");
+    }
+  } finally {
+    store.delete("3");
+  }
+});
+
+it("计数按字段区分缺失和明确零，先前已知值与 DOM 补足部分更新", async (t) => {
+  const { showCompleteLikeCommentCollectShareCount: show } = await runtime.load(
+    "/src/main/video/player/DouYinVideoPlayerCounts.ts"
+  );
+  const { douYinAwemeStore: store } = await runtime.load("/src/main/video/aweme/AwemeStore.ts");
+  const { DouYinNetWorkHook: hooker } = await runtime.load("/src/hook/DouYinNetWorkHook.ts");
+  const { DouYinMutationScheduler: scheduler } = await runtime.load("/src/observer/DouYinMutationScheduler.ts");
+  const { douYinPlayerRuntime: pr } = await runtime.load("/src/main/video/player/DouYinPlayerRuntime.ts");
+  const { DOMUtils } = await runtime.load("/src/env.ts");
+  let cb, scan;
+  const original = hooker.__ajaxHooker;
+  hooker.__ajaxHooker = {
+    hook(f) {
+      cb = f;
+      return {
+        remove() {
+          cb = null;
+        },
+      };
+    },
+  };
+  t.mock.method(scheduler, "register", (task) => {
+    scan = task.run;
+    return () => {};
+  });
+  const slots = new Map();
+  const container = {
+    getAttribute() {
+      return null;
+    },
+    setAttribute() {},
+    querySelector(q) {
+      if (!slots.has(q)) slots.set(q, {});
+      return slots.get(q);
+    },
+  };
+  t.mock.method(pr, "resolveAwemeIdentity", () => ({
+    awemeInfo: { awemeId: "vid", stats: { diggCount: 50, commentCount: 30, collectCount: 10, shareCount: 20 } },
+  }));
+  t.mock.method(document, "querySelectorAll", (q) => (q === ".basePlayerContainer" ? [container] : []));
+  t.mock.method(DOMUtils, "text", (el, v) => (v == null ? el.textContent : (el.textContent = v)));
+  const stop = show();
+  const read = () => {
+    scan({ isFullScan: true });
+    return [...slots.values()].map((el) => el.textContent);
+  };
+  try {
+    assert.deepEqual(read(), ["50", "30", "10", "20"]);
+    const req = { url: "https://www.douyin.com/aweme/v1/web/tab/feed/" };
+    cb(req);
+    await req.response({
+      finalUrl: req.url,
+      responseText: JSON.stringify({
+        aweme_list: [{ aweme_id: "vid", statistics: { digg_count: 56, collect_count: 0 } }],
+      }),
+    });
+    assert.deepEqual(read(), ["56", "30", "0", "20"]);
+    assert.equal(store.hasHot("vid"), false);
+    store.recordNetworkAweme(
+      { aweme_id: "vid", statistics: { share_count: 0, comment_count: 9 } },
+      { recordMode: "cold" }
+    );
+    assert.deepEqual(read(), ["56", "9", "0", "0"]);
+  } finally {
+    stop();
+    store.delete("vid");
+    hooker.__ajaxHooker = original;
+  }
+});
+it("同 ID 纯统计更新保留已有媒体与摘要，完整载荷仍能清除媒体", () => {
+  for (const recordMode of ["hot", "cold"]) {
+    const store = new AwemeStore();
+    const raw = makeRichAweme("7");
+    store.recordNetworkAweme(raw);
+    const first = store.getResources("7");
+    const patch = { aweme_id: "7", statistics: { digg_count: 0, extra: { value: 1 } } };
+    store.recordNetworkAweme(patch, { recordMode });
+    patch.statistics.digg_count = 99;
+    patch.statistics.extra.value = 2;
+    assert.equal(store.getRawSnapshot("7").statistics.extra.value, 1);
+    assert.deepEqual(store.getResources("7"), first);
+    assert.equal(store.getSummary("7").nickname, "作者7");
+    assert.equal(store.getRawSnapshot("7").statistics.comment_count, 50);
+    assert.equal(store.getRawSnapshot("7").statistics.digg_count, 0);
+    assert.equal(store.materializeFull("7").diggCount, 0);
+    store.recordNetworkAweme({ ...raw, video: null, music: null }, { recordMode });
+    assert.equal(store.getResources("7").videoBitRateList.length, 0);
+    assert.equal(store.getResources("7").musicUrl, undefined);
+    store.trim(20, 0);
+    store.recordNetworkAweme({ aweme_id: "7", statistics: { share_count: 0 } }, { recordMode: "cold" });
+    assert.equal(store.getSummary("7").nickname, "作者7");
+    assert.equal(store.getStats("7").shareCount, 0);
+  }
+});
+
+it("R-03 部分统计携带文案时，解析显示和规则判断一致且明确零覆盖旧值", async () => {
+  const { DouYinVideoFilterBase } = await runtime.load("/src/main/video/filter/DouYinVideoFilterBase.ts");
+  const base = new DouYinVideoFilterBase(),
+    store = new AwemeStore();
+  const rule = {
+    uuid: "r",
+    enable: true,
+    name: "评论",
+    data: { scope: ["all"], ruleName: "commentCount", ruleValue: ">10", remarks: "" },
+  };
+  store.recordNetworkAweme({ aweme_id: "x", statistics: { comment_count: 30 } });
+  for (const [statistics, expected] of [
+    [{ digg_count: 57 }, 30],
+    [{ comment_count: 0 }, 0],
+  ]) {
+    const raw = { aweme_id: "x", desc: "abc", statistics };
+    const before = structuredClone(raw);
+    store.recordNetworkAweme(raw);
+    const entry = store.getHotEntry("x");
+    const result = await base.checkAwemeInfoIsFilter([rule], entry.awemeInfo, "network", true, "network");
+    assert.equal(entry.transformAwemeInfo.commentCount, expected);
+    assert.equal(result.transformAwemeInfo.commentCount, expected);
+    assert.equal(result.matchedFilterRule.length, expected ? 1 : 0);
+    assert.deepEqual(raw, before);
+  }
+});

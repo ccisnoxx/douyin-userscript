@@ -15,6 +15,7 @@ import { DouYinVideoFilterBase } from "./DouYinVideoFilterBase";
 import { DouYinVideoFilterState } from "./DouYinVideoFilterState";
 import {
   AwemeStore,
+  type AwemeResponse,
   DEFAULT_COLD_AWEME_CACHE_MAX_DESKTOP,
   DEFAULT_COLD_AWEME_CACHE_MAX_MOBILE,
   DEFAULT_HOT_AWEME_CACHE_MAX,
@@ -25,256 +26,78 @@ import {
   flushFilterBatchPerfMetrics,
   type CompiledRulePlan,
   type FilterBatchPerfMetrics,
+  type FilterRuleExecOptions,
 } from "./FilterRuleEngine";
-import type {
-  DouYinVideoFilterRule,
-  DouYinVideoFilterRuleOptionScope,
-  FilterResponseProcessResult,
-} from "./DouYinVideoFilterTypes";
+import type { DouYinVideoFilterRuleOptionScope, FilterResponseProcessResult } from "./DouYinVideoFilterTypes";
 
-export type FilterResponseEntrySpec =
-  | { kind: "aweme"; aweme: DouYinVideoAwemeInfoWithNetWork }
-  | { kind: "mix"; mixItems: DouYinVideoAwemeInfoWithNetWork[] }
-  | { kind: "skip" };
-
-export interface FilterResponseAdapter<TData = any, TEntry = any> {
-  readonly id: string;
-  readonly mutateResponse: boolean;
-  getEntries(data: TData): TEntry[] | null;
-  inspectEntry(entry: TEntry, scopeName: DouYinVideoFilterRuleOptionScope): FilterResponseEntrySpec;
-}
+import {
+  isObjectRecord,
+  RESPONSE_ROUTE_LIST,
+  type FilterResponseAdapter,
+  type FilterResponseEntrySpec,
+} from "./FilterResponseAdapters";
+import { NetworkAwemeConsumers, type NetworkAwemeConsumerNeed, type NetworkFilterEpoch } from "./NetworkAwemeConsumers";
+export {
+  FILTER_RESPONSE_ADAPTERS,
+  type FilterResponseAdapter,
+  type FilterResponseEntrySpec,
+} from "./FilterResponseAdapters";
+export { DEFAULT_RESPONSE_FILTER_BUDGET_MS, type NetworkAwemeConsumerNeed } from "./NetworkAwemeConsumers";
 
 const isThenable = (value: unknown): value is PromiseLike<unknown> => {
   return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
 };
 
-const isObjectRecord = (value: unknown): value is Record<string, any> => {
-  return typeof value === "object" && value != null && !Array.isArray(value);
-};
-
-/**
- * 类型1：顶层 `aweme_list: Aweme[]`（推荐/主页/合集/相关/v2精选）
- */
-const awemeListAdapter: FilterResponseAdapter = {
-  id: "xhr_hook_callback_1",
-  mutateResponse: true,
-  getEntries(data) {
-    return Array.isArray(data?.aweme_list) ? data.aweme_list : null;
-  },
-  inspectEntry(entry) {
-    if (!isObjectRecord(entry)) {
-      return { kind: "skip" };
-    }
-    return { kind: "aweme", aweme: entry as DouYinVideoAwemeInfoWithNetWork };
-  },
-};
-
-/**
- * 类型2：顶层 `data: Array<{ aweme?, cell_room? }>`（关注/朋友）
- * 规则计算使用浅拷贝合并 `cell_room`，不污染原始响应对象。
- */
-const followDataAdapter: FilterResponseAdapter = {
-  id: "xhr_hook_callback_2",
-  mutateResponse: true,
-  getEntries(data) {
-    return Array.isArray(data?.data) ? data.data : null;
-  },
-  inspectEntry(entry) {
-    if (!isObjectRecord(entry)) {
-      return { kind: "skip" };
-    }
-    const rawAweme = isObjectRecord(entry["aweme"]) ? entry["aweme"] : null;
-    const rawCellRoom = isObjectRecord(entry["cell_room"]) ? entry["cell_room"] : null;
-    if (!rawAweme && !rawCellRoom) {
-      return { kind: "skip" };
-    }
-    const aweme = rawCellRoom
-      ? ({ ...(rawAweme ?? {}), cell_room: rawCellRoom } as DouYinVideoAwemeInfoWithNetWork)
-      : (rawAweme as DouYinVideoAwemeInfoWithNetWork);
-    return { kind: "aweme", aweme };
-  },
-};
-
-/**
- * 类型3：顶层 `cards: Array<{ aweme: string }>`（v1 精选）
- */
-const moduleCardsAdapter: FilterResponseAdapter = {
-  id: "xhr_hook_callback_3",
-  mutateResponse: true,
-  getEntries(data) {
-    return Array.isArray(data?.cards) ? data.cards : null;
-  },
-  inspectEntry(entry, scopeName) {
-    if (!isObjectRecord(entry)) {
-      return { kind: "skip" };
-    }
-    const rawAwemeField = entry["aweme"];
-    if (typeof rawAwemeField === "string") {
-      if (rawAwemeField.trim() === "") {
-        return { kind: "skip" };
-      }
-      const parsed = DouYinPerformance.measure(
-        `filter.response.${scopeName}.jsonParse`,
-        () => utils.toJSON(rawAwemeField),
-        {
-          nestedField: "cards.aweme",
-        }
-      );
-      if (!isObjectRecord(parsed) || Object.keys(parsed).length === 0) {
-        return { kind: "skip" };
-      }
-      return { kind: "aweme", aweme: parsed as DouYinVideoAwemeInfoWithNetWork };
-    }
-    if (isObjectRecord(rawAwemeField) && Object.keys(rawAwemeField).length > 0) {
-      return { kind: "aweme", aweme: rawAwemeField as DouYinVideoAwemeInfoWithNetWork };
-    }
-    return { kind: "skip" };
-  },
-};
-
-/**
- * 类型4：顶层 `data: Array<{ aweme_info?, aweme_mix_info?: { mix_items?: Aweme[] } }>`（搜索）
- */
-const searchDataAdapter: FilterResponseAdapter = {
-  id: "xhr_hook_callback_4",
-  mutateResponse: true,
-  getEntries(data) {
-    return Array.isArray(data?.data) ? data.data : null;
-  },
-  inspectEntry(entry) {
-    if (!isObjectRecord(entry)) {
-      return { kind: "skip" };
-    }
-    const rawAwemeInfo = entry["aweme_info"];
-    if (isObjectRecord(rawAwemeInfo)) {
-      return { kind: "aweme", aweme: rawAwemeInfo as DouYinVideoAwemeInfoWithNetWork };
-    }
-    const rawMixInfo = entry["aweme_mix_info"];
-    if (isObjectRecord(rawMixInfo) && Array.isArray(rawMixInfo["mix_items"])) {
-      return { kind: "mix", mixItems: rawMixInfo["mix_items"] as DouYinVideoAwemeInfoWithNetWork[] };
-    }
-    return { kind: "skip" };
-  },
-};
-
-/**
- * 类型5：顶层 `aweme_detail: Aweme`（单视频详情，仅评估与缓存，不移除也不重写响应）
- */
-const awemeDetailAdapter: FilterResponseAdapter = {
-  id: "xhr_hook_callback_5",
-  mutateResponse: false,
-  getEntries(data) {
-    const detail = data?.["aweme_detail"];
-    return isObjectRecord(detail) ? [detail] : null;
-  },
-  inspectEntry(entry) {
-    return { kind: "aweme", aweme: entry as DouYinVideoAwemeInfoWithNetWork };
-  },
-};
-
-export const FILTER_RESPONSE_ADAPTERS = {
-  awemeList: awemeListAdapter,
-  followData: followDataAdapter,
-  moduleCards: moduleCardsAdapter,
-  searchData: searchDataAdapter,
-  awemeDetail: awemeDetailAdapter,
-} as const;
-
 type AjaxHookerLike = Pick<typeof DouYinNetWorkHook.ajaxHooker, "hook">;
 
-export type NetworkAwemeConsumerNeed = "raw" | "stats" | "resources";
-
-export const DEFAULT_RESPONSE_FILTER_BUDGET_MS = 250;
-
-type NetworkAwemeConsumerRecord = {
-  token: symbol;
-  consumerId: string;
-  generation: number;
-  controller: AbortController;
-  filterState?: typeof DouYinVideoFilterState;
-  responseBudgetMs?: number;
-  needs: ReadonlySet<NetworkAwemeConsumerNeed>;
-};
-
-type NetworkFilterEpoch = {
-  generation: number;
-  signal: AbortSignal;
-  responseBudgetMs: number;
-};
-
 type NetworkAwemePipelineHost = {
-  consumers: Map<symbol, NetworkAwemeConsumerRecord>;
-  filterState: typeof DouYinVideoFilterState | null;
-  filterGeneration: number;
-  filterAbortController: AbortController | null;
-  responseBudgetMs: number;
+  consumers: NetworkAwemeConsumers;
   readonly awemeStore: AwemeStore;
+  readonly lifetime: AbortController;
   hookResult: { remove: () => void } | null;
 };
-
-type FilterResponseRoute = {
-  scopeName: DouYinVideoFilterRuleOptionScope;
-  pathPrefixes: string[];
-  adapter: FilterResponseAdapter;
-};
-
-const RESPONSE_ROUTE_LIST: FilterResponseRoute[] = [
-  {
-    scopeName: "xhr-tab",
-    pathPrefixes: ["/aweme/v1/web/tab/feed"],
-    adapter: awemeListAdapter,
-  },
-  {
-    scopeName: "xhr-userHome",
-    pathPrefixes: ["/aweme/v1/web/aweme/post/"],
-    adapter: awemeListAdapter,
-  },
-  {
-    scopeName: "xhr-mix",
-    pathPrefixes: ["/aweme/v1/web/mix/aweme/"],
-    adapter: awemeListAdapter,
-  },
-  {
-    scopeName: "xhr-related",
-    pathPrefixes: ["/aweme/v1/web/aweme/related/"],
-    adapter: awemeListAdapter,
-  },
-  {
-    scopeName: "xhr-follow",
-    pathPrefixes: ["/aweme/v1/web/follow/feed"],
-    adapter: followDataAdapter,
-  },
-  {
-    scopeName: "xhr-familiar",
-    pathPrefixes: ["/aweme/v1/web/familiar/feed"],
-    adapter: followDataAdapter,
-  },
-  {
-    scopeName: "xhr-module",
-    pathPrefixes: ["/aweme/v1/web/module/feed"],
-    adapter: moduleCardsAdapter,
-  },
-  {
-    scopeName: "xhr-module",
-    pathPrefixes: ["/aweme/v2/web/module/feed"],
-    adapter: awemeListAdapter,
-  },
-  {
-    scopeName: "xhr-search",
-    pathPrefixes: ["/aweme/v1/web/general/search/single/", "/aweme/v1/web/search/item/"],
-    adapter: searchDataAdapter,
-  },
-  {
-    scopeName: "xhr-video",
-    pathPrefixes: ["/aweme/v1/web/aweme/detail/"],
-    adapter: awemeDetailAdapter,
-  },
-];
 
 const pipelineHostsByHooker = new WeakMap<AjaxHookerLike, NetworkAwemePipelineHost>();
 
 const getNetworkAwemeInfoMaxLength = () =>
   window.innerWidth > 768 ? DEFAULT_COLD_AWEME_CACHE_MAX_DESKTOP : DEFAULT_COLD_AWEME_CACHE_MAX_MOBILE;
+
+type FilterResult = Awaited<ReturnType<typeof DouYinVideoFilterBase.prototype.checkAwemeInfoIsFilter<false>>>;
+
+function* iterateAwemes(specs: FilterResponseEntrySpec[]) {
+  for (const spec of specs) {
+    if (spec.kind === "aweme") yield spec.aweme;
+    if (spec.kind === "mix") for (const item of spec.mixItems) if (isObjectRecord(item)) yield item;
+  }
+}
+
+/** 与计算顺序一致，保留未知条目和原本为空的合集。 */
+function compactEntries(
+  entries: unknown[],
+  specs: FilterResponseEntrySpec[],
+  mutate: boolean,
+  remove: (aweme: DouYinVideoAwemeInfoWithNetWork) => boolean
+) {
+  let write = 0;
+  for (const [index, spec] of specs.entries()) {
+    let drop = false;
+    if (spec.kind === "aweme") drop = remove(spec.aweme);
+    if (spec.kind === "mix") {
+      const items = spec.mixItems;
+      let kept = 0;
+      for (const item of items) {
+        if (isObjectRecord(item) && remove(item)) continue;
+        if (mutate) items[kept++] = item;
+      }
+      if (mutate) {
+        drop = items.length > 0 && kept === 0;
+        items.length = kept;
+      }
+    }
+    if (mutate && !drop) entries[write++] = entries[index];
+  }
+  if (mutate) entries.length = write;
+}
 
 const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
   type NetworkAwemeInfoBatch = {
@@ -283,14 +106,6 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
   const createNetworkAwemeInfoBatch = (): NetworkAwemeInfoBatch => ({
     recordedCount: 0,
   });
-  const hasRawConsumer = () => {
-    for (const record of host.consumers.values()) {
-      if (record.needs.has("raw") || record.needs.has("resources")) {
-        return true;
-      }
-    }
-    return false;
-  };
   const flushNetworkAwemeInfoBatch = (batch: NetworkAwemeInfoBatch) => {
     if (batch.recordedCount === 0) {
       return;
@@ -302,42 +117,6 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
       hotSize: host.awemeStore.hotSize,
       recordedCount: batch.recordedCount,
     });
-  };
-  /** 获取接口信息后的回调 */
-  const checkFilterCallBack = (
-    filterState: typeof DouYinVideoFilterState,
-    rawAweme: DouYinVideoAwemeInfoWithNetWork,
-    awemeFilterInfoResult: Awaited<ReturnType<typeof DouYinVideoFilterBase.prototype.checkAwemeInfoIsFilter<false>>>,
-    batch: NetworkAwemeInfoBatch
-  ) => {
-    // 当命中过滤规则，如果开启了仅显示被过滤的视频，则修改isFilter值
-    // 并添加记录
-    if (Boolean(filterState.onlyShowFilteredVideo?.value)) {
-      // 这时候需要过滤掉非命中规则的视频
-      awemeFilterInfoResult.isFilter = !awemeFilterInfoResult.isFilter;
-      // 添加过滤信息记录
-      if (
-        typeof awemeFilterInfoResult.transformAwemeInfo.awemeId === "string" &&
-        awemeFilterInfoResult.matchedFilterRule
-      ) {
-        filterState.recordOnlyShowFilteredRule(
-          awemeFilterInfoResult.transformAwemeInfo.awemeId,
-          awemeFilterInfoResult.matchedFilterRule
-        );
-      }
-    }
-    // 单一真相写入独立 AwemeStore（热/冷两级缓存，资源投影惰性物化；旧 networkAwemeInfoMap 已改为只读适配器）
-    const awemeId = awemeFilterInfoResult.transformAwemeInfo.awemeId ?? rawAweme?.aweme_id;
-    if (typeof awemeId === "string" && awemeId) {
-      host.awemeStore.recordNetworkAweme(rawAweme, {
-        awemeId,
-        fullConversion: awemeFilterInfoResult.isFullProjection
-          ? (awemeFilterInfoResult.transformAwemeInfo as DouYinVideoConversionInfo)
-          : undefined,
-        recordMode: hasRawConsumer() ? "hot" : "cold",
-      });
-      batch.recordedCount++;
-    }
   };
   const parseResponseData = (scopeName: DouYinVideoFilterRuleOptionScope, response: { responseText: string }) => {
     return DouYinPerformance.measure(
@@ -416,47 +195,18 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
     }
   };
 
-  /**
-   * 仅采集模式：过滤关闭或当前作用域无启用规则时，仍为下载器/完整计数/解析按钮填充 AwemeStore，不修改响应体。
-   */
-  const collectEntriesToAwemeStore = (
-    adapter: FilterResponseAdapter,
-    scopeName: DouYinVideoFilterRuleOptionScope,
-    entries: any[]
+  const collect = (
+    specs: FilterResponseEntrySpec[],
+    transaction: AwemeResponse,
+    scope: DouYinVideoFilterRuleOptionScope
   ) => {
     const batch = createNetworkAwemeInfoBatch();
-    const recordMode = hasRawConsumer() ? "hot" : "cold";
-    for (let index = 0; index < entries.length; index++) {
-      const spec = adapter.inspectEntry(entries[index], scopeName);
-      if (spec.kind === "aweme") {
-        if (host.awemeStore.recordNetworkAweme(spec.aweme, { recordMode })) {
-          batch.recordedCount++;
-        }
-      } else if (spec.kind === "mix") {
-        for (let mixIndex = 0; mixIndex < spec.mixItems.length; mixIndex++) {
-          const mixItem = spec.mixItems[mixIndex];
-          if (isObjectRecord(mixItem) && host.awemeStore.recordNetworkAweme(mixItem, { recordMode })) {
-            batch.recordedCount++;
-          }
-        }
-      }
+    const recordMode = host.consumers.recordMode;
+    for (const aweme of iterateAwemes(specs)) {
+      if (host.awemeStore.recordNetworkAweme(aweme, { recordMode, response: transaction, scope }))
+        batch.recordedCount++;
     }
     flushNetworkAwemeInfoBatch(batch);
-  };
-
-  const getActiveFilterEpoch = (): NetworkFilterEpoch | null => {
-    if (!host.filterState || !host.filterAbortController || host.filterAbortController.signal.aborted) {
-      return null;
-    }
-    return {
-      generation: host.filterGeneration,
-      signal: host.filterAbortController.signal,
-      responseBudgetMs: host.responseBudgetMs,
-    };
-  };
-
-  const isFilterEpochStale = (epoch: NetworkFilterEpoch): boolean => {
-    return epoch.signal.aborted || epoch.generation !== host.filterGeneration || host.filterState == null;
   };
 
   const processAdapterResponse = (
@@ -466,296 +216,192 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
     response: { responseText: string },
     data: unknown,
     entries: any[],
-    filterRules: DouYinVideoFilterRule[],
     compiledPlan: CompiledRulePlan,
-    epoch: NetworkFilterEpoch
+    epoch: NetworkFilterEpoch,
+    transaction: AwemeResponse,
+    startedAt: number
   ): void | Promise<void> => {
     const filterBase = filterState.filterBase;
-    const batch = createNetworkAwemeInfoBatch();
-    const filterInfo: FilterResponseProcessResult = {
-      filter: 0,
-      count: 0,
-    };
-    const batchPerfMetrics = DouYinPerformance.isEnabled()
-      ? createFilterBatchPerfMetrics(scopeName, filterRules.length, entries.length)
-      : undefined;
-    const hasAsyncRules = compiledPlan.hasAsyncHandler;
-    const logPrefix = adapter.mutateResponse ? adapter.id : undefined;
 
-    if (!hasAsyncRules) {
-      DouYinPerformance.measure(
-        `filter.response.${scopeName}.awemeLoop`,
-        () => {
-          let write = 0;
-          for (let read = 0; read < entries.length; read++) {
-            const entry = entries[read];
-            const spec = adapter.inspectEntry(entry, scopeName);
-            let removeEntry = false;
-            if (spec.kind === "aweme") {
-              filterInfo.count++;
-              const filterResult = filterBase.evaluateAwemeWithPlanSync(
-                compiledPlan,
-                spec.aweme,
-                "network",
-                false,
-                scopeName,
-                batchPerfMetrics
+    const onlyMatched = Boolean(filterState.onlyShowFilteredVideo?.value);
+    const version = filterState.ruleVersion;
+    const diagnosticRevision = filterBase.diagnosticRevision;
+    const budgetMs = epoch.responseBudgetMs;
+    const deadlineMs =
+      compiledPlan.hasAsyncHandler && Number.isFinite(budgetMs) && budgetMs > 0 ? startedAt + budgetMs : undefined;
+    const budget = deadlineMs === undefined ? undefined : { expired: false };
+    const expired = () => budget?.expired || (deadlineMs !== undefined && performance.now() >= deadlineMs);
+    const specs: FilterResponseEntrySpec[] = [];
+    // 卡片可能含嵌套 JSON，预算用尽时仅独立采集者需要解析余下条目。
+    const inspectRemaining = (forCollection: boolean) => {
+      while (specs.length < entries.length && (forCollection || !expired())) {
+        specs.push(adapter.inspectEntry(entries[specs.length], scopeName));
+      }
+    };
+    inspectRemaining(false);
+    const results: FilterResult[] = [];
+    // 同一顺序保存首命中之前实际观察的字段。完整函数可以读取全部补齐值。
+    const prefixReads = onlyMatched ? new Array<ReadonlySet<string> | undefined>() : undefined;
+    const batchPerfMetrics = DouYinPerformance.isEnabled()
+      ? createFilterBatchPerfMetrics(scopeName, compiledPlan.sourceRules.length, entries.length)
+      : undefined;
+    const commit = () => {
+      const batch = createNetworkAwemeInfoBatch();
+      const recordMode = host.consumers.recordMode;
+      let cursor = 0;
+      let filtered = 0;
+      compactEntries(entries, specs, adapter.mutateResponse, (aweme) => {
+        const result = results[cursor++];
+        const { matchedFilterRule, transformAwemeInfo } = result;
+        const awemeId = transformAwemeInfo.awemeId ?? aweme.aweme_id;
+        if (typeof awemeId === "string" && awemeId) {
+          const accepted = host.awemeStore.recordNetworkAweme(aweme, {
+            response: transaction,
+            scope: scopeName,
+            awemeId,
+            recordMode,
+            fullConversion: result.isFullProjection ? (transformAwemeInfo as DouYinVideoConversionInfo) : undefined,
+          });
+          if (accepted) {
+            batch.recordedCount++;
+            if (onlyMatched) {
+              filterState.recordOnlyShowFilteredRule(
+                awemeId,
+                matchedFilterRule,
+                DEFAULT_HOT_AWEME_CACHE_MAX,
+                host.awemeStore,
+                prefixReads?.[cursor - 1]
               );
-              checkFilterCallBack(filterState, spec.aweme, filterResult, batch);
-              if (filterResult.isFilter) {
-                filterInfo.filter++;
-                filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, spec.aweme);
-                removeEntry = adapter.mutateResponse;
-              }
-            } else if (spec.kind === "mix") {
-              const mixItems = spec.mixItems;
-              let mixWrite = 0;
-              let mixFilteredCount = 0;
-              for (let mixRead = 0; mixRead < mixItems.length; mixRead++) {
-                const mixItem = mixItems[mixRead];
-                if (!isObjectRecord(mixItem)) {
-                  mixItems[mixWrite++] = mixItem;
-                  continue;
-                }
-                filterInfo.count++;
-                const filterResult = filterBase.evaluateAwemeWithPlanSync(
-                  compiledPlan,
-                  mixItem,
-                  "network",
-                  false,
-                  scopeName,
-                  batchPerfMetrics
-                );
-                checkFilterCallBack(filterState, mixItem, filterResult, batch);
-                if (filterResult.isFilter) {
-                  mixFilteredCount++;
-                  filterInfo.filter++;
-                  filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, mixItem);
-                } else {
-                  mixItems[mixWrite++] = mixItem;
-                }
-              }
-              if (adapter.mutateResponse) {
-                mixItems.length = mixWrite;
-                if (mixFilteredCount > 0 && mixItems.length === 0) {
-                  removeEntry = true;
-                }
-              }
-            }
-            if (!removeEntry) {
-              entries[write++] = entry;
             }
           }
-          if (adapter.mutateResponse) {
-            entries.length = write;
-          }
-        },
-        () => ({
-          count: filterInfo.count,
-        })
-      );
+        }
+        const remove = onlyMatched ? !result.isFilter : result.isFilter;
+        if (remove) {
+          filtered++;
+          if (matchedFilterRule) filterBase.sendDislikeVideo(matchedFilterRule, aweme);
+        }
+        return remove;
+      });
       finalizeResponseBatch(
         scopeName,
         response,
         data,
         batch,
-        filterInfo,
+        { count: results.length, filter: filtered },
         batchPerfMetrics,
-        logPrefix,
+        adapter.mutateResponse ? adapter.id : undefined,
         adapter.mutateResponse
       );
-      return;
-    }
+    };
 
-    return (async () => {
-      const budgetMs = epoch.responseBudgetMs;
-      const deadlineMs = Number.isFinite(budgetMs) && budgetMs > 0 ? performance.now() + budgetMs : undefined;
-      const isBudgetExceeded = () => deadlineMs !== undefined && performance.now() >= deadlineMs;
-      let aborted = false;
-      let budgetExceeded = false;
-
-      // Buffer entry/mix mutations until async evaluation finishes without cancellation or budget exhaustion,
-      // guaranteeing strict fail-open semantics and preventing partial mutation on consumer teardown.
-      const keptEntries: any[] = [];
-      const pendingMixCompactions: {
-        mixItems: DouYinVideoAwemeInfoWithNetWork[];
-        kept: DouYinVideoAwemeInfoWithNetWork[];
-      }[] = [];
-
-      await DouYinPerformance.measure(
-        `filter.response.${scopeName}.awemeLoop`,
-        async () => {
-          for (let read = 0; read < entries.length; read++) {
-            if (isFilterEpochStale(epoch)) {
-              aborted = true;
-              return;
-            }
-            if (isBudgetExceeded()) {
-              budgetExceeded = true;
-              return;
-            }
-            const entry = entries[read];
-            const spec = adapter.inspectEntry(entry, scopeName);
-            let removeEntry = false;
-            if (spec.kind === "aweme") {
-              filterInfo.count++;
-              if (batchPerfMetrics) {
-                batchPerfMetrics.itemAwaitCount++;
-                batchPerfMetrics.awaitCount++;
-              }
-              const filterResult = await filterBase.evaluateAwemeWithPlan(
-                compiledPlan,
-                spec.aweme,
-                "network",
-                false,
-                scopeName,
-                batchPerfMetrics,
-                {
-                  signal: epoch.signal,
-                  deadlineMs,
-                }
-              );
-              if (isFilterEpochStale(epoch)) {
-                aborted = true;
-                return;
-              }
-              if (isBudgetExceeded()) {
-                budgetExceeded = true;
-                return;
-              }
-              checkFilterCallBack(filterState, spec.aweme, filterResult, batch);
-              if (filterResult.isFilter) {
-                filterInfo.filter++;
-                filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, spec.aweme);
-                removeEntry = adapter.mutateResponse;
-              }
-            } else if (spec.kind === "mix") {
-              const mixItems = spec.mixItems;
-              const keptMixItems: DouYinVideoAwemeInfoWithNetWork[] = [];
-              let mixFilteredCount = 0;
-              for (let mixRead = 0; mixRead < mixItems.length; mixRead++) {
-                if (isFilterEpochStale(epoch)) {
-                  aborted = true;
-                  return;
-                }
-                if (isBudgetExceeded()) {
-                  budgetExceeded = true;
-                  return;
-                }
-                const mixItem = mixItems[mixRead];
-                if (!isObjectRecord(mixItem)) {
-                  keptMixItems.push(mixItem);
-                  continue;
-                }
-                filterInfo.count++;
-                if (batchPerfMetrics) {
-                  batchPerfMetrics.itemAwaitCount++;
-                  batchPerfMetrics.awaitCount++;
-                }
-                const filterResult = await filterBase.evaluateAwemeWithPlan(
+    // 计算阶段不发布命中、缓存或列表变化。同步规则保持无 Promise 路径。
+    const metric = `filter.response.${scopeName}.awemeLoop`;
+    const info = () => ({ count: results.length });
+    const discard = (collectCurrent = false) => {
+      flushFilterBatchPerfMetrics(batchPerfMetrics);
+      if (host.awemeStore.isResponseActive(transaction) && (collectCurrent || host.consumers.hasCollector)) {
+        inspectRemaining(true);
+        collect(specs, transaction, scopeName);
+      }
+    };
+    const signal =
+      compiledPlan.hasAsyncHandler && filterState.resetSignal
+        ? AbortSignal.any([epoch.controller.signal, filterState.resetSignal])
+        : epoch.controller.signal;
+    const stale = () =>
+      !host.awemeStore.isResponseActive(transaction) ||
+      transaction.changedStats.size > 0 ||
+      signal.aborted ||
+      filterState.ruleVersion !== version;
+    if (!compiledPlan.hasAsyncHandler) {
+      try {
+        DouYinPerformance.measure(
+          metric,
+          () => {
+            for (const aweme of iterateAwemes(specs)) {
+              const reads: FilterRuleExecOptions["reads"] = prefixReads ? new Set() : undefined;
+              prefixReads?.push(reads);
+              results.push(
+                filterBase.evaluateAwemeWithPlanSync(
                   compiledPlan,
-                  mixItem,
+                  host.awemeStore.getRuleInput(aweme, transaction),
                   "network",
                   false,
                   scopeName,
                   batchPerfMetrics,
-                  {
-                    signal: epoch.signal,
-                    deadlineMs,
-                  }
-                );
-                if (isFilterEpochStale(epoch)) {
-                  aborted = true;
-                  return;
-                }
-                if (isBudgetExceeded()) {
-                  budgetExceeded = true;
-                  return;
-                }
-                checkFilterCallBack(filterState, mixItem, filterResult, batch);
-                if (filterResult.isFilter) {
-                  mixFilteredCount++;
-                  filterInfo.filter++;
-                  filterBase.sendDislikeVideo(filterResult.matchedFilterRule!, mixItem);
-                } else {
-                  keptMixItems.push(mixItem);
-                }
-              }
-              if (adapter.mutateResponse) {
-                pendingMixCompactions.push({ mixItems, kept: keptMixItems });
-                if (mixFilteredCount > 0 && keptMixItems.length === 0) {
-                  removeEntry = true;
-                }
-              }
+                  reads
+                )
+              );
             }
-            if (!removeEntry) {
-              keptEntries.push(entry);
-            }
-          }
-        },
-        () => ({
-          count: filterInfo.count,
-        })
-      );
-
-      if (aborted || isFilterEpochStale(epoch)) {
-        DouYinPerformance.increment(`filter.response.${scopeName}.aborted`, 1, {
-          processedCount: filterInfo.count,
-          totalEntries: entries.length,
-        });
-        return;
+          },
+          info
+        );
+      } catch (error) {
+        discard();
+        throw error;
       }
-
-      if (budgetExceeded) {
-        // Fail-open: preserve original response entries without rewriting responseText.
-        flushFilterBatchPerfMetrics(batchPerfMetrics);
-        flushNetworkAwemeInfoBatch(batch);
-        DouYinPerformance.increment(`filter.response.${scopeName}.budgetExceeded`, 1, {
-          budgetMs,
-          processedCount: filterInfo.count,
-          totalEntries: entries.length,
-        });
-        log.warn(`视频过滤器 ${scopeName}: 响应级过滤预算(${budgetMs}ms)已耗尽，fail-open 保留原始响应`, {
-          processedCount: filterInfo.count,
-          totalEntries: entries.length,
-        });
-        return;
-      }
-
-      if (adapter.mutateResponse) {
-        for (let index = 0; index < pendingMixCompactions.length; index++) {
-          const item = pendingMixCompactions[index];
-          item.mixItems.length = 0;
-          for (let keepIndex = 0; keepIndex < item.kept.length; keepIndex++) {
-            item.mixItems.push(item.kept[keepIndex]);
-          }
-        }
-        entries.length = 0;
-        for (let index = 0; index < keptEntries.length; index++) {
-          entries.push(keptEntries[index]);
-        }
-      }
-
-      finalizeResponseBatch(
-        scopeName,
-        response,
-        data,
-        batch,
-        filterInfo,
-        batchPerfMetrics,
-        logPrefix,
-        adapter.mutateResponse
-      );
-    })();
-  };
-
-  const hasNonFilterConsumers = () => {
-    for (const { consumerId } of host.consumers.values()) {
-      if (consumerId !== "filter") {
-        return true;
-      }
+      if (stale()) return discard();
+      return commit();
     }
-    return false;
+
+    // 已适配的异步批次只需保留自身 ID 的写入冲突，同步快速路径不构造集合。
+    // 预算中途耗尽时，独立采集仍会解析尾部，必须保留尚未看到的 ID 的保护。
+    if (specs.length === entries.length) {
+      const relevantIds = new Set<string>();
+      for (const item of iterateAwemes(specs)) if (item.aweme_id) relevantIds.add(item.aweme_id);
+      transaction.relevantIds = relevantIds;
+      for (const id of transaction.superseded.keys()) if (!relevantIds.has(id)) transaction.superseded.delete(id);
+    }
+    return (async () => {
+      let completed: boolean;
+      try {
+        completed = await DouYinPerformance.measure(
+          metric,
+          async () => {
+            for (const aweme of iterateAwemes(specs)) {
+              if (stale() || expired()) return false;
+              if (batchPerfMetrics) {
+                batchPerfMetrics.itemAwaitCount++;
+                batchPerfMetrics.awaitCount++;
+              }
+              const reads: NonNullable<FilterRuleExecOptions["reads"]> = new Set();
+              const result = await filterBase.evaluateAwemeWithPlan(
+                compiledPlan,
+                host.awemeStore.getRuleInput(aweme, transaction),
+                "network",
+                false,
+                scopeName,
+                batchPerfMetrics,
+                { signal, deadlineMs, budget, reads, diagnosticRevision }
+              );
+              results.push(result);
+              prefixReads?.push(
+                result.isFullProjection ? undefined : reads.has("*") ? compiledPlan.requiredFields : reads
+              );
+              host.awemeStore.recordRuleReads(transaction, aweme.aweme_id, reads);
+            }
+            return true;
+          },
+          info
+        );
+      } catch (error) {
+        discard();
+        throw error;
+      }
+      // 跨 await 后统计可能恢复原值，但已经提前结束的遍历仍然缺少结果。
+      if (!completed || stale() || expired()) {
+        const reason = expired() ? "budgetExceeded" : "aborted";
+        const meta = { budgetMs, processedCount: results.length, totalEntries: entries.length };
+        DouYinPerformance.increment(`filter.response.${scopeName}.${reason}`, 1, meta);
+        if (reason === "budgetExceeded")
+          log.warn(`视频过滤器 ${scopeName}: 响应级过滤预算(${budgetMs}ms)已耗尽，保留原始响应`, meta);
+        // 数据依赖改变只废弃判断。过滤器仍有效时整批采集，以免丢失新的统计增量。
+        return discard(
+          transaction.changedStats.size > 0 && !expired() && !signal.aborted && filterState.ruleVersion === version
+        );
+      }
+      commit();
+    })();
   };
 
   return (
@@ -764,29 +410,24 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
     request: UtilsAjaxHookRequestOptions
   ) => {
     const originResponse = request.response;
-    request.response = (response) => {
-      const processResponse = () =>
-        DouYinPerformance.measure(
-          `filter.response.${scopeName}.total`,
-          () => {
-            const filterState = host.filterState;
-            const filterEpoch = getActiveFilterEpoch();
-            const filterRules = filterState && filterEpoch ? filterState.getFilterRules(scopeName) : [];
-            const shouldCollectOnly = filterRules.length === 0 && hasNonFilterConsumers();
-            if (!filterRules.length && !shouldCollectOnly) {
-              return;
-            }
-            const data = parseResponseData(scopeName, response);
-            const entries = adapter.getEntries(data);
-            if (!entries) {
-              return;
-            }
-            if (filterState && filterEpoch && filterRules.length > 0) {
-              const compiledPlan =
-                typeof filterState.getCompiledPlan === "function"
-                  ? filterState.getCompiledPlan(scopeName)
-                  : filterState.filterBase.compileRulePlan(filterRules);
-              if (compiledPlan) {
+    request.response = (response) =>
+      host.awemeStore.processResponse((transaction) => {
+        const processResponse = () =>
+          DouYinPerformance.measure(
+            `filter.response.${scopeName}.total`,
+            () => {
+              if (!host.awemeStore.isResponseActive(transaction)) return;
+              const startedAt = performance.now();
+              const filterEpoch = host.consumers.filter;
+              const filterState = filterEpoch?.state;
+              const compiledPlan = filterState?.getCompiledPlan(scopeName);
+              if (!compiledPlan && !host.consumers.hasCollector) return;
+              const data = parseResponseData(scopeName, response);
+              const entries = adapter.getEntries(data);
+              if (!entries) {
+                return;
+              }
+              if (filterState && filterEpoch && compiledPlan) {
                 return processAdapterResponse(
                   filterState,
                   adapter,
@@ -794,42 +435,35 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
                   response,
                   data,
                   entries,
-                  filterRules,
                   compiledPlan,
-                  filterEpoch
+                  filterEpoch,
+                  transaction,
+                  startedAt
                 );
               }
-            }
-            collectEntriesToAwemeStore(adapter, scopeName, entries);
-          },
-          () => getSafeResponseMeta(scopeName, response.finalUrl)
-        );
+              collect(
+                entries.map((entry) => adapter.inspectEntry(entry, scopeName)),
+                transaction,
+                scopeName
+              );
+            },
+            () => getSafeResponseMeta(scopeName, response.finalUrl)
+          );
 
-      if (typeof originResponse === "function") {
-        const originResult = originResponse(response) as unknown;
-        if (isThenable(originResult)) {
-          return originResult.then(() => processResponse()) as unknown as void;
+        if (typeof originResponse === "function") {
+          const originResult = originResponse(response) as unknown;
+          if (isThenable(originResult)) {
+            return host.awemeStore.waitForUpstream(
+              transaction,
+              originResult,
+              getNetworkAwemeInfoMaxLength(),
+              processResponse
+            );
+          }
         }
-      }
-      return processResponse() as unknown as void;
-    };
+        return processResponse();
+      }, host.lifetime.signal);
   };
-};
-
-const resolveDefaultConsumerNeeds = (
-  consumerId: string,
-  explicitNeeds?: readonly NetworkAwemeConsumerNeed[]
-): ReadonlySet<NetworkAwemeConsumerNeed> => {
-  if (explicitNeeds && explicitNeeds.length > 0) {
-    return new Set(explicitNeeds);
-  }
-  if (consumerId === "counts") {
-    return new Set<NetworkAwemeConsumerNeed>(["stats"]);
-  }
-  if (consumerId === "downloader" || consumerId === "parseButton") {
-    return new Set<NetworkAwemeConsumerNeed>(["raw", "resources"]);
-  }
-  return new Set<NetworkAwemeConsumerNeed>(["raw"]);
 };
 
 /**
@@ -852,11 +486,8 @@ export function registerNetworkAwemeConsumer(
   let host = pipelineHostsByHooker.get(ajaxHooker);
   if (!host) {
     host = {
-      consumers: new Map<symbol, NetworkAwemeConsumerRecord>(),
-      filterState: null,
-      filterGeneration: 0,
-      filterAbortController: null,
-      responseBudgetMs: options?.responseBudgetMs ?? DEFAULT_RESPONSE_FILTER_BUDGET_MS,
+      consumers: new NetworkAwemeConsumers(),
+      lifetime: new AbortController(),
       awemeStore: options?.awemeStore ?? douYinAwemeStore,
       hookResult: null,
     };
@@ -884,68 +515,14 @@ export function registerNetworkAwemeConsumer(
     throw new Error(`NetworkAwemePipelineHost already bound to a different AwemeStore (consumer: ${consumerId})`);
   }
 
-  const consumerController = new AbortController();
-  const token = Symbol(consumerId);
-  const nextGeneration = ++host.filterGeneration;
-  if (options?.filterState) {
-    if (host.filterAbortController && !host.filterAbortController.signal.aborted) {
-      host.filterAbortController.abort();
-    }
-    host.filterState = options.filterState;
-    host.filterAbortController = consumerController;
-    if (options.responseBudgetMs !== undefined) {
-      host.responseBudgetMs = options.responseBudgetMs;
-    }
-  }
-  host.consumers.set(token, {
-    token,
-    consumerId,
-    generation: nextGeneration,
-    controller: consumerController,
-    filterState: options?.filterState,
-    responseBudgetMs: options?.responseBudgetMs,
-    needs: resolveDefaultConsumerNeeds(consumerId, options?.needs),
-  });
-
-  let cleaned = false;
-  return () => {
-    if (cleaned) {
-      return;
-    }
-    cleaned = true;
-    const removedRecord = host!.consumers.get(token);
-    host!.consumers.delete(token);
-    if (!consumerController.signal.aborted) {
-      consumerController.abort();
-    }
-    if (consumerId === "filter" || removedRecord?.filterState) {
-      host!.filterGeneration++;
-      if (host!.filterAbortController && !host!.filterAbortController.signal.aborted) {
-        host!.filterAbortController.abort();
-      }
-      let nextFilterRecord: NetworkAwemeConsumerRecord | null = null;
-      host!.consumers.forEach((record) => {
-        if ((record.consumerId === "filter" || record.filterState) && record.filterState) {
-          nextFilterRecord = record;
-        }
-      });
-      if (nextFilterRecord) {
-        host!.filterState = (nextFilterRecord as NetworkAwemeConsumerRecord).filterState!;
-        host!.filterAbortController = (nextFilterRecord as NetworkAwemeConsumerRecord).controller;
-        host!.responseBudgetMs =
-          (nextFilterRecord as NetworkAwemeConsumerRecord).responseBudgetMs ?? DEFAULT_RESPONSE_FILTER_BUDGET_MS;
-      } else {
-        host!.filterState = null;
-        host!.filterAbortController = null;
-        host!.responseBudgetMs = DEFAULT_RESPONSE_FILTER_BUDGET_MS;
-      }
-    }
-    if (host!.consumers.size === 0) {
-      host!.hookResult?.remove();
-      host!.hookResult = null;
+  const release = host.consumers.register(consumerId, options);
+  return () =>
+    release(() => {
+      if (pipelineHostsByHooker.get(ajaxHooker) !== host) return;
       pipelineHostsByHooker.delete(ajaxHooker);
-    }
-  };
+      host.lifetime.abort();
+      host.hookResult?.remove();
+    });
 }
 
 export function registerVideoFilterNetworkHook(

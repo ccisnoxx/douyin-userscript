@@ -174,7 +174,7 @@ export const startPlayerInactiveStateSync = (options: PlayerInactiveStateSyncOpt
       return;
     }
     if (event.type === "player:disposed") {
-      untrackFromRoot(context.root);
+      if (!runtime.instances.has(context.root)) untrackFromRoot(context.root);
       return;
     }
     trackFromRoot(context.root);

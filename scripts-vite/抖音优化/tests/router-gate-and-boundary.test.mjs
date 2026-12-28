@@ -272,3 +272,21 @@ describe("DouYinVideoElementAutoHide gate selectors", () => {
     }
   });
 });
+
+it("精简 A5 自动隐藏只占用一个延迟监听，注销后归零", (t) => {
+  const key = "test-single-auto-hide-delay";
+  Panel.setDefaultValue(key, 500);
+  const add = t.mock.method(Panel, "addValueChangeListener");
+  const remove = t.mock.method(Panel, "removeValueChangeListener");
+  t.mock.method(DouYinMutationScheduler, "register", () => () => {});
+  const cleanup = DouYinVideoElementAutoHide(key, [".auto-hide-target"]);
+  try {
+    Panel.setValue(key, 0);
+    Panel.setValue(key, 60);
+  } finally {
+    for (const f of cleanup) if (typeof f === "function") f();
+  }
+  const calls = add.mock.calls.filter((c) => c.arguments[0] === key);
+  assert.equal(calls.length, 1);
+  assert.equal(remove.mock.calls.filter((c) => c.arguments[0] === calls[0].result).length, 1);
+});

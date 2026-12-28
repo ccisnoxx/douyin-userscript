@@ -5,33 +5,95 @@ import { addStyle, DOMUtils, log, pops } from "@/env";
 import { PanelUISize } from "@components/setting/panel-ui-size";
 import type { RuleView } from "@components/utils/RuleView";
 import Qmsg from "qmsg";
-import type {
-  DouYinVideoAwemeInfoWithDOM,
-  DouYinVideoAwemeInfoWithNetWork,
-  DouYinVideoConversionInfo,
-} from "../../../../types/DouYinVideoType";
-import { douYinAwemeStore } from "../aweme/AwemeStore";
-import { douYinPlayerRuntime } from "../player/DouYinPlayerRuntime";
-import { PlayerControlExtensionRegistry } from "../player/PlayerControlExtensionRegistry";
+import { originalCaption } from "./AwemeInfoTransformer";
+import { cloneAndFreezeSnapshot, isFunctionHandlerRule } from "./FilterRuleSandbox";
+import type { DouYinVideoConversionInfo, DouYinVideoAwemeInfoWithDOM } from "../../../../types/DouYinVideoType";
+import { coldNetworkFields, douYinAwemeStore, summaryFlags, type AwemeSummaryEntry } from "../aweme/AwemeStore";
+import { douYinPlayerRuntime, type PlayerRuntimeEventDetail } from "../player/DouYinPlayerRuntime";
+import {
+  controlKind,
+  PLAYER_EXTENSION_SLOT_ATTR,
+  PlayerControlExtensionRegistry,
+  removeOrphanButton,
+} from "../player/PlayerControlExtensionRegistry";
 import { registerNetworkAwemeConsumer } from "./DouYinVideoFilterNetwork";
 import type { DouYinVideoFilterState } from "./DouYinVideoFilterState";
-import type { DouYinVideoFilterRule } from "./DouYinVideoFilterTypes";
+import type { DouYinVideoFilterRule, DouYinVideoFilterRuleOptionScope } from "./DouYinVideoFilterTypes";
 
 type VideoFilterParseButtonOptions = {
   state: typeof DouYinVideoFilterState;
-  getFilterRules: () => DouYinVideoFilterRule[];
+  getFilterRules: (scope?: DouYinVideoFilterRuleOptionScope) => DouYinVideoFilterRule[];
   getRuleViewInstance: () => RuleView<DouYinVideoFilterRule>;
   getTemplateData: () => DouYinVideoFilterRule;
   showView: () => void;
 };
 
+type Snapshot = NonNullable<ReturnType<typeof douYinAwemeStore.getSnapshot>>;
+
+function observedFields(dom: DouYinVideoConversionInfo, summary: AwemeSummaryEntry, snapshot: Snapshot) {
+  const result: Partial<DouYinVideoConversionInfo> = {};
+  const counts = summary.statsProjection;
+  result.commentCount = counts.commentCount ?? dom.commentCount;
+  result.diggCount = counts.diggCount ?? dom.diggCount;
+  result.collectCount = counts.collectCount ?? dom.collectCount;
+  result.shareCount = counts.shareCount ?? dom.shareCount;
+  result.desc = summary.desc ?? dom.desc;
+  result.originDesc = summary.desc == null ? dom.originDesc : originalCaption(summary.desc);
+  result.nickname = summary.nickname ?? dom.nickname;
+  for (const field of summaryFlags) {
+    result[field] = snapshot.observedFlags.includes(field) ? summary[field] : dom[field];
+  }
+  return result;
+}
+
+function pageInput(awemeInfo: DouYinVideoAwemeInfoWithDOM, summary?: AwemeSummaryEntry, snapshot?: Snapshot) {
+  if (!summary || !snapshot) return awemeInfo;
+  // 页面文案只补转换值，不能让网络原文缺失的字段重新出现。
+  const page = { ...awemeInfo };
+  for (const field of ["desc", "author", "statistics", "aweme_type"]) Reflect.deleteProperty(page, field);
+  return {
+    ...page,
+    ...coldNetworkFields(summary, snapshot),
+    authorInfo:
+      summary.nickname == null ? awemeInfo.authorInfo : { ...awemeInfo.authorInfo, nickname: summary.nickname },
+    stats: {
+      ...awemeInfo.stats,
+      ...Object.fromEntries(Object.entries(summary.statsProjection).filter(([, value]) => value != null)),
+    },
+  } as DouYinVideoAwemeInfoWithDOM;
+}
+
+// 函数能读取未投影的页面字段。只比较交给函数的快照，允许重复引用和环。
+function rawPageEvidence(input: DouYinVideoAwemeInfoWithDOM) {
+  const references = new Map<object, number>();
+  return JSON.stringify(input, (_key, value) => {
+    if (value === undefined) return { missing: true };
+    if (value === null || typeof value !== "object") return value;
+    if (references.has(value)) return { reference: references.get(value) };
+    references.set(value, references.size);
+    return value;
+  });
+}
+
 export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions) {
   const { state, getFilterRules, getRuleViewInstance, getTemplateData, showView } = options;
   const filterBase = state.filterBase;
+  // 多个播放器可同时挂载，但只有最近一次点击拥有解析结果。
+  let active: AbortController | undefined;
 
   // 按钮的点击回调
-  const onClick = async ($container: HTMLElement) => {
-    const { awemeInfo } = douYinPlayerRuntime.resolveAwemeIdentity($container);
+  const onClick = async (
+    $container: HTMLElement,
+    click: AbortController,
+    ownsControl: () => boolean,
+    liveControls?: HTMLElement
+  ) => {
+    const { signal } = click;
+    const readIdentity = () =>
+      liveControls
+        ? douYinPlayerRuntime.resolveLiveControl($container, liveControls)
+        : douYinPlayerRuntime.resolveAwemeIdentity($container);
+    const { awemeInfo, context } = readIdentity();
     if (awemeInfo == null) {
       Qmsg.error("未获取到awemeInfo信息");
       return;
@@ -40,74 +102,124 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
       Qmsg.error("获取到的awemeInfo信息不是对象");
       return;
     }
-    let transformAwemeInfo: DouYinVideoConversionInfo;
-    let sourceAwemeInfo: DouYinVideoAwemeInfoWithDOM | DouYinVideoAwemeInfoWithNetWork = awemeInfo;
-    let isFromNetWork = false;
-    log.info("DOM上的的awemeInfo: ", awemeInfo);
-    const transformAwemeInfoWithDOM = filterBase.parseAwemeInfoDictData(awemeInfo, "dom", false);
-    log.info("DOM上解析出的transformAwemeInfo: ", transformAwemeInfoWithDOM);
-    const domAwemeId = transformAwemeInfoWithDOM.awemeId;
-    const hotNetworkEntry = typeof domAwemeId === "string" ? douYinAwemeStore.getHotEntry(domAwemeId) : undefined;
-    if (hotNetworkEntry) {
-      isFromNetWork = true;
-      transformAwemeInfo = hotNetworkEntry.transformAwemeInfo;
-      sourceAwemeInfo = hotNetworkEntry.awemeInfo;
-      log.info(`网络请求的awemeInfo: `, hotNetworkEntry.awemeInfo);
-      log.info(`网络请求解析出的transformAwemeInfo: `, hotNetworkEntry.transformAwemeInfo);
-    } else if (typeof domAwemeId === "string" && state.networkAwemeInfoMap.has(domAwemeId)) {
-      isFromNetWork = true;
-      const awemeInfoMapData = state.networkAwemeInfoMap.get(domAwemeId);
-      if (awemeInfoMapData) {
-        transformAwemeInfo = awemeInfoMapData.transformAwemeInfo;
-        sourceAwemeInfo = awemeInfoMapData.awemeInfo;
-        log.info(`网络请求的awemeInfo: `, awemeInfoMapData.awemeInfo);
-        log.info(`网络请求解析出的transformAwemeInfo: `, transformAwemeInfo);
-      } else {
-        transformAwemeInfo = transformAwemeInfoWithDOM;
-        isFromNetWork = false;
+    // 首次读取本身可能同步更新播放器身份，读取完成后再订阅该代次的终止信号。
+    if (context?.signal.aborted || signal.aborted) return;
+    context?.signal.addEventListener("abort", () => click.abort(), { once: true, signal });
+    // 直播控件可能位于播放器内部的 feed-live 节点，激活事件用的是外层播放器根。
+    const playerRoot = context?.root ?? $container;
+    douYinPlayerRuntime.addEventListener(
+      "player:activechange",
+      (event) => {
+        const activePlayer = (event as CustomEvent<PlayerRuntimeEventDetail>).detail.context;
+        if (activePlayer.root !== playerRoot) click.abort();
+      },
+      { signal }
+    );
+    const domInfo = filterBase.parseAwemeInfoDictData(awemeInfo, "dom", false);
+    const id = domInfo.awemeId;
+    const hot = typeof id === "string" ? douYinAwemeStore.getHotEntry(id) : undefined;
+    const snapshot = typeof id === "string" ? douYinAwemeStore.getSnapshot(id) : undefined;
+    const summary = typeof id === "string" ? douYinAwemeStore.getSummary(id) : undefined;
+    const isFromNetWork = !!hot;
+    // 热层仅依赖用于补齐摘要的页面字段。冷层与纯页面解析还展示 DOM 提供的媒体等字段。
+    const fromPage = (dom: DouYinVideoConversionInfo) => {
+      const fields = summary && snapshot ? observedFields(dom, summary, snapshot) : {};
+      return isFromNetWork ? fields : { ...dom, ...fields };
+    };
+    const pageValues = fromPage(domInfo);
+    const pageEvidence = JSON.stringify(pageValues);
+    const transformAwemeInfo = { ...(hot?.transformAwemeInfo ?? domInfo), ...pageValues };
+    const displayText = JSON.stringify(transformAwemeInfo, null, 4);
+    // 热层原始输入不掺入 DOM 默认值。冷层保留现有 DOM 别名，同时提供确实留存的网络字段。
+    const enabled = state.enable?.value;
+    const filterRules = enabled ? getFilterRules(snapshot?.scope) : [];
+    const usesPageInput = !hot && filterRules.some(isFunctionHandlerRule);
+    // 同次点击中所有函数必须使用同一快照，即使页面在两次 await 之间改变又恢复。
+    const rawInput =
+      hot?.awemeInfo ?? (usesPageInput ? cloneAndFreezeSnapshot(pageInput(awemeInfo, summary, snapshot)) : awemeInfo);
+    let rawEvidence: string | undefined;
+    const ruleVersion = state.ruleVersion;
+    const onlyMatched = state.onlyShowFilteredVideo?.value;
+    const isCurrent = () => {
+      if (signal.aborted || context?.signal.aborted || !$container.isConnected || !ownsControl()) return false;
+      if (
+        ruleVersion !== state.ruleVersion ||
+        enabled !== state.enable?.value ||
+        onlyMatched !== state.onlyShowFilteredVideo?.value
+      ) {
+        Qmsg.info("规则已变化，请重新解析视频");
+        return false;
       }
-    } else {
-      transformAwemeInfo = transformAwemeInfoWithDOM;
-    }
-    /**
-     * 命中的规则
-     */
-    let targetFilterOption: DouYinVideoFilterRule[] = [];
-    let isHasMatchedRules = false;
-    if (
-      Boolean(state.onlyShowFilteredVideo?.value) &&
-      state.isFilterAwemeInfoListWithOnlyShowFilteredVideo.has(transformAwemeInfo.awemeId!)
-    ) {
-      // 已开启 仅显示被过滤的视频
-      // 提取出命中的规则
-      isHasMatchedRules = true;
-      const matchedFilterOption = state.isFilterAwemeInfoListWithOnlyShowFilteredVideo.get(transformAwemeInfo.awemeId!);
-      targetFilterOption = targetFilterOption.concat(matchedFilterOption);
-    } else {
-      const filterRules = getFilterRules();
-      const sourceType = isFromNetWork ? "network" : "dom";
-      const filterResult = await filterBase.checkAwemeInfoIsFilter(
-        filterRules,
-        sourceAwemeInfo,
-        sourceType,
-        true,
-        sourceType
+      if (
+        typeof id === "string" &&
+        (douYinAwemeStore.getSnapshot(id) !== snapshot || isFromNetWork !== douYinAwemeStore.hasHot(id))
+      )
+        return false;
+      const current = readIdentity();
+      // 同代次补挂首个视频会刷新只读快照，真实换代才会更换信号。
+      return (
+        !signal.aborted &&
+        current.context?.root === context?.root &&
+        current.context?.generation === context?.generation &&
+        current.context?.signal === context?.signal &&
+        (current.awemeId ?? current.awemeInfo?.awemeId) === id &&
+        !!current.awemeInfo &&
+        (rawEvidence === undefined ||
+          rawPageEvidence(cloneAndFreezeSnapshot(pageInput(current.awemeInfo, summary, snapshot))) === rawEvidence) &&
+        JSON.stringify(fromPage(filterBase.parseAwemeInfoDictData(current.awemeInfo, "dom", false))) === pageEvidence
       );
-      if (filterResult.matchedFilterRule.length) {
-        isHasMatchedRules = true;
-        targetFilterOption = targetFilterOption.concat(filterResult.matchedFilterRule);
-      } else {
-        isHasMatchedRules = false;
-        targetFilterOption = targetFilterOption.concat(filterResult.notMatchedFilterRule);
+    };
+    let isHasMatchedRules = false;
+    let targetFilterOption: DouYinVideoFilterRule[] = [];
+    let limited = false;
+    if (enabled) {
+      const matches = state.isFilterAwemeInfoListWithOnlyShowFilteredVideo;
+      let remaining = filterRules;
+      if (usesPageInput) {
+        limited = !!snapshot?.incompleteRaw;
+        rawEvidence = rawPageEvidence(rawInput as DouYinVideoAwemeInfoWithDOM);
       }
+      if (onlyMatched && hot && snapshot && id) {
+        // 网络只记录首命中。按原行定位已判断的前缀，不能用可能重复的 UUID 定位。
+        const first = matches.get(id)?.[0];
+        const index = first ? filterRules.indexOf(first) : -1;
+        const evaluated = matches.prefix(snapshot);
+        const prefix = index >= 0 ? index + 1 : evaluated?.miss ? filterRules.length : 0;
+        if (prefix) {
+          const fields = evaluated?.fields;
+          const changed = Object.entries(pageValues).some(
+            ([field, value]) => (!fields || fields.has(field)) && Reflect.get(hot.transformAwemeInfo, field) !== value
+          );
+          if (!changed) {
+            if (index >= 0) targetFilterOption = [filterRules[index]];
+            remaining = filterRules.slice(prefix);
+          }
+        }
+      }
+      if (remaining.length) {
+        const sourceType = isFromNetWork ? "network" : "dom";
+        const result = await filterBase.checkAwemeInfoIsFilter(
+          remaining,
+          rawInput,
+          sourceType,
+          true,
+          snapshot?.scope ?? sourceType,
+          undefined,
+          { signal, parseProjection: transformAwemeInfo }
+        );
+        targetFilterOption.push(...result.matchedFilterRule);
+      }
+      isHasMatchedRules = targetFilterOption.length > 0;
+      if (!isHasMatchedRules) targetFilterOption = filterRules;
     }
+    if (!isCurrent()) return;
     pops.confirm({
       title: {
-        text: `视频awemeInfo（${isFromNetWork ? "NetWork" : "DOM"}）`,
+        text: `视频awemeInfo（${hot ? "NetWork" : summary ? "网络摘要 + DOM" : "DOM"}${limited ? "，函数评估受限" : ""}）`,
         position: "center",
       },
       content: {
-        text: JSON.stringify(transformAwemeInfo, null, 4).trim(),
+        text: displayText,
         html: false,
       },
       drag: true,
@@ -131,15 +243,17 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
         },
         other: {
           enable: Boolean(targetFilterOption.length),
-          text: `${isHasMatchedRules ? "" : "非"}命中的规则(${targetFilterOption.length})`,
+          text: `${isHasMatchedRules ? "命中" : limited ? "待核实" : "非命中"}的规则(${targetFilterOption.length})`,
           type: isHasMatchedRules ? "xiaomi-primary" : "violet",
           callback: () => {
-            getRuleViewInstance().showView((data) => {
-              const find = targetFilterOption.find((it) => {
-                return data.uuid === it.uuid;
-              });
-              return Boolean(find);
-            });
+            if (!isCurrent()) return;
+            const select = state.videoFilterRuleStorage.selectEvaluatedRules(targetFilterOption);
+            if (!select) {
+              Qmsg.warning("规则已变化或存在完全重复的记录，无法确定对应规则");
+              return;
+            }
+            // 打开后由管理器按记录内容重新筛选。窗口内编辑一行不应撤销其他行。
+            getRuleViewInstance().showView(select);
           },
         },
       },
@@ -210,20 +324,44 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
     order: 20,
     targetKinds: ["video", "live"],
     mount({ controlsRoot, isDyPlayer, targetKind }) {
-      const $orphan = controlsRoot.querySelector<HTMLElement>(".gm-video-filter-parse-btn");
-      $orphan?.remove();
+      removeOrphanButton(controlsRoot, "gm-video-filter-parse-btn");
       const $btn = createButton(targetKind === "live" ? false : isDyPlayer);
+      let owned: AbortController | undefined;
       const listener = DOMUtils.on($btn, "click", async (event) => {
         DOMUtils.preventEvent(event);
+        if (controlKind(controlsRoot) !== targetKind) return;
         const containerSelector = targetKind === "live" ? '[data-e2e="feed-live"]' : ".basePlayerContainer";
         const $targetContainer = controlsRoot.closest<HTMLElement>(containerSelector);
         if (!$targetContainer) {
           Qmsg.error(`未找到${containerSelector}`);
           return;
         }
+        const previous = active;
+        const click = new AbortController();
+        owned = active = click;
+        state.resetSignal.addEventListener("abort", () => click.abort(), { once: true, signal: click.signal });
+        previous?.abort();
+        // 旧规则的中止回调可能再次点击或卸载当前按钮。
+        if (click.signal.aborted || active !== click) return;
         try {
-          await onClick($targetContainer);
+          await onClick(
+            $targetContainer,
+            click,
+            () => {
+              const parent = $btn.parentElement;
+              return (
+                $btn.isConnected &&
+                controlKind(controlsRoot) === targetKind &&
+                controlsRoot.closest(containerSelector) === $targetContainer &&
+                (parent === controlsRoot ||
+                  (parent?.parentElement === controlsRoot &&
+                    parent.getAttribute(PLAYER_EXTENSION_SLOT_ATTR) === "true"))
+              );
+            },
+            targetKind === "live" ? controlsRoot : undefined
+          );
         } catch (error) {
+          if (click.signal.aborted) return;
           log.error("视频过滤器解析信息失败", error);
           Qmsg.error(`解析视频信息失败：${error instanceof Error ? error.message : String(error)}`);
         }
@@ -232,12 +370,10 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
         element: $btn,
         cleanup() {
           listener.off();
+          owned?.abort();
           $btn.remove();
         },
       };
-    },
-    unmount() {
-      DOMUtils.remove(".gm-video-filter-parse-btn");
     },
   });
   return [
@@ -259,6 +395,7 @@ export function addVideoFilterParseButton(options: VideoFilterParseButtonOptions
 				transform: translateY(-6px) !important;
 			}`),
     () => {
+      active?.abort();
       stopNetworkCollector();
       unregisterExtension();
     },

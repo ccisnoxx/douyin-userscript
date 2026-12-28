@@ -8,7 +8,7 @@ import { $$, DOMUtils, log } from "@/env";
 import { DouYinElementUtil } from "@/utils/DouYinElementUtil";
 import { DouYinUtils } from "@/utils/DouYinUtils";
 import Qmsg from "qmsg";
-import { douYinPlayerRuntime } from "./DouYinPlayerRuntime";
+import { douYinPlayerRuntime, isPlayerPreview } from "./DouYinPlayerRuntime";
 import { supportVideoDownloader } from "./DouYinVideoPlayerDownloader";
 import { autoEnterElementFullScreen } from "./DouYinVideoPlayerFullscreen";
 import { chooseVideoRate } from "./DouYinVideoPlayerPlayback";
@@ -46,7 +46,7 @@ export const DouYinVideoPlayerCommands = {
     }
     const $videos = $$<HTMLVideoElement>("video[src]");
     $videos.forEach(($video) => {
-      if (DouYinUtils.isVideoEmptySrc($video)) return;
+      if (isPlayerPreview($video) || DouYinUtils.isVideoEmptySrc($video)) return;
       const muted = !$video.muted;
       log.success(`切换video标签的静音状态为 ${muted}`);
       $video.muted = muted;

@@ -257,6 +257,25 @@ const parseDomVideoBitRateList = (bitRateList: DouYinVideoAwemeInfoWithDOM["vide
   return finalizeVideoBitRateList(list);
 };
 
+// 仅用于规则输入的轻量摘要。用独立标记保留已知属性，避免构造不存在的媒体字段。
+const summaryFlags = ["isLive", "isAds", "isPicture", "isMixInfo", "isSeriesInfo", "isProduct"] as const;
+// 只有数值观测能替换已知计数。函数原文仍可以包含 null 或异常类型。
+export const observedCount = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) ? value : undefined;
+
+export const knownRuleCounts = Symbol("knownRuleCounts");
+export const coldRuleFlags = Symbol("coldRuleFlags");
+const coldFields = new Set<string>(["desc", "originDesc", "nickname", ...summaryFlags]);
+export const isColdRuleField = (field: string) => coldFields.has(field);
+type RuleInput = DouYinVideoAwemeInfoWithNetWork & {
+  [knownRuleCounts]?: Partial<
+    Pick<DouYinVideoConversionInfo, "commentCount" | "diggCount" | "shareCount" | "collectCount">
+  >;
+  [coldRuleFlags]?: Pick<DouYinVideoConversionInfo, (typeof summaryFlags)[number]>;
+};
+
+export const originalCaption = (text: string) => text.replace(/ #(.+) /g, "").replace(/#(.+)/g, "");
+
 const populateAwemeFields = (
   data: Partial<DouYinVideoConversionInfo>,
   awemeInfo: DouYinVideoAwemeInfoWithDOM | DouYinVideoAwemeInfoWithNetWork,
@@ -265,9 +284,10 @@ const populateAwemeFields = (
   requiredFields?: ReadonlySet<FilterField>
 ) => {
   if (from === "network") {
-    const awemeInfoWithNetWork = awemeInfo as DouYinVideoAwemeInfoWithNetWork;
+    const awemeInfoWithNetWork = awemeInfo as RuleInput;
     const authorInfo = awemeInfoWithNetWork?.author;
     const statistics = awemeInfoWithNetWork?.statistics;
+    const inherited = awemeInfoWithNetWork[knownRuleCounts];
     const video = awemeInfoWithNetWork?.video;
     data.awemeId = awemeInfoWithNetWork.aweme_id;
     if (needsField(requiredFields, "nickname")) {
@@ -284,7 +304,7 @@ const populateAwemeFields = (
         data.desc = descText;
       }
       if (needOriginDesc) {
-        data.originDesc = descText.replace(/ #(.+) /g, "").replace(/#(.+)/g, "");
+        data.originDesc = originalCaption(descText);
       }
     }
     if (needsField(requiredFields, "width")) {
@@ -306,16 +326,16 @@ const populateAwemeFields = (
       data.musicTitle = awemeInfoWithNetWork?.music?.title;
     }
     if (needsField(requiredFields, "collectCount")) {
-      data.collectCount = statistics?.collect_count ?? 0;
+      data.collectCount = observedCount(statistics?.collect_count) ?? inherited?.collectCount ?? 0;
     }
     if (needsField(requiredFields, "commentCount")) {
-      data.commentCount = statistics?.comment_count ?? 0;
+      data.commentCount = observedCount(statistics?.comment_count) ?? inherited?.commentCount ?? 0;
     }
     if (needsField(requiredFields, "diggCount")) {
-      data.diggCount = statistics?.digg_count ?? 0;
+      data.diggCount = observedCount(statistics?.digg_count) ?? inherited?.diggCount ?? 0;
     }
     if (needsField(requiredFields, "shareCount")) {
-      data.shareCount = statistics?.share_count ?? 0;
+      data.shareCount = observedCount(statistics?.share_count) ?? inherited?.shareCount ?? 0;
     }
     const isPicture = awemeInfoWithNetWork.aweme_type === 68;
     if (needsField(requiredFields, "isPicture")) {
@@ -651,10 +671,7 @@ const populateAwemeFields = (
         data.musicBackUrlList = musicBackUrlList;
       }
     }
-    return;
-  }
-
-  if (from === "dom") {
+  } else if (from === "dom") {
     const awemeInfoWithDOM = awemeInfo as DouYinVideoAwemeInfoWithDOM;
     const authorInfo = awemeInfoWithDOM.authorInfo;
     const video = awemeInfoWithDOM?.video;
@@ -673,7 +690,7 @@ const populateAwemeFields = (
         data.desc = descText;
       }
       if (needOriginDesc) {
-        data.originDesc = descText.replace(/ #(.+) /g, "").replace(/#(.+)/g, "");
+        data.originDesc = originalCaption(descText);
       }
     }
     if (needsField(requiredFields, "width")) {
@@ -1007,10 +1024,14 @@ const populateAwemeFields = (
         data.musicBackUrlList = musicBackUrlList;
       }
     }
-    return;
+  } else {
+    throw new Error("from参数错误");
   }
-
-  throw new Error("from参数错误");
+  const flags = (awemeInfo as RuleInput)[coldRuleFlags];
+  if (flags)
+    for (const field of summaryFlags) {
+      if (needsField(requiredFields, field)) data[field] = flags[field];
+    }
 };
 
 export class AwemeInfoTransformer {

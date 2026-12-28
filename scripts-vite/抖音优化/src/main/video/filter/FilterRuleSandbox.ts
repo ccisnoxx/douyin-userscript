@@ -97,6 +97,7 @@ export type SandboxedFunctionPayload = {
 export type SandboxedExecutionOutcome =
   | { status: "resolved"; value: unknown }
   | { status: "timeout"; error: Error; terminated: boolean }
+  | { status: "skipped" }
   | { status: "aborted"; terminated: boolean }
   | { status: "error"; error: unknown };
 
@@ -346,7 +347,7 @@ const executeInWorker = (
   worker: SandboxWorkerLike,
   code: string,
   payload: SandboxedFunctionPayload,
-  timeoutMs: number,
+  dispatchTimeout: () => number | undefined,
   signal?: AbortSignal
 ): Promise<SandboxedExecutionOutcome> => {
   return new Promise<SandboxedExecutionOutcome>((resolve) => {
@@ -414,6 +415,11 @@ const executeInWorker = (
       finish({ status: "error", error: err }, true);
     };
 
+    const timeoutMs = dispatchTimeout();
+    if (timeoutMs === undefined) {
+      finish({ status: "skipped" }, true);
+      return;
+    }
     if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
       timerId = setTimeout(() => {
         const timeoutErr = new Error(`视频过滤器规则: 沙箱函数执行超时 (${timeoutMs}ms)`);
@@ -473,12 +479,12 @@ export const compileStrictInProcessSandboxFunction = (code: string): StrictSandb
 export const runSandboxedRuleInWorkerIfAvailable = async (options: {
   code: string;
   payload: SandboxedFunctionPayload;
-  timeoutMs: number;
+  dispatchTimeout: () => number | undefined;
   signal?: AbortSignal;
   workerFactory?: SandboxWorkerFactory;
   disableBrowserWorker?: boolean;
 }): Promise<SandboxedExecutionOutcome | null> => {
-  const { code, payload, timeoutMs, signal, workerFactory, disableBrowserWorker } = options;
+  const { code, payload, dispatchTimeout, signal, workerFactory, disableBrowserWorker } = options;
   let worker: SandboxWorkerLike | null = null;
   if (workerFactory) {
     worker = workerFactory(WORKER_BOOTSTRAP_SOURCE);
@@ -488,7 +494,7 @@ export const runSandboxedRuleInWorkerIfAvailable = async (options: {
   if (!worker) {
     return null;
   }
-  return executeInWorker(worker, code, payload, timeoutMs, signal);
+  return executeInWorker(worker, code, payload, dispatchTimeout, signal);
 };
 
 export const invokeStrictInProcessSandboxFunction = (
@@ -500,23 +506,22 @@ export const invokeStrictInProcessSandboxFunction = (
     signal: AbortSignal;
   }>
 ): Promise<unknown> => {
-  return Promise.resolve().then(() =>
-    fn.call(
-      SANDBOX_THIS,
-      data,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined
-    )
+  // 调度与调用前的有效性检查由引擎在同一个微任务中完成。
+  return fn.call(
+    SANDBOX_THIS,
+    data,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined
   );
 };

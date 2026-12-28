@@ -1,6 +1,6 @@
 import { addStyle, log } from "@/env";
 import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
-import { DouYinRouter } from "@/router/DouYinRouter";
+import { DouYinRouter, type DouYinRouteSnapshot } from "@/router/DouYinRouter";
 import {
   defineMenuFeature,
   douYinFeatureRuntime,
@@ -8,6 +8,7 @@ import {
   isDouYinNonLiveIndexRoute,
   onDomReady,
   type FeatureSyncCleanupResult,
+  type FeatureDefinition,
 } from "@/runtime/FeatureRuntime";
 import { addBlockCSS, DOMUtils } from "@components/env.base";
 import { DouYinVideoBlock_BottomToolbar_PlayerComponents } from "./DouYinVideoBlock_BottomToolbar_PlayerComponents";
@@ -17,16 +18,31 @@ import { DouYinVideoBlock_Live } from "./DouYinVideoBlock_Live";
 import { DouYinVideoBlock_RightMenu, DouYinVideoBlock_RightMenu_Live } from "./DouYinVideoBlock_RightMenu";
 import { DouYinVideoBlock_RightToolbar } from "./DouYinVideoBlock_RightToolbar";
 
+// 用户搜索同时命中搜索页和用户页，样式组与重挂载条件共享同一判定。
+const closeButtonGroups = (route: DouYinRouteSnapshot) => ({
+  search: route.isSearch || route.isDiscover,
+  user: route.isUser,
+  video: route.isVideo,
+});
+
 /**
  * 总屏蔽
  */
 export const DouYinVideoBlock = {
   init() {
     douYinFeatureRuntime.batch(() => {
-      const subRouteBindings: [string, () => FeatureSyncCleanupResult][] = [
-        ["shieldSearchFloatingBar", () => this.blockSearchFloatingBar()],
-        ["shieldCloseFullScreenButton", () => this.blockCloseFullScreenButton()],
-      ];
+      const subRouteFeature = (
+        key: string,
+        variant: (route: DouYinRouteSnapshot) => string,
+        mount: (route: DouYinRouteSnapshot) => FeatureSyncCleanupResult
+      ): FeatureDefinition => ({
+        id: `dy-video-block:${key}`,
+        scope: "route-family",
+        settings: [key],
+        matchRoute: isDouYinNonLiveIndexRoute,
+        resolveStateKey: ({ route, settings }) => (settings.isEnabled(key) ? variant(route) : null),
+        mount: ({ route }) => mount(route),
+      });
       const bindings: [string, (signal: AbortSignal) => FeatureSyncCleanupResult][] = [
         ["shieldRightExpandCommentButton", () => this.blockRightExpandCommentButton()],
         ["dy-video-blockShopInfo", () => this.blockShopInfo()],
@@ -36,25 +52,14 @@ export const DouYinVideoBlock = {
         ["dy-video-blockMessage", () => this.blockMessage()],
       ];
       douYinFeatureRuntime.registerMany([
-        ...subRouteBindings.map(([key, mountFn]) => ({
-          id: `dy-video-block:${key}`,
-          scope: "route" as const,
-          settings: [key],
-          matchRoute: isDouYinNonLiveIndexRoute,
-          resolveStateKey: ({
-            route,
-            settings,
-          }: {
-            route: ReturnType<typeof DouYinRouter.getSnapshot>;
-            settings: { isEnabled: (k: string) => boolean };
-          }) => {
-            if (!settings.isEnabled(key)) {
-              return null;
-            }
-            return getDouYinVideoSubRouteVariant(route);
-          },
-          mount: mountFn,
-        })),
+        subRouteFeature("shieldSearchFloatingBar", getDouYinVideoSubRouteVariant, (route) =>
+          this.blockSearchFloatingBar(route)
+        ),
+        subRouteFeature(
+          "shieldCloseFullScreenButton",
+          (route) => JSON.stringify(closeButtonGroups(route)),
+          (route) => this.blockCloseFullScreenButton(route)
+        ),
         ...bindings.map(([key, mountFn]) =>
           defineMenuFeature({
             id: `dy-video-block:${key}`,
@@ -95,7 +100,8 @@ export const DouYinVideoBlock = {
    * 左上角的鼠标的快捷搜索热点的悬浮栏
    * 【屏蔽】搜索悬浮栏
    */
-  blockSearchFloatingBar() {
+  blockSearchFloatingBar(route = DouYinRouter.getSnapshot()) {
+    const variant = getDouYinVideoSubRouteVariant(route);
     log.info("【屏蔽】搜索悬浮栏");
     const result = [];
     result.push(
@@ -107,7 +113,7 @@ export const DouYinVideoBlock = {
         '.douyin-player > div:has([data-e2e="searchbar-input"])'
       )
     );
-    if (DouYinRouter.isSearch() || DouYinRouter.isDiscover()) {
+    if (variant === "search-discover") {
       // 搜索页面的
       result.push(
         addBlockCSS(
@@ -115,26 +121,26 @@ export const DouYinVideoBlock = {
           '#douyin-right-container > div > div > div > div:has( div> input[data-e2e="searchbar-input"])'
         )
       );
-    } else if (DouYinRouter.isUser()) {
+    } else if (variant === "user") {
       // 用户页面的
       result.push(
         addBlockCSS('#douyin-right-container > div > div > div > div:has( div> input[data-e2e="searchbar-input"])')
       );
-    } else if (DouYinRouter.isVideo()) {
+    } else if (variant === "video") {
       // 单个视频页面
       result.push(
         addBlockCSS(
           '[data-e2e="video-detail"] .video-detail-container > div > div > div:nth-child(2):has( div> input[data-e2e="searchbar-input"])'
         )
       );
-    } else if (DouYinRouter.isNote()) {
+    } else if (variant === "note") {
       // 单个笔记页面，但这个笔记可能包含了视频
       // 视频+图片
       // 图片
       result.push(
         addBlockCSS('.note-detail-container > div > div:has( > div > div input[data-e2e="searchbar-input"])')
       );
-    } else if (DouYinRouter.isJingXuan() || DouYinRouter.isHot()) {
+    } else if (variant === "jingxuan-hot") {
       // 精选
       // 热点榜
       result.push(
@@ -148,7 +154,8 @@ export const DouYinVideoBlock = {
   /**
    * 【屏蔽】网页全屏关闭按钮
    */
-  blockCloseFullScreenButton() {
+  blockCloseFullScreenButton(route = DouYinRouter.getSnapshot()) {
+    const groups = closeButtonGroups(route);
     log.info("【屏蔽】网页全屏关闭按钮");
     const result = [];
     result.push(
@@ -161,7 +168,7 @@ export const DouYinVideoBlock = {
         '.basePlayerContainer div:has(>svg path[d="M17.448 17.448a1.886 1.886 0 0 1-2.668 0L9 11.668l-5.78 5.78A1.886 1.886 0 1 1 .552 14.78L6.332 9 .552 3.22A1.886 1.886 0 1 1 3.22.552L9 6.332l5.78-5.78a1.886 1.886 0 1 1 2.668 2.668L11.668 9l5.78 5.78a1.886 1.886 0 0 1 0 2.668z"])'
       )
     );
-    if (DouYinRouter.isSearch() || DouYinRouter.isDiscover()) {
+    if (groups.search) {
       // 搜索页面
       result.push(
         addBlockCSS(
@@ -169,7 +176,7 @@ export const DouYinVideoBlock = {
         )
       );
     }
-    if (DouYinRouter.isUser()) {
+    if (groups.user) {
       // 用户页面
       result.push(
         addBlockCSS(
@@ -177,7 +184,7 @@ export const DouYinVideoBlock = {
         )
       );
     }
-    if (DouYinRouter.isVideo()) {
+    if (groups.video) {
       // 单个视频页面
       result.push(
         addBlockCSS(

@@ -91,6 +91,13 @@ class MiniCommentNode {
 }
 
 class MiniDomNode {
+  compareDocumentPosition(other) {
+    if (this === other) return 0;
+    if (!this.parentElement || this.parentElement !== other.parentElement) return 1;
+    const siblings = this.parentElement.children;
+    return siblings.indexOf(this) < siblings.indexOf(other) ? 4 : 2;
+  }
+
   constructor(tagName = "div", attrs = {}, classes = []) {
     this.nodeType = 1;
     this.tagName = tagName.toUpperCase();

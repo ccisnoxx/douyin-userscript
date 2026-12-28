@@ -10,19 +10,21 @@ import { DouYinUtils } from "@/utils/DouYinUtils";
 import { PanelUISize } from "@components/setting/panel-ui-size";
 import { RuleStorage } from "@components/utils/RuleStorage";
 import Qmsg from "qmsg";
+import { GM_addValueChangeListener, GM_removeValueChangeListener } from "ViteGM";
 import type {
   DouYinVideoFilterRule,
   DouYinVideoFilterRuleDynamicOption,
   FilterRuleProvenance,
   FilterRuleTrustLevel,
 } from "./DouYinVideoFilterTypes";
+import { serializeRule } from "./FilterRuleIdentity";
 import { validateDeclarativeRulePattern } from "./FilterRuleEngine";
 import { computeRuleContentHash, isFunctionHandlerRule, resolveRuleTrustLevel } from "./FilterRuleSandbox";
 
 export { computeRuleContentHash, isFunctionHandlerRule, resolveRuleTrustLevel };
 
 type FilterRuleRepositoryOption = {
-  onRulesChanged?: (ruleUuid?: string) => void;
+  onRulesChanged?: (changedIds: string[], retained?: ReadonlySet<string>) => void;
 };
 
 type RuleValidationSkipReason = {
@@ -244,6 +246,12 @@ export const validateImportRules = (data: unknown[]) => {
   };
 };
 
+// 全局配置可绕过普通规则导入。重复的 UUID 不能用于定位单行。
+const uniqueRuleIndex = (rules: DouYinVideoFilterRule[], uuid: string) => {
+  const index = rules.findIndex((item) => item.uuid === uuid);
+  return index >= 0 && rules.some((item, i) => i !== index && item.uuid === uuid) ? -1 : index;
+};
+
 export class FilterRuleRepository {
   private readonly storage = new RuleStorage<DouYinVideoFilterRule>({
     STORAGE_API_KEY: "dy-video-filter-rule",
@@ -254,43 +262,131 @@ export class FilterRuleRepository {
     this.option = option;
   }
 
+  // 本地写入、GM 通知和重挂载都以当前存储为准。延迟或重复通知不会回放旧值。
+  private observed: { uuid: string; value: string }[] = [];
+
+  private invalidConfiguration = false;
+
+  private reconcileRules() {
+    if (!this.option.onRulesChanged) return;
+    const stored = this.readStoredRules();
+    if (!stored) {
+      // 异常期间只撤销编译计划。保留最后有效的内容，恢复后才能识别真正变更的 UUID。
+      if (!this.invalidConfiguration) {
+        this.invalidConfiguration = true;
+        this.option.onRulesChanged([]);
+      }
+      return;
+    }
+    const restored = this.invalidConfiguration;
+    this.invalidConfiguration = false;
+    const next = stored.map((rule) => ({ uuid: rule.uuid, value: serializeRule(rule) }));
+    const previous = this.observed;
+    if (!restored && next.length === previous.length && next.every((rule, i) => rule.value === previous[i].value))
+      return;
+    const versions = (list: typeof next) => {
+      const byId = new Map<string, string>();
+      for (const { uuid, value } of list) byId.set(uuid, (byId.get(uuid) ?? "") + value);
+      return byId;
+    };
+    const before = versions(previous),
+      after = versions(next);
+    const ids = new Set([...before.keys(), ...after.keys()]);
+    this.observed = next;
+    this.option.onRulesChanged(
+      [...ids].filter((id) => before.get(id) !== after.get(id)),
+      new Set(next.map((row) => row.value))
+    );
+  }
+
+  listenForChanges() {
+    const id = GM_addValueChangeListener(this.storage.option.STORAGE_API_KEY, () => this.reconcileRules());
+    try {
+      this.reconcileRules();
+    } catch (error) {
+      GM_removeValueChangeListener(id);
+      throw error;
+    }
+    return () => GM_removeValueChangeListener(id);
+  }
+
+  // 全局配置导入绕过规则导入。整份无法解释时停止使用旧计划，保留原值供恢复。
+  private readStoredRules() {
+    const rules = this.storage.getAllRule();
+    if (Array.isArray(rules) && rules.every(validateImportRule)) return rules;
+    log.warn("视频过滤规则存储格式异常，已暂停过滤并保留原配置，请检查后重新导入配置");
+    return undefined;
+  }
+
   getAllRule() {
-    return this.storage.getAllRule();
+    return this.readStoredRules() ?? [];
   }
 
   setAllRule(rules: DouYinVideoFilterRule[]) {
     this.storage.setAllRule(rules);
-    this.option.onRulesChanged?.();
+    this.reconcileRules();
   }
 
-  setRule(rule: DouYinVideoFilterRule) {
-    const flag = this.storage.setRule(rule);
-    if (flag) {
-      this.option.onRulesChanged?.(rule.uuid);
+  // 只提交用户看过的版本。开关独立更新最新记录，不提交整行旧数据。
+  setEnabled(uuid: string, enable: boolean) {
+    const rules = this.getAllRule();
+    const index = uniqueRuleIndex(rules, uuid);
+    if (index < 0) return false;
+    if (rules[index].enable !== enable) {
+      rules[index] = { ...rules[index], enable };
+      this.setAllRule(rules);
     }
-    return flag;
+    return true;
+  }
+
+  setRule(rule: DouYinVideoFilterRule, expected?: DouYinVideoFilterRule) {
+    const rules = this.getAllRule();
+    const index = uniqueRuleIndex(rules, rule.uuid);
+    if (index < 0 || (expected && serializeRule(rules[index]) !== serializeRule(expected))) return false;
+    rules[index] = rule;
+    this.setAllRule(rules);
+    return true;
   }
 
   addRule(rule: DouYinVideoFilterRule) {
-    const flag = this.storage.addRule(rule);
-    if (flag) {
-      this.option.onRulesChanged?.(rule.uuid);
-    }
-    return flag;
+    const rules = this.readStoredRules();
+    if (!rules || rules.some((item) => item.uuid === rule.uuid)) return false;
+    this.setAllRule([...rules, rule]);
+    return true;
   }
 
   deleteRule(rule: DouYinVideoFilterRule | string) {
-    const ruleUuid = typeof rule === "string" ? rule : rule.uuid;
-    const flag = this.storage.deleteRule(rule);
-    if (flag) {
-      this.option.onRulesChanged?.(ruleUuid);
-    }
-    return flag;
+    const uuid = typeof rule === "string" ? rule : rule.uuid;
+    const rules = this.getAllRule();
+    const index = uniqueRuleIndex(rules, uuid);
+    if (index < 0 || (typeof rule !== "string" && serializeRule(rules[index]) !== serializeRule(rule))) return false;
+    rules.splice(index, 1);
+    this.setAllRule(rules);
+    return true;
   }
 
-  clearAllRule() {
-    this.storage.clearAllRule();
-    this.option.onRulesChanged?.();
+  // 全局恢复可能带来重复 UUID。只有与实际求值内容一致且能唯一定位的行才可展示。
+  selectEvaluatedRules(targets: DouYinVideoFilterRule[]) {
+    const selected = new Set(targets.map(serializeRule));
+    const remaining = new Set(selected);
+    for (const rule of this.getAllRule()) {
+      const key = serializeRule(rule);
+      if (selected.has(key) && !remaining.delete(key)) return;
+    }
+    if (remaining.size) return;
+    return (rule: DouYinVideoFilterRule) => selected.has(serializeRule(rule));
+  }
+
+  matchesStoredRules(displayed: DouYinVideoFilterRule[]) {
+    const rules = this.readStoredRules();
+    return !!rules && serializeRule(rules) === serializeRule(displayed);
+  }
+
+  clearAllRule(expected?: DouYinVideoFilterRule[]) {
+    const rules = this.readStoredRules();
+    if (!rules || (expected && serializeRule(rules) !== serializeRule(expected))) return false;
+    if (rules.length) this.setAllRule([]);
+    return true;
   }
 
   importRules(importEndCallBack?: () => void) {
@@ -438,34 +534,19 @@ export class FilterRuleRepository {
           return false;
         }
         rulesToImport = applyImportedFunctionRulePolicy(validRules, functionRuleDecision, importMeta);
-        if (functionRuleDecision === "disable") {
-          disabledFunctionRuleCount = enabledFunctionRules.length;
-        }
       } else {
         rulesToImport = applyImportedFunctionRulePolicy(validRules, "enable", importMeta);
       }
 
-      let allData = this.getAllRule();
-      const addNewData: typeof allData = [];
-      const repeatData: {
-        index: number;
-        data: (typeof allData)["0"];
-      }[] = [];
-      let isRepeat = false;
-      for (let index = 0; index < rulesToImport.length; index++) {
-        const dataItem = rulesToImport[index];
-        const findIndex = allData.findIndex((it) => it.uuid === dataItem.uuid);
-        if (findIndex !== -1) {
-          repeatData.push({
-            index: findIndex,
-            data: dataItem,
-          });
-        } else {
-          addNewData.push(dataItem);
-        }
+      // 弹窗只确认本次看到的版本，不能用等待前的数组或下标写回。
+      const original = new Map<string, string | null>();
+      for (const rule of this.getAllRule()) {
+        original.set(rule.uuid, original.has(rule.uuid) ? null : serializeRule(rule));
       }
-      if (repeatData.length) {
-        const confirmRepeat = await new Promise<boolean>((resolve) => {
+      const duplicateCount = rulesToImport.filter((item) => original.has(item.uuid)).length;
+      let confirmRepeat = false;
+      if (duplicateCount) {
+        confirmRepeat = await new Promise<boolean>((resolve) => {
           let settled = false;
           const finish = (value: boolean) => {
             if (settled) {
@@ -480,21 +561,21 @@ export class FilterRuleRepository {
               position: "center",
             },
             content: {
-              text: `存在相同的uuid的规则 ${repeatData.length}条，是否进行覆盖？`,
+              text: `存在相同的uuid的规则 ${duplicateCount}条，是否进行覆盖？`,
               html: true,
             },
             btn: {
               close: {
                 callback(details) {
-                  details.close();
                   finish(false);
+                  details.close();
                 },
               },
               ok: {
                 text: "覆盖",
                 callback(details) {
-                  details.close();
                   finish(true);
+                  details.close();
                 },
               },
             },
@@ -512,19 +593,52 @@ export class FilterRuleRepository {
             finish(false);
           });
         });
-        if (confirmRepeat) {
-          for (const repeatDataItem of repeatData) {
-            allData[repeatDataItem.index] = repeatDataItem.data;
-          }
-          isRepeat = true;
-        }
       }
 
-      if (addNewData.length) {
-        allData = allData.concat(addNewData);
+      const stored = this.readStoredRules();
+      if (!stored) {
+        Qmsg.warning("现有规则格式异常，请先恢复配置，再导入规则");
+        return false;
       }
-      this.setAllRule(allData);
-      const disabledTip = disabledFunctionRuleCount > 0 ? `，已默认禁用 ${disabledFunctionRuleCount} 条脚本规则` : "";
+      const latest = [...stored];
+      const positions = new Map<string, number>();
+      latest.forEach(({ uuid }, index) => positions.set(uuid, positions.has(uuid) ? -1 : index));
+      let added = 0;
+      let replaced = 0;
+      let conflicts = 0;
+      for (let i = 0; i < rulesToImport.length; i++) {
+        const item = rulesToImport[i];
+        const before = original.get(item.uuid);
+        if (before !== undefined && !confirmRepeat) continue;
+        const index = positions.get(item.uuid);
+        if (index === undefined && before === undefined) {
+          latest.push(item);
+          added++;
+        } else if (index === undefined || index < 0 || before !== serializeRule(latest[index])) {
+          conflicts++;
+          continue;
+        } else {
+          // 再次导入相同内容时，新生成的导入时间不构成规则变化。
+          const { provenance, trustLevel, ...current } = latest[index];
+          const { provenance: incoming, trustLevel: incomingTrust, ...candidate } = item;
+          if (
+            serializeRule(current) === serializeRule(candidate) &&
+            (!isFunctionHandlerRule(item) ||
+              (trustLevel === incomingTrust &&
+                provenance?.source === incoming?.source &&
+                provenance?.sourceUrl === incoming?.sourceUrl &&
+                provenance?.contentHash === incoming?.contentHash))
+          )
+            continue;
+          latest[index] = item;
+          replaced++;
+        }
+        if (validRules[i].enable && !item.enable) disabledFunctionRuleCount++;
+      }
+      if (added || replaced) this.setAllRule(latest);
+      if (conflicts) Qmsg.warning(`确认期间有 ${conflicts} 条规则已变化，已保留最新状态，请重新核对`);
+      const disabledTip =
+        disabledFunctionRuleCount > 0 ? `，选择禁用导入的脚本规则 ${disabledFunctionRuleCount} 条` : "";
       const skippedSummary = skippedRules.length
         ? `，跳过 ${skippedRules.length} 条：${skippedRules
             .slice(0, 3)
@@ -532,41 +646,40 @@ export class FilterRuleRepository {
             .join("；")}`
         : "";
       Qmsg.success(
-        `共 ${data.length} 条规则，合法 ${validRules.length} 条，新增 ${addNewData.length} 条，覆盖 ${
-          isRepeat ? repeatData.length : 0
-        } 条${disabledTip}${skippedSummary}`
+        `共 ${data.length} 条规则，合法 ${validRules.length} 条，新增 ${added} 条，覆盖 ${replaced} 条，冲突 ${conflicts} 条${disabledTip}${skippedSummary}`
       );
       if (skippedRules.length) {
         log.warn("视频过滤器规则导入跳过项", skippedRules);
       }
-      importEndCallBack?.();
+      if (added || replaced) importEndCallBack?.();
       return true;
     };
 
-    const importFile = (
+    const importFile = async (
       subscribeText: string,
       importMeta?: { source: FilterRuleProvenance["source"]; sourceUrl?: string }
     ) => {
-      return new Promise<boolean>(async (resolve) => {
+      try {
         const data = utils.toJSON(subscribeText);
         if (!Array.isArray(data)) {
           log.error(data);
           Qmsg.error("导入失败，格式不符合（不是数组）", {
             consoleLogContent: true,
           });
-          resolve(false);
-          return;
+          return false;
         }
         if (!data.length) {
           Qmsg.error("导入失败，解析出的数据为空", {
             consoleLogContent: true,
           });
-          resolve(false);
-          return;
+          return false;
         }
-        const updateFlag = await updateRuleToStorage(data, importMeta);
-        resolve(updateFlag);
-      });
+        return await updateRuleToStorage(data, importMeta);
+      } catch (error) {
+        log.error("导入过滤规则失败", error);
+        Qmsg.error("导入过滤规则失败，请检查存储和规则数据");
+        return false;
+      }
     };
 
     DOMUtils.on($local, "click", (event) => {

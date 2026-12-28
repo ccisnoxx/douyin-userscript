@@ -72,17 +72,7 @@ export type FeatureContext = {
   getRoute(): DouYinRouteSnapshot;
   /** Subscribes to route transitions while this feature instance remains mounted. */
   onRouteChange(callback: (nextRoute: DouYinRouteSnapshot, beforeUrl: string | null) => void): FeatureCleanup;
-  /** Runs an abort-bound async task with structured error capture. */
-  runAsync<T>(task: (signal: AbortSignal) => Promise<T>, onError?: (error: unknown) => void): Promise<T | undefined>;
-  /** Schedules a timeout automatically cancelled when this feature unmounts. */
-  setTimeout(callback: () => void, delayMs: number): FeatureCleanup;
-  /** Waits for a DOM element with automatic cancellation when `ctx.signal` aborts. */
-  waitNode<T extends Element = HTMLElement>(
-    selectorOrFinder: string | (() => T | null | undefined),
-    timeoutMs?: number
-  ): Promise<T | null>;
   onCleanup(fn: FeatureCleanup): void;
-  adopt(resource: FeatureSyncCleanupResult): void;
 };
 
 export type FeatureDefinition = {
@@ -205,31 +195,11 @@ type FeatureEntry = {
   lastError?: unknown;
 };
 
-/**
- * Abortable DOM node waiter bound to an `AbortSignal`.
- * Disconnects its `MutationObserver` and clears its timeout immediately on abort.
- */
-export const waitNodeWithSignal = <T extends Element = HTMLElement>(
-  selectorOrFinder: string | (() => T | null | undefined),
-  options?: {
-    timeoutMs?: number;
-    signal?: AbortSignal;
-    root?: ParentNode;
-  }
-): Promise<T | null> => {
+type WaitDomOptions = { timeoutMs?: number; signal?: AbortSignal; root?: ParentNode };
+
+function waitForDom<T>(query: () => T | null, options?: WaitDomOptions): Promise<T | null> {
   const signal = options?.signal;
   const timeoutMs = options?.timeoutMs ?? 10000;
-  const query = (): T | null => {
-    if (typeof selectorOrFinder === "function") {
-      return selectorOrFinder() ?? null;
-    }
-    const root = options?.root ?? (typeof document !== "undefined" ? document : null);
-    if (!root || typeof root.querySelector !== "function") {
-      return null;
-    }
-    return root.querySelector<T>(selectorOrFinder);
-  };
-
   if (signal?.aborted) {
     return Promise.resolve(null);
   }
@@ -297,99 +267,24 @@ export const waitNodeWithSignal = <T extends Element = HTMLElement>(
     }
     check();
   });
-};
+}
 
-/**
- * Abortable DOM node-list waiter bound to an `AbortSignal`.
- */
-export const waitNodeListWithSignal = <T extends Element = HTMLElement>(
-  selector: string,
-  options?: {
-    timeoutMs?: number;
-    signal?: AbortSignal;
-    root?: ParentNode;
-  }
-): Promise<T[] | null> => {
-  const signal = options?.signal;
-  const timeoutMs = options?.timeoutMs ?? 10000;
-  const queryAll = (): T[] => {
+export const waitNodeWithSignal = <T extends Element = HTMLElement>(
+  selectorOrFinder: string | (() => T | null | undefined),
+  options?: WaitDomOptions
+) =>
+  waitForDom(() => {
+    if (typeof selectorOrFinder === "function") return selectorOrFinder() ?? null;
     const root = options?.root ?? (typeof document !== "undefined" ? document : null);
-    if (!root || typeof root.querySelectorAll !== "function") {
-      return [];
-    }
-    return Array.from(root.querySelectorAll<T>(selector));
-  };
+    return root?.querySelector?.<T>(selectorOrFinder) ?? null;
+  }, options);
 
-  if (signal?.aborted) {
-    return Promise.resolve(null);
-  }
-  const existing = queryAll();
-  if (existing.length > 0) {
-    return Promise.resolve(existing);
-  }
-  if (timeoutMs <= 0 || typeof MutationObserver === "undefined" || typeof document === "undefined") {
-    return Promise.resolve(null);
-  }
-
-  return new Promise<T[] | null>((resolve) => {
-    let settled = false;
-    let observer: MutationObserver | null = null;
-    let timerId: ReturnType<typeof setTimeout> | undefined;
-
-    const finish = (value: T[] | null) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      if (timerId !== undefined) {
-        clearTimeout(timerId);
-        timerId = undefined;
-      }
-      if (observer) {
-        observer.disconnect();
-        observer = null;
-      }
-      signal?.removeEventListener("abort", onAbort);
-      resolve(value);
-    };
-
-    const onAbort = () => finish(null);
-    const check = () => {
-      if (settled) {
-        return;
-      }
-      if (signal?.aborted) {
-        finish(null);
-        return;
-      }
-      const found = queryAll();
-      if (found.length > 0) {
-        finish(found);
-      }
-    };
-
-    signal?.addEventListener("abort", onAbort, { once: true });
-    const observeTarget = (options?.root as Node | undefined) ?? document.documentElement ?? document;
-    observer = new MutationObserver(check);
-    try {
-      observer.observe(observeTarget, {
-        childList: true,
-        subtree: true,
-      });
-    } catch {
-      const fallback = queryAll();
-      finish(fallback.length > 0 ? fallback : null);
-      return;
-    }
-    if (Number.isFinite(timeoutMs)) {
-      timerId = setTimeout(() => {
-        const finalMatches = queryAll();
-        finish(finalMatches.length > 0 ? finalMatches : null);
-      }, timeoutMs);
-    }
-    check();
-  });
-};
+export const waitNodeListWithSignal = <T extends Element = HTMLElement>(selector: string, options?: WaitDomOptions) =>
+  waitForDom(() => {
+    const root = options?.root ?? (typeof document !== "undefined" ? document : null);
+    const nodes = root?.querySelectorAll?.<T>(selector);
+    return nodes?.length ? Array.from(nodes) : null;
+  }, options);
 
 /**
  * Abortable DOM-ready helper. Runs synchronously if `document.readyState` is
@@ -729,72 +624,6 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
           entry.cleanups.push(unsubscribe);
           return unsubscribe;
         },
-        async runAsync<T>(
-          task: (signal: AbortSignal) => Promise<T>,
-          onError?: (error: unknown) => void
-        ): Promise<T | undefined> {
-          if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
-            return undefined;
-          }
-          try {
-            return await task(controller.signal);
-          } catch (error) {
-            if (controller.signal.aborted) {
-              return undefined;
-            }
-            entry.lastError = error;
-            if (onError) {
-              onError(error);
-            } else {
-              log.error(`[FeatureRuntime:${runtimeName}] runAsync failed`, {
-                id: entry.id,
-                scope: entry.definition.scope,
-                error,
-              });
-            }
-            return undefined;
-          }
-        },
-        setTimeout(callback: () => void, delayMs: number): FeatureCleanup {
-          if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
-            return () => {};
-          }
-          let cleared = false;
-          const timerId = globalThis.setTimeout(() => {
-            if (cleared || !entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
-              return;
-            }
-            cleared = true;
-            try {
-              callback();
-            } catch (error) {
-              entry.lastError = error;
-              log.error(`[FeatureRuntime:${runtimeName}] setTimeout callback failed`, {
-                id: entry.id,
-                scope: entry.definition.scope,
-                error,
-              });
-            }
-          }, delayMs);
-          const cancel = () => {
-            if (cleared) {
-              return;
-            }
-            cleared = true;
-            clearTimeout(timerId);
-          };
-          entry.cleanups.push(cancel);
-          return cancel;
-        },
-        waitNode<T extends Element = HTMLElement>(
-          selectorOrFinder: string | (() => T | null | undefined),
-          timeoutMs?: number
-        ): Promise<T | null> {
-          return waitNodeWithSignal(selectorOrFinder, {
-            timeoutMs,
-            signal: controller.signal,
-          });
-        },
         onCleanup(fn: FeatureCleanup) {
           if (typeof fn !== "function") {
             return;
@@ -804,17 +633,6 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
             return;
           }
           entry.cleanups.push(fn);
-        },
-        adopt(resource: FeatureSyncCleanupResult) {
-          const list = toCleanupList(resource);
-          if (!list.length) {
-            return;
-          }
-          if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
-            runCleanups(entry, list);
-            return;
-          }
-          entry.cleanups.push(...list);
         },
       };
 
@@ -1455,13 +1273,11 @@ export const defineMenuFeature = <T = any>(options: MenuFeatureOptions<T>): Feat
     reconcileOnRouteChange: options.reconcileOnRouteChange,
     waitDomReady: options.waitDomReady,
     resolveStateKey(input) {
-      const values = readValues(input.settings);
+      let values: unknown[] | undefined;
       let enabled: boolean;
       if (options.isEnabled) {
-        enabled = options.isEnabled({
-          ...input,
-          values,
-        });
+        values = readValues(input.settings);
+        enabled = options.isEnabled({ ...input, values });
       } else if (mode === "or") {
         enabled = keyList.some((key) => input.settings.isEnabled(key, reverse));
       } else {
@@ -1473,6 +1289,7 @@ export const defineMenuFeature = <T = any>(options: MenuFeatureOptions<T>): Feat
       if (!trackValues) {
         return "enabled";
       }
+      values ??= readValues(input.settings);
       return serializeFeatureStateKey(isArrayKey ? values : values[0]);
     },
     mount(ctx) {

@@ -119,7 +119,6 @@ const waitNodeAbortable = async <T extends Element = HTMLElement>(
 };
 
 export const DyChat = {
-  init() {},
   /**
    * 自动续火花
    */

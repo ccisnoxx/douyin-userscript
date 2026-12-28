@@ -216,7 +216,9 @@ export const findPlayerVideoForElement = ($el: Element): HTMLVideoElement | null
 
 const applyRateToPlaybackSetting = ($playbackSetting: Element, numericRate: number, ignoreLive: boolean = false) => {
   const $video = findPlayerVideoForElement($playbackSetting);
-  if ($video && (!ignoreLive || !$video.closest('[data-e2e="feed-live"]'))) {
+  if (ignoreLive && ($video?.closest('[data-e2e="feed-live"]') || $playbackSetting.closest('[data-e2e="feed-live"]')))
+    return false;
+  if ($video && $video.playbackRate !== numericRate) {
     $video.playbackRate = numericRate;
   }
   const $container = utils.getReactInstance($playbackSetting).reactContainer;
@@ -287,6 +289,18 @@ export function objectFit(value: string) {
 		`);
 }
 
+// 控件回调只能说明对应的播放器已更新，页面上可能还有无控件视频。
+const applyRateToVideos = (videos: Iterable<HTMLVideoElement>, rate: number) => {
+  for (const video of videos) {
+    if (video.playbackRate !== rate && !video.closest('[data-e2e="feed-live"]')) video.playbackRate = rate;
+  }
+};
+const applyRateToPage = (rate: VideoPlayerRate) => {
+  const applied = chooseVideoRate(rate, { silent: true, ignoreLive: true });
+  applyRateToVideos($$<HTMLVideoElement>("video"), Number(rate));
+  return applied;
+};
+
 /**
  * 固定倍速
  * @param rate 速度
@@ -303,13 +317,7 @@ export function playbackrate(rate: number | string) {
       () => {
         if (DouYinRouter.isLive()) return;
         if (batch.isFullScan) {
-          applied = Boolean(chooseVideoRate(rateStr, { silent: true, ignoreLive: true }));
-          if (!applied) {
-            $$<HTMLVideoElement>("video").forEach(($video) => {
-              if ($video.closest('[data-e2e="feed-live"]')) return;
-              $video.playbackRate = numericRate;
-            });
-          }
+          applied = applyRateToPage(rateStr);
           return;
         }
         const $playbackSettings = DouYinMutationScheduler.collectElements<HTMLElement>(
@@ -326,12 +334,7 @@ export function playbackrate(rate: number | string) {
             applied = true;
           }
         });
-        $videos.forEach(($video) => {
-          if ($video.closest('[data-e2e="feed-live"]')) return;
-          if ($video.playbackRate !== numericRate) {
-            $video.playbackRate = numericRate;
-          }
-        });
+        applyRateToVideos($videos, numericRate);
       },
       () => ({
         pathname: window.location.pathname,
@@ -381,12 +384,7 @@ export function playbackrate(rate: number | string) {
       stopObserver();
     },
     () => {
-      if (!chooseVideoRate("1", { silent: true, ignoreLive: true })) {
-        $$<HTMLVideoElement>("video").forEach(($video) => {
-          if ($video.closest('[data-e2e="feed-live"]')) return;
-          $video.playbackRate = 1;
-        });
-      }
+      applyRateToPage("1");
     },
   ];
 }

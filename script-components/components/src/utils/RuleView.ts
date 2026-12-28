@@ -85,6 +85,8 @@ type RuleViewOption<T> = {
    * @param data
    */
   updateData: (data: T) => IPromise<void | boolean>;
+  /** 允许并行编辑的管理器在操作后重新读取该行。已删除的记录返回 undefined。 */
+  reloadItem?: (data: T) => IPromise<T | undefined>;
   /**
    * 删除单个规则
    * @param data
@@ -168,8 +170,9 @@ type RuleViewOption<T> = {
     clear?: {
       /** @default true */
       enable?: boolean;
-      /** 清空所有的数据的调用 */
-      callback?: () => void;
+      /** 需要并发保护时，点击和确认均使用本窗口最近完成展示的完整列表。 */
+      isCurrent?: (displayed: T[]) => boolean;
+      callback?: (expected?: T[]) => void | boolean;
     };
     add?: {
       /** @default true */
@@ -191,6 +194,8 @@ type RuleViewOption<T> = {
 };
 
 class RuleView<T> {
+  // 开启清空并发校验的窗口，局部修改也必须用同一版数据更新列表和快照。
+  private readonly refreshByRoot = new WeakMap<ShadowRoot | HTMLElement, () => Promise<void>>();
   option: RuleViewOption<T>;
   constructor(option: RuleViewOption<T>) {
     this.option = option;
@@ -207,6 +212,9 @@ class RuleView<T> {
           rule: number | string;
         }
   ) {
+    const clear = this.option.bottomControls?.clear;
+    let displayed: T[] | undefined;
+    let refreshFiltered: (() => Promise<void>) | undefined;
     const $popsConfirm = pops.confirm({
       title: {
         text: this.option.title,
@@ -313,6 +321,11 @@ class RuleView<T> {
           type: "xiaomi-primary",
           text: `清空所有(${(await this.option.data()).length})`,
           callback: () => {
+            const expected = displayed;
+            if (clear?.isCurrent) {
+              if (!expected) return;
+              if (!clear.isCurrent(expected)) return refreshFiltered?.();
+            }
             const $askDialog = pops.confirm({
               title: {
                 text: "提示",
@@ -326,9 +339,13 @@ class RuleView<T> {
                 ok: {
                   enable: true,
                   callback: async () => {
-                    log.success("清空所有");
-                    if (typeof this.option?.bottomControls?.clear?.callback === "function") {
-                      this.option.bottomControls.clear.callback();
+                    const viewChanged = clear?.isCurrent && expected !== displayed;
+                    if (viewChanged) Qmsg.warning("列表已刷新，请核对后重新确认");
+                    if (viewChanged || clear?.callback?.(expected) === false) {
+                      $askDialog.close();
+                      if (refreshFiltered) await refreshFiltered();
+                      else await this.updateRuleContaienrElement($popsConfirm.$shadowRoot);
+                      return;
                     }
                     const data = await this.option.data();
                     if (data.length) {
@@ -337,8 +354,11 @@ class RuleView<T> {
                     } else {
                       Qmsg.success("清理成功");
                     }
-                    await this.updateDeleteAllBtnText($popsConfirm.$shadowRoot);
-                    this.clearContent($popsConfirm.$shadowRoot);
+                    if (clear?.isCurrent && refreshFiltered) await refreshFiltered();
+                    else {
+                      await this.updateDeleteAllBtnText($popsConfirm.$shadowRoot);
+                      this.clearContent($popsConfirm.$shadowRoot);
+                    }
                     $askDialog.close();
                   },
                 },
@@ -424,7 +444,10 @@ class RuleView<T> {
         const $ruleValueSelected = $ruleValueSelect[$ruleValueSelect.selectedIndex] as HTMLOptionElement;
         ruleValueSelectInfo = Reflect.get($ruleValueSelected, "data-value") as RuleViewSearchRuleValueOption<T>;
       };
+      let renderVersion = 0;
       const execFilter = async (isUpdateSelectData: boolean) => {
+        const version = ++renderVersion;
+        displayed = undefined;
         // 清空旧的
         this.clearContent($popsConfirm.$shadowRoot);
         // 更新选项
@@ -432,6 +455,7 @@ class RuleView<T> {
           updateSelectData();
         }
         const allData = await this.option.data();
+        const snapshot = clear?.isCurrent ? structuredClone(allData) : undefined;
         const filteredData: T[] = [];
         const searchText = DOMUtils.val($searchInput);
         for (let index = 0; index < allData.length; index++) {
@@ -471,8 +495,15 @@ class RuleView<T> {
           filteredData.push(item);
         }
         // 添加新的
-        await this.appendRuleItemElement($popsConfirm.$shadowRoot, filteredData);
+        if (version !== renderVersion) return;
+        await this.appendRuleItemElement($popsConfirm.$shadowRoot, filteredData, () => version === renderVersion);
+        if (snapshot && version === renderVersion) {
+          displayed = snapshot;
+          this.setDeleteBtnText($popsConfirm.$shadowRoot, `清空所有(${snapshot.length})`);
+        }
       };
+      refreshFiltered = () => execFilter(true);
+      if (clear?.isCurrent) this.refreshByRoot.set($popsConfirm.$shadowRoot, refreshFiltered);
       if (typeof filterCallBack === "object" && filterCallBack != null) {
         let externalIndex: number;
         if (typeof filterCallBack.external === "number") {
@@ -536,7 +567,9 @@ class RuleView<T> {
           // 添加规则，关闭时清理掉规则
           await this.option.deleteData(editData!);
         }
-        if (typeof updateDataCallBack === "function") {
+        if (isEdit && this.option.reloadItem && $editRuleItemElement && $parentShadowRoot) {
+          await this.reloadRuleItem(editData, $editRuleItemElement, $parentShadowRoot);
+        } else if (typeof updateDataCallBack === "function") {
           let newData = await this.option.getData(editData!);
           updateDataCallBack(newData);
         }
@@ -583,7 +616,9 @@ class RuleView<T> {
             // 当前是添加规则
             // 给外面的弹窗添加元素
             if ($parentShadowRoot) {
-              await this.appendRuleItemElement($parentShadowRoot, result.data);
+              const refresh = this.refreshByRoot.get($parentShadowRoot);
+              if (refresh) await refresh();
+              else await this.appendRuleItemElement($parentShadowRoot, result.data);
             }
           }
         } else {
@@ -711,6 +746,7 @@ class RuleView<T> {
         }
         $enableSwitchInput.checked = isChecked;
         await this.option.itemControls.enable.callback(data, isChecked);
+        if (this.option.reloadItem) await this.reloadRuleItem(data, $ruleItem, $shadowRoot);
       });
       if (await this.option.itemControls.enable.getEnable(data)) {
         // 开
@@ -753,13 +789,18 @@ class RuleView<T> {
                 const flag = await this.option.itemControls.delete.deleteCallBack(data);
                 if (flag) {
                   Qmsg.success("成功删除该数据");
-                  // 移除该条元素
-                  $ruleItem.remove();
-                  // 更新左下角的删除按钮文字
-                  await this.updateDeleteAllBtnText($shadowRoot);
+                  const refresh = this.refreshByRoot.get($shadowRoot);
+                  if (refresh) await refresh();
+                  else {
+                    $ruleItem.remove();
+                    await this.updateDeleteAllBtnText($shadowRoot);
+                  }
                   $askDialog.close();
                 } else {
-                  Qmsg.error("删除该数据失败");
+                  if (this.option.reloadItem) {
+                    $askDialog.close();
+                    await this.reloadRuleItem(data, $ruleItem, $shadowRoot);
+                  } else Qmsg.error("删除该数据失败");
                 }
               },
             },
@@ -783,7 +824,7 @@ class RuleView<T> {
   /**
    * 添加一个规则元素
    */
-  async appendRuleItemElement($shadowRoot: ShadowRoot | HTMLElement, data: T | T[]) {
+  async appendRuleItemElement($shadowRoot: ShadowRoot | HTMLElement, data: T | T[], isCurrent?: () => boolean) {
     const { $container } = this.parseViewElement($shadowRoot);
     const $ruleItem: HTMLElement[] = [];
     // 添加到页面中
@@ -793,14 +834,17 @@ class RuleView<T> {
       const $item = await this.createRuleItemElement(item, $shadowRoot);
       $ruleItem.push($item);
     }
+    if (isCurrent && !isCurrent()) return [];
     DOMUtils.append($container, $ruleItem);
-    await this.updateDeleteAllBtnText($shadowRoot);
+    if (!this.refreshByRoot.has($shadowRoot)) await this.updateDeleteAllBtnText($shadowRoot);
     return $ruleItem;
   }
   /**
    * 更新弹窗内容的元素
    */
   async updateRuleContaienrElement($shadowRoot: ShadowRoot | HTMLElement) {
+    const refresh = this.refreshByRoot.get($shadowRoot);
+    if (refresh) return refresh();
     this.clearContent($shadowRoot);
     const data = await this.option.data();
     await this.appendRuleItemElement($shadowRoot, data);
@@ -809,7 +853,20 @@ class RuleView<T> {
   /**
    * 更新规则元素
    */
+  private async reloadRuleItem(data: T, item: HTMLDivElement, root: ShadowRoot | HTMLElement) {
+    const refresh = this.refreshByRoot.get(root);
+    if (refresh) return refresh();
+    const current = await this.option.reloadItem!(data);
+    if (current) await this.updateRuleItemElement(current, item, root);
+    else {
+      item.remove();
+      await this.updateDeleteAllBtnText(root);
+    }
+  }
+
   async updateRuleItemElement(data: T, $oldRuleItem: HTMLDivElement, $shadowRoot: ShadowRoot | HTMLElement) {
+    const refresh = this.refreshByRoot.get($shadowRoot);
+    if (refresh) return refresh();
     const $newRuleItem = await this.createRuleItemElement(data, $shadowRoot);
     $oldRuleItem.after($newRuleItem);
     $oldRuleItem.remove();

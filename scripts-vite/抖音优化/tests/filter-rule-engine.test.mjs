@@ -48,6 +48,42 @@ const makeAweme = (overrides = {}) => ({
 });
 
 describe("FilterRuleEngine", () => {
+  it("覆盖规则后，三个旧求值的迟到超时不能熔断同 UUID 新规则", async () => {
+    for (const mode of ["single", "all"]) {
+      const diagnostics = new FilterDiagnosticsStore();
+      const engine = new FilterRuleEngine(new AwemeInfoTransformer(), diagnostics, {
+        customFunctionTimeoutMs: { network: 20 },
+      });
+      const evaluate = (ruleValue) =>
+        engine.checkAwemeInfoIsFilter(
+          [
+            {
+              uuid: "replaced",
+              name: "rule",
+              enable: true,
+              data: {
+                scope: ["all"],
+                ruleName: "desc",
+                isFunctionHandler: true,
+                ruleValue,
+                remarks: "",
+              },
+            },
+          ],
+          makeAweme(),
+          "network",
+          false,
+          "xhr-tab"
+        );
+      const pending = Array.from({ length: 3 }, () => evaluate("return new Promise(()=>{});"));
+      await new Promise((resolve) => setImmediate(resolve));
+      if (mode === "single") engine.invalidateRule("replaced");
+      else engine.invalidateAll();
+      await Promise.all(pending);
+      assert.equal(engine.isRuleDisabled("replaced"), false);
+      assert.equal((await evaluate("return true;")).isFilter, true);
+    }
+  });
   it("supports array ruleName on both main and dynamic options identically across sync and async paths", async () => {
     const diagnostics = new FilterDiagnosticsStore();
     const engine = new FilterRuleEngine(new AwemeInfoTransformer(), diagnostics);
@@ -585,3 +621,422 @@ describe("FilterRuleEngine", () => {
     );
   });
 });
+
+describe("规则执行隔离", () => {
+  const rule = (id, src, scope = "all") => ({
+    enable: true,
+    name: "test",
+    uuid: id,
+    data: { scope: [scope], ruleName: "desc", ruleValue: src, isFunctionHandler: true, remarks: "" },
+  });
+  const get = (e, rules, scope = "xhr-tab", execOptions) =>
+    e.checkAwemeInfoIsFilter(rules, makeAweme(), "network", true, scope, undefined, execOptions);
+  it("AO P2-07 重复 UUID 的会话暂停不能跨记录", async () => {
+    for (const same of [true, false]) {
+      const e = new FilterRuleEngine(new AwemeInfoTransformer(), new FilterDiagnosticsStore(), {
+        customFunctionTimeoutMs: { network: 12 },
+      });
+      const a = rule("one", "return new Promise(()=>{});", "xhr-tab");
+      const b = rule(same ? "one" : "two", "return true;", "xhr-video");
+      for (let i = 0; i < 3; i++) await get(e, [a]);
+      const r = await get(e, [b], "xhr-video");
+      assert.deepEqual(r.matchedFilterRule, [b]);
+      assert.equal(e.getDiagnostics().length, 2);
+    }
+  });
+  it("AO P3-01 不可变执行参数与当前记录", async () => {
+    const e = new FilterRuleEngine(new AwemeInfoTransformer(), new FilterDiagnosticsStore());
+    const a = rule("one", "return true;", "xhr-tab");
+    const b = rule("one", "return true;", "xhr-video");
+    const ran = [];
+    ran.push((await get(e, [a])).matchedFilterRule.length);
+    a.data.ruleValue = "return false;";
+    ran.push((await get(e, [a])).matchedFilterRule.length);
+    ran.push((await get(e, [b], "xhr-video")).matchedFilterRule.length);
+    e.invalidateAll();
+    ran.push((await get(e, [b], "xhr-video")).matchedFilterRule.length);
+    assert.deepEqual(ran, [1, 0, 1, 1]);
+  });
+  it("AL P2-01 三次剩余预算耗尽不熔断正常规则", async (t) => {
+    const r = rule("one", "return new Promise(resolve=>setTimeout(()=>resolve(true),35));");
+    const e = new FilterRuleEngine(new AwemeInfoTransformer(), new FilterDiagnosticsStore());
+    t.mock.method(performance, "now", () => 235);
+    const real = globalThis.setTimeout;
+    t.mock.method(globalThis, "setTimeout", (cb, ms, ...args) => real(cb, ms === 15 ? 0 : ms, ...args));
+    for (let i = 0; i < 3; i++) await get(e, [r], "xhr-tab", { deadlineMs: 250 });
+    assert.equal(e.isRuleDisabled(r.uuid), false);
+    assert.deepEqual((await get(e, [r], "xhr-tab", { deadlineMs: 485 })).matchedFilterRule, [r]);
+  });
+});
+
+for (const mode of ["timeout", "ack", "hit"])
+  it("AO P2-07 旧执行结算按调用时的行归属 " + mode, async (t) => {
+    const e = new FilterRuleEngine(new AwemeInfoTransformer(), new FilterDiagnosticsStore(), {
+      customFunctionTimeoutMs: { network: 25 },
+      disableBrowserWorker: true,
+    });
+    const run = () => e.checkAwemeInfoIsFilter([rule], makeAweme(), "network", false, "xhr-tab");
+    const rule = {
+      enable: true,
+      uuid: "change",
+      name: "old",
+      data: {
+        scope: ["all"],
+        ruleName: "desc",
+        isFunctionHandler: true,
+        ruleValue:
+          mode === "hit"
+            ? "return new Promise(resolve=>setTimeout(resolve,1,true));"
+            : mode === "ack"
+              ? "return new Promise((resolve,reject)=>data.signal.addEventListener('abort',()=>reject(data.signal.reason)));"
+              : "return new Promise(()=>{});",
+        remarks: "",
+      },
+    };
+    const original = structuredClone(rule);
+    const pending = [run(), run(), run()];
+    await Promise.resolve();
+    rule.data.ruleValue = "return true;";
+    rule.name = "new";
+    await Promise.all(pending);
+    assert.equal(e.getDiagnostics(rule), undefined);
+    const diag = e.getDiagnostics(original);
+    if (mode === "hit") assert.equal(diag.hitCount, 3);
+    else {
+      assert.equal(diag.timeoutCount, 3);
+      if (mode === "ack") assert.equal(diag.abortedCount, 3);
+    }
+    assert.equal((await run()).isFilter, true);
+  });
+
+it("AO P2-07 单条件直调期间修改源行不污染新规则", async () => {
+  const engine = new FilterRuleEngine(new AwemeInfoTransformer(), new FilterDiagnosticsStore(), {
+    customFunctionTimeoutMs: { network: 20 },
+    disableBrowserWorker: true,
+  });
+  const rule = {
+    uuid: "single",
+    name: "original",
+    enable: true,
+    data: {
+      scope: ["all"],
+      isFunctionHandler: true,
+      ruleName: "desc",
+      ruleValue: "return new Promise(()=>{});",
+      remarks: "",
+    },
+  };
+  const original = structuredClone(rule);
+  const pending = engine.checkFilterWithRule(
+    {
+      rule,
+      ruleKey: "desc",
+      ruleValue: rule.data.ruleValue,
+      videoInfoValue: "hello",
+      awemeInfo: makeAweme(),
+      transformAwemeInfo: { awemeId: "1", desc: "hello" },
+    },
+    rule.data
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  rule.data.ruleValue = "return false;";
+  await pending;
+  assert.equal(engine.getDiagnostics(rule), undefined);
+  assert.equal(engine.getDiagnostics(original).timeoutCount, 1);
+});
+
+for (const asyncRule of [false, true])
+  it("AO P3-01 无版本计划编译后原位改动不会改写命中记录 " + asyncRule, async () => {
+    const engine = new FilterRuleEngine(new AwemeInfoTransformer(), new FilterDiagnosticsStore());
+    const rule = {
+      uuid: "stable",
+      name: "original",
+      enable: true,
+      data: {
+        scope: ["all"],
+        isFunctionHandler: asyncRule,
+        ruleName: "desc",
+        ruleValue: asyncRule ? "return true;" : "普通",
+        remarks: "",
+      },
+    };
+    const original = structuredClone(rule);
+    const plan = engine.compileRulePlan([rule]);
+    rule.data.ruleValue = asyncRule ? "return false;" : "不存在";
+    const result = await engine.evaluateAwemeWithPlan(plan, makeAweme(), "network");
+    assert.deepEqual(result.matchedFilterRule, original);
+    assert.equal(engine.getDiagnostics(original).hitCount, 1);
+    assert.equal(engine.getDiagnostics(rule), undefined);
+  });
+
+it("AM P2-02 规则启动期间外部中止原因无法读取栈时仍接收迟到拒绝", async () => {
+  const engine = new FilterRuleEngine(new AwemeInfoTransformer(), new FilterDiagnosticsStore(), {
+    disableBrowserWorker: true,
+  });
+  const rule = {
+    uuid: "aborting",
+    name: "aborting",
+    enable: true,
+    data: {
+      scope: ["all"],
+      isFunctionHandler: true,
+      ruleName: "desc",
+      ruleValue: "throw new Error('late failure');",
+      remarks: "",
+    },
+  };
+  const ctrl = new AbortController();
+  const error = Object.defineProperty(new Error("cancel"), "stack", {
+    get() {
+      throw new Error("stack unavailable");
+    },
+  });
+  const pending = engine.checkAwemeInfoIsFilter([rule], makeAweme(), "network", false, "xhr-tab", undefined, {
+    signal: ctrl.signal,
+  });
+  ctrl.abort(error);
+  await pending;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(engine.getDiagnostics(rule).abortedCount, 1);
+  assert.equal(engine.getDiagnostics(rule).lastError, undefined);
+});
+
+for (const mode of [
+  "clear",
+  "invalidate",
+  "external",
+  "external-plain",
+  "external-early",
+  "timeout",
+  "budget",
+  "late-reset",
+])
+  it(
+    (["clear", "invalidate", "late-reset"].includes(mode) ? "AV P3-01 诊断重置 " : "AV P3-02 单次中止 ") + mode,
+    async () => {
+      const diagnostics = new FilterDiagnosticsStore(),
+        engine = new FilterRuleEngine(new AwemeInfoTransformer(), diagnostics, {
+          disableBrowserWorker: true,
+          customFunctionTimeoutMs: { network: 45 },
+        });
+      const rule = {
+        uuid: mode,
+        name: mode,
+        enable: true,
+        data: {
+          scope: ["all"],
+          ruleName: "desc",
+          isFunctionHandler: true,
+          remarks: "",
+          ruleValue:
+            mode === "external-plain"
+              ? "return new Promise(()=>{});"
+              : "return new Promise((resolve,reject)=>{data.signal.addEventListener('abort',()=>{ const e=new Error('stop'); e.name='AbortError'; reject(e); });});",
+        },
+      };
+      const ctrl = new AbortController(),
+        budget = { expired: false };
+      const evalRule = () =>
+        engine.checkAwemeInfoIsFilter([rule], makeAweme(), "network", false, "xhr-tab", undefined, {
+          signal: ctrl.signal,
+          ...(mode === "budget" ? { deadlineMs: performance.now() + 20, budget } : {}),
+        });
+      const p = Promise.all(Array.from({ length: ["clear", "invalidate"].includes(mode) ? 3 : 1 }, evalRule));
+      if (mode === "external-early") ctrl.abort();
+      await new Promise((r) => setImmediate(r));
+      if (mode === "clear") engine.clearDiagnostics();
+      if (mode === "invalidate") engine.invalidateAll();
+      if (mode.startsWith("external") || mode === "late-reset") ctrl.abort();
+      if (mode === "late-reset") engine.clearDiagnostics();
+      await p;
+      await new Promise((r) => setImmediate(r));
+      const d = engine.getDiagnostics(rule);
+      if (["clear", "invalidate", "late-reset"].includes(mode)) {
+        assert.equal(d, undefined);
+        assert.equal(engine.isRuleDisabled(rule), false);
+        return;
+      }
+      assert.equal(d?.abortedCount, 1);
+      assert.equal(d?.timeoutCount, mode === "timeout" ? 1 : undefined);
+      assert.equal(budget.expired, mode === "budget");
+    }
+  );
+for (const mode of ["cancel", "deadline", "queued-cancel", "queued-invalidate", "normal"])
+  it("AT P2-09 调用前失效不再启动 " + mode, async (t) => {
+    const engine = new FilterRuleEngine(new AwemeInfoTransformer(), new FilterDiagnosticsStore(), {
+      disableBrowserWorker: true,
+    });
+    const rule = {
+      uuid: mode,
+      name: mode,
+      enable: true,
+      data: {
+        scope: ["all"],
+        ruleName: "desc",
+        isFunctionHandler: true,
+        remarks: "",
+        ruleValue: "setTimeout(()=>{},6363,data.signal.aborted);return true;",
+      },
+    };
+    const ctrl = new AbortController(),
+      budget = { expired: false },
+      events = [];
+    const real = globalThis.setTimeout;
+    let time = 0;
+    t.mock.method(performance, "now", () => time);
+    t.mock.method(globalThis, "setTimeout", (fn, n, ...args) => {
+      if (n === 6363) {
+        events.push(args[0]);
+        return 0;
+      }
+      return real(fn, n, ...args);
+    });
+    const p = engine.checkAwemeInfoIsFilter([rule], makeAweme(), "network", false, "xhr-tab", undefined, {
+      signal: ctrl.signal,
+      budget,
+      deadlineMs: 250,
+    });
+    if (mode === "cancel") ctrl.abort();
+    if (mode === "deadline") time = 251;
+    if (mode === "queued-cancel") queueMicrotask(() => ctrl.abort());
+    if (mode === "queued-invalidate") queueMicrotask(() => engine.invalidateRule(mode));
+    const r = await p;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(events, mode === "normal" ? [false] : []);
+    assert.equal(r.isFilter, mode === "normal");
+    assert.equal(budget.expired, mode === "deadline");
+  });
+
+it("AV P3-02 函数超时清理时同步取消外层只确认一次", async (t) => {
+  const engine = new FilterRuleEngine(new AwemeInfoTransformer(), new FilterDiagnosticsStore(), {
+    disableBrowserWorker: true,
+    customFunctionTimeoutMs: { network: 35 },
+  });
+  const rule = {
+    uuid: "reentrant",
+    name: "reentrant",
+    enable: true,
+    data: {
+      scope: ["all"],
+      ruleName: "desc",
+      isFunctionHandler: true,
+      remarks: "",
+      ruleValue: "return new Promise((resolve,reject)=>{setTimeout(()=>{},6655,data.signal,reject);});",
+    },
+  };
+  const ctrl = new AbortController(),
+    real = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (fn, n, ...args) => {
+    if (n !== 6655) return real(fn, n, ...args);
+    const [signal, reject] = args;
+    signal.addEventListener(
+      "abort",
+      () => {
+        ctrl.abort();
+        reject(signal.reason);
+      },
+      { once: true }
+    );
+    return 0;
+  });
+  await engine.checkAwemeInfoIsFilter([rule], makeAweme(), "network", false, "xhr-tab", undefined, {
+    signal: ctrl.signal,
+  });
+  assert.equal(ctrl.signal.aborted, true);
+  const d = engine.getDiagnostics(rule);
+  assert.equal(d?.abortedCount, 1);
+  assert.equal(d?.timeoutCount, 1);
+});
+
+for (const lag of [0, 9, 11])
+  for (const spawn of [true, false])
+    it("BD P3-01 初始化开销 " + lag + " " + spawn, async (t) => {
+      let now = 0,
+        delivered = 0,
+        closed = 0;
+      const timeouts = [];
+      t.mock.method(performance, "now", () => now);
+      const orig = globalThis.setTimeout;
+      t.mock.method(globalThis, "setTimeout", (cb, n, ...a) => {
+        timeouts.push(n);
+        return orig(cb, n, ...a);
+      });
+      const engine = new FilterRuleEngine(new AwemeInfoTransformer(), new FilterDiagnosticsStore(), {
+        sandboxWorkerFactory() {
+          now += lag;
+          if (!spawn) return null;
+          return {
+            postMessage() {
+              delivered++;
+            },
+            terminate() {
+              closed++;
+            },
+          };
+        },
+      });
+      const rule = {
+        uuid: "r",
+        name: "r",
+        enable: true,
+        data: {
+          scope: ["all"],
+          ruleName: "desc",
+          isFunctionHandler: true,
+          remarks: "",
+          ruleValue: "return new Promise(()=>{});",
+        },
+      };
+      const budget = { expired: false };
+      await engine.checkAwemeInfoIsFilter([rule], makeAweme(), "network", false, "xhr-tab", undefined, {
+        deadlineMs: 10,
+        budget,
+      });
+      assert.deepEqual(
+        { delivered, closed, timeouts, expired: budget.expired },
+        {
+          delivered: spawn && lag < 10 ? 1 : 0,
+          closed: spawn ? 1 : 0,
+          timeouts: lag < 10 ? [10 - lag] : [],
+          expired: true,
+        }
+      );
+    });
+
+for (const lag of [1, 11])
+  for (const cancel of [true, false])
+    it("BK P3-02 外部取消与预算 " + lag + " " + cancel, async (t) => {
+      let now = 0;
+      const timers = [];
+      const orig = globalThis.setTimeout;
+      t.mock.method(performance, "now", () => now);
+      t.mock.method(globalThis, "setTimeout", (fn, ms, ...a) => {
+        timers.push(ms);
+        return orig(fn, ms, ...a);
+      });
+      const engine = new FilterRuleEngine(new AwemeInfoTransformer(), new FilterDiagnosticsStore(), {
+        disableBrowserWorker: true,
+      });
+      const rule = {
+        uuid: "r",
+        name: "r",
+        enable: true,
+        data: { scope: ["all"], ruleName: "desc", isFunctionHandler: true, remarks: "", ruleValue: "return true;" },
+      };
+      const ctrl = new AbortController(),
+        budget = { expired: false };
+      const res = engine.checkAwemeInfoIsFilter([rule], makeAweme(), "network", false, "xhr-tab", undefined, {
+        signal: ctrl.signal,
+        deadlineMs: 10,
+        budget,
+      });
+      now = 1;
+      if (cancel) ctrl.abort();
+      now = lag;
+      const result = await res;
+      assert.equal(result.isFilter, !cancel && lag === 1);
+      assert.equal(engine.getDiagnostics(rule)?.abortedCount ?? 0, cancel ? 1 : 0);
+      assert.equal(engine.getDiagnostics(rule)?.timeoutCount ?? 0, 0);
+      if (cancel || lag > 10) assert.deepEqual(timers, []);
+      if (!cancel) assert.equal(budget.expired, lag > 10);
+    });
