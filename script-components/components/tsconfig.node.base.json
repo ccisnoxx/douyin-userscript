@@ -1,9 +1,11 @@
 {
   "compilerOptions": {
     "composite": true,
+    "tsBuildInfoFile": "${configDir}/node_modules/.cache/tsconfig.node.tsbuildinfo",
     "module": "ESNext",
     "target": "ESNext",
     "moduleResolution": "bundler",
+    "skipLibCheck": true,
     "allowSyntheticDefaultImports": true,
     "rootDir": "./../../"
   }

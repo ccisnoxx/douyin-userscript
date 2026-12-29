@@ -87,7 +87,7 @@
 # 安装锁定依赖
 pnpm install --frozen-lockfile
 
-# 运行全套本地质量检查（格式化检查 + TypeScript 和 Vue 类型检查 + 全部回归测试）
+# 运行全套本地质量检查（格式、业务源码与构建配置类型、全部回归测试）
 pnpm --filter douyin run check
 
 # 单独运行类型检查 / 回归测试 / 开发调试
@@ -106,7 +106,7 @@ pnpm --filter douyin run build
 [.github/workflows/douyin-check.yml](.github/workflows/douyin-check.yml) 在每次推送或 PR 时并行执行四项独立门禁，并由汇总任务 `check` 把关：
 
 - `format`：`scripts-vite/抖音优化` 与整个 `script-components/components` 的 `oxfmt` 格式校验
-- `typecheck`：`tsc --noEmit` 与 `vue-tsc --noEmit` 严格类型检查
+- `typecheck`：用 `tsc` 和 `vue-tsc` 检查业务源码，再用 `tsc --noEmit -p tsconfig.node.json` 检查脚本及共享 Vite 配置和 `vite.utils.ts`。Node 配置跳过声明文件内部检查，避免未使用的构建工具类型阻塞 CI。
 - `test`：`node --test tests/*.test.mjs` 全量回归测试与架构守卫
 - `build`：Vite 生产构建校验
 
