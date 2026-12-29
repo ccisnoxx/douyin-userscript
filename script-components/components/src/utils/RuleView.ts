@@ -138,7 +138,7 @@ type RuleViewOption<T> = {
       /**
        * 当提交表单时触发的回调函数
        */
-      onsubmit/**
+      onsubmit /**
        * @param event
        * @param isEdit 是否是编辑状态
        * @returns

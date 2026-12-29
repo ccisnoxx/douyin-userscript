@@ -419,15 +419,13 @@ class RuleSubscribe<
           return;
         }
         const demoFirst: RuleSubscribeOption<T> = data[0];
-        if (
-          !(
-            typeof demoFirst.data === "object" &&
-            demoFirst.data != null &&
-            typeof demoFirst.subscribeData === "object" &&
-            demoFirst.subscribeData != null &&
-            typeof demoFirst.uuid === "string"
-          )
-        ) {
+        if (!(
+          typeof demoFirst.data === "object" &&
+          demoFirst.data != null &&
+          typeof demoFirst.subscribeData === "object" &&
+          demoFirst.subscribeData != null &&
+          typeof demoFirst.uuid === "string"
+        )) {
           Qmsg.error("导入失败，解析的格式不符合", {
             consoleLogContent: true,
           });

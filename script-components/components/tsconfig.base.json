@@ -16,7 +16,6 @@
     "allowJs": true,
     "checkJs": true,
     "allowSyntheticDefaultImports": true,
-    "importsNotUsedAsValues": "remove",
     "sourceMap": false,
     "typeRoots": ["types"],
     "rootDir": "./../../"

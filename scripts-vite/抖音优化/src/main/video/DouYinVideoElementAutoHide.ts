@@ -305,12 +305,10 @@ export const DouYinVideoElementAutoHide = (
         targets.add($el);
       }
     });
-    return (
-      Array.from(targets)
-        .filter(($el) => $el.matches(uninjectedSelector))
-        // 与原 querySelectorAll 的父容器优先顺序一致，保留嵌套元素去重行为。
-        .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
-    );
+    return Array.from(targets)
+      .filter(($el) => $el.matches(uninjectedSelector))
+      // 与原 querySelectorAll 的父容器优先顺序一致，保留嵌套元素去重行为。
+      .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
   };
   const scanAutoHideElements = (batch: DouYinMutationBatch) => {
     let candidateCount = 0;

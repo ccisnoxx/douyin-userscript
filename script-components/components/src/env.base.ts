@@ -8,7 +8,6 @@ import {
   GM_setValue,
   GM_unregisterMenuCommand,
   GM_xmlhttpRequest,
-  monkeyWindow,
   unsafeWindow,
 } from "ViteGM";
 import Qmsg from "qmsg";
@@ -22,7 +21,7 @@ import { CommonUtil } from "./utils/CommonUtil";
 const utils = Utils.noConflict();
 const domUtils = DOMUtils.noConflict();
 const __pops__ = pops;
-const log = new utils.Log(GM_info, unsafeWindow.console || monkeyWindow.console);
+const log = new utils.Log(GM_info, unsafeWindow.console || globalThis.console);
 /**
  * 脚本名
  */

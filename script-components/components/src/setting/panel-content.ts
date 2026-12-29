@@ -490,7 +490,8 @@ const PanelContent = {
      * 单击 - 打开脚本反馈页面
      */
     const click_callback = () => {
-      let supportURL = GM_info?.script?.supportURL || GM_info?.script?.namespace;
+      const script = GM_info?.script;
+      const supportURL = (script && "supportURL" in script && script.supportURL) || script?.namespace;
       if (typeof supportURL === "string" && utils.isNotNull(supportURL)) {
         window.open(supportURL, "_blank");
       }

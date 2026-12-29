@@ -25,19 +25,6 @@ const userConfig = await GenerateUserConfig({
         // ViewerCSS: `https://fastly.jsdelivr.net/npm/viewerjs@${pkg.dependencies["viewerjs"]}/dist/viewer.min.css`,
       },
     },
-    build: {
-      // import库的文件映射
-      externalGlobals: {
-        // viewerjs: cdn.jsdelivrFastly("Viewer", "dist/viewer.min.js"),
-      },
-      // import资源文件的映射
-      externalResource: {
-        // "viewerjs/dist/viewer.css": cdn.jsdelivrFastly(
-        // 	"Viewer",
-        // 	"dist/viewer.min.css"
-        // ),
-      },
-    },
   },
 });
 

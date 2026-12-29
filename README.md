@@ -79,13 +79,15 @@
 
 ## 本地开发与校验
 
-环境要求：Node.js `>= 22.13.0`、pnpm `10.17.1`（已通过 `packageManager` 声明，可配合 Corepack 使用）。
+环境要求：Node.js `>= 22.19.0`、pnpm `12.31.0`（已通过 `packageManager` 声明，可配合 Corepack 使用）。
+
+项目使用 TypeScript 7。由于 `vue-tsc` 仍需 `typescript/lib/tsc`，脚本包单独使用 `@typescript/typescript6` 兼容包运行 Vue 类型检查。
 
 ```bash
 # 安装锁定依赖
 pnpm install --frozen-lockfile
 
-# 运行全套本地质量检查（格式化检查 + vue-tsc 类型检查 + 全部回归测试）
+# 运行全套本地质量检查（格式化检查 + TypeScript 和 Vue 类型检查 + 全部回归测试）
 pnpm --filter douyin run check
 
 # 单独运行类型检查 / 回归测试 / 开发调试
@@ -104,7 +106,7 @@ pnpm --filter douyin run build
 [.github/workflows/douyin-check.yml](.github/workflows/douyin-check.yml) 在每次推送或 PR 时并行执行四项独立门禁，并由汇总任务 `check` 把关：
 
 - `format`：`scripts-vite/抖音优化` 与整个 `script-components/components` 的 `oxfmt` 格式校验
-- `typecheck`：`vue-tsc --noEmit` 严格类型检查
+- `typecheck`：`tsc --noEmit` 与 `vue-tsc --noEmit` 严格类型检查
 - `test`：`node --test tests/*.test.mjs` 全量回归测试与架构守卫
 - `build`：Vite 生产构建校验
 

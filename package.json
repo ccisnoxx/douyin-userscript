@@ -17,33 +17,32 @@
     "update": "pnpm update --latest"
   },
   "dependencies": {
-    "@whitesev/domutils": "^2.0.8",
-    "@whitesev/pops": "^4.2.8",
-    "@whitesev/utils": "^2.12.2",
-    "qmsg": "^1.7.2",
-    "vue": "^3.5.38"
+    "@whitesev/domutils": "^2.0.12",
+    "@whitesev/pops": "^4.2.11",
+    "@whitesev/utils": "^2.15.4",
+    "qmsg": "^1.7.4",
+    "vue": "^3.5.48"
   },
   "devDependencies": {
     "@element-plus/icons-vue": "^2.3.2",
-    "@types/node": "^26.0.0",
-    "@vitejs/plugin-vue": "^6.0.7",
-    "oxfmt": "^0.55.0",
+    "@types/node": "^26.6.12",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "oxfmt": "^0.85.0",
     "picocolors": "^1.1.1",
-    "simple-git": "^3.36.0",
-    "typescript": "^6.0.3",
-    "unplugin-auto-import": "^21.0.0",
-    "unplugin-icons": "^23.0.1",
+    "simple-git": "^4.3.0",
+    "typescript": "^7.1.2",
+    "unplugin-auto-import": "^21.1.0",
+    "unplugin-icons": "^24.0.1",
     "unplugin-vue-components": "^32.1.0",
-    "vite": "^8.0.16",
+    "vite": "^8.4.6",
     "vite-plugin-env-command": "^1.0.8",
     "vite-plugin-mkcert": "^2.1.0",
-    "vite-plugin-monkey": "^8.0.6",
-    "vue-tsc": "^3.3.5"
+    "vite-plugin-monkey": "^9.0.1"
   },
-  "packageManager": "pnpm@10.17.1",
+  "packageManager": "pnpm@12.31.0",
   "engines": {
-    "node": ">=22.13.0",
+    "node": ">=22.19.0",
     "npm": ">=10.9.2",
-    "pnpm": ">=10.17.1"
+    "pnpm": ">=12.31.0"
   }
 }

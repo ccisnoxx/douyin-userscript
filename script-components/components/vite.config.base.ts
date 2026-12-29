@@ -9,7 +9,7 @@ import { ElementPlusResolver } from "unplugin-vue-components/resolvers";
 import Components from "unplugin-vue-components/vite";
 import { type Plugin, type UserConfig } from "vite";
 import mkcert from "vite-plugin-mkcert";
-import monkey, { cdn, type MonkeyOption as __MonkeyOption__ } from "vite-plugin-monkey";
+import monkey, { npmCdn, type MonkeyOptions } from "vite-plugin-monkey";
 import { currentGitHubRepoInfo, ViteUtils, viteUtils } from "../../vite.utils";
 import { simpleGit } from "simple-git";
 import { getCommandArgv } from "vite-plugin-env-command";
@@ -29,7 +29,7 @@ type SuperMonkeyOption = {
    * @default false
    */
   disableExternalGlobals?: boolean;
-  build: {
+  build?: {
     /**
      * 本地化的meta文件
      *
@@ -60,7 +60,7 @@ type SuperMonkeyOption = {
   };
   userscript: {
     /**
-     * 其它脚本管理器的权限Api（请手动添加需要申请的权限，目前暂未适配autoGrant=true）
+     * 其它脚本管理器的扩展权限，保留插件自动推导的 GM 权限
      */
     otherGrant?: IArray<
       | "GM.ChromeXt"
@@ -143,8 +143,7 @@ const UserScriptUtils = {
     callback?: /**     * @param data 本次解析的数据
      * @returns
      * + false 本次解析的结果不生效
-     */
-    (data: ParseMetaItemInfo) => void | boolean
+     */ (data: ParseMetaItemInfo) => void | boolean
   ): void | {
     userScriptMetaEndIndex: number;
     totalCollect: Record<string, string | string[]>;
@@ -212,7 +211,7 @@ const GenerateUserConfig = async (option: {
   /**
    * 油猴配置
    */
-  monkeyOption: Partial<__MonkeyOption__> & SuperMonkeyOption;
+  monkeyOption: Partial<MonkeyOptions> & SuperMonkeyOption;
   /**
    * vite配置
    */
@@ -318,7 +317,7 @@ const GenerateUserConfig = async (option: {
     }
   }
 
-  const disableExternalGlobals = option.monkeyOption.disableExternalGlobals ?? false;
+  const { build, isVueProject, disableExternalGlobals = false, userscript, ...pluginOptions } = option.monkeyOption;
 
   /**
    * cdn是提供给vite-plugin-monkey的配置
@@ -333,22 +332,37 @@ const GenerateUserConfig = async (option: {
       ? {}
       : {
           "@whitesev/utils": {
-            cdn: cdn.jsdelivrFastly("Utils", isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js"),
+            cdn: npmCdn.jsdelivrFastly({
+              name: "Utils",
+              path: isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js",
+            }),
           },
           "@whitesev/domutils": {
-            cdn: cdn.jsdelivrFastly("DOMUtils", isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js"),
+            cdn: npmCdn.jsdelivrFastly({
+              name: "DOMUtils",
+              path: isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js",
+            }),
           },
           "@whitesev/pops": {
-            cdn: cdn.jsdelivrFastly("pops", isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js"),
+            cdn: npmCdn.jsdelivrFastly({
+              name: "pops",
+              path: isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js",
+            }),
           },
           "@whitesev/data-paging": {
-            cdn: cdn.jsdelivrFastly("DataPaging", isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js"),
+            cdn: npmCdn.jsdelivrFastly({
+              name: "DataPaging",
+              path: isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js",
+            }),
           },
           qmsg: {
-            cdn: cdn.jsdelivrFastly("Qmsg", isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js"),
+            cdn: npmCdn.jsdelivrFastly({
+              name: "Qmsg",
+              path: isMinify ? "dist/index.umd.min.js" : "dist/index.umd.js",
+            }),
           },
           viewerjs: {
-            cdn: cdn.jsdelivrFastly("Viewer", isMinify ? "dist/viewer.min.js" : "dist/viewer.js"),
+            cdn: npmCdn.jsdelivrFastly({ name: "Viewer", path: isMinify ? "dist/viewer.min.js" : "dist/viewer.js" }),
           },
         };
   /**
@@ -376,7 +390,7 @@ const GenerateUserConfig = async (option: {
   /**
    * 默认配置
    */
-  let defaultMonkeyOption: __MonkeyOption__ = {
+  let defaultMonkeyOption: MonkeyOptions = {
     /**
      * 脚本入口文件
      * @link file://./src/entrance.ts
@@ -397,69 +411,46 @@ const GenerateUserConfig = async (option: {
       // GM_xmlhttpRequest允许访问的域
       connect: [],
     },
-    clientAlias: "ViteGM",
-    server: {
-      // 把GM api 挂载到unsafeWindow上
-      mountGmApi: true,
-      // dev时浏览器自动访问地址从而触发脚本管理器安装本脚本
-      open: false,
-    },
-    build: {
-      // 输出.meta.js
-      metaFileName: true,
-      // 自动申请权限，可以不用填上面的grant
-      autoGrant: true,
-      // 通过import导入库文件的cdn映射
-      externalGlobals: Object.assign(
-        {},
-        await (async () => {
-          const result = {};
-          for (const [key, value] of Object.entries(externalRequireConfig)) {
-            if ("cdn" in value) {
-              const libName = value.importName ?? key;
-              Reflect.set(result, libName, await value.cdn);
-            }
-          }
-          return result;
-        })()
-      ),
-      // 通过import导入资源文件的cdn映射
-      externalResource: Object.assign({}),
-      cssSideEffects: (cssText: string) => {
-        function addStyle(cssText: string) {
+    metaFile: true,
+    // 本地调试入口由下方 writeBundle 统一生成，避免 watch 模式再输出一份。
+    localFile: false,
+    externalGlobals: Object.fromEntries(
+      Object.entries(externalRequireConfig).map(([key, value]) => [value.importName ?? key, value.cdn])
+    ),
+    cssInject: (cssText: string) => {
+      function addStyle(cssText: string) {
+        // @ts-ignore
+        if (typeof GM_addStyle == "function") {
           // @ts-ignore
-          if (typeof GM_addStyle == "function") {
-            // @ts-ignore
-            return GM_addStyle(cssText);
-          }
-          const $css = document.createElement("style");
-          $css.setAttribute("type", "text/css");
-          $css.setAttribute("data-type", "gm-css");
-          // @ts-ignore
-          if (globalThis.trustedTypes) {
-            // @ts-ignore
-            const policy = globalThis.trustedTypes.createPolicy("safe-innerHTML", {
-              createHTML: (html: string) => html,
-            });
-            $css.innerHTML = policy.createHTML(cssText);
-          } else {
-            $css.innerHTML = cssText;
-          }
-          (document.head || document.documentElement).appendChild($css);
-          return $css;
+          return GM_addStyle(cssText);
         }
-        addStyle(cssText);
-      },
+        const $css = document.createElement("style");
+        $css.setAttribute("type", "text/css");
+        $css.setAttribute("data-type", "gm-css");
+        // @ts-ignore
+        if (globalThis.trustedTypes) {
+          // @ts-ignore
+          const policy = globalThis.trustedTypes.createPolicy("safe-innerHTML", {
+            createHTML: (html: string) => html,
+          });
+          $css.innerHTML = policy.createHTML(cssText);
+        } else {
+          $css.innerHTML = cssText;
+        }
+        (document.head || document.documentElement).appendChild($css);
+        return $css;
+      }
+      addStyle(cssText);
     },
   };
   /**
    * 默认自定义配置
    */
-  const defaultSuperMonkeyOption: Required<SuperMonkeyOption> = {
-    isVueProject: option.monkeyOption.isVueProject ?? false,
-    disableExternalGlobals: option.monkeyOption.disableExternalGlobals ?? false,
+  const defaultSuperMonkeyOption: Required<Omit<SuperMonkeyOption, "userscript">> = {
+    isVueProject: isVueProject ?? false,
+    disableExternalGlobals,
     build: {
-      metaLocalFileName: option.monkeyOption?.build?.metaLocalFileName ?? true,
+      metaLocalFileName: build?.metaLocalFileName ?? true,
       // 本地映射
       externalLocalRequire: Object.assign(
         {},
@@ -473,7 +464,7 @@ const GenerateUserConfig = async (option: {
           }
           return result;
         })(),
-        option.monkeyOption?.build?.externalLocalRequire ?? {}
+        build?.externalLocalRequire ?? {}
       ),
       externalLocalResouce: Object.assign(
         {},
@@ -486,27 +477,12 @@ const GenerateUserConfig = async (option: {
           }
           return result;
         })(),
-        option.monkeyOption?.build?.externalLocalResouce ?? {}
+        build?.externalLocalResouce ?? {}
       ),
     },
-    userscript: {
-      otherGrant: option.monkeyOption?.userscript?.otherGrant ?? [],
-    },
   };
-  /* -------------以下配置不需要动------------- */
-  /* -------------以下配置不需要动------------- */
-  /* -------------以下配置不需要动------------- */
-  if (defaultSuperMonkeyOption.disableExternalGlobals) {
-    Reflect.deleteProperty(defaultMonkeyOption, "disableExternalGlobals");
-    delete option.monkeyOption.disableExternalGlobals;
-    if (
-      typeof defaultMonkeyOption.build?.externalGlobals === "object" &&
-      defaultMonkeyOption.build.externalGlobals != null
-    ) {
-      defaultMonkeyOption.build!.externalGlobals = {};
-    }
-  }
-  defaultMonkeyOption = viteUtils.assign(defaultMonkeyOption, option.monkeyOption, true);
+  const { otherGrant, ...metadata } = userscript;
+  defaultMonkeyOption = viteUtils.assign(defaultMonkeyOption, { ...pluginOptions, userscript: metadata }, true);
   process.on("exit", () => {
     try {
       const dir = option.__dirname; // 当前目录
@@ -535,6 +511,8 @@ const GenerateUserConfig = async (option: {
     plugins: [mkcert()],
     resolve: {
       alias: {
+        // vite-plugin-monkey 9 的 GM 模块固定为 "$"。
+        ViteGM: "$",
         "@": inheritUtils.getAbsolutePath("./src"),
         "@components": baseUtils.getAbsolutePath("./src"),
       },
@@ -648,7 +626,7 @@ const GenerateUserConfig = async (option: {
     );
 
     // 添加vue的油猴配置
-    const VueMonkeyOption: Partial<__MonkeyOption__> = {
+    const VueMonkeyOption: Partial<MonkeyOptions> = {
       userscript: {
         resource: {
           /**
@@ -661,29 +639,29 @@ const GenerateUserConfig = async (option: {
           }/dist/index.min.css`,
         },
       },
-      build: {
-        externalResource: {
-          "element-plus/dist/index.css": (pkg) =>
-            `https://fastly.jsdelivr.net/npm/${pkg.name}@${pkg.version}}/dist/index.css`,
-        },
-        externalGlobals: {
-          vue: cdn.jsdelivrFastly("Vue", "dist/vue.global.prod.js"),
-          "vue-demi": cdn.jsdelivrFastly("VueDemi", "lib/index.iife.min.js"),
-          pinia: cdn.jsdelivrFastly("Pinia", "dist/pinia.iife.prod.js"),
-          "vue-router": cdn.jsdelivrFastly("VueRouter", "dist/vue-router.global.js"),
-          "element-plus": cdn.jsdelivrFastly("ElementPlus", isMinify ? "dist/index.full.min.js" : "dist/index.full.js"),
-          "@element-plus/icons-vue": cdn.jsdelivrFastly("ElementPlusIconsVue", "dist/index.iife.min.js"),
-        },
+      externalResources: {
+        "element-plus/dist/index.css": npmCdn.jsdelivrFastly({ path: "dist/index.css", loader: "css" }),
+      },
+      externalGlobals: {
+        vue: npmCdn.jsdelivrFastly({ name: "Vue", path: "dist/vue.global.prod.js" }),
+        "vue-demi": npmCdn.jsdelivrFastly({ name: "VueDemi", path: "lib/index.iife.min.js" }),
+        pinia: npmCdn.jsdelivrFastly({ name: "Pinia", path: "dist/pinia.iife.prod.js" }),
+        "vue-router": npmCdn.jsdelivrFastly({ name: "VueRouter", path: "dist/vue-router.global.js" }),
+        "element-plus": npmCdn.jsdelivrFastly({
+          name: "ElementPlus",
+          path: isMinify ? "dist/index.full.min.js" : "dist/index.full.js",
+        }),
+        "@element-plus/icons-vue": npmCdn.jsdelivrFastly({
+          name: "ElementPlusIconsVue",
+          path: "dist/index.iife.min.js",
+        }),
       },
     };
     defaultMonkeyOption = viteUtils.assign(defaultMonkeyOption, VueMonkeyOption, true);
   }
 
-  if (
-    defaultSuperMonkeyOption.disableExternalGlobals &&
-    typeof defaultMonkeyOption.build?.externalGlobals === "object"
-  ) {
-    defaultMonkeyOption.build.externalGlobals = {};
+  if (defaultSuperMonkeyOption.disableExternalGlobals && typeof defaultMonkeyOption.externalGlobals === "object") {
+    defaultMonkeyOption.externalGlobals = {};
   }
 
   // 添加油猴插件
@@ -691,22 +669,20 @@ const GenerateUserConfig = async (option: {
   // 设置版本号
   defaultMonkeyOption.userscript!.version = VERSION;
   // 设置构建的文件名
-  defaultMonkeyOption.build!.fileName = isMinify ? MIN_FILE_NAME : FILE_NAME;
+  defaultMonkeyOption.scriptFile = isMinify ? MIN_FILE_NAME : FILE_NAME;
 
-  // 其它脚本管理器的Api引用
-  const otherGrant = defaultSuperMonkeyOption.userscript.otherGrant;
-  if (Array.isArray(otherGrant)) {
-    if (Array.isArray(defaultMonkeyOption!.userscript!.grant)) {
-      defaultMonkeyOption.userscript!.grant = defaultMonkeyOption.userscript!.grant.concat(
-        // @ts-expect-error
-        otherGrant
-      );
-    } else {
-      // @ts-expect-error
-      defaultMonkeyOption.userscript!.grant = otherGrant;
-    }
+  // v9 的 grant 仅接受内置 API。等插件推导完原生权限后，再追加脚本管理器的扩展权限。
+  if (otherGrant?.length) {
+    const extraGrants = new Set(Array.isArray(otherGrant) ? otherGrant : [otherGrant]);
+    const transform = defaultMonkeyOption.transformMetadata;
+    defaultMonkeyOption.transformMetadata = (context) => {
+      for (const grant of extraGrants) {
+        context.entries.push(["grant", grant]);
+      }
+      return transform ? transform(context) : context.entries;
+    };
   }
-  const LibTag = defaultMonkeyOption.clientAlias ?? "ViteGM";
+  const LibTag = "ViteGM";
   const LibInfo = [
     {
       name: LibTag + "ChromeXt",
@@ -758,7 +734,7 @@ const GenerateUserConfig = async (option: {
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const url = req.url;
-        if (url && !url.includes("vite-plugin-monkey.install.user.js")) {
+        if (url && !url.includes("/__monkey-install.user.js")) {
           return next();
         }
         const originEnd = res.end;
@@ -850,9 +826,9 @@ const GenerateUserConfig = async (option: {
         const filePath = path.join(options.dir!, fileName);
         const content = fs.readFileSync(filePath, "utf-8");
         const splitContent = content.split("\n");
-        let insertIndex = -1;
+        let insertIndex = splitContent.findIndex((line) => line.trim() === "// ==/UserScript==");
         let inserRequireSpace = " ";
-        let metaEndIndex = -1;
+
         for (let index = splitContent.length - 1; index >= 0; index--) {
           // reverse loop because @require info in meta.js is end
           const metaItem = splitContent[index].trim();
@@ -860,16 +836,10 @@ const GenerateUserConfig = async (option: {
           if (!metaItemInfo) {
             continue;
           }
-          if (metaEndIndex === -1 && metaItem.startsWith("// ==/UserScript==")) {
-            metaEndIndex = index;
-          }
           if (metaItemInfo.key === "require") {
             inserRequireSpace = metaItemInfo.spaceAfterKey;
-            insertIndex = index;
+            insertIndex = index + 1;
             break;
-          } else if (insertIndex === -1 && metaItem.startsWith("// ==UserScript==")) {
-            // start
-            insertIndex = metaEndIndex;
           }
         }
         for (let index = 0; index < splitContent.length; index++) {
@@ -904,10 +874,10 @@ const GenerateUserConfig = async (option: {
             }
           }
         }
-        const localMainFilePath = path.join(options.dir!, defaultMonkeyOption.build!.fileName ?? FILE_NAME);
+        const localMainFilePath = path.join(options.dir!, defaultMonkeyOption.scriptFile ?? FILE_NAME);
         const localMainFileUrl = `file:///${localMainFilePath.replace(/\\/g, "/").replace(/^\/+/, "")}`;
         const localMainFileRequire = `// @require${inserRequireSpace}${localMainFileUrl}`;
-        splitContent.splice(insertIndex + 1, 0, localMainFileRequire);
+        splitContent.splice(insertIndex, 0, localMainFileRequire);
 
         // 本地meta文件名
         localMetaFileName = `${localMetaFileName}.meta.local.user.js`;
