@@ -634,73 +634,228 @@ describe("DouYinLiveMessageFilter invalid regex isolation & PatchScope decoder h
 });
 
 describe("Live click mode='or', real Account login-dialog ownership & Recommend ended-listener cleanup", () => {
-  it("mounts dy-live-click-actions with single-click only and blocks accidental fullscreen on double-click", () => {
-    const originalHref = globalThis.location.href;
-    const originalAutoEnter = DouYinVideoPlayer.autoEnterElementFullScreen;
-    const originalOnOneOrDouble = DOMUtils.onOneOrDouble;
-
-    globalThis.location.href = "https://live.douyin.com/998877";
-    DouYinRouter.refreshSnapshot("https://live.douyin.com/998877");
-
-    let fullscreenCalls = 0;
-    let capturedCallback = null;
-    let offCalls = 0;
-    DouYinVideoPlayer.autoEnterElementFullScreen = () => {
-      fullscreenCalls++;
-      return () => {};
+  it("直播节点等待在三轮停用、命中和回调前换代时立即释放", async (t) => {
+    const originalHref = location.href;
+    const originalObserver = globalThis.MutationObserver;
+    location.href = "https://www.douyin.com/user/self?live_web_rid=1";
+    DouYinRouter.refreshSnapshot(location.href);
+    t.after(() => {
+      globalThis.MutationObserver = originalObserver;
+      location.href = originalHref;
+      DouYinRouter.refreshSnapshot(originalHref);
+    });
+    const observers = new Map();
+    const timers = new Set();
+    globalThis.MutationObserver = class {
+      constructor(cb) {
+        this.notify = () => cb([], this);
+      }
+      observe(_, config) {
+        observers.set(this, config);
+      }
+      disconnect() {
+        observers.delete(this);
+      }
     };
-    DOMUtils.onOneOrDouble = (_target, _selector, cb) => {
-      capturedCallback = cb;
-      return {
-        off() {
-          offCalls++;
-        },
+    t.mock.method(globalThis, "setTimeout", (fn, ms) => {
+      const timer = { fn, ms };
+      timers.add(timer);
+      return timer;
+    });
+    t.mock.method(globalThis, "clearTimeout", (timer) => timers.delete(timer));
+    const video = new MockMiniElement("div").appendChild(new MockMiniElement("video"));
+    let pauses = 0,
+      tasks = 0,
+      listeners = 0;
+    video.pause = () => pauses++;
+    const audience = new MockMiniElement("div", { "data-e2e": "living-container" }).appendChild(
+      new MockMiniElement("span")
+    );
+    let present = false;
+    t.mock.method(document, "querySelector", (selector) => {
+      if (!present) return null;
+      if (selector.includes("live-room-audience")) return audience;
+      return selector.includes("#PlayerLayout") ? video : null;
+    });
+    t.mock.method(utils, "getReactInstance", () => ({ reactFiber: {} }));
+    t.mock.method(DOMUtils, "off", () => {});
+    t.mock.method(DOMUtils, "on", () => {
+      listeners++;
+      return { off: () => listeners-- };
+    });
+    t.mock.method(DouYinMutationScheduler, "register", () => {
+      tasks++;
+      return () => tasks--;
+    });
+    const start = () => {
+      const ctrl = new AbortController();
+      const stopVideo = DouYinLive.disableVideoAutoPlay(ctrl.signal);
+      const [stopCount] = DouYinLive.showRoomUserCount(ctrl.signal);
+      return () => {
+        ctrl.abort();
+        stopVideo();
+        stopCount();
       };
     };
+    const empty = () => assert.deepEqual([observers.size, timers.size, listeners, tasks], [0, 0, 0, 0]);
+    for (let n = 0; n < 3; n++) {
+      const stop = start();
+      const stale = [...observers.keys()];
+      assert.ok(stale.length);
+      stop();
+      empty();
+      present = true;
+      stale.forEach((x) => x.notify());
+      await Promise.resolve();
+      assert.equal(pauses, 0);
+      empty();
+      present = false;
+    }
+    const stop = start();
+    assert.equal(observers.size, 2);
+    assert.ok([...observers.values()].every((x) => x.attributeFilter.includes("data-e2e")));
+    const pending = [...observers.keys()];
+    present = true;
+    pending.forEach((x) => x.notify());
+    pending.forEach((x) => x.notify());
+    empty();
+    await Promise.resolve();
+    assert.deepEqual([pauses, tasks, listeners], [1, 1, 3]);
+    assert.deepEqual(
+      [...timers].map((x) => x.ms),
+      [3000]
+    );
+    stop();
+    empty();
+    const cancelBeforeCallback = start();
+    cancelBeforeCallback();
+    await Promise.resolve();
+    assert.equal(pauses, 1);
+    empty();
+  });
 
-    const playerEl = new MockMiniElement("div", { class: "douyin-player" });
-    const mockVideo = new MockMiniElement("video");
-    mockVideo.paused = false;
-    let pauseCalls = 0;
-    mockVideo.pause = () => {
-      pauseCalls++;
-      mockVideo.paused = true;
-    };
-    playerEl.appendChild(mockVideo);
-
+  it("mounts dy-live-click-actions with single-click only and cancels pending work across rooms", async (t) => {
+    const { DouYinLivePlayer } = await runtime.load("/src/main/live/player/DouYinLivePlayer.ts");
+    const originalHref = location.href;
     const prevDouble = Panel.getValue("dy-live-doubleClickAction");
     const prevOne = Panel.getValue("dy-live-oneClickAction");
-
+    const room = "https://www.douyin.com/user/self?live_web_rid=";
+    const visit = (href) => {
+      const before = location.href;
+      location.href = href;
+      douYinFeatureRuntime.reconcileRoute(DouYinRouter.refreshSnapshot(href), before);
+    };
+    location.href = room + "1";
+    DouYinRouter.refreshSnapshot(location.href);
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let fullscreen = 0,
+      reloads = 0,
+      pauses = 0,
+      offCalls = 0,
+      click;
+    t.mock.method(DouYinVideoPlayer, "autoEnterElementFullScreen", () => {
+      fullscreen++;
+      return () => {};
+    });
+    t.mock.method(DouYinLivePlayer, "reloadVideo", () => reloads++);
+    const on = DOMUtils.on.bind(DOMUtils);
+    t.mock.method(DOMUtils, "on", (...args) => {
+      if (args[1] !== "click" || !String(args[2]).includes("living_player_container")) return on(...args);
+      click = args[3];
+      return {
+        off: () => {
+          offCalls++;
+          click = undefined;
+        },
+      };
+    });
+    const player = new MockMiniElement("div", { class: "douyin-player" });
+    const video = player.appendChild(new MockMiniElement("video"));
+    video.paused = false;
+    video.pause = () => {
+      pauses++;
+      video.paused = true;
+    };
+    const hit = (target = video) => {
+      const event = new Event("click", { cancelable: true });
+      Object.defineProperty(event, "target", { value: target });
+      click(event, player);
+      return event;
+    };
+    const tick = (ms) => t.mock.timers.tick(ms);
     try {
       Panel.setValue("dy-live-doubleClickAction", "");
       Panel.setValue("dy-live-oneClickAction", "switch-video-play-state");
       douYinFeatureRuntime.dispose();
       DouYinLive.init();
-
-      assert.equal(
-        douYinFeatureRuntime.getActiveIds().includes("dy-live-click-actions"),
-        true,
-        "dy-live-click-actions must mount via mode='or' when only oneClickAction is configured"
-      );
-      assert.equal(typeof capturedCallback, "function");
-
-      // Dispatch double-click event -> must NOT invoke autoEnterElementFullScreen when doubleClickAction is ""
-      capturedCallback({ target: mockVideo, preventDefault() {}, stopPropagation() {} }, playerEl, { isDouble: true });
-      assert.equal(fullscreenCalls, 0);
-
-      // Dispatch single-click event -> pauses playing video
-      capturedCallback({ target: mockVideo, preventDefault() {}, stopPropagation() {} }, playerEl, { isDouble: false });
-      assert.equal(pauseCalls, 1);
-
-      douYinFeatureRuntime.unregister("dy-live-click-actions");
+      assert.ok(douYinFeatureRuntime.getActiveIds().includes("dy-live-click-actions"));
+      assert.equal(typeof click, "function");
+      hit();
+      hit();
+      tick(300);
+      assert.deepEqual([fullscreen, pauses], [0, 0]);
+      hit();
+      tick(299);
+      assert.equal(pauses, 0);
+      tick(1);
+      assert.equal(pauses, 1);
+      hit();
+      tick(300);
+      assert.equal(reloads, 1);
+      hit();
+      visit(room + "2");
+      tick(300);
+      assert.equal(reloads, 1, "换房不得重载新视频");
       assert.equal(offCalls, 1);
+      video.paused = false;
+      hit();
+      visit("https://www.douyin.com/user/self");
+      visit(room + "2");
+      tick(300);
+      assert.equal(pauses, 1, "关闭后重开同房也应取消旧单击");
+      hit();
+      location.href = room + "3";
+      tick(300);
+      assert.equal(pauses, 1, "地址已变而路由通知尚未到达时也不得执行");
+      visit(room + "4");
+      hit();
+      Panel.setValue("dy-live-doubleClickAction", "website-fullscreen");
+      tick(300);
+      assert.equal(pauses, 1);
+      hit();
+      assert.equal(hit().defaultPrevented, true);
+      tick(300);
+      assert.deepEqual([fullscreen, pauses], [1, 1]);
+      hit(player);
+      const nextVideo = new MockMiniElement("video");
+      nextVideo.paused = true;
+      player.replaceChild(nextVideo, video);
+      tick(300);
+      assert.equal(reloads, 1, "旧单击不能重载原容器内的新视频");
+      player.replaceChild(video, nextVideo);
+      const controls = player.appendChild(new MockMiniElement("div", { class: "douyin-player-controls" }));
+      hit(controls);
+      tick(300);
+      assert.equal(pauses, 1);
+      hit(controls);
+      hit();
+      tick(300);
+      assert.deepEqual([fullscreen, pauses], [2, 1], "先判定同一播放器内的双击，再按最后一次点击目标过滤");
+      hit();
+      hit(controls);
+      tick(300);
+      assert.deepEqual([fullscreen, pauses], [2, 1]);
+      hit();
+      const previousOff = offCalls;
+      douYinFeatureRuntime.unregister("dy-live-click-actions");
+      assert.equal(offCalls, previousOff + 1);
+      tick(300);
+      assert.deepEqual([pauses, reloads], [1, 1]);
     } finally {
       douYinFeatureRuntime.dispose();
       Panel.setValue("dy-live-doubleClickAction", prevDouble);
       Panel.setValue("dy-live-oneClickAction", prevOne);
-      DouYinVideoPlayer.autoEnterElementFullScreen = originalAutoEnter;
-      DOMUtils.onOneOrDouble = originalOnOneOrDouble;
-      globalThis.location.href = originalHref;
+      location.href = originalHref;
       DouYinRouter.refreshSnapshot(originalHref);
     }
   });

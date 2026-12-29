@@ -150,7 +150,8 @@ export function registerVideoPlayerSettingBindings(target: VideoPlayerSettingBin
     ),
     {
       id: "dy-video-choose-quality",
-      scope: "route-instance",
+      // 手动选档跟随作品。仅 URL 变化时保留，切换播放器由 activechange 接管。
+      scope: "route-family",
       settings: [DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key],
       matchRoute: isDouYinNonLiveIndexRoute,
       resolveStateKey: ({ settings }) => {

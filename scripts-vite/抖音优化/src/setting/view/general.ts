@@ -196,6 +196,13 @@ export const PanelGeneralConfig: PopsPanelContentConfig = {
                   void 0,
                   "当地址栏改变时，功能重载，建议开启"
                 ),
+                UISwitch(
+                  "收缩左侧导航栏",
+                  "dy-left-navigator-collapse",
+                  false,
+                  void 0,
+                  "宽屏下竖排显示图标和文字。屏蔽导航栏时优先隐藏。"
+                ),
                 UISwitch("[beta] 禁止上报观看记录", "dy-video-disableReportPlayRecord"),
                 UISwitch("移除某些Cookie", "dy-cookie-remove__ac__", false, void 0, "阻止触发验证弹窗（maybe）"),
                 UISwitch(

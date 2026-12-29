@@ -65,7 +65,9 @@ const buildRouteSnapshot = (href: string): DouYinRouteSnapshot => {
   const isFollow = isIndex && pathname.startsWith("/follow");
   const isFollowLive = isIndex && pathname.startsWith("/follow/live/");
   const isRootLive = isIndex && pathname.startsWith("/root/live/");
-  const isLive = hostname === "live.douyin.com" || isFollowLive || isRootLive;
+  // 主页等主站页面可通过查询参数打开直播浮层，底页路径不变。
+  const isPortalLive = isIndex && searchParams.has("live_web_rid");
+  const isLive = hostname === "live.douyin.com" || isFollowLive || isRootLive || isPortalLive;
   const isLiveUCenter = isLive && pathname.startsWith("/ucenter/");
   const isCreator = hostname === "creator.douyin.com";
   const isRecommend = isIndex && pathname === "/" && searchParams.has("recommend");

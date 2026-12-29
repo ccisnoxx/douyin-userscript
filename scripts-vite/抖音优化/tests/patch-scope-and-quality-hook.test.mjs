@@ -126,6 +126,34 @@ const createMockVideoQualityEnv = () => {
 };
 
 describe("PatchScope & DouYinNetWorkHook.hookVideoQuality", () => {
+  it("full → menu-only → off 释放能力补丁，保留站点检测结果与后写的能力方法", async () => {
+    const env = createMockVideoQualityEnv();
+    const { win, mockAjaxHooker, originals, abKey, initialAbValue } = env;
+    const key = "IS_SUPPORT_HEVC_TEST_1";
+    const unsupported = JSON.stringify({ has_detect: true, is_support: false, pure_support: false });
+    win.localStorage.setItem(key, unsupported);
+    const change = (mode) =>
+      DouYinNetWorkHook.hookVideoQuality({ mode, targetWindow: win, ajaxHooker: mockAjaxHooker });
+    const releaseFull = change("full");
+    const siteCheck = () => false;
+    win.MediaSource.isTypeSupported = siteCheck;
+    const releaseMenu = change("menu-only");
+    releaseFull();
+    assert.equal(env.getActiveHookCount(), 1);
+    assert.equal(win.MediaSource.isTypeSupported, siteCheck);
+    assert.equal(win.HTMLMediaElement.prototype.canPlayType, originals.origCanPlayType);
+    assert.equal(
+      (await win.MediaCapabilities.prototype.decodingInfo({ video: { contentType: "video/mp4" } })).supported,
+      false
+    );
+    change("off")();
+    releaseMenu();
+    assert.equal(env.getActiveHookCount(), 0);
+    assert.equal(win.MediaSource.isTypeSupported, siteCheck);
+    assert.equal(win.localStorage.getItem(key), unsupported);
+    assert.equal(win.localStorage.getItem(abKey), initialAbValue);
+  });
+
   it("restores methods, descriptors, storage, and ajax hooks cleanly after 10 enable/disable cycles", async () => {
     const env = createMockVideoQualityEnv();
     const { win, mockAjaxHooker, abKey, initialAbValue, originals } = env;

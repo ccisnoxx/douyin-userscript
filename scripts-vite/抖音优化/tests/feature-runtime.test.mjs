@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
-import { createViteTestRuntime, ensureBrowserGlobals } from "./helpers/testRuntime.mjs";
+import { createViteTestRuntime, ensureBrowserGlobals, setTestLocation } from "./helpers/testRuntime.mjs";
 
 ensureBrowserGlobals("https://www.douyin.com/?recommend=1");
 
@@ -104,6 +104,181 @@ after(async () => {
 });
 
 describe("FeatureRuntime core contracts", () => {
+  it("keeps only the latest portal room and skips duplicate URL events even during a transition", async (t) => {
+    const { DouYin } = await runtime.load("/src/main/DouYin.ts");
+    const { DOMUtils } = await runtime.load("/src/env.ts");
+    const { Panel } = await runtime.load("/../../script-components/components/src/setting/panel.ts");
+    const { douYinFeatureRuntime: fr } = await runtime.load("/src/runtime/FeatureRuntime.ts");
+    const { DouYinRouterChangeData: history } = await runtime.load("/src/main/DouYinRouterChangeData.ts");
+    const original = { ...history };
+    const initial = location.href;
+    const profile = "https://www.douyin.com/user/self";
+    const room = profile + "?live_web_rid=1";
+    const other = profile + "?live_web_rid=2";
+    setTestLocation(profile);
+    history.currentURL = profile;
+    const events = new EventTarget();
+    t.mock.method(DOMUtils, "on", (target, name, callback) => {
+      events.addEventListener(name, callback);
+      return { off: () => events.removeEventListener(name, callback) };
+    });
+    const navigation = new EventTarget();
+    const originalNavigation = window.navigation;
+    window.navigation = navigation;
+    const owner = { ...DouYin, __featuresRegistered: true };
+    const visit = (href) => {
+      setTestLocation(href);
+      events.dispatchEvent(new Event("wb_url_change"));
+    };
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+    const mounts = [];
+    const stop = fr.registerMany(
+      [
+        ["live", isDouYinActiveLiveRoute],
+        ["video", isDouYinNonLiveIndexRoute],
+      ].map(([id, matchRoute]) =>
+        defineActionFeature({
+          id,
+          scope: "route-instance",
+          matchRoute,
+          mount: ({ signal }) => {
+            mounts.push({ id, signal });
+          },
+        })
+      )
+    );
+    fr.start();
+    const pending = Promise.withResolvers();
+    const changes = [];
+    const listener = Panel.addUrlChangeWithExecMenuOnceListener("portal-test", (change) => {
+      changes.push(change);
+      if (changes.length === 1) return pending.promise;
+    });
+    const [off] = owner.listenRouterChange();
+    off();
+    let [release] = owner.listenRouterChange();
+    try {
+      visit(profile);
+      await flush();
+      assert.equal(changes.length, 0);
+      assert.deepEqual(
+        mounts.map((x) => x.id),
+        ["video"]
+      );
+      visit(room);
+      await flush();
+      visit(room);
+      await flush();
+      assert.equal(changes.length, 1);
+      assert.equal(changes[0].signal.aborted, false);
+      assert.equal(history.beforeURL, profile);
+      assert.equal(mounts[0].signal.aborted, true);
+      visit(other);
+      await flush();
+      pending.resolve();
+      await flush();
+      assert.deepEqual(
+        changes.map((x) => x.generation),
+        [1, 2]
+      );
+      assert.equal(changes[0].signal.aborted, true);
+      assert.deepEqual(
+        mounts.map((x) => x.id),
+        ["video", "live"]
+      );
+      for (const href of [room, profile, other, profile, profile + "#posts"]) {
+        visit(href);
+        await flush();
+        assert.equal(mounts.at(-2).signal.aborted, true);
+        assert.equal(mounts.at(-1).signal.aborted, false);
+      }
+      assert.deepEqual(
+        mounts.map((x) => x.id),
+        ["video", "live", "live", "video", "live", "video", "video"]
+      );
+      assert.equal(changes.length, 7);
+
+      // 停用监听时 B 仍在等待回调，重启后必须补齐未提交的当前页。
+      visit(room);
+      release();
+      [release] = owner.listenRouterChange();
+      visit(room);
+      await flush();
+      assert.deepEqual(
+        mounts.slice(7).map((x) => x.id),
+        ["live"]
+      );
+      assert.equal(history.beforeURL, profile + "#posts");
+      release();
+      [release] = owner.listenRouterChange();
+      visit(room);
+      await flush();
+      assert.equal(mounts.length, 8);
+
+      // 历史前进重开直播后，站点返回按钮可能只触发 popstate。
+      setTestLocation(profile);
+      events.dispatchEvent(new Event("popstate"));
+      await flush();
+      assert.equal(mounts.at(-1).id, "video");
+      assert.equal(mounts.at(-2).signal.aborted, true);
+      visit(profile);
+      await flush();
+      assert.equal(mounts.length, 9);
+
+      // 页面刚加载时，首次打开及换房可能只有浏览器 Navigation API 的通知。
+      for (const href of [room, other]) {
+        setTestLocation(href);
+        navigation.dispatchEvent(new Event("currententrychange"));
+        await flush();
+        assert.equal(mounts.at(-1).id, "live");
+        assert.equal(history.currentURL, href);
+        assert.equal(mounts.at(-2).signal.aborted, true);
+        visit(href);
+        events.dispatchEvent(new Event("popstate"));
+        await flush();
+      }
+      assert.equal(mounts.length, 11);
+      release();
+      setTestLocation(profile);
+      events.dispatchEvent(new Event("popstate"));
+      navigation.dispatchEvent(new Event("currententrychange"));
+      await flush();
+      assert.equal(mounts.length, 11);
+
+      // 监听关闭期间跨页，重新启用时应直接追上当前地址，不能依赖下一次导航。
+      for (const [from, to, id] of [
+        [other, profile, "video"],
+        [profile, room, "live"],
+      ]) {
+        const previous = mounts.at(-1);
+        const count = changes.length;
+        visit(to);
+        assert.equal(previous.signal.aborted, false);
+        [release] = owner.listenRouterChange();
+        await flush();
+        assert.equal(mounts.at(-1).id, id);
+        assert.equal(previous.signal.aborted, true);
+        assert.equal(history.beforeURL, from);
+        assert.equal(history.currentURL, to);
+        visit(to);
+        await flush();
+        assert.equal(changes.length, count + 1);
+        release();
+      }
+      assert.equal(mounts.length, 13);
+    } finally {
+      pending.resolve();
+      release();
+      listener.off();
+      stop();
+      if (originalNavigation === undefined) delete window.navigation;
+      else window.navigation = originalNavigation;
+      Object.assign(history, original);
+      setTestLocation(initial);
+      DouYinRouter.refreshSnapshot();
+    }
+  });
+
   it("supports multiple features subscribing to the same setting key with single ref-counted Panel listener", () => {
     const mock = createMockSettingsAdapter({ mobileMode: false });
     const routeRef = { current: DouYinRouter.getSnapshot("https://www.douyin.com/search/test") };
@@ -646,3 +821,97 @@ for (const list of [false, true])
     assert.deepEqual(await last, list ? items : items[0]);
     assert.equal(closed, 3);
   });
+
+it("keeps optional collection and navigation controls off and respects route and shield overrides", async (t) => {
+  const { BlockLeftNavigator } = await runtime.load("/src/main/block-frame/blockLeftNavigator.ts");
+  const { DouYinUser } = await runtime.load("/src/main/user/DouYinUser.ts");
+  const { douYinFeatureRuntime } = await runtime.load("/src/runtime/FeatureRuntime.ts");
+  const { PanelUserConfig } = await runtime.load("/src/setting/view/user.ts");
+  const { PanelGeneralConfig } = await runtime.load("/src/setting/view/general.ts");
+  const { ATTRIBUTE_DEFAULT_VALUE, ATTRIBUTE_KEY } = await runtime.load("@components/setting/panel-config");
+  const collapse = "dy-left-navigator-collapse",
+    music = "dy-user-music-download",
+    hide = "dy-block-left-navigator";
+  const defs = [];
+  t.mock.method(douYinFeatureRuntime, "registerMany", (list) => defs.push(...list));
+  BlockLeftNavigator.init();
+  DouYinUser.init();
+  const find = (node, key) =>
+    node.attributes?.[ATTRIBUTE_KEY] === key ? node : node.views?.map((child) => find(child, key)).find(Boolean);
+  for (const [panel, key] of [
+    [PanelGeneralConfig, collapse],
+    [PanelUserConfig, music],
+  ]) {
+    assert.equal(find(panel, key).attributes[ATTRIBUTE_DEFAULT_VALUE], false);
+  }
+  const page = "https://www.douyin.com/user/self?showTab=favorite_collection&showSubTab=music";
+  let route = DouYinRouter.getSnapshot(page);
+  const mock = createMockSettingsAdapter({ shieldLeftNavigator: false, "search-shieldLeftNavigator": -1 });
+  const fr = createFeatureRuntime({
+    settingsAdapter: mock.adapter,
+    getRouteSnapshot: () => route,
+    waitDomReady: (_, ready) => {
+      ready();
+      return () => {};
+    },
+  });
+  const active = new Set();
+  const check = (...ids) => assert.deepEqual([...active].sort(), ids.sort());
+  const visit = (href) => {
+    const last = route.href;
+    route = DouYinRouter.getSnapshot(href);
+    fr.reconcileRoute(route, last);
+  };
+  const features = defs.filter((d) => [collapse, music, hide].includes(d.id));
+  assert.equal(features.length, 3);
+  fr.registerMany(
+    features.map((d) => ({
+      ...d,
+      mount: () => {
+        assert.equal(active.has(d.id), false);
+        active.add(d.id);
+        return () => active.delete(d.id);
+      },
+    }))
+  );
+  check();
+  mock.setValue(music, true);
+  check(music);
+  mock.setValue(collapse, true);
+  check(music, collapse);
+  visit(page.replace("music", "video"));
+  check(collapse);
+  visit("https://www.douyin.com/?recommend=1");
+  check(collapse);
+  mock.setValue("shieldLeftNavigator", true);
+  check(hide);
+  mock.setValue(collapse, false);
+  check(hide);
+  mock.setValue(collapse, true);
+  check(hide);
+  visit("https://www.douyin.com/search/test");
+  check(hide);
+  mock.setValue("search-shieldLeftNavigator", 0);
+  check(collapse);
+  mock.setValue("search-shieldLeftNavigator", 1);
+  check(hide);
+  mock.setValue("shieldLeftNavigator", false);
+  check(hide);
+  mock.setValue("search-shieldLeftNavigator", -1);
+  check(collapse);
+  mock.setValue("mobileMode", true);
+  check();
+  mock.setValue("mobileMode", false);
+  check(collapse);
+  visit("https://live.douyin.com/1");
+  check();
+  visit(page + "&live_web_rid=1");
+  check();
+  visit(page);
+  check(collapse, music);
+  mock.setValue(music, false);
+  check(collapse);
+  fr.dispose();
+  check();
+  assert.equal(mock.getStats().activeListeners, 0);
+});

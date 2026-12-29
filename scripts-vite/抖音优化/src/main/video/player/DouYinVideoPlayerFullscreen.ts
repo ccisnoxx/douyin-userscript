@@ -13,7 +13,7 @@ import { DouYinVideoBlock_BottomToolbar_PlayerComponents } from "../block/DouYin
 import { DouYinVideoBlock_BottomToolbar_videoInfo } from "../block/DouYinVideoBlock_BottomToolbar_videoInfo";
 import { DouYinVideoBlock_RightToolbar } from "../block/DouYinVideoBlock_RightToolbar";
 import { DouYinVideoPlayerState } from "./DouYinVideoPlayerState";
-import { PLAYER_INACTIVE_ATTR, startPlayerInactiveStateSync } from "./PlayerStateAttributeSync";
+import { PLAYER_INACTIVE_ATTR, POINTER_IDLE_ATTR, startPlayerInactiveStateSync } from "./PlayerStateAttributeSync";
 import type { VideoPlayerDoubleClickAction, VideoPlayerFullScreenMode } from "./DouYinVideoPlayerTypes";
 
 /**
@@ -62,41 +62,34 @@ export function fullScreen(mode: VideoPlayerFullScreenMode) {
     );
   } else if (mode === "mouseEnterShow") {
     const stopInactiveAttrSync = startPlayerInactiveStateSync();
+    const overlay =
+      ':is([id="video-info-wrap"], .player-position-box-bottom, xg-controls, .douyin-player-controls, .positionBox, .xgplayer-recommend-tag, .douyin-player-recommend-tag)';
     result.push(
       stopInactiveAttrSync,
       addStyle(/*css*/ `
+        [${PLAYER_INACTIVE_ATTR}] ${overlay} {
+          opacity: 0 !important;
+        }
+        [${PLAYER_INACTIVE_ATTR}="false"]:not([${POINTER_IDLE_ATTR}]):hover ${overlay} {
+          opacity: 1 !important;
+        }
+        [${POINTER_IDLE_ATTR}]:hover :is(video, xg-video-container, .xgplayer, .douyin-player) {
+          cursor: none !important;
+        }
         ${[
-          // 自动隐藏
-          // 视频信息
-          "#video-info-wrap",
-          // 播放器底部的信息，如：点击推荐
-          ".basePlayerContainer .player-position-box-bottom",
           // 直播
           '[data-e2e="feed-live"] .douyin-player > div:has([aria-label*="直播"])',
-          // 视频控件
-          `xg-controls.xgplayer-controls`,
-          // 右侧工具栏
           `[data-e2e="feed-live"] .douyin-player-controls`,
-          ".positionBox",
           // 直播
           '[data-e2e="feed-live"] .douyin-player > div:has(svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"])',
         ].join(",")}{
           opacity: 0 !important;
         }
         ${[
-          // 鼠标移入显示（通过 PlayerStateAttributeSync 同步 data-dy-player-inactive，避免高频 :has(.xgplayer-inactive)）
-          // 视频信息
-          `.playerContainer:not([${PLAYER_INACTIVE_ATTR}="true"]):hover #video-info-wrap`,
-          // 播放器底部的信息，如：点击推荐
-          `.playerContainer:not([${PLAYER_INACTIVE_ATTR}="true"]):hover .basePlayerContainer .player-position-box-bottom`,
           // 直播
           '[data-e2e="feed-live"]:hover [data-e2e="basicPlayer"] > div:has([aria-label*="直播"])',
           '[data-e2e="feed-live"]:hover .douyin-player > div:has([aria-label*="直播"])',
-          // 视频控件
-          `.playerContainer:not([${PLAYER_INACTIVE_ATTR}="true"]):hover xg-controls.xgplayer-controls`,
-          // 右侧工具栏
           '[data-e2e="feed-live"]:hover .douyin-player-controls',
-          `.playerContainer:not([${PLAYER_INACTIVE_ATTR}="true"]):hover .positionBox`,
           // 直播
           '[data-e2e="feed-live"]:hover .douyin-player > div:has(svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"])',
         ].join(",")}{

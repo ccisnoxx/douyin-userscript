@@ -3,6 +3,7 @@
  */
 import { DOMUtils, log, pops, utils } from "@/env";
 import { defineMenuFeature, douYinFeatureRuntime, isDouYinNonLiveIndexRoute } from "@/runtime/FeatureRuntime";
+import { transformDownloadFileName } from "@/utils/DownloadFileName";
 import { DouYinUtils } from "@/utils/DouYinUtils";
 import { Panel } from "@components/setting/panel";
 import Qmsg from "qmsg";
@@ -90,46 +91,7 @@ type ParsePictureDownloadInfo = {
   video?: ParseVideoDownloadInfo[];
 };
 
-/**
- * 转换下载的文件名（支持同一占位符在模板中多次出现）
- */
-export const transformDownloadFileName = (
-  data:
-    // 视频、图片
-    | {
-        uid?: string;
-        nickname?: string;
-        awemeId?: string;
-        desc?: string;
-        originDesc?: string;
-        downloadTime?: string;
-        quality?: string;
-        "quality-t"?: string | number;
-      }
-    // 背景音乐
-    | {
-        album?: string;
-        author?: string;
-        title?: string;
-        duration?: number;
-        downloadTime?: string;
-      },
-  fileNameTemplate: string = Panel.getValue<string>("dy-video-parseVideo-downloadFileName")
-): string => {
-  for (const key in data) {
-    if (!Reflect.has(data, key)) continue;
-    const value = data[key as keyof typeof data] as unknown;
-    if (value == null) continue;
-    const valueStr = value?.toString();
-    fileNameTemplate = fileNameTemplate.replaceAll(`{${key}}`, valueStr);
-  }
-  // 转换不符合windows文件名的字符
-  fileNameTemplate = fileNameTemplate.replaceAll(
-    /[:?"*<>|~/\\\u{1}-\u{1f}\u{7f}\u{80}-\u{9f}\p{Cf}\p{Cn}]|^[.\u{0}\p{Zl}\p{Zp}\p{Zs}]|[.\u{0}\p{Zl}\p{Zp}\p{Zs}]$|^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?=\.|$)/giu,
-    "_"
-  );
-  return fileNameTemplate;
-};
+export { transformDownloadFileName } from "@/utils/DownloadFileName";
 
 export type ParseInfoDialogData = {
   isFromNetWork: boolean;

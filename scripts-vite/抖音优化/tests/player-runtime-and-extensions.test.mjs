@@ -531,6 +531,20 @@ describe("DouYinPlayerRuntime & acyclic player module architecture", () => {
     }
   });
 
+  it("文件名按字面保留视频与音乐字段中的替换符和占位符", () => {
+    const literal = "$&-$$-$`-$'-{author}";
+    assert.equal(
+      transformDownloadFileName({ title: literal, author: "歌手", duration: 0 }, "{title}-{author}-{duration}-{title}"),
+      literal + "-歌手-0-" + literal
+    );
+    assert.equal(
+      transformDownloadFileName({ desc: "A/$&:$$", nickname: "$`-$'" }, "{nickname}-{desc}-{desc}-{quality-t}"),
+      "$`-$'-A_$&_$$-A_$&_$$-{quality-t}"
+    );
+    assert.equal(transformDownloadFileName({ "quality-t": 1080 }, "{quality-t}P"), "1080P");
+    assert.equal(transformDownloadFileName({ title: "CON" }, "{title}"), "_");
+  });
+
   it("replaces ALL repeated placeholders in download filename templates, isolates doubleClickAction paused state per video, and hoists detail count selectors", async () => {
     const fileName = transformDownloadFileName(
       {
@@ -1010,6 +1024,276 @@ describe("PlayerControlExtensionRegistry", () => {
 });
 
 describe("Quality setting cleanup & menu-only hook mode", () => {
+  it("chooses only available gears at or below the preference and keeps manual overrides per clip", (t) => {
+    const root = makeMockDomElement("div", {}, ["basePlayerContainer"]);
+    let video = root.appendChild(makeMockDomElement("video"));
+    video.src = "https://cdn.example.com/clip";
+    video.paused = false;
+    video.getBoundingClientRect = () => ({ width: 640, height: 360, top: 0, left: 0, right: 640, bottom: 360 });
+    const hitTest = document.elementsFromPoint;
+    let layers = [video];
+    document.elementsFromPoint = () => layers;
+    const clicks = [];
+    const handlers = new Map();
+    t.mock.method(document, "addEventListener", (type, fn) => handlers.set(type, fn));
+    t.mock.method(document, "removeEventListener", (type, fn) => {
+      if (handlers.get(type) === fn) handlers.delete(type);
+    });
+    let task;
+    t.mock.method(DouYinMutationScheduler, "register", (next) => {
+      task = next;
+      return () => {
+        if (task === next) task = undefined;
+      };
+    });
+    const menu = (labels, modern = false) => {
+      const icon = root.appendChild(
+        makeMockDomElement(modern ? "dy-icon" : "xg-icon", {}, [
+          modern ? "douyin-player-playclarity-setting" : "xgplayer-playclarity-setting",
+        ])
+      );
+      const gear = icon.appendChild(makeMockDomElement("div", {}, ["gear"]));
+      const list = gear.appendChild(makeMockDomElement("div", {}, ["virtual"]));
+      const items = labels.map((label) => {
+        const item = list.appendChild(makeMockDomElement("div", {}, ["item"]));
+        item.textContent = label;
+        item.click = () => clicks.push(label);
+        return item;
+      });
+      return { icon, items };
+    };
+    const play = (id) => {
+      root.__reactFiber$root = { memoizedProps: { awemeInfo: { awemeId: id } } };
+      douYinPlayerRuntime.setActiveFromVideo(video);
+    };
+    let stop;
+    try {
+      douYinPlayerRuntime.reset();
+      for (const [labels, expected] of [
+        [["720P", "1080PHDR", "2KHDR", "登录 4KHDR"], "2KHDR"],
+        [["720P", "高清 1080PHDR", "会员专享 2K HDR"], "高清 1080PHDR"],
+        [["2KHDR", "超清 2K", "付费 4K"], "超清 2K"],
+        [["1080P HDR", "1080P", "2KHDRAW"], "1080P"],
+      ]) {
+        const hdr = menu(labels);
+        stop = chooseQuality(-2);
+        douYinPlayerRuntime.setActiveFromVideo(video);
+        assert.deepEqual(clicks, [expected]);
+        stop();
+        douYinPlayerRuntime.reset();
+        hdr.icon.remove();
+        clicks.length = 0;
+      }
+      stop = chooseQuality(-2);
+      let clip = menu(["智能", "720P", "超清 2K HDR", "超清 2K", "登录 4K", "4K", "付费 4K", "未知"]);
+      clip.items[5].setAttribute("aria-disabled", "true");
+      douYinPlayerRuntime.setActiveFromVideo(video);
+      assert.deepEqual(clicks, ["超清 2K"]);
+      task.run();
+      assert.equal(clicks.length, 1);
+      const stale = task;
+      handlers.get("click")({ target: clip.items[1], isTrusted: true });
+      sessionStorage.setItem("MANUAL_SWITCH", "user-choice");
+      clip.icon.className = "xgplayer-playclarity-setting-unique-101-1";
+      play("101");
+      assert.equal(clicks.length, 1, "同一视频补齐作品 ID 后不得覆盖手选");
+      assert.equal(sessionStorage.getItem("MANUAL_SWITCH"), "user-choice");
+      assert.equal(task, undefined);
+      const previous = clip;
+      clip = menu(["4K", "高清"], true);
+      clip.icon.className = "douyin-player-playclarity-setting-unique-102-1";
+      task?.run();
+      assert.equal(clicks.length, 1);
+      play("102");
+      assert.deepEqual(clicks, ["超清 2K", "4K"]);
+      handlers.get("click")({ target: previous.items[1], isTrusted: true });
+      assert.ok(task, "旧作品上的点击不得停用新作品的选档");
+      const background = makeMockDomElement("div", {}, ["basePlayerContainer"]);
+      background.appendChild(makeMockDomElement("video"));
+      background.appendChild(previous.icon);
+      previous.icon.className = "xgplayer-playclarity-setting-unique-102-1";
+      douYinPlayerRuntime.resolveAwemeIdentity(background);
+      handlers.get("click")({ target: previous.items[1], isTrusted: true });
+      assert.ok(task, "非活动播放器即使菜单 ID 相同也不能接管手选");
+      previous.icon.remove();
+      assert.equal(JSON.parse(sessionStorage.getItem("MANUAL_SWITCH")).gearType, -2);
+      clip.icon.remove();
+      stale.run();
+      stop();
+      assert.equal(task, undefined);
+      assert.equal(handlers.size, 0);
+
+      // 菜单先给出作品 ID，手选导致媒体换源，随后播放器才得到相同作品 ID。
+      douYinPlayerRuntime.reset();
+      delete root.__reactFiber$root;
+      clip = menu(["4K", "720P"]);
+      clip.icon.className = "xgplayer-playclarity-setting-unique-102-1";
+      clip.items[0].classList.add("selected");
+      douYinPlayerRuntime.setActiveFromVideo(video);
+      stop = chooseQuality(-2);
+      handlers.get("click")({ target: clip.items[1], isTrusted: true });
+      clip.items[0].classList.remove("selected");
+      sessionStorage.setItem("MANUAL_SWITCH", "site-manual");
+      video.src = "https://cdn.example.com/manual";
+      douYinPlayerRuntime.setActiveFromVideo(video);
+      assert.equal(sessionStorage.getItem("MANUAL_SWITCH"), "site-manual");
+      assert.equal(task, undefined);
+      play("102");
+      assert.equal(task, undefined);
+      assert.equal(clicks.length, 2);
+      delete root.__reactFiber$root;
+      video.src = "https://cdn.example.com/transition";
+      douYinPlayerRuntime.setActiveFromVideo(video);
+      clip.icon.className = "xgplayer-playclarity-setting-unique-109-1";
+      play("109");
+      assert.equal(clicks.pop(), "4K", "同一节点实际换片须恢复选档");
+      assert.equal(clicks.length, 2);
+      stop();
+      clip.icon.remove();
+      play("102");
+
+      stop = chooseQuality(1);
+      clip = menu(["4K", "720P", "自动"]);
+      clip.icon.className = "xgplayer-playclarity-setting-unique-102-2";
+      const panel = makeMockDomElement("div", {}, ["pops-shadow-container"]);
+      layers = [makeMockDomElement("div"), video];
+      task.run();
+      assert.equal(clicks.length, 2);
+      layers.unshift(panel);
+      task.run();
+      assert.equal(clicks.length, 2);
+      layers = [panel, video];
+      task.run();
+      assert.equal(clicks.at(-1), "720P", "脚本设置面板不应阻止当前作品即时选档");
+      layers = [video];
+      clip.items[1].classList.add("disabled");
+      task.run();
+      assert.equal(clicks.at(-1), "自动");
+      clip.icon.remove();
+      clip = menu(["高清 1080P", "智能"], true);
+      clip.icon.className = "douyin-player-playclarity-setting-unique-102-3";
+      clip.items[0].classList.add("selected");
+      task.run();
+      assert.equal(clicks.length, 4);
+      stop();
+      stop = chooseQuality(0);
+      assert.equal(clicks.at(-1), "智能");
+      clip.icon.remove();
+      clip = menu(["4K", "未知"]);
+      task.run();
+      assert.equal(clicks.length, 5);
+      clip.icon.remove();
+      stop();
+      const track = makeMockDomElement("div");
+      track.appendChild(makeMockDomElement("div", { "data-e2e": "feed-item" })).appendChild(root);
+      const motionListeners = new Map();
+      track.addEventListener = (type, fn) => motionListeners.set(type, fn);
+      track.removeEventListener = (type, fn) => {
+        if (motionListeners.get(type) === fn) motionListeners.delete(type);
+      };
+      let moving = false;
+      track.getAnimations = () => (moving ? [{ transitionProperty: "transform", playState: "running" }] : []);
+      const settle = (name) => {
+        moving = false;
+        motionListeners.get(name)?.({ target: track, propertyName: "transform" });
+      };
+      stop = chooseQuality(-2);
+      for (const [id, label] of [
+        ["103", "高清 1080P"],
+        ["104", "清晰 720P"],
+        ["105", "4K"],
+      ]) {
+        moving = true;
+        play(id);
+        const old = menu(["4K"]);
+        if (id !== "104") old.icon.className = "xgplayer-playclarity-setting-unique-102-1";
+        task.run();
+        handlers.get("click")({ target: old.items[0], isTrusted: true });
+        assert.ok(task, "归属不明的迟到菜单不应接管本代选档");
+        clip = menu(["智能", label]);
+        clip.icon.className = "douyin-player-playclarity-setting-unique-" + id + "-2";
+        const count = clicks.length;
+        task.run();
+        handlers.get("playing")({ target: video });
+        assert.equal(clicks.length, count, "播放已开始，但滑动尚未结束时不能提前选档");
+        settle(id === "104" ? "transitioncancel" : "transitionend");
+        assert.equal(clicks.length, count + 1);
+        task.run();
+        assert.equal(clicks.length, count + 1);
+        old.icon.remove();
+        clip.icon.remove();
+      }
+      assert.deepEqual(clicks.slice(5), ["高清 1080P", "清晰 720P", "4K"]);
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      let clock = 5000;
+      t.mock.method(performance, "now", () => clock);
+      clip = menu(["高清 1080P", "4K", "高清 720P"]);
+      clip.icon.className = "xgplayer-playclarity-setting-unique-105-3";
+      handlers.get("click")({ target: clip.items[2], isTrusted: true });
+      assert.equal(task, undefined);
+      clock += 1500;
+      handlers.get("click")?.({ target: clip.items[0], isTrusted: true });
+      assert.equal(task, undefined);
+      // 同作品替换 video 后，旧的保护窗口已过，第三次手选必须重新计时。
+      clock += 1500;
+      const oldVideo = video;
+      oldVideo.remove();
+      video = root.appendChild(makeMockDomElement("video"));
+      video.src = "https://cdn.example.com/rebuilt";
+      video.paused = false;
+      video.getBoundingClientRect = oldVideo.getBoundingClientRect;
+      layers = [video];
+      // 计数模块可先刷新身份，此时还没有触发下一次 play/activechange。
+      const refreshed = douYinPlayerRuntime.resolveAwemeIdentity(root);
+      assert.equal(refreshed.context.video, video);
+      assert.equal(task, undefined);
+      assert.equal(motionListeners.size, 0);
+      assert.deepEqual([...handlers.keys()], ["click"]);
+      handlers.get("click")({ target: clip.items[2], isTrusted: true });
+      play("105");
+      assert.equal(task, undefined);
+      assert.equal(clicks.length, 8);
+      clock += 80;
+      clip.icon.remove();
+      play("106");
+      clip = menu(["高清 1080P", "4K"]);
+      clip.icon.className = "xgplayer-playclarity-setting-unique-106-1";
+      task.run();
+      t.mock.timers.tick(1000);
+      handlers.get("playing")({ target: video });
+      assert.equal(clicks.length, 8, "手选后立即换片，应等站点对相邻作品的延迟换源完成");
+      t.mock.timers.tick(200);
+      assert.equal(clicks.length, 9);
+      assert.equal(clicks.at(-1), "4K");
+      handlers.get("click")({ target: clip.items[0], isTrusted: true });
+      clip.icon.remove();
+      moving = true;
+      play("107");
+      clip = menu(["高清 1080P"]);
+      clip.icon.className = "xgplayer-playclarity-setting-unique-107-3";
+      task.run();
+      const live = makeMockDomElement("div", { "data-e2e": "feed-live" });
+      live.appendChild(root);
+      play("108");
+      t.mock.timers.tick(1500);
+      assert.equal(motionListeners.size, 0);
+      settle("transitionend");
+      assert.equal(clicks.length, 9, "换代后旧动画不能补点菜单");
+      assert.equal(task, undefined);
+      sessionStorage.setItem("MANUAL_SWITCH", "site-update");
+      stop();
+      assert.equal(handlers.size, 0);
+      assert.equal(sessionStorage.getItem("MANUAL_SWITCH"), "site-update");
+      stop = undefined;
+    } finally {
+      stop?.();
+      douYinPlayerRuntime.reset();
+      sessionStorage.clear();
+      if (hitTest) document.elementsFromPoint = hitTest;
+      else delete document.elementsFromPoint;
+    }
+  });
+
   it("chooseQuality writes sessionStorage immediately without setInterval and resyncs on activechange", () => {
     const originalSetInterval = globalThis.setInterval;
     let intervalCalls = 0;
@@ -1035,7 +1319,7 @@ describe("Quality setting cleanup & menu-only hook mode", () => {
     }
   });
 
-  it("chooseVideoDefinition reacts to Panel value changes in current route and detaches listener when set to -999", () => {
+  it("chooseVideoDefinition reacts to Panel value changes in current route and detaches listener when set to -999", async () => {
     const key = "chooseVideoDefinition";
     Panel.setDefaultValue(key, -2);
     Panel.setValue(key, -2);
@@ -1064,9 +1348,15 @@ describe("Quality setting cleanup & menu-only hook mode", () => {
       showCompleteLikeCommentCollectShareCount: noop,
     };
 
+    let unregister;
     try {
-      registerVideoPlayerSettingBindings(target);
+      unregister = registerVideoPlayerSettingBindings(target);
       assert.equal(JSON.parse(globalThis.sessionStorage.getItem("MANUAL_SWITCH")).gearName, "超清 4K");
+
+      const { DouYinRouter } = await runtime.load("/src/router/DouYinRouter.ts");
+      sessionStorage.setItem("MANUAL_SWITCH", JSON.stringify({ gearName: "高清 720P" }));
+      douYinFeatureRuntime.reconcileRoute(DouYinRouter.getSnapshot(location.href + "#details"), location.href);
+      assert.equal(JSON.parse(sessionStorage.getItem("MANUAL_SWITCH")).gearName, "高清 720P");
 
       // Switch to 1080P (1) without changing route -> updates immediately and resyncs on activechange.
       Panel.setValue(key, 1);
@@ -1081,6 +1371,7 @@ describe("Quality setting cleanup & menu-only hook mode", () => {
       douYinPlayerRuntime.dispatchEvent(new Event("activechange"));
       assert.equal(JSON.parse(globalThis.sessionStorage.getItem("MANUAL_SWITCH")).gearName, "标清 540P");
     } finally {
+      unregister?.();
       douYinFeatureRuntime.cleanupScope("route");
       DouYinLifecycle.cleanupScope("route");
       Panel.setValue(key, -2);

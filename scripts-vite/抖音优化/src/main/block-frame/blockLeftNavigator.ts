@@ -1,6 +1,17 @@
 import { addStyle, log } from "@/env";
-import { defineMenuFeature, douYinFeatureRuntime } from "@/runtime/FeatureRuntime";
+import {
+  defineMenuFeature,
+  douYinFeatureRuntime,
+  isDouYinNonLiveIndexRoute,
+  type FeatureResolveInput,
+} from "@/runtime/FeatureRuntime";
 import { addBlockCSS } from "@components/env.base";
+
+const isNavigationHidden = ({ route, settings }: FeatureResolveInput) => {
+  const override = settings.get<number>("search-shieldLeftNavigator");
+  if (route.isSearch && (override == 0 || override == 1)) return override == 1;
+  return settings.isEnabled("shieldLeftNavigator");
+};
 
 export const BlockLeftNavigator = {
   init() {
@@ -29,20 +40,20 @@ export const BlockLeftNavigator = {
         keys: ["shieldLeftNavigator", "search-shieldLeftNavigator"],
         reconcileOnRouteChange: true,
         trackValues: false,
-        isEnabled: ({ route, settings }) => {
-          const mainValue = settings.isEnabled("shieldLeftNavigator");
-          const childValue = settings.get<number>("search-shieldLeftNavigator");
-          if (route.isSearch) {
-            if (childValue == 1) {
-              return true;
-            }
-            if (childValue == 0) {
-              return false;
-            }
-          }
-          return mainValue;
-        },
+        isEnabled: isNavigationHidden,
         mount: () => this.shieldLeftNavigator(),
+      }),
+      defineMenuFeature({
+        id: "dy-left-navigator-collapse",
+        scope: "route-family",
+        keys: ["dy-left-navigator-collapse", "shieldLeftNavigator", "search-shieldLeftNavigator", "mobileMode"],
+        matchRoute: isDouYinNonLiveIndexRoute,
+        trackValues: false,
+        isEnabled: (input) =>
+          input.settings.isEnabled("dy-left-navigator-collapse") &&
+          !input.settings.isEnabled("mobileMode") &&
+          !isNavigationHidden(input),
+        mount: () => this.collapseLeftNavigator(),
       }),
       ...simpleBindings.map(([key, mountFn]) =>
         defineMenuFeature({
@@ -55,6 +66,53 @@ export const BlockLeftNavigator = {
         })
       ),
     ]);
+  },
+  collapseLeftNavigator() {
+    return addStyle(/*css*/ `
+      @media (min-width: 900px) {
+        :root:not(:fullscreen):not(:has(.isCssFullScreen)) {
+          --navigation-width: 72px !important;
+          --navigation-expend-width: 72px !important;
+          & #douyin-navigation [class^="tab-"]:has(> a) {
+            /* 原站左右各留 16px，向两侧各扩 10px，保留 6px 外边距。 */
+            width: 60px !important;
+            margin-inline: -10px !important;
+            height: 54px !important;
+            & > a {
+              width: 100% !important;
+              height: 100% !important;
+              flex-direction: column !important;
+              align-items: center !important;
+              justify-content: center !important;
+              padding: 0 !important;
+              gap: 2px !important;
+              & > :is(div, svg):first-child, & > div:first-child > div {
+                margin: 0 !important;
+                padding: 0 !important;
+                width: 24px !important;
+              }
+              & > div:nth-child(2) {
+                align-self: center !important;
+                margin: 0 !important;
+                line-height: 16px !important;
+              }
+              & > div:nth-child(2) span {
+                font-size: 12px !important;
+                line-height: 16px !important;
+                white-space: nowrap;
+              }
+              /* 原站右侧的附加头像占一列，收缩时避免它挤掉入口文字。 */
+              & > div:nth-child(n+3) { display: none !important; }
+            }
+          }
+          & #douyin-navigation #panel-menu > div:has(> div > a) {
+            max-width: 100%;
+            margin-inline: 0;
+            overflow: auto;
+          }
+        }
+      }
+    `);
   },
   /**
    * 【屏蔽】左侧导航栏

@@ -38,6 +38,7 @@ import { DyChat } from "./chat/DyChat";
 
 export const DouYin = {
   __featuresRegistered: false,
+  __routePending: false,
   init() {
     if (!(DouYinRouter.isIndex() || DouYinRouter.isLive()) || DouYinRouter.isLiveUCenter()) {
       // 抖音会加载多个同域 iframe；非目标 iframe 跳过初始化即可，不应制造 error 噪音。
@@ -53,6 +54,7 @@ export const DouYin = {
     const beforeUrl = DouYinRouterChangeData.beforeURL ?? null;
     if (!this.__featuresRegistered) {
       this.__featuresRegistered = true;
+      DouYinRouterChangeData.currentURL = route.href;
       DouYinPerformance.measure("douyin.global.init", () => {
         douYinFeatureRuntime.batch(() => {
           douYinFeatureRuntime.start({ route, beforeUrl });
@@ -374,6 +376,7 @@ export const DouYin = {
         });
       },
       initRoute: ({ beforeUrl, url: currentUrl }) => {
+        this.__routePending = false;
         const nextRoute = DouYinRouter.getSnapshot(currentUrl);
         if (!(nextRoute.isIndex || nextRoute.isLive) || nextRoute.isLiveUCenter) {
           return;
@@ -401,9 +404,8 @@ export const DouYin = {
         });
       },
     });
-    const callback = () => {
-      const beforeUrl = url;
-      const currentUrl = window.location.href;
+    const transition = (beforeUrl: string, currentUrl: string) => {
+      this.__routePending = true;
       url = currentUrl;
       DouYinRouterChangeData.beforeURL = beforeUrl;
       DouYinRouterChangeData.currentURL = currentUrl;
@@ -412,11 +414,30 @@ export const DouYin = {
       log.success(`Router Change Now: ` + currentUrl);
       void coordinator.transition(beforeUrl, currentUrl);
     };
-    const listener = DOMUtils.on(window, "wb_url_change", callback);
+    const onLocationChange = () => {
+      const href = window.location.href;
+      if (url !== href) transition(url, href);
+    };
+    // 主页首开浮层可能只发 currententrychange，历史前进后关闭可能只发 popstate。
+    const onLiveHistoryChange = () => {
+      const href = window.location.href;
+      if (url !== href && (DouYinRouter.isLive(url) || DouYinRouter.isLive(href))) onLocationChange();
+    };
+    const listener = DOMUtils.on(window, "wb_url_change", onLocationChange);
+    const historyListener = DOMUtils.on(window, "popstate", onLiveHistoryChange);
+    const navigation = window.navigation;
+    navigation?.addEventListener("currententrychange", onLiveHistoryChange);
+    // 停用期间可能漏掉导航，也可能中断同一地址的 prepare → commit。
+    const { beforeURL, currentURL } = DouYinRouterChangeData;
+    if (this.__routePending || currentURL !== url) {
+      transition(currentURL === url ? (beforeURL ?? currentURL) : currentURL, url);
+    }
     return [
       () => {
         coordinator.dispose();
         listener.off();
+        historyListener.off();
+        navigation?.removeEventListener("currententrychange", onLiveHistoryChange);
       },
     ];
   },

@@ -18,6 +18,13 @@ export const PanelUserConfig: PopsPanelContentConfig = {
               text: "功能",
               type: "container",
               views: [
+                UISwitch(
+                  "收藏音乐下载",
+                  "dy-user-music-download",
+                  false,
+                  void 0,
+                  "在我的收藏 → 音乐中左键下载，右键查看详情。仅限自有或已获下载授权的音频。"
+                ),
                 UISwitch("显示UID", "dy-user-addShowUserUID", true, void 0, "在用户信息区域下方显示当前用户的uid"),
               ],
             },

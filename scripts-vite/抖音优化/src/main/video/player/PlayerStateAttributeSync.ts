@@ -16,6 +16,10 @@ import {
 } from "./DouYinPlayerRuntime";
 
 export const PLAYER_INACTIVE_ATTR = "data-dy-player-inactive";
+export const POINTER_IDLE_ATTR = "data-dy-pointer-idle";
+const PLAYER_SELECTOR = ".xgplayer, .douyin-player";
+const getContainer = (player: Element) =>
+  player.closest<HTMLElement>(".playerContainer") ?? player.closest<HTMLElement>('[data-e2e="player-container"]');
 
 export const setAttributeIdempotent = (el: Element, name: string, value: string): boolean => {
   if (el.getAttribute(name) === value) {
@@ -34,11 +38,13 @@ export const removeAttributeIdempotent = (el: Element, name: string): boolean =>
 };
 
 export const syncPlayerInactiveAttribute = ($xgplayer: Element, $container?: Element | null): boolean => {
-  const $targetContainer = $container ?? $xgplayer.closest(".playerContainer");
+  const $targetContainer = $container ?? getContainer($xgplayer);
   if (!$targetContainer) {
     return false;
   }
-  const nextValue = $xgplayer.classList.contains("xgplayer-inactive") ? "true" : "false";
+  const nextValue = String(
+    $xgplayer.classList.contains("xgplayer-inactive") || $xgplayer.classList.contains("douyin-player-inactive")
+  );
   return setAttributeIdempotent($targetContainer, PLAYER_INACTIVE_ATTR, nextValue);
 };
 
@@ -54,18 +60,80 @@ type ObservedPlayerEntry = {
   observer: MutationObserver | null;
 };
 
+// 实站的空闲期为 2 秒。同坐标事件也会重置站点计时，所以单独记录当前播放器的实际移动。
+const watchPointerIdle = (runtime: DouYinPlayerRuntime) => {
+  let release: (() => void) | undefined;
+  // 原地切片会更换播放器节点，但鼠标位置没有改变。
+  let x: number | undefined, y: number | undefined;
+  const activate = () => {
+    release?.();
+    const context = runtime.current;
+    if (!context || context.signal.aborted || context.root.closest('[data-e2e="feed-live"]')) return;
+    const host = getContainer(context.root);
+    if (!host) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const reset = () => {
+      clearTimeout(timer);
+      removeAttributeIdempotent(host, POINTER_IDLE_ATTR);
+    };
+    const arm = () => {
+      reset();
+      if (context.video?.paused) return;
+      timer = setTimeout(() => {
+        if (
+          !host.isConnected ||
+          context.video?.paused ||
+          host.querySelector(
+            "xg-controls:hover, .douyin-player-controls:hover, .positionBox:hover, #video-info-wrap:hover, input:focus, textarea:focus"
+          )
+        )
+          return;
+        setAttributeIdempotent(host, POINTER_IDLE_ATTR, "true");
+      }, 2000);
+    };
+    const move = (event: MouseEvent) => {
+      if (event.clientX === x && event.clientY === y) return;
+      x = event.clientX;
+      y = event.clientY;
+      arm();
+    };
+    const stop = () => {
+      reset();
+      context.video?.removeEventListener("pause", reset);
+      context.video?.removeEventListener("play", arm);
+      host.removeEventListener("mousemove", move, true);
+      context.signal.removeEventListener("abort", stop);
+      release = undefined;
+    };
+    release = stop;
+    // 同视频暂停后再播放不会触发 activechange。
+    context.video?.addEventListener("pause", reset);
+    context.video?.addEventListener("play", arm);
+    host.addEventListener("mousemove", move, true);
+    context.signal.addEventListener("abort", stop, { once: true });
+    arm();
+  };
+  runtime.addEventListener("activechange", activate);
+  activate();
+  return () => {
+    runtime.removeEventListener("activechange", activate);
+    release?.();
+  };
+};
+
 /**
- * Starts syncing `.xgplayer-inactive` onto enclosing `.playerContainer` nodes
+ * Syncs the native inactive class onto the enclosing feed or detail container
  * via `data-dy-player-inactive="true" | "false"`.
  *
  * Uses per-player `MutationObserver({ attributes: true, attributeFilter: ["class"] })`
- * directly on tracked `.xgplayer` elements (never `subtree: true`).
+ * directly on tracked player elements (never `subtree: true`).
  */
 export const startPlayerInactiveStateSync = (options: PlayerInactiveStateSyncOptions = {}): (() => void) => {
   const runtime = options.runtime ?? douYinPlayerRuntime;
   const scanRoot = options.root ?? (typeof document !== "undefined" ? document : undefined);
   const useMutationScheduler = options.useMutationScheduler ?? true;
 
+  const stopPointerIdle = watchPointerIdle(runtime);
   const observedPlayers = new Map<HTMLElement, ObservedPlayerEntry>();
   let stopped = false;
 
@@ -99,7 +167,8 @@ export const startPlayerInactiveStateSync = (options: PlayerInactiveStateSyncOpt
     if (stopped || !$xgplayer || !$xgplayer.isConnected) {
       return;
     }
-    const $container = $xgplayer.closest<HTMLElement>(".playerContainer");
+    if ($xgplayer.closest('[data-e2e="feed-live"]')) return;
+    const $container = getContainer($xgplayer);
     if (!$container || !$container.isConnected) {
       return;
     }
@@ -144,11 +213,11 @@ export const startPlayerInactiveStateSync = (options: PlayerInactiveStateSyncOpt
     if (stopped || !$root || !("isConnected" in $root) || !$root.isConnected) {
       return;
     }
-    if (typeof $root.matches === "function" && $root.matches(".xgplayer")) {
+    if (typeof $root.matches === "function" && $root.matches(PLAYER_SELECTOR)) {
       trackXgPlayer($root as HTMLElement);
       return;
     }
-    const $nested = $root.querySelector<HTMLElement>(".xgplayer");
+    const $nested = $root.querySelector<HTMLElement>(PLAYER_SELECTOR);
     if ($nested) {
       trackXgPlayer($nested);
     }
@@ -186,7 +255,7 @@ export const startPlayerInactiveStateSync = (options: PlayerInactiveStateSyncOpt
     trackFromRoot(trackedContexts[index].root);
   }
   if (scanRoot && typeof scanRoot.querySelectorAll === "function") {
-    const existingPlayers = scanRoot.querySelectorAll<HTMLElement>(".playerContainer .xgplayer");
+    const existingPlayers = scanRoot.querySelectorAll<HTMLElement>(PLAYER_SELECTOR);
     for (let index = 0; index < existingPlayers.length; index++) {
       trackXgPlayer(existingPlayers[index]);
     }
@@ -206,7 +275,7 @@ export const startPlayerInactiveStateSync = (options: PlayerInactiveStateSyncOpt
         subtree: true,
         childList: true,
       },
-      mutationSelectors: [".xgplayer", ".playerContainer"],
+      mutationSelectors: [".xgplayer", ".douyin-player", ".playerContainer", '[data-e2e="player-container"]'],
       immediate: false,
       minIntervalMs: 100,
       priority: "idle",
@@ -215,7 +284,7 @@ export const startPlayerInactiveStateSync = (options: PlayerInactiveStateSyncOpt
           return;
         }
         pruneDisconnectedPlayers();
-        const nodes = DouYinMutationScheduler.collectElements<HTMLElement>(batch, [".playerContainer .xgplayer"]);
+        const nodes = DouYinMutationScheduler.collectElements<HTMLElement>(batch, [".xgplayer", ".douyin-player"]);
         for (let index = 0; index < nodes.length; index++) {
           trackXgPlayer(nodes[index]);
         }
@@ -231,6 +300,7 @@ export const startPlayerInactiveStateSync = (options: PlayerInactiveStateSyncOpt
       return;
     }
     stopped = true;
+    stopPointerIdle();
     runtime.removeEventListener("player:mounted", handleRuntimeEvent);
     runtime.removeEventListener("player:identitychange", handleRuntimeEvent);
     runtime.removeEventListener("player:disposed", handleRuntimeEvent);

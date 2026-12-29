@@ -90,6 +90,26 @@ describe("DouYinRouter href handling & snapshot caching", () => {
     assert.equal(DouYinRouter.isRecommend("https://www.douyin.com/video/123?recommend=1"), false);
   });
 
+  it("recognizes portal live by query key only on the main site and preserves the underlying profile", () => {
+    const profile = "https://www.douyin.com/user/self";
+    for (const href of [
+      profile,
+      profile + "#live_web_rid=123",
+      profile + "?other=live_web_rid",
+      "https://creator.douyin.com/?live_web_rid=123",
+    ]) {
+      assert.equal(DouYinRouter.isLive(href), false, href);
+    }
+    for (const href of [
+      profile + "?live_web_rid=123",
+      profile + "?tab=post&live_web_rid=",
+      "https://douyin.com/?live_web_rid=123",
+    ]) {
+      assert.equal(DouYinRouter.getSnapshot(href).kind, "live", href);
+    }
+    assert.equal(DouYinRouter.getSnapshot(profile + "?live_web_rid=123").isUser, true);
+  });
+
   it("caches current route snapshot and refreshes automatically when location.href changes", () => {
     setTestLocation("https://www.douyin.com/?recommend=1");
     const snap1 = DouYinRouter.getSnapshot();

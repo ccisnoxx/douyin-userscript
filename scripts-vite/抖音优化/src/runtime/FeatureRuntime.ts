@@ -195,7 +195,13 @@ type FeatureEntry = {
   lastError?: unknown;
 };
 
-type WaitDomOptions = { timeoutMs?: number; signal?: AbortSignal; root?: ParentNode };
+type WaitDomOptions = {
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  root?: ParentNode;
+  /** 仅在已有节点可能通过属性变化匹配时，指定相关属性。 */
+  attributeFilter?: string[];
+};
 
 function waitForDom<T>(query: () => T | null, options?: WaitDomOptions): Promise<T | null> {
   const signal = options?.signal;
@@ -255,6 +261,7 @@ function waitForDom<T>(query: () => T | null, options?: WaitDomOptions): Promise
       observer.observe(observeTarget, {
         childList: true,
         subtree: true,
+        ...(options?.attributeFilter?.length ? { attributeFilter: options.attributeFilter } : {}),
       });
     } catch {
       finish(query());

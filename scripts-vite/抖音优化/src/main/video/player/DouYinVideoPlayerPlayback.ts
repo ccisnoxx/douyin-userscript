@@ -5,10 +5,16 @@ import { $$, addStyle, log, utils } from "@/env";
 import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/DouYinMutationScheduler";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
+import { DouYinElementUtil } from "@/utils/DouYinElementUtil";
 import { PatchScope } from "@/utils/PatchScope";
 import Qmsg from "qmsg";
 import { unsafeWindow } from "ViteGM";
-import { douYinPlayerRuntime } from "./DouYinPlayerRuntime";
+import {
+  douYinPlayerRuntime,
+  getVideoMediaSrc,
+  type PlayerContext,
+  resolvePlayerRootFromElement,
+} from "./DouYinPlayerRuntime";
 import type { VideoPlayerRate } from "./DouYinVideoPlayerTypes";
 
 const QUALITY_SESSION_KEY = "MANUAL_SWITCH";
@@ -153,6 +159,161 @@ const syncVideoQualityStorage = (definition: VideoQualityDefinition, serialized:
   unsafeWindow.sessionStorage.setItem(QUALITY_SESSION_KEY, serialized);
 };
 
+const INNER_PLAYER_ROOT_SELECTOR = ".xgplayer, .douyin-player";
+const QUALITY_MENU = ".xgplayer-playclarity-setting, .douyin-player-playclarity-setting";
+const QUALITY_LABELS = new Map([
+  ["高清", 1080],
+  ["清晰", 720],
+  ["流畅", 540],
+  ["极速", 360],
+  ["智能", 0],
+  ["自动", 0],
+]);
+
+const qualityHeight = (label: string) => {
+  const pixels = /(\d{3,4})\s*p(?:hdr(?:10)?)?\b/i.exec(label);
+  if (pixels) return Number(pixels[1]);
+  const kilo = /\b([248])\s*k(?:hdr(?:10)?)?\b/i.exec(label);
+  if (kilo) return kilo[1] === "2" ? 1440 : kilo[1] === "4" ? 2160 : 4320;
+  return QUALITY_LABELS.get(label);
+};
+
+const isAvailableGear = (item: Element) =>
+  !item.matches('[disabled], [aria-disabled="true"], .disabled') &&
+  !item.querySelector('.login, .loginV2, [aria-disabled="true"]') &&
+  !/登录|会员专享|付费/.test(item.textContent);
+
+const bestAvailableGear = (menu: Element, limit: number) => {
+  const list = menu.querySelector(".gear .virtual");
+  if (!list) return;
+  let best: { item: HTMLElement; height: number; hdr: boolean } | undefined;
+  for (const item of list.children) {
+    if (!(item instanceof HTMLElement) || !item.matches(".item") || !isAvailableGear(item)) continue;
+    const label = item.textContent.trim();
+    const height = qualityHeight(label);
+    if (height === undefined || height > limit) continue;
+    const hdr = /HDR/i.test(label);
+    if (!best || height > best.height || (height === best.height && best.hdr && !hdr)) {
+      best = { item, height, hdr };
+    }
+  }
+  return best?.item;
+};
+
+const qualityMenuId = (menu: HTMLElement) => /playclarity-setting-unique-(\d+)(?:-|\s|$)/.exec(menu.className)?.[1];
+
+const currentQualityMenu = (context: PlayerContext, player: Element, previousId?: string) => {
+  const { root, signal, video, awemeId } = context;
+  if (
+    !video ||
+    video.closest('[data-e2e="feed-live"]') ||
+    signal.aborted ||
+    douYinPlayerRuntime.current?.signal !== signal ||
+    !video.isConnected ||
+    !player.contains(video) ||
+    resolvePlayerRootFromElement(video) !== root ||
+    DouYinRouter.isLive()
+  )
+    return;
+  let fallback: HTMLElement | undefined;
+  let ambiguous = false;
+  for (const menu of player.querySelectorAll<HTMLElement>(QUALITY_MENU)) {
+    if (resolvePlayerRootFromElement(menu) !== root || menu.closest('[data-e2e="feed-live"]')) continue;
+    const id = qualityMenuId(menu);
+    if (awemeId && id) {
+      if (id === awemeId) return menu;
+      continue;
+    }
+    // 同根换代后，迟到的旧菜单和新菜单可能同时存在。无法核实作品时只保留存储偏好。
+    if (context.generation > 1 && !previousId) continue;
+    if (fallback) ambiguous = true;
+    fallback = menu;
+  }
+  if (ambiguous || (previousId && fallback && qualityMenuId(fallback) !== previousId)) return;
+  return fallback;
+};
+
+// 仅观察本代播放器的菜单。虚拟列表换片时，旧菜单有可能晚于视频节点被替换。
+const watchQualityMenu = (context: PlayerContext, limit: number, preloadUntil: number, release: () => void) => {
+  const { root, signal, video } = context;
+  if (!video || video.closest('[data-e2e="feed-live"]')) return;
+  const player = video.closest(INNER_PLAYER_ROOT_SELECTOR) ?? root;
+  const track = video.closest('[data-e2e="feed-item"]')?.parentElement;
+  let stopped = false;
+  let preloadTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastClick: { item: HTMLElement; label: string } | undefined;
+  const apply = () => {
+    if (stopped || document.hidden || preloadTimer !== undefined) return;
+    const menu = currentQualityMenu(context, player);
+    if (!menu) return;
+    const item = bestAvailableGear(menu, limit);
+    if (!item || item.classList.contains("selected")) {
+      lastClick = undefined;
+      return;
+    }
+    if (lastClick?.item === item && lastClick.label === item.textContent) return;
+    // 换片的 playing 可能早于轨道归位。此时点击会被站点随后恢复的上一条画质覆盖。
+    if (
+      track
+        ?.getAnimations()
+        .some((a) => "transitionProperty" in a && a.transitionProperty === "transform" && a.playState === "running")
+    )
+      return;
+    const { percentage, nodeCenterX, nodeCenterY } = DouYinElementUtil.getPercentInWindowView(video);
+    if (percentage <= 0) return;
+    const slide = root.closest('[data-e2e="feed-active-video"], [data-e2e="video-detail"], .sliderVideo') ?? root;
+    // 修改偏好时设置面板仍覆盖视频。只跳过脚本弹层，保留站点详情页对后台播放器的遮挡。
+    const hit = document
+      .elementsFromPoint(nodeCenterX, nodeCenterY)
+      .find((el) => !el.matches(".pops-shadow-container"));
+    if (!hit || !slide.contains(hit)) return;
+    lastClick = { item, label: item.textContent };
+    item.click();
+  };
+  const onSlideSettled = (event: TransitionEvent) => {
+    if (event.target === track && event.propertyName === "transform") apply();
+  };
+  const onPlaying = (event: Event) => {
+    if (event.target === video) apply();
+  };
+  const remaining = preloadUntil - performance.now();
+  if (track && remaining > 0) {
+    preloadTimer = setTimeout(() => {
+      preloadTimer = undefined;
+      apply();
+    }, remaining);
+  }
+  const unwatch = DouYinMutationScheduler.register({
+    id: "player.quality.menu",
+    scope: "player",
+    target: player,
+    config: {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributeFilter: ["class", "disabled", "aria-disabled"],
+    },
+    wakeSelectors: [QUALITY_MENU],
+    run: apply,
+  });
+  const stop = () => {
+    stopped = true;
+    unwatch();
+    if (preloadTimer !== undefined) clearTimeout(preloadTimer);
+    track?.removeEventListener("transitionend", onSlideSettled);
+    track?.removeEventListener("transitioncancel", onSlideSettled);
+    document.removeEventListener("visibilitychange", apply);
+    document.removeEventListener("playing", onPlaying, true);
+    signal.removeEventListener("abort", release);
+  };
+  signal.addEventListener("abort", release, { once: true });
+  track?.addEventListener("transitionend", onSlideSettled);
+  track?.addEventListener("transitioncancel", onSlideSettled);
+  document.addEventListener("visibilitychange", apply);
+  document.addEventListener("playing", onPlaying, true);
+  return { apply, stop };
+};
+
 /**
  * 选择视频清晰度(画质)
  *
@@ -180,23 +341,83 @@ export function chooseQuality(mode = 0) {
     },
   });
   storageScope.patchStorage(unsafeWindow.sessionStorage, QUALITY_SESSION_KEY, serialized);
-  const onActivePlayerChange = () => {
-    if (DouYinRouter.isLive()) {
-      return;
-    }
-    syncVideoQualityStorage(definition, serialized);
+  const limit = qualityHeight(definition.gearName)!;
+  let menu: ReturnType<typeof watchQualityMenu>;
+  let manual: { awemeId?: string; video: WeakRef<HTMLVideoElement>; source?: string } | undefined;
+  let preloadUntil = 0;
+  const release = () => {
+    menu?.stop();
+    menu = undefined;
   };
+  // 手选换源后 play 可能先于作品 ID 到达。此时只信任原节点上唯一且 ID 一致的菜单。
+  const manualMenu = (context: PlayerContext, video: HTMLVideoElement) => {
+    const previousId = !context.awemeId && manual?.video.deref() === video ? manual.awemeId : undefined;
+    return currentQualityMenu(context, video.closest(INNER_PLAYER_ROOT_SELECTOR) ?? context.root, previousId);
+  };
+  // 计数等读取也能先于 activechange 更新播放器代次。按设置绑定一次，点击时核对当前归属。
+  const onManual = (event: MouseEvent) => {
+    if (!event.isTrusted || !(event.target instanceof Element)) return;
+    const item = event.target.closest(".item");
+    if (!item?.parentElement?.matches(".gear .virtual") || !isAvailableGear(item)) return;
+    const context = douYinPlayerRuntime.current;
+    const video = context?.video;
+    if (!context || !video) return;
+    const selectedMenu = manualMenu(context, video);
+    if (!selectedMenu?.contains(item)) return;
+    manual = {
+      awemeId: context.awemeId ?? qualityMenuId(selectedMenu),
+      video: new WeakRef(video),
+      source: getVideoMediaSrc(video),
+    };
+    // 站点手选后约 1 秒还会改写相邻视频源，连续手选按最后一次计时。
+    preloadUntil = performance.now() + 1250;
+    release();
+  };
+  const onActivePlayerChange = () => {
+    release();
+    const context = douYinPlayerRuntime.current;
+    if (DouYinRouter.isLive()) return;
+    if (manual && context) {
+      const { awemeId, video } = context;
+      // 已确认不同作品时不能因复用同一节点或媒体源而继承手选。
+      const sameClip =
+        manual.awemeId && awemeId
+          ? manual.awemeId === awemeId
+          : video &&
+            manual.video.deref() === video &&
+            ((!awemeId && manual.awemeId && manualMenu(context, video)) ||
+              (manual.source && manual.source === getVideoMediaSrc(video)));
+      if (sameClip) {
+        if (awemeId) manual.awemeId = awemeId;
+        if (video) {
+          manual.video = new WeakRef(video);
+          manual.source = getVideoMediaSrc(video);
+        }
+        return;
+      }
+      manual = undefined;
+    }
+    if (!manual) syncVideoQualityStorage(definition, serialized);
+    if (!context) return;
+    menu = watchQualityMenu(context, limit, preloadUntil, release);
+    // 点击可同步触发换片，先交接清理句柄，再操作菜单。
+    menu?.apply();
+  };
+  const active = douYinPlayerRuntime.resolveCurrent();
+  document.addEventListener("click", onManual, true);
   douYinPlayerRuntime.addEventListener("activechange", onActivePlayerChange);
+  if (active) onActivePlayerChange();
   log.success("设置当前视频的清晰度: " + definition.gearName);
   return () => {
+    document.removeEventListener("click", onManual, true);
     douYinPlayerRuntime.removeEventListener("activechange", onActivePlayerChange);
+    release();
     storageScope.restore();
   };
 }
 
 const PLAYBACK_RATE_SESSION_KEY = "player_playbackratio";
 const PLAYBACK_SETTING_SELECTORS = ["xg-icon.xgplayer-playback-setting", ".douyin-player-playback-setting"];
-const INNER_PLAYER_ROOT_SELECTOR = ".xgplayer, .douyin-player";
 const OUTER_PLAYER_ROOT_SELECTOR = ".basePlayerContainer";
 
 export const findPlayerVideoForElement = ($el: Element): HTMLVideoElement | null => {

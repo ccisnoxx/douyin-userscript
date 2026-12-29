@@ -220,6 +220,103 @@ after(async () => {
 });
 
 describe("PlayerStateAttributeSync (.xgplayer-inactive -> data-dy-player-inactive)", () => {
+  it("同步独立详情和新版普通播放器的空闲状态，移除后不留属性", () => {
+    const playerRuntime = new DouYinPlayerRuntime();
+    const detail = new MockAttrElement("div", { "data-e2e": "player-container" });
+    const base = detail.appendChild(new MockAttrElement("div", {}, ["basePlayerContainer", "xgplayer"]));
+    const feed = new MockAttrElement("div", {}, ["playerContainer"]);
+    const modern = feed.appendChild(new MockAttrElement("div", {}, ["douyin-player", "douyin-player-inactive"]));
+    const stop = startPlayerInactiveStateSync({ runtime: playerRuntime, root: detail, useMutationScheduler: false });
+    try {
+      playerRuntime.getOrCreateContext(base);
+      playerRuntime.getOrCreateContext(modern);
+      assert.equal(detail.getAttribute(PLAYER_INACTIVE_ATTR), "false");
+      assert.equal(feed.getAttribute(PLAYER_INACTIVE_ATTR), "true");
+      modern.classList.remove("douyin-player-inactive");
+      assert.equal(syncPlayerInactiveAttribute(modern), true);
+      assert.equal(feed.getAttribute(PLAYER_INACTIVE_ATTR), "false");
+    } finally {
+      stop();
+      playerRuntime.reset();
+    }
+    assert.equal(detail.hasAttribute(PLAYER_INACTIVE_ATTR), false);
+    assert.equal(feed.hasAttribute(PLAYER_INACTIVE_ATTR), false);
+  });
+
+  it("同坐标事件不延长空闲时间，换片、直播和停用释放旧状态", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const playerRuntime = new DouYinPlayerRuntime();
+    const create = (live = false) => {
+      const container = new MockAttrElement("div", live ? { "data-e2e": "feed-live" } : {}, ["playerContainer"]);
+      const root = container.appendChild(new MockAttrElement("div", {}, ["basePlayerContainer"]));
+      const video = root.appendChild(new MockAttrElement("video"));
+      const move = (x) => container.dispatchEvent({ type: "mousemove", clientX: x, clientY: 30, buttons: 0 });
+      return { container, root, video, move, idle: () => container.hasAttribute("data-dy-pointer-idle") };
+    };
+    const a = create(),
+      b = create(),
+      live = create(true);
+    playerRuntime.setActiveFromVideo(a.video);
+    const stop = startPlayerInactiveStateSync({
+      runtime: playerRuntime,
+      root: a.container,
+      useMutationScheduler: false,
+    });
+    try {
+      a.move(10);
+      t.mock.timers.tick(1500);
+      a.move(10);
+      t.mock.timers.tick(500);
+      assert.equal(a.idle(), true);
+      a.move(10);
+      assert.equal(a.idle(), true);
+      a.move(11);
+      assert.equal(a.idle(), false);
+      a.video.paused = true;
+      a.video.dispatchEvent({ type: "pause" });
+      t.mock.timers.tick(3000);
+      assert.equal(a.idle(), false);
+      a.video.paused = false;
+      playerRuntime.setActiveFromVideo(a.video);
+      a.video.dispatchEvent({ type: "play" });
+      t.mock.timers.tick(1999);
+      a.move(11);
+      assert.equal(a.idle(), false);
+      t.mock.timers.tick(1);
+      assert.equal(a.idle(), true, "同视频恢复播放两秒后静止指针应空闲");
+      a.video.paused = true;
+      a.video.dispatchEvent({ type: "pause" });
+      assert.equal(a.idle(), false);
+      a.video.paused = false;
+      a.video.dispatchEvent({ type: "play" });
+      t.mock.timers.tick(1000);
+      playerRuntime.setActiveFromVideo(b.video);
+      a.video.dispatchEvent({ type: "play" });
+      t.mock.timers.tick(1000);
+      assert.equal(a.idle(), false);
+      assert.equal(b.idle(), false);
+      b.move(11);
+      t.mock.timers.tick(1000);
+      assert.equal(b.idle(), true);
+      playerRuntime.setActiveFromVideo(live.video);
+      t.mock.timers.tick(2500);
+      assert.equal(b.idle(), false);
+      assert.equal(live.idle(), false);
+      playerRuntime.setActiveFromVideo(a.video);
+      playerRuntime.disposeContext(a.root);
+      t.mock.timers.tick(2500);
+      assert.equal(a.idle(), false);
+      playerRuntime.setActiveFromVideo(b.video);
+    } finally {
+      stop();
+      playerRuntime.reset();
+    }
+    b.video.dispatchEvent({ type: "play" });
+    b.move(20);
+    t.mock.timers.tick(2500);
+    assert.equal(b.idle(), false);
+  });
+
   it("writes attributes idempotently and observes tracked .xgplayer directly without subtree: true", () => {
     const observedCalls = [];
     const originalMO = globalThis.MutationObserver;

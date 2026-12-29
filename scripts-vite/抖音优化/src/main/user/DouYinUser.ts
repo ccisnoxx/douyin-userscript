@@ -3,6 +3,7 @@ import { DouYinRouter } from "@/router/DouYinRouter";
 import { defineActionFeature, defineMenuFeature, douYinFeatureRuntime } from "@/runtime/FeatureRuntime";
 import { ReactUtils } from "@components/utils/ReactUtils";
 import Qmsg from "qmsg";
+import { mountCollectedMusic, isMusicCollection } from "./DouYinUserMusic";
 import blockCSS from "./css/block.css?raw";
 import { DouYinUserBlock } from "./block/DouYinUserBlock";
 
@@ -11,6 +12,14 @@ export const DouYinUser = {
     douYinFeatureRuntime.batch(() => {
       DouYinUserBlock.init();
       douYinFeatureRuntime.registerMany([
+        defineMenuFeature({
+          id: "dy-user-music-download",
+          scope: "route-instance",
+          keys: "dy-user-music-download",
+          matchRoute: isMusicCollection,
+          waitDomReady: true,
+          mount: ({ signal }) => mountCollectedMusic(signal),
+        }),
         defineActionFeature({
           id: "dy-user-block-css",
           scope: "route",

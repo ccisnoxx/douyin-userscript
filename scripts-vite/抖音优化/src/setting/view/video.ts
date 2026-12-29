@@ -70,7 +70,7 @@ export const PanelVideoConfig: PopsPanelContentConfig = {
                     },
                   ],
                   void 0,
-                  "自行选择清晰度"
+                  "优先选择指定画质，不可用时依次降档至智能。手动选档仅覆盖当前作品。选择「无」停止自动选档。"
                 ),
                 UISwitch(
                   DouYinVideoPlayerSettingRegistry.hookHigherQuality.label,

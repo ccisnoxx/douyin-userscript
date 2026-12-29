@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         抖音优化
 // @namespace    https://github.com/ccisnoxx/douyin-userscript
-// @version      2026.12.8.21
+// @version      2026.12.30
 // @author       ccisnoxx
 // @description  视频过滤，包括广告、直播或自定义规则，屏蔽登录弹窗、自定义视频清晰度、禁止自动播放、自动进入全屏、双击进入全屏、屏蔽弹幕和礼物特效、手机模式、自定义视频和评论区背景色等
 // @license      GPL-3.0-only
@@ -35,7 +35,7 @@
 
 (function () {
   "use strict";
-  var version$3 = "2.0.8";
+  var version$3 = "2.0.12";
   var WindowApi$1 = class {
     defaultApi = {
       document,
@@ -1172,8 +1172,7 @@
         };
         if (__event__) {
           const event = __event__;
-          const eventTypeItem = event.type;
-          dispatchEvent(event, eventTypeItem);
+          dispatchEvent(event, event.type);
         } else
           eventTypeList.forEach((eventTypeItem) => {
             const event = new Event(eventTypeItem);
@@ -1368,10 +1367,10 @@
       let selector = void 0;
       let handler;
       let options;
-      if (args.length === 2)
+      if (args.length === 2) {
         if (typeof args[1] === "function") handler = args[1];
         else throw new TypeError("handler is not a function");
-      else if (args.length === 3)
+      } else if (args.length === 3) {
         if (typeof args[1] === "function") {
           handler = args[1];
           options = args[2];
@@ -1379,7 +1378,7 @@
           selector = args[1];
           handler = args[2];
         }
-      else if (args.length === 4) {
+      } else if (args.length === 4) {
         selector = args[1];
         handler = args[2];
         options = args[3];
@@ -1469,6 +1468,98 @@
         );
       }
     }
+    simulateClick(target, options = {}) {
+      const { clientX = 0, clientY = 0, ...restOptions } = options;
+      target.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          clientX,
+          clientY,
+          bubbles: true,
+          cancelable: true,
+          ...restOptions,
+        })
+      );
+      target.dispatchEvent(
+        new PointerEvent("pointerup", {
+          clientX,
+          clientY,
+          bubbles: true,
+          cancelable: true,
+          ...restOptions,
+        })
+      );
+      target.dispatchEvent(
+        new MouseEvent("mousedown", {
+          clientX,
+          clientY,
+          bubbles: true,
+          cancelable: true,
+          ...restOptions,
+        })
+      );
+      target.dispatchEvent(
+        new MouseEvent("mouseup", {
+          clientX,
+          clientY,
+          bubbles: true,
+          cancelable: true,
+          ...restOptions,
+        })
+      );
+      target.dispatchEvent(
+        new MouseEvent("click", {
+          clientX,
+          clientY,
+          bubbles: true,
+          cancelable: true,
+          ...restOptions,
+        })
+      );
+    }
+    simulateTouchClick(target, clientX, clientY) {
+      if (clientX == null && clientY == null) {
+        const rect = target.getBoundingClientRect();
+        clientX = rect.left + rect.width / 2;
+        clientY = rect.top + rect.height / 2;
+      } else {
+        clientX = clientX ?? 0;
+        clientY = clientY ?? 0;
+      }
+      const touchOptions = {
+        touches: [
+          new Touch({
+            identifier: 0,
+            target,
+            clientX,
+            clientY,
+          }),
+        ],
+        changedTouches: [
+          new Touch({
+            identifier: 0,
+            target,
+            clientX,
+            clientY,
+          }),
+        ],
+        targetTouches: [
+          new Touch({
+            identifier: 0,
+            target,
+            clientX,
+            clientY,
+          }),
+        ],
+        bubbles: true,
+        cancelable: true,
+      };
+      target.dispatchEvent(new TouchEvent("touchstart", touchOptions));
+      target.dispatchEvent(new TouchEvent("touchend", touchOptions));
+      this.simulateClick(target, {
+        clientX,
+        clientY,
+      });
+    }
   };
   new ElementEvent();
   var ElementHandler = class extends ElementEvent {
@@ -1507,7 +1598,7 @@
       const that = this;
       if (typeof $el === "string") $el = that.selectorAll($el);
       if ($el == null) return;
-      if (CommonUtils$1.isNodeList($el))
+      if (CommonUtils$1.isNodeList($el)) {
         if (attrValue == null) return that.attr($el[0], attrName, attrValue);
         else {
           $el.forEach(($elItem) => {
@@ -1515,6 +1606,7 @@
           });
           return;
         }
+      }
       if (attrValue == null) return $el.getAttribute(attrName);
       else $el.setAttribute(attrName, attrValue);
     }
@@ -1555,7 +1647,7 @@
       if (typeof $el === "string") $el = that.selectorAll($el);
       if ($el == null) return;
       if (CommonUtils$1.isNodeList($el)) {
-        if (typeof property === "string")
+        if (typeof property === "string") {
           if (value == null) return that.css($el[0], property);
           else {
             $el.forEach(($elItem) => {
@@ -1563,7 +1655,7 @@
             });
             return;
           }
-        else if (typeof property === "object") {
+        } else if (typeof property === "object") {
           $el.forEach(($elItem) => {
             that.css($elItem, property);
           });
@@ -1583,14 +1675,10 @@
           $el.style.setProperty(propertyName, propertyValue);
         }
       };
-      if (typeof property === "string")
+      if (typeof property === "string") {
         if (value == null) return that.windowApi.globalThis.getComputedStyle($el).getPropertyValue(property);
         else setStyleProperty(property, value);
-      else if (typeof property === "object")
-        for (const prop in property) {
-          const value = property[prop];
-          setStyleProperty(prop, value);
-        }
+      } else if (typeof property === "object") for (const prop in property) setStyleProperty(prop, property[prop]);
       else throw new TypeError("property must be string or object");
     }
     text($el, text) {
@@ -1668,10 +1756,10 @@
           });
         return;
       }
-      if (value == null)
+      if (value == null) {
         if ($el.localName === "input" && ($el.type === "checkbox" || $el.type === "radio")) return $el.checked;
         else return $el.value;
-      else if ($el.localName === "input" && ($el.type === "checkbox" || $el.type === "radio")) $el.checked = !!value;
+      } else if ($el.localName === "input" && ($el.type === "checkbox" || $el.type === "radio")) $el.checked = !!value;
       else $el.value = value;
     }
     prop($el, propName, propValue) {
@@ -2152,7 +2240,7 @@
           !$el.disabled &&
           ($el.checked ||
             ["text", "hidden", "password", "textarea", "select-one", "select-multiple"].includes($el.type))
-        )
+        ) {
           if ($el.type === "select-multiple") {
             for (let j = 0; j < $el.options.length; j++)
               if ($el.options[j].selected)
@@ -2165,6 +2253,7 @@
               name: $el.name,
               value: $el.value,
             });
+        }
       }
       return serializedArray
         .map((item) => `${encodeURIComponent(item.name)}=${encodeURIComponent(item.value)}`)
@@ -2273,13 +2362,14 @@
         else return val;
       }
     }
-    addStyle(cssText) {
+    addStyle(cssText, element) {
       if (typeof cssText !== "string") throw new Error("DOMUtils.addStyle 参数cssText 必须为String类型");
       const $css = this.createElement("style", {
         type: "text/css",
         innerHTML: cssText,
       });
-      if (this.windowApi.document.head) this.windowApi.document.head.appendChild($css);
+      if (element) element.appendChild($css);
+      else if (this.windowApi.document.head) this.windowApi.document.head.appendChild($css);
       else if (this.windowApi.document.documentElement.childNodes.length === 0)
         this.windowApi.document.documentElement.appendChild($css);
       else
@@ -2296,8 +2386,9 @@
       const clickEvent = that.windowApi.window.event;
       const touchEvent = that.windowApi.window.event;
       const $click = clickEvent?.composedPath()?.[0];
-      const clickPosX = clickEvent?.clientX != null ? clickEvent.clientX : touchEvent.touches[0].clientX;
-      const clickPosY = clickEvent?.clientY != null ? clickEvent.clientY : touchEvent.touches[0].clientY;
+      const clickPosX = clickEvent?.clientX ?? touchEvent?.touches?.[0]?.clientX;
+      const clickPosY = clickEvent?.clientY ?? touchEvent?.touches?.[0]?.clientY;
+      if (clickPosX == null || clickPosY == null || !($click instanceof Element)) return false;
       const {
         left: elementPosXLeft,
         right: elementPosXRight,
@@ -2330,7 +2421,7 @@
     }
     *findElementsWithText($el, text, filter) {
       const that = this;
-      if ($el.outerHTML.includes(text))
+      if ($el.outerHTML.includes(text)) {
         if ($el.children.length === 0) {
           if (!(typeof filter === "function" ? filter($el) : false)) yield $el;
         } else {
@@ -2340,6 +2431,7 @@
               if (!(typeof filter === "function" ? filter($el) : false)) yield $child;
             }
         }
+      }
       for (let index = 0; index < $el.children.length; index++) {
         const $child = $el.children[index];
         yield* that.findElementsWithText($child, text, filter);
@@ -2370,7 +2462,7 @@
       }
     }
   })();
-  var version$2 = "4.2.8";
+  var version$2 = "4.2.11";
   var GlobalConfig = {
     config: {},
     setGlobalConfig(config) {
@@ -2714,17 +2806,19 @@
         c$3 === l
           ? ((n = 0), (u = 0), (s = 0), (p = 0), (d = 0))
           : o$1 === l &&
-            ((n = Math.round(h.points[0][n$1] - f.points[0][n$1])),
-            (u = Math.round(h.points[0][e$2] - f.points[0][e$2])),
-            (s = Math.abs(n)),
-            (p = Math.abs(u)),
-            (d = Math.round(
-              x({
-                x: s,
-                y: p,
-              })
-            )),
-            (t = u$2(n, u))),
+            (
+              (n = Math.round(h.points[0][n$1] - f.points[0][n$1])),
+              (u = Math.round(h.points[0][e$2] - f.points[0][e$2])),
+              (s = Math.abs(n)),
+              (p = Math.abs(u)),
+              (d = Math.round(
+                x({
+                  x: s,
+                  y: p,
+                })
+              )),
+              (t = u$2(n, u))
+            ),
         {
           displacementX: n,
           displacementY: u,
@@ -2833,49 +2927,50 @@
         if (j(c)) return;
         const { phase: i, x: o, y: m } = t;
         u$3 === i &&
-          ((c.state = 0),
-          !(function () {
-            const { startInput: e, pointLength: n, timestamp: a } = t,
-              i = a - e.timestamp,
-              { distance: o, maxPointLength: m } = t;
-            return m === c.pointLength && 0 === n && c.maxDistance >= o && c.maxPressTime > i;
-          })()
-            ? (f(), (c.state = 2))
-            : (clearTimeout(x$1),
-              (function (t, e) {
-                if (void 0 !== p) {
-                  const n = x({
-                    x: t.x - p.x,
-                    y: t.y - p.y,
-                  });
-                  return ((p = t), e.maxDistanceFromPrevTap >= n);
-                }
-                return ((p = t), true);
-              })(
-                {
-                  x: o,
-                  y: m,
-                },
-                c
-              ) &&
-              (function (t) {
-                const e = performance.now();
-                if (void 0 === u) return ((u = e), true);
-                {
-                  const n = e - u;
-                  return ((u = e), n < t);
-                }
-              })(c.waitNextTapTime)
-                ? T++
-                : (T = 1),
-              0 == T % c.tapTimes
-                ? ((c.state = 1), r.emit2(c.name, t, c), f())
-                : (x$1 = setTimeout(
-                    () => {
-                      ((c.state = 2), f());
+          (
+            (c.state = 0),
+            !(function () {
+              const { startInput: e, pointLength: n, timestamp: a } = t,
+                i = a - e.timestamp,
+                { distance: o, maxPointLength: m } = t;
+              return m === c.pointLength && 0 === n && c.maxDistance >= o && c.maxPressTime > i;
+            })()
+              ? (f(), (c.state = 2))
+              : (
+                  clearTimeout(x$1),
+                  (function (t, e) {
+                    if (void 0 !== p) {
+                      const n = x({
+                        x: t.x - p.x,
+                        y: t.y - p.y,
+                      });
+                      return ((p = t), e.maxDistanceFromPrevTap >= n);
+                    }
+                    return ((p = t), true);
+                  })(
+                    {
+                      x: o,
+                      y: m,
                     },
-                    c.waitNextTapTime
-                  ))));
+                    c
+                  ) &&
+                  (function (t) {
+                    const e = performance.now();
+                    if (void 0 === u) return ((u = e), true);
+                    {
+                      const n = e - u;
+                      return ((u = e), n < t);
+                    }
+                  })(c.waitNextTapTime)
+                    ? T++
+                    : (T = 1),
+                  0 == T % c.tapTimes
+                    ? ((c.state = 1), r.emit2(c.name, t, c), f())
+                    : (x$1 = setTimeout(() => {
+                        ((c.state = 2), f());
+                      }, c.waitNextTapTime))
+                )
+          );
       }),
       c
     );
@@ -2890,13 +2985,12 @@
     return (
       e.beforeEach((t, e) => {
         "tap" === t
-          ? (clearTimeout(o),
-            (o = setTimeout(
-              () => {
+          ? (
+              clearTimeout(o),
+              (o = setTimeout(() => {
                 [0, 2].includes(a.state) && e();
-              },
-              300
-            )))
+              }, 300))
+            )
           : e();
       }),
       a
@@ -3017,8 +3111,10 @@
     let i;
     return (
       document.createEvent
-        ? ((i = document.createEvent("HTMLEvents")),
-          i.initEvent(t, null == s ? void 0 : s.bubbles, null == s ? void 0 : s.cancelable))
+        ? (
+            (i = document.createEvent("HTMLEvents")),
+            i.initEvent(t, null == s ? void 0 : s.bubbles, null == s ? void 0 : s.cancelable)
+          )
         : (i = new Event(t, s)),
       Object.assign(i, o, {
         match: () => n.targets && 0 < n.targets.length && n.targets.every((t) => i.currentTarget.contains(t)),
@@ -3065,12 +3161,14 @@
             Array.from(n.touches).forEach(({ clientX: e, clientY: n, target: i }) => {
               null != t &&
                 t.contains(i) &&
-                (s.push(i),
-                o.push({
-                  clientX: e,
-                  clientY: n,
-                  target: i,
-                }));
+                (
+                  s.push(i),
+                  o.push({
+                    clientX: e,
+                    clientY: n,
+                    target: i,
+                  })
+                );
             });
             const i = Array.from(n.changedTouches).map(({ clientX: t, clientY: e, target: n }) => ({
               clientX: t,
@@ -3115,14 +3213,16 @@
               },
             ];
             if (
-              ((t = [
-                {
-                  clientX: i,
-                  clientY: r,
-                  target: u,
-                },
-              ]),
-              void 0 !== h)
+              (
+                (t = [
+                  {
+                    clientX: i,
+                    clientY: r,
+                    target: u,
+                  },
+                ]),
+                void 0 !== h
+              )
             )
               return s({
                 phase: h,
@@ -3135,21 +3235,23 @@
           };
         })();
       if (
-        ((this.__inputCreatorMap = {
-          touchstart: n,
-          touchmove: n,
-          touchend: n,
-          touchcancel: n,
-          mousedown: s,
-          mousemove: s,
-          mouseup: s,
-        }),
-        this.on("at:after", (t) => {
-          const { target: e, __type: n } = t,
-            { domEvents: s } = this.__options;
-          s && void 0 !== this.el && e && (a$1(n, e, t, s), a$1("at:after", e, t, s));
-        }),
-        void 0 !== t)
+        (
+          (this.__inputCreatorMap = {
+            touchstart: n,
+            touchmove: n,
+            touchend: n,
+            touchcancel: n,
+            mousedown: s,
+            mousemove: s,
+            mouseup: s,
+          }),
+          this.on("at:after", (t) => {
+            const { target: e, __type: n } = t,
+              { domEvents: s } = this.__options;
+            s && void 0 !== this.el && e && (a$1(n, e, t, s), a$1("at:after", e, t, s));
+          }),
+          void 0 !== t
+        )
       ) {
         t.style.webkitTapHighlightColor = "rgba(0,0,0,0)";
         let e = false;
@@ -3200,10 +3302,12 @@
           o = () => t.preventDefault();
         if (u$1(t, this.__options)) o();
         else if (
-          ("touchstart" === t.type
-            ? (this.__isIgnoreMouse = true)
-            : "touchmove" === t.type && (this.__isIgnoreMouse = false),
-          this.__isIgnoreMouse && t.type.startsWith("mouse"))
+          (
+            "touchstart" === t.type
+              ? (this.__isIgnoreMouse = true)
+              : "touchmove" === t.type && (this.__isIgnoreMouse = false),
+            this.__isIgnoreMouse && t.type.startsWith("mouse")
+          )
         )
           return void ("mouseup" === t.type && (this.__isIgnoreMouse = false));
         (this.emit("input", e), this.emit2(`at:${e.phase}`, e, {}));
@@ -3291,13 +3395,15 @@
     return (
       a.compute([h$2, f, M], (t) => {
         if (
-          ((s.state = 0),
-          !s.disabled &&
-            (function () {
-              if (u$3 !== t.phase) return false;
-              const { velocityX: o, velocityY: n, distance: i, maxPointLength: c } = t;
-              return c === s.pointLength && 0 === t.points.length && s.threshold < i && s.velocity < Math.max(o, n);
-            })())
+          (
+            (s.state = 0),
+            !s.disabled &&
+              (function () {
+                if (u$3 !== t.phase) return false;
+                const { velocityX: o, velocityY: n, distance: i, maxPointLength: c } = t;
+                return c === s.pointLength && 0 === t.points.length && s.threshold < i && s.velocity < Math.max(o, n);
+              })()
+          )
         ) {
           const { name: e } = s;
           ((s.state = 1), a.emit2(e, t, s), a.emit2(e + t.direction, t, s));
@@ -3322,12 +3428,9 @@
         if (c$3 === o && p.pointLength === u)
           (g$1(p),
             clearTimeout(f),
-            (f = setTimeout(
-              () => {
-                ((p.state = 1), c.emit2(p.name, t, p));
-              },
-              p.minPressTime
-            )));
+            (f = setTimeout(() => {
+              ((p.state = 1), c.emit2(p.name, t, p));
+            }, p.minPressTime)));
         else if (u$3 === o && 1 === p.state) c.emit2(`${p.name}${r$4}`, t, p);
         else if (1 !== p.state) {
           const e = t.timestamp - r.timestamp;
@@ -4001,8 +4104,7 @@
         };
         if (__event__) {
           const event = __event__;
-          const eventTypeItem = event.type;
-          dispatchEvent(event, eventTypeItem);
+          dispatchEvent(event, event.type);
         } else
           eventTypeList.forEach((eventTypeItem) => {
             const event = new Event(eventTypeItem);
@@ -4396,7 +4498,7 @@
       if (typeof $el === "string") $el = that.selectorAll($el);
       if ($el == null) return;
       if (Array.isArray($el) || $el instanceof NodeList) {
-        if (typeof property === "string")
+        if (typeof property === "string") {
           if (value == null) return that.css($el[0], property);
           else {
             $el.forEach(($elItem) => {
@@ -4404,7 +4506,7 @@
             });
             return;
           }
-        else if (typeof property === "object") {
+        } else if (typeof property === "object") {
           $el.forEach(($elItem) => {
             that.css($elItem, property);
           });
@@ -4424,14 +4526,10 @@
           $el.style.setProperty(propertyName, propertyValue);
         }
       };
-      if (typeof property === "string")
+      if (typeof property === "string") {
         if (value == null) return PopsCore.globalThis.getComputedStyle($el).getPropertyValue(property);
         else setStyleProperty(property, value);
-      else if (typeof property === "object")
-        for (const prop in property) {
-          const value = property[prop];
-          setStyleProperty(prop, value);
-        }
+      } else if (typeof property === "object") for (const prop in property) setStyleProperty(prop, property[prop]);
       else throw new TypeError("property must be string or object");
     }
     createElement(tagName, property, attributes) {
@@ -4616,10 +4714,10 @@
       $cloneNode.setAttribute("style", "visibility: hidden !important;display:block !important;");
       let $parent = PopsCore.document.documentElement;
       const $root = $ele.getRootNode();
-      if (ownParent == null)
+      if (ownParent == null) {
         if ($root == $ele) $parent = PopsCore.document.documentElement;
         else $parent = $root;
-      else $parent = ownParent;
+      } else $parent = ownParent;
       $parent.appendChild($cloneNode);
       return {
         cloneNode: $cloneNode,
@@ -4959,7 +5057,7 @@
       '.pops {\n  --button-font-size: 14px;\n  --button-height: 32px;\n  --button-color: rgb(51, 51, 51);\n  --button-bd-color: rgb(220, 223, 230, var(--pops-bd-opacity));\n  --button-bg-color: rgb(220, 223, 230, var(--pops-bg-opacity));\n  --button-margin-top: 0px;\n  --button-margin-bottom: 0px;\n  --button-margin-left: 5px;\n  --button-margin-right: 5px;\n  --button-padding-top: 6px;\n  --button-padding-bottom: 6px;\n  --button-padding-left: 12px;\n  --button-padding-right: 12px;\n  --button-radius: 4px;\n\n  --container-title-height: 55px;\n  --container-bottom-btn-height: 55px;\n\n  /* default按钮 */\n  --button-default-color: #333333;\n  --button-default-bd-color: #dcdfe6;\n  --button-default-bg-color: #ffffff;\n  --button-default-active-color: #409eff;\n  --button-default-active-bd-color: #409eff;\n  --button-default-active-bg-color: #ecf5ff;\n  --button-default-hover-color: #409eff;\n  --button-default-hover-bd-color: #c6e2ff;\n  --button-default-hover-bg-color: #ecf5ff;\n  --button-default-focus-visible-outline-color: #a0cfff;\n  --button-default-focus-visible-outline: 2px solid var(--button-default-focus-visible-outline-color);\n  --button-default-focus-visible-outline-offset: 1px;\n  --button-default-disabled-color: #a8abb2;\n  --button-default-disabled-bd-color: #ffffff;\n  --button-default-disabled-bg-color: #e4e7ed;\n\n  /* primary按钮 */\n  --button-primary-color: #ffffff;\n  --button-primary-bd-color: #409eff;\n  --button-primary-bg-color: #409eff;\n  --button-primary-active-color: #ffffff;\n  --button-primary-active-bd-color: #337ecc;\n  --button-primary-active-bg-color: #337ecc;\n  --button-primary-hover-color: #ffffff;\n  --button-primary-hover-bd-color: #79bbff;\n  --button-primary-hover-bg-color: #79bbff;\n  --button-primary-focus-visible-outline-color: #a0cfff;\n  --button-primary-focus-visible-outline: 2px solid var(--button-primary-focus-visible-outline-color);\n  --button-primary-focus-visible-outline-offset: 1px;\n  --button-primary-disabled-color: #ffffff80;\n  --button-primary-disabled-bd-color: #a0cfff;\n  --button-primary-disabled-bg-color: #a0cfff;\n\n  /* success按钮 */\n  --button-success-color: #ffffff;\n  --button-success-bd-color: #4cae4c;\n  --button-success-bg-color: #5cb85c;\n  --button-success-active-color: #ffffff;\n  --button-success-active-bd-color: #529b2e;\n  --button-success-active-bg-color: #529b2e;\n  --button-success-hover-color: #ffffff;\n  --button-success-hover-bd-color: #95d475;\n  --button-success-hover-bg-color: #95d475;\n  --button-success-focus-visible-outline-color: #b3e19d;\n  --button-success-focus-visible-outline: 2px solid var(--button-success-focus-visible-outline-color);\n  --button-success-focus-visible-outline-offset: 1px;\n  --button-success-disabled-color: #ffffff80;\n  --button-success-disabled-bd-color: #b3e19d;\n  --button-success-disabled-bg-color: #b3e19d;\n\n  /* info按钮 */\n  --button-info-color: #ffffff;\n  --button-info-bd-color: #909399;\n  --button-info-bg-color: #909399;\n  --button-info-active-color: #ffffff;\n  --button-info-active-bd-color: #73767a;\n  --button-info-active-bg-color: #73767a;\n  --button-info-hover-color: #ffffff;\n  --button-info-hover-bd-color: #b1b3b8;\n  --button-info-hover-bg-color: #b1b3b8;\n  --button-info-focus-visible-outline-color: #c8c9cc;\n  --button-info-focus-visible-outline: 2px solid var(--button-info-focus-visible-outline-color);\n  --button-info-focus-visible-outline-offset: 1px;\n  --button-info-disabled-color: #ffffff80;\n  --button-info-disabled-bd-color: #c8c9cc;\n  --button-info-disabled-bg-color: #c8c9cc;\n\n  /* warning按钮 */\n  --button-warning-color: #ffffff;\n  --button-warning-bd-color: #e6a23c;\n  --button-warning-bg-color: #e6a23c;\n  --button-warning-active-color: #ffffff;\n  --button-warning-active-bd-color: #b88230;\n  --button-warning-active-bg-color: #b88230;\n  --button-warning-hover-color: #ffffff80;\n  --button-warning-hover-bd-color: #eebe77;\n  --button-warning-hover-bg-color: #eebe77;\n  --button-warning-focus-visible-outline-color: #f3d19e;\n  --button-warning-focus-visible-outline: 2px solid var(--button-warning-focus-visible-outline-color);\n  --button-warning-focus-visible-outline-offset: 1px;\n  --button-warning-disabled-color: #ffffff80;\n  --button-warning-disabled-bd-color: #f3d19e;\n  --button-warning-disabled-bg-color: #f3d19e;\n\n  /* danger按钮 */\n  --button-danger-color: #ffffff;\n  --button-danger-bd-color: #f56c6c;\n  --button-danger-bg-color: #f56c6c;\n  --button-danger-active-color: #ffffff;\n  --button-danger-active-bd-color: #c45656;\n  --button-danger-active-bg-color: #c45656;\n  --button-danger-hover-color: #ffffff;\n  --button-danger-hover-bd-color: #f89898;\n  --button-danger-hover-bg-color: #f89898;\n  --button-danger-focus-visible-outline-color: #fab6b6;\n  --button-danger-focus-visible-outline: 2px solid var(--button-danger-focus-visible-outline-color);\n  --button-danger-focus-visible-outline-offset: 1px;\n  --button-danger-disabled-color: #ffffff80;\n  --button-danger-disabled-bd-color: #fab6b6;\n  --button-danger-disabled-bg-color: #fab6b6;\n\n  /* xiaomi-primary按钮 */\n  --button-xiaomi-primary-color: #ffffff;\n  --button-xiaomi-primary-bd-color: #ff5c00;\n  --button-xiaomi-primary-bg-color: #ff5c00;\n  --button-xiaomi-primary-active-color: #ffffff;\n  --button-xiaomi-primary-active-bd-color: #da4f00;\n  --button-xiaomi-primary-active-bg-color: #da4f00;\n  --button-xiaomi-primary-hover-color: #ffffff;\n  --button-xiaomi-primary-hover-bd-color: #ff7e29;\n  --button-xiaomi-primary-hover-bg-color: #ff7e29;\n  --button-xiaomi-primary-focus-visible-outline-color: #ffa061;\n  --button-xiaomi-primary-focus-visible-outline: 2px solid var(--button-xiaomi-primary-focus-visible-outline-color);\n  --button-xiaomi-primary-focus-visible-outline-offset: 1px;\n  --button-xiaomi-primary-disabled-color: #ffffff80;\n  --button-xiaomi-primary-disabled-bd-color: #fad5b6;\n  --button-xiaomi-primary-disabled-bg-color: #fad5b6;\n\n  /* violet按钮 */\n  --button-violet-color: #ffffff;\n  --button-violet-bd-color: #626aef;\n  --button-violet-bg-color: #626aef;\n  --button-violet-active-color: #ffffff;\n  --button-violet-active-bd-color: #8188f2;\n  --button-violet-active-bg-color: #8188f2;\n  --button-violet-hover-color: #ffffff;\n  --button-violet-hover-bd-color: #4b50ad;\n  --button-violet-hover-bg-color: #4b50ad;\n  --button-violet-focus-visible-outline-color: #2a598a;\n  --button-violet-focus-visible-outline: 2px solid var(--button-violet-focus-visible-outline-color);\n  --button-violet-focus-visible-outline-offset: 1px;\n  --button-violet-disabled-color: #ffffff80;\n  --button-violet-disabled-bd-color: #3b3f82;\n  --button-violet-disabled-bg-color: #3b3f82;\n}\n\n@media (prefers-color-scheme: dark) {\n  .pops {\n    /* default按钮 */\n    --button-default-color: #cfd3dc;\n    --button-default-bd-color: #4c4d4f;\n    --button-default-bg-color: transparent;\n    --button-default-active-color: #409eff;\n    --button-default-active-bd-color: #409eff;\n    --button-default-active-bg-color: #18222c;\n    --button-default-hover-color: #409eff;\n    --button-default-hover-bd-color: #213d5b;\n    --button-default-hover-bg-color: #18222c;\n    --button-default-focus-visible-outline-color: #2a598a;\n    --button-default-focus-visible-outline: 2px solid var(--button-default-focus-visible-outline-color);\n    --button-default-focus-visible-outline-offset: 1px;\n    --button-default-disabled-color: #ffffff80;\n    --button-default-disabled-bd-color: #414243;\n    --button-default-disabled-bg-color: transparent;\n\n    /* primary按钮 */\n    --button-primary-color: #ffffff;\n    --button-primary-bd-color: #409eff;\n    --button-primary-bg-color: #409eff;\n    --button-primary-active-color: #ffffff;\n    --button-primary-active-bd-color: #66b1ff;\n    --button-primary-active-bg-color: #66b1ff;\n    --button-primary-hover-color: #ffffff;\n    --button-primary-hover-bd-color: #3375b9;\n    --button-primary-hover-bg-color: #3375b9;\n    --button-primary-focus-visible-outline-color: #2a598a;\n    --button-primary-focus-visible-outline: 2px solid var(--button-primary-focus-visible-outline-color);\n    --button-primary-focus-visible-outline-offset: 1px;\n    --button-primary-disabled-color: #ffffff80;\n    --button-primary-disabled-bd-color: #2a598a;\n    --button-primary-disabled-bg-color: #2a598a;\n\n    /* success按钮 */\n    --button-success-color: #ffffff;\n    --button-success-bd-color: #67c23a;\n    --button-success-bg-color: #67c23a;\n    --button-success-active-color: #ffffff;\n    --button-success-active-bd-color: #85ce61;\n    --button-success-active-bg-color: #85ce61;\n    --button-success-hover-color: #ffffff;\n    --button-success-hover-bd-color: #4e8e2f;\n    --button-success-hover-bg-color: #4e8e2f;\n    --button-success-focus-visible-outline-color: #3e6b27;\n    --button-success-focus-visible-outline: 2px solid var(--button-success-focus-visible-outline-color);\n    --button-success-focus-visible-outline-offset: 1px;\n    --button-success-disabled-color: #ffffff80;\n    --button-success-disabled-bd-color: #3e6b27;\n    --button-success-disabled-bg-color: #3e6b27;\n\n    /* info按钮 */\n    --button-info-color: #ffffff;\n    --button-info-bd-color: #909399;\n    --button-info-bg-color: #909399;\n    --button-info-active-color: #ffffff;\n    --button-info-active-bd-color: #a6a9ad;\n    --button-info-active-bg-color: #a6a9ad;\n    --button-info-hover-color: #ffffff;\n    --button-info-hover-bd-color: #6b6d71;\n    --button-info-hover-bg-color: #6b6d71;\n    --button-info-focus-visible-outline-color: #525457;\n    --button-info-focus-visible-outline: 2px solid var(--button-info-focus-visible-outline-color);\n    --button-info-focus-visible-outline-offset: 1px;\n    --button-info-disabled-color: #ffffff80;\n    --button-info-disabled-bd-color: #525457;\n    --button-info-disabled-bg-color: #525457;\n\n    /* warning按钮 */\n    --button-warning-color: #ffffff;\n    --button-warning-bd-color: #e6a23c;\n    --button-warning-bg-color: #e6a23c;\n    --button-warning-active-color: #ffffff;\n    --button-warning-active-bd-color: #ebb563;\n    --button-warning-active-bg-color: #ebb563;\n    --button-warning-hover-color: #ffffff80;\n    --button-warning-hover-bd-color: #a77730;\n    --button-warning-hover-bg-color: #a77730;\n    --button-warning-focus-visible-outline-color: #7d5b28;\n    --button-warning-focus-visible-outline: 2px solid var(--button-warning-focus-visible-outline-color);\n    --button-warning-focus-visible-outline-offset: 1px;\n    --button-warning-disabled-color: #ffffff80;\n    --button-warning-disabled-bd-color: #7d5b28;\n    --button-warning-disabled-bg-color: #7d5b28;\n\n    /* danger按钮 */\n    --button-danger-color: #ffffff;\n    --button-danger-bd-color: #f56c6c;\n    --button-danger-bg-color: #f56c6c;\n    --button-danger-active-color: #ffffff;\n    --button-danger-active-bd-color: #f78989;\n    --button-danger-active-bg-color: #f78989;\n    --button-danger-hover-color: #ffffff;\n    --button-danger-hover-bd-color: #b25252;\n    --button-danger-hover-bg-color: #b25252;\n    --button-danger-focus-visible-outline-color: #854040;\n    --button-danger-focus-visible-outline: 2px solid var(--button-danger-focus-visible-outline-color);\n    --button-danger-focus-visible-outline-offset: 1px;\n    --button-danger-disabled-color: #ffffff80;\n    --button-danger-disabled-bd-color: #854040;\n    --button-danger-disabled-bg-color: #854040;\n  }\n}\n.pops[data-bottom-btn="false"] {\n  --container-bottom-btn-height: 0px;\n}\n.pops button {\n  white-space: nowrap;\n  float: right;\n  display: inline-block;\n  margin: var(--button-margin-top) var(--button-margin-right) var(--button-margin-bottom) var(--button-margin-left);\n  padding: var(--button-padding-top) var(--button-padding-right) var(--button-padding-bottom) var(--button-padding-left);\n  outline: 0;\n}\n.pops button[data-has-icon="false"] .pops-bottom-icon {\n  display: none;\n}\n.pops button {\n  border-radius: var(--button-radius);\n  box-shadow: none;\n  font-weight: 400;\n  font-size: var(--button-font-size);\n  cursor: pointer;\n  transition: all 0.3s ease-in-out;\n}\n.pops button {\n  display: flex;\n  align-items: center;\n  height: var(--button-height);\n  line-height: normal;\n  box-sizing: border-box;\n  border: 1px solid var(--button-bd-color);\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n}\n.pops button {\n  color: var(--button-color);\n  border-color: var(--button-bd-color);\n  background-color: var(--button-bg-color);\n}\n.pops button:active {\n  color: var(--button-color);\n  border-color: var(--button-bd-color);\n  background-color: var(--button-bg-color);\n  outline: 0;\n}\n.pops button:hover {\n  color: var(--button-color);\n  border-color: var(--button-bd-color);\n  background-color: var(--button-bg-color);\n}\n.pops button:focus-visible {\n  color: var(--button-color);\n  border-color: var(--button-bd-color);\n  background-color: var(--button-bg-color);\n}\n.pops button:disabled {\n  cursor: not-allowed;\n  color: var(--button-color);\n  border-color: var(--button-bd-color);\n  background-color: var(--button-bg-color);\n}\n.pops button.pops-button-large {\n  --button-height: 32px;\n  --button-padding-top: 12px;\n  --button-padding-bottom: 12px;\n  --button-padding-left: 19px;\n  --button-padding-right: 19px;\n  --button-font-size: 14px;\n  --button-border-radius: 4px;\n}\n\n.pops button.pops-button-small {\n  --button-height: 24px;\n  --button-padding-top: 5px;\n  --button-padding-bottom: 5px;\n  --button-padding-left: 11px;\n  --button-padding-right: 11px;\n  --button-font-size: 12px;\n  --button-border-radius: 4px;\n}\n.pops-panel-button-no-icon .pops-panel-button_inner i {\n  display: none;\n}\n.pops-panel-button-right-icon .pops-panel-button_inner {\n  flex-direction: row-reverse;\n}\n.pops-panel-button .pops-panel-button_inner i:has(svg),\n.pops-panel-button-right-icon .pops-panel-button-text {\n  margin-right: 6px;\n}\n\n.pops button[data-type="default"] {\n  --button-color: var(--button-default-color);\n  --button-bd-color: var(--button-default-bd-color);\n  --button-bg-color: var(--button-default-bg-color);\n}\n.pops button[data-type="default"]:active {\n  --button-color: var(--button-default-active-color);\n  --button-bd-color: var(--button-default-active-bd-color);\n  --button-bg-color: var(--button-default-active-bg-color);\n}\n.pops button[data-type="default"]:hover {\n  --button-color: var(--button-default-hover-color);\n  --button-bd-color: var(--button-default-hover-bd-color);\n  --button-bg-color: var(--button-default-hover-bg-color);\n}\n.pops button[data-type="default"]:focus-visible {\n  outline: var(--button-default-focus-visible-outline);\n  outline-offset: var(--button-default-focus-visible-outline-offset);\n}\n.pops button[data-type="default"]:disabled {\n  --button-color: var(--button-default-disabled-color);\n  --button-bd-color: var(--button-default-disabled-bd-color);\n  --button-bg-color: var(--button-default-disabled-bg-color);\n}\n\n.pops button[data-type="primary"] {\n  --button-color: var(--button-primary-color);\n  --button-bd-color: var(--button-primary-bd-color);\n  --button-bg-color: var(--button-primary-bg-color);\n}\n.pops button[data-type="primary"]:active {\n  --button-color: var(--button-primary-active-color);\n  --button-bd-color: var(--button-primary-active-bd-color);\n  --button-bg-color: var(--button-primary-active-bg-color);\n}\n.pops button[data-type="primary"]:hover {\n  --button-color: var(--button-primary-hover-color);\n  --button-bd-color: var(--button-primary-hover-bd-color);\n  --button-bg-color: var(--button-primary-hover-bg-color);\n}\n.pops button[data-type="primary"]:focus-visible {\n  outline: var(--button-primary-focus-visible-outline);\n  outline-offset: var(--button-primary-focus-visible-outline-offset);\n}\n.pops button[data-type="primary"]:disabled {\n  --button-color: var(--button-primary-disabled-color);\n  --button-bd-color: var(--button-primary-disabled-bd-color);\n  --button-bg-color: var(--button-primary-disabled-bg-color);\n}\n\n.pops button[data-type="success"] {\n  --button-color: var(--button-success-color);\n  --button-bd-color: var(--button-success-bd-color);\n  --button-bg-color: var(--button-success-bg-color);\n}\n.pops button[data-type="success"]:active {\n  --button-color: var(--button-success-active-color);\n  --button-bd-color: var(--button-success-active-bd-color);\n  --button-bg-color: var(--button-success-active-bg-color);\n}\n.pops button[data-type="success"]:hover {\n  --button-color: var(--button-success-hover-color);\n  --button-bd-color: var(--button-success-hover-bd-color);\n  --button-bg-color: var(--button-success-hover-bg-color);\n}\n.pops button[data-type="success"]:focus-visible {\n  outline: var(--button-success-focus-visible-outline);\n  outline-offset: var(--button-success-focus-visible-outline-offset);\n}\n.pops button[data-type="success"]:disabled {\n  --button-color: var(--button-success-disabled-color);\n  --button-bd-color: var(--button-success-disabled-bd-color);\n  --button-bg-color: var(--button-success-disabled-bg-color);\n}\n\n.pops button[data-type="info"] {\n  --button-color: var(--button-info-color);\n  --button-bd-color: var(--button-info-bd-color);\n  --button-bg-color: var(--button-info-bg-color);\n}\n.pops button[data-type="info"]:active {\n  --button-color: var(--button-info-active-color);\n  --button-bd-color: var(--button-info-active-bd-color);\n  --button-bg-color: var(--button-info-active-bg-color);\n}\n.pops button[data-type="info"]:hover {\n  --button-color: var(--button-info-hover-color);\n  --button-bd-color: var(--button-info-hover-bd-color);\n  --button-bg-color: var(--button-info-hover-bg-color);\n}\n.pops button[data-type="info"]:focus-visible {\n  outline: var(--button-info-focus-visible-outline);\n  outline-offset: var(--button-info-focus-visible-outline-offset);\n}\n.pops button[data-type="info"]:disabled {\n  --button-color: var(--button-info-disabled-color);\n  --button-bd-color: var(--button-info-disabled-bd-color);\n  --button-bg-color: var(--button-info-disabled-bg-color);\n}\n\n.pops button[data-type="warning"] {\n  --button-color: var(--button-warning-color);\n  --button-bd-color: var(--button-warning-bd-color);\n  --button-bg-color: var(--button-warning-bg-color);\n}\n.pops button[data-type="warning"]:active {\n  --button-color: var(--button-warning-active-color);\n  --button-bd-color: var(--button-warning-active-bd-color);\n  --button-bg-color: var(--button-warning-active-bg-color);\n}\n.pops button[data-type="warning"]:hover {\n  --button-color: var(--button-warning-hover-color);\n  --button-bd-color: var(--button-warning-hover-bd-color);\n  --button-bg-color: var(--button-warning-hover-bg-color);\n}\n.pops button[data-type="warning"]:focus-visible {\n  outline: var(--button-warning-focus-visible-outline);\n  outline-offset: var(--button-warning-focus-visible-outline-offset);\n}\n.pops button[data-type="warning"]:disabled {\n  --button-color: var(--button-warning-disabled-color);\n  --button-bd-color: var(--button-warning-disabled-bd-color);\n  --button-bg-color: var(--button-warning-disabled-bg-color);\n}\n\n.pops button[data-type="danger"] {\n  --button-color: var(--button-danger-color);\n  --button-bd-color: var(--button-danger-bd-color);\n  --button-bg-color: var(--button-danger-bg-color);\n}\n.pops button[data-type="danger"]:active {\n  --button-color: var(--button-danger-active-color);\n  --button-bd-color: var(--button-danger-active-bd-color);\n  --button-bg-color: var(--button-danger-active-bg-color);\n}\n.pops button[data-type="danger"]:hover {\n  --button-color: var(--button-danger-hover-color);\n  --button-bd-color: var(--button-danger-hover-bd-color);\n  --button-bg-color: var(--button-danger-hover-bg-color);\n}\n.pops button[data-type="danger"]:focus-visible {\n  outline: var(--button-danger-focus-visible-outline);\n  outline-offset: var(--button-danger-focus-visible-outline-offset);\n}\n.pops button[data-type="danger"]:disabled {\n  --button-color: var(--button-danger-disabled-color);\n  --button-bd-color: var(--button-danger-disabled-bd-color);\n  --button-bg-color: var(--button-danger-disabled-bg-color);\n}\n\n.pops button[data-type="xiaomi-primary"] {\n  --button-color: var(--button-xiaomi-primary-color);\n  --button-bd-color: var(--button-xiaomi-primary-bd-color);\n  --button-bg-color: var(--button-xiaomi-primary-bg-color);\n}\n.pops button[data-type="xiaomi-primary"]:active {\n  --button-color: var(--button-xiaomi-primary-active-color);\n  --button-bd-color: var(--button-xiaomi-primary-active-bd-color);\n  --button-bg-color: var(--button-xiaomi-primary-active-bg-color);\n}\n.pops button[data-type="xiaomi-primary"]:hover {\n  --button-color: var(--button-xiaomi-primary-hover-color);\n  --button-bd-color: var(--button-xiaomi-primary-hover-bd-color);\n  --button-bg-color: var(--button-xiaomi-primary-hover-bg-color);\n}\n.pops button[data-type="xiaomi-primary"]:focus-visible {\n  outline: var(--button-xiaomi-primary-focus-visible-outline);\n  outline-offset: var(--button-xiaomi-primary-focus-visible-outline-offset);\n}\n.pops button[data-type="xiaomi-primary"]:disabled {\n  --button-color: var(--button-xiaomi-primary-disabled-color);\n  --button-bd-color: var(--button-xiaomi-primary-disabled-bd-color);\n  --button-bg-color: var(--button-xiaomi-primary-disabled-bg-color);\n}\n\n.pops button[data-type="violet"] {\n  --button-color: var(--button-violet-color);\n  --button-bd-color: var(--button-violet-bd-color);\n  --button-bg-color: var(--button-violet-bg-color);\n}\n.pops button[data-type="violet"]:active {\n  --button-color: var(--button-violet-active-color);\n  --button-bd-color: var(--button-violet-active-bd-color);\n  --button-bg-color: var(--button-violet-active-bg-color);\n}\n.pops button[data-type="violet"]:hover {\n  --button-color: var(--button-violet-hover-color);\n  --button-bd-color: var(--button-violet-hover-bd-color);\n  --button-bg-color: var(--button-violet-hover-bg-color);\n}\n.pops button[data-type="violet"]:focus-visible {\n  outline: var(--button-violet-focus-visible-outline);\n  outline-offset: var(--button-violet-focus-visible-outline-offset);\n}\n.pops button[data-type="violet"]:disabled {\n  --button-color: var(--button-violet-disabled-color);\n  --button-bd-color: var(--button-violet-disabled-bd-color);\n  --button-bg-color: var(--button-violet-disabled-bg-color);\n}\n',
     common:
       ".pops-flex-items-center {\n  display: flex;\n  align-items: center;\n}\n.pops-flex-y-center {\n  display: flex;\n  justify-content: space-between;\n}\n.pops-flex-x-center {\n  display: flex;\n  align-content: center;\n}\n.pops-hide {\n  display: none;\n}\n.pops-hide-important {\n  display: none !important;\n}\n.pops-no-border {\n  border: 0;\n}\n.pops-no-border-important {\n  border: 0 !important;\n}\n.pops-user-select-none {\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n}\n.pops-line-height-center {\n  line-height: normal;\n  align-content: center;\n}\n.pops-width-fill {\n  width: 100%;\n  width: -moz-available;\n  width: -webkit-fill-available;\n}\n.pops-height-fill {\n  height: 100%;\n  height: -moz-available;\n  height: -webkit-fill-available;\n}\n.pops-text-is-disabled {\n  --pops-text-is-disabled-color: #a8abb2;\n  --pops-panel-forms-container-item-left-desc-text-color: var(--pops-text-is-disabled-color);\n  color: var(--pops-text-is-disabled-color);\n}\n.pops-text-is-disabled-important {\n  --pops-text-is-disabled-color: #a8abb2;\n  --pops-panel-forms-container-item-left-desc-text-color: var(--pops-text-is-disabled-color) !important;\n  color: var(--pops-text-is-disabled-color) !important;\n}\n",
-    anim: '@keyframes rotating {\n  0% {\n    transform: rotate(0);\n  }\n  to {\n    transform: rotate(360deg);\n  }\n}\n@keyframes iframeLoadingChange_85 {\n  0% {\n    background: linear-gradient(to right, #4995dd, #fff, rgb(202 224 246));\n  }\n  20% {\n    background: linear-gradient(to right, #4995dd, #ead0d0, rgb(123 185 246));\n  }\n  40% {\n    background: linear-gradient(to right, #4995dd, #f4b7b7, rgb(112 178 244));\n  }\n  60% {\n    background: linear-gradient(to right, #4995dd, #ec9393, rgb(80 163 246));\n  }\n  80% {\n    background: linear-gradient(to right, #4995dd, #e87f7f, rgb(25 139 253));\n  }\n  100% {\n    background: linear-gradient(to right, #4995dd, #ee2c2c, rgb(0 124 247));\n  }\n  from {\n    width: 75%;\n  }\n  to {\n    width: 100%;\n  }\n}\n@keyframes iframeLoadingChange {\n  0% {\n    background: linear-gradient(to right, #4995dd, #fff, rgb(202 224 246));\n  }\n  20% {\n    background: linear-gradient(to right, #4995dd, #ead0d0, rgb(123 185 246));\n  }\n  40% {\n    background: linear-gradient(to right, #4995dd, #f4b7b7, rgb(112 178 244));\n  }\n  60% {\n    background: linear-gradient(to right, #4995dd, #ec9393, rgb(80 163 246));\n  }\n  80% {\n    background: linear-gradient(to right, #4995dd, #e87f7f, rgb(25 139 253));\n  }\n  100% {\n    background: linear-gradient(to right, #4995dd, #ee2c2c, rgb(0 124 247));\n  }\n  from {\n    width: 0;\n  }\n  to {\n    width: 75%;\n  }\n}\n\n@keyframes searchSelectFalIn {\n  from {\n    opacity: 0;\n    display: none;\n  }\n  to {\n    display: block;\n    opacity: 1;\n  }\n}\n@keyframes searchSelectFalOut {\n  from {\n    display: block;\n    opacity: 1;\n  }\n  to {\n    opacity: 0;\n    display: none;\n  }\n}\n\n@keyframes pops-anim-wait-rotate {\n  form {\n    transform: rotate(0);\n  }\n  to {\n    transform: rotate(360deg);\n  }\n}\n@keyframes pops-anim-spread {\n  0% {\n    opacity: 0;\n    transform: scaleX(0);\n  }\n  100% {\n    opacity: 1;\n    transform: scaleX(1);\n  }\n}\n@keyframes pops-anim-shake {\n  0%,\n  100% {\n    transform: translateX(0);\n  }\n  10%,\n  30%,\n  50%,\n  70%,\n  90% {\n    transform: translateX(-10px);\n  }\n  20%,\n  40%,\n  60%,\n  80% {\n    transform: translateX(10px);\n  }\n}\n@keyframes pops-anim-rolling-left {\n  0% {\n    opacity: 0;\n    transform: translateX(-100%) rotate(-120deg);\n  }\n  100% {\n    opacity: 1;\n    transform: translateX(0) rotate(0);\n  }\n}\n@keyframes pops-anim-rolling-right {\n  0% {\n    opacity: 0;\n    transform: translateX(100%) rotate(120deg);\n  }\n  100% {\n    opacity: 1;\n    transform: translateX(0) rotate(0);\n  }\n}\n@keyframes pops-anim-slide-top {\n  0% {\n    opacity: 0;\n    transform: translateY(-200%);\n  }\n  100% {\n    opacity: 1;\n    transform: translateY(0);\n  }\n}\n@keyframes pops-anim-slide-bottom {\n  0% {\n    opacity: 0;\n    transform: translateY(200%);\n  }\n  100% {\n    opacity: 1;\n    transform: translateY(0);\n  }\n}\n@keyframes pops-anim-slide-left {\n  0% {\n    opacity: 0;\n    transform: translateX(-200%);\n  }\n  100% {\n    opacity: 1;\n    transform: translateX(0);\n  }\n}\n@keyframes pops-anim-slide-right {\n  0% {\n    transform: translateX(200%);\n  }\n  100% {\n    opacity: 1;\n    transform: translateX(0);\n  }\n}\n@keyframes pops-anim-fadein {\n  0% {\n    opacity: 0;\n  }\n  100% {\n    opacity: 1;\n  }\n}\n@keyframes pops-anim-fadein-zoom {\n  0% {\n    opacity: 0;\n    transform: scale(0.5);\n  }\n  100% {\n    opacity: 1;\n    transform: scale(1);\n  }\n}\n@keyframes pops-anim-fadein-alert {\n  0% {\n    transform: scale(0.5);\n  }\n  45% {\n    transform: scale(1.05);\n  }\n  80% {\n    transform: scale(0.95);\n  }\n  100% {\n    transform: scale(1);\n  }\n}\n@keyframes pops-anim-don {\n  0% {\n    opacity: 0;\n    transform: matrix3d(0.7, 0, 0, 0, 0, 0.7, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  2.08333% {\n    transform: matrix3d(0.75266, 0, 0, 0, 0, 0.76342, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  4.16667% {\n    transform: matrix3d(0.81071, 0, 0, 0, 0, 0.84545, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  6.25% {\n    transform: matrix3d(0.86808, 0, 0, 0, 0, 0.9286, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  8.33333% {\n    transform: matrix3d(0.92038, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  10.4167% {\n    transform: matrix3d(0.96482, 0, 0, 0, 0, 1.05202, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  12.5% {\n    transform: matrix3d(1, 0, 0, 0, 0, 1.08204, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  14.5833% {\n    transform: matrix3d(1.02563, 0, 0, 0, 0, 1.09149, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  16.6667% {\n    transform: matrix3d(1.04227, 0, 0, 0, 0, 1.08453, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  18.75% {\n    transform: matrix3d(1.05102, 0, 0, 0, 0, 1.06666, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  20.8333% {\n    transform: matrix3d(1.05334, 0, 0, 0, 0, 1.04355, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  22.9167% {\n    transform: matrix3d(1.05078, 0, 0, 0, 0, 1.02012, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  25% {\n    transform: matrix3d(1.04487, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  27.0833% {\n    transform: matrix3d(1.03699, 0, 0, 0, 0, 0.98534, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  29.1667% {\n    transform: matrix3d(1.02831, 0, 0, 0, 0, 0.97688, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  31.25% {\n    transform: matrix3d(1.01973, 0, 0, 0, 0, 0.97422, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  33.3333% {\n    transform: matrix3d(1.01191, 0, 0, 0, 0, 0.97618, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  35.4167% {\n    transform: matrix3d(1.00526, 0, 0, 0, 0, 0.98122, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  37.5% {\n    transform: matrix3d(1, 0, 0, 0, 0, 0.98773, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  39.5833% {\n    transform: matrix3d(0.99617, 0, 0, 0, 0, 0.99433, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  41.6667% {\n    transform: matrix3d(0.99368, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  43.75% {\n    transform: matrix3d(0.99237, 0, 0, 0, 0, 1.00413, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  45.8333% {\n    transform: matrix3d(0.99202, 0, 0, 0, 0, 1.00651, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  47.9167% {\n    transform: matrix3d(0.99241, 0, 0, 0, 0, 1.00726, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  50% {\n    opacity: 1;\n    transform: matrix3d(0.99329, 0, 0, 0, 0, 1.00671, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  52.0833% {\n    transform: matrix3d(0.99447, 0, 0, 0, 0, 1.00529, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  54.1667% {\n    transform: matrix3d(0.99577, 0, 0, 0, 0, 1.00346, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  56.25% {\n    transform: matrix3d(0.99705, 0, 0, 0, 0, 1.0016, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  58.3333% {\n    transform: matrix3d(0.99822, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  60.4167% {\n    transform: matrix3d(0.99921, 0, 0, 0, 0, 0.99884, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  62.5% {\n    transform: matrix3d(1, 0, 0, 0, 0, 0.99816, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  64.5833% {\n    transform: matrix3d(1.00057, 0, 0, 0, 0, 0.99795, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  66.6667% {\n    transform: matrix3d(1.00095, 0, 0, 0, 0, 0.99811, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  68.75% {\n    transform: matrix3d(1.00114, 0, 0, 0, 0, 0.99851, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  70.8333% {\n    transform: matrix3d(1.00119, 0, 0, 0, 0, 0.99903, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  72.9167% {\n    transform: matrix3d(1.00114, 0, 0, 0, 0, 0.99955, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  75% {\n    transform: matrix3d(1.001, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  77.0833% {\n    transform: matrix3d(1.00083, 0, 0, 0, 0, 1.00033, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  79.1667% {\n    transform: matrix3d(1.00063, 0, 0, 0, 0, 1.00052, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  81.25% {\n    transform: matrix3d(1.00044, 0, 0, 0, 0, 1.00058, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  83.3333% {\n    transform: matrix3d(1.00027, 0, 0, 0, 0, 1.00053, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  85.4167% {\n    transform: matrix3d(1.00012, 0, 0, 0, 0, 1.00042, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  87.5% {\n    transform: matrix3d(1, 0, 0, 0, 0, 1.00027, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  89.5833% {\n    transform: matrix3d(0.99991, 0, 0, 0, 0, 1.00013, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  91.6667% {\n    transform: matrix3d(0.99986, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  93.75% {\n    transform: matrix3d(0.99983, 0, 0, 0, 0, 0.99991, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  95.8333% {\n    transform: matrix3d(0.99982, 0, 0, 0, 0, 0.99985, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  97.9167% {\n    transform: matrix3d(0.99983, 0, 0, 0, 0, 0.99984, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  100% {\n    opacity: 1;\n    transform: matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n}\n@keyframes pops-anim-roll {\n  0% {\n    transform: perspective(1000px) rotate3d(1, 0, 0, 90deg);\n  }\n  100% {\n    transform: perspective(1000px) rotate3d(1, 0, 0, 0deg);\n  }\n}\n@keyframes pops-anim-sandra {\n  0% {\n    opacity: 0;\n    transform: scale3d(1.1, 1.1, 1);\n  }\n  100% {\n    opacity: 1;\n    transform: scale3d(1, 1, 1);\n  }\n}\n@keyframes pops-anim-gather {\n  0% {\n    opacity: 0;\n    transform: scale(5, 0);\n  }\n  100% {\n    opacity: 1;\n    transform: scale(1, 1);\n  }\n}\n@keyframes pops-anim-spread-reverse {\n  0% {\n    opacity: 1;\n    transform: scaleX(1);\n  }\n  100% {\n    opacity: 0;\n    transform: scaleX(0);\n  }\n}\n@keyframes pops-anim-shake-reverse {\n  0%,\n  100% {\n    transform: translateX(10px);\n  }\n  10%,\n  30%,\n  50%,\n  70%,\n  90% {\n    transform: translateX(-10px);\n  }\n  20%,\n  40%,\n  60%,\n  80% {\n    transform: translateX(0);\n  }\n}\n@keyframes pops-anim-rolling-left-reverse {\n  0% {\n    opacity: 1;\n    transform: translateX(0) rotate(0);\n  }\n  100% {\n    opacity: 0;\n    transform: translateX(-100%) rotate(-120deg);\n  }\n}\n@keyframes pops-anim-rolling-right-reverse {\n  0% {\n    opacity: 1;\n    transform: translateX(0) rotate(0);\n  }\n  100% {\n    opacity: 0;\n    transform: translateX(100%) rotate(120deg);\n  }\n}\n@keyframes pops-anim-slide-top-reverse {\n  0% {\n    opacity: 1;\n    transform: translateY(0);\n  }\n  100% {\n    opacity: 0;\n    transform: translateY(-200%);\n  }\n}\n@keyframes pops-anim-slide-bottom-reverse {\n  0% {\n    opacity: 1;\n    transform: translateY(0);\n  }\n  100% {\n    opacity: 0;\n    transform: translateY(200%);\n  }\n}\n@keyframes pops-anim-slide-left-reverse {\n  0% {\n    opacity: 1;\n    transform: translateX(0);\n  }\n  100% {\n    opacity: 0;\n    transform: translateX(-200%);\n  }\n}\n@keyframes pops-anim-slide-right-reverse {\n  0% {\n    opacity: 1;\n    transform: translateX(0);\n  }\n  100% {\n    transform: translateX(200%);\n  }\n}\n@keyframes pops-anim-fadein-reverse {\n  0% {\n    opacity: 1;\n  }\n  100% {\n    opacity: 0;\n  }\n}\n@keyframes pops-anim-fadein-zoom-reverse {\n  0% {\n    opacity: 1;\n    transform: scale(1);\n  }\n  100% {\n    opacity: 0;\n    transform: scale(0.5);\n  }\n}\n@keyframes pops-anim-fadein-alert-reverse {\n  0% {\n    transform: scale(1);\n  }\n  45% {\n    transform: scale(0.95);\n  }\n  80% {\n    transform: scale(1.05);\n  }\n  100% {\n    transform: scale(0.5);\n  }\n}\n@keyframes pops-anim-don-reverse {\n  100% {\n    opacity: 0;\n    transform: matrix3d(0.7, 0, 0, 0, 0, 0.7, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  97.9167% {\n    transform: matrix3d(0.75266, 0, 0, 0, 0, 0.76342, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  95.8333% {\n    transform: matrix3d(0.81071, 0, 0, 0, 0, 0.84545, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  93.75% {\n    transform: matrix3d(0.86808, 0, 0, 0, 0, 0.9286, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  91.6667% {\n    transform: matrix3d(0.92038, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  89.5833% {\n    transform: matrix3d(0.96482, 0, 0, 0, 0, 1.05202, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  87.5% {\n    transform: matrix3d(1, 0, 0, 0, 0, 1.08204, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  85.4167% {\n    transform: matrix3d(1.02563, 0, 0, 0, 0, 1.09149, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  83.3333% {\n    transform: matrix3d(1.04227, 0, 0, 0, 0, 1.08453, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  81.25% {\n    transform: matrix3d(1.05102, 0, 0, 0, 0, 1.06666, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  79.1667% {\n    transform: matrix3d(1.05334, 0, 0, 0, 0, 1.04355, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  77.0833% {\n    transform: matrix3d(1.05078, 0, 0, 0, 0, 1.02012, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  75% {\n    transform: matrix3d(1.04487, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  72.9167% {\n    transform: matrix3d(1.03699, 0, 0, 0, 0, 0.98534, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  70.8333% {\n    transform: matrix3d(1.02831, 0, 0, 0, 0, 0.97688, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  68.75% {\n    transform: matrix3d(1.01973, 0, 0, 0, 0, 0.97422, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  66.6667% {\n    transform: matrix3d(1.01191, 0, 0, 0, 0, 0.97618, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  64.5833% {\n    transform: matrix3d(1.00526, 0, 0, 0, 0, 0.98122, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  62.5% {\n    transform: matrix3d(1, 0, 0, 0, 0, 0.98773, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  60.4167% {\n    transform: matrix3d(0.99617, 0, 0, 0, 0, 0.99433, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  58.3333% {\n    transform: matrix3d(0.99368, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  56.25% {\n    transform: matrix3d(0.99237, 0, 0, 0, 0, 1.00413, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  54.1667% {\n    transform: matrix3d(0.99202, 0, 0, 0, 0, 1.00651, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  52.0833% {\n    transform: matrix3d(0.99241, 0, 0, 0, 0, 1.00726, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  50% {\n    opacity: 1;\n    transform: matrix3d(0.99329, 0, 0, 0, 0, 1.00671, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  47.9167% {\n    transform: matrix3d(0.99447, 0, 0, 0, 0, 1.00529, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  45.8333% {\n    transform: matrix3d(0.99577, 0, 0, 0, 0, 1.00346, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  43.75% {\n    transform: matrix3d(0.99705, 0, 0, 0, 0, 1.0016, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  41.6667% {\n    transform: matrix3d(0.99822, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  39.5833% {\n    transform: matrix3d(0.99921, 0, 0, 0, 0, 0.99884, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  37.5% {\n    transform: matrix3d(1, 0, 0, 0, 0, 0.99816, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  35.4167% {\n    transform: matrix3d(1.00057, 0, 0, 0, 0, 0.99795, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  33.3333% {\n    transform: matrix3d(1.00095, 0, 0, 0, 0, 0.99811, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  31.25% {\n    transform: matrix3d(1.00114, 0, 0, 0, 0, 0.99851, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  29.1667% {\n    transform: matrix3d(1.00119, 0, 0, 0, 0, 0.99903, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  27.0833% {\n    transform: matrix3d(1.00114, 0, 0, 0, 0, 0.99955, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  25% {\n    transform: matrix3d(1.001, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  22.9167% {\n    transform: matrix3d(1.00083, 0, 0, 0, 0, 1.00033, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  20.8333% {\n    transform: matrix3d(1.00063, 0, 0, 0, 0, 1.00052, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  18.75% {\n    transform: matrix3d(1.00044, 0, 0, 0, 0, 1.00058, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  16.6667% {\n    transform: matrix3d(1.00027, 0, 0, 0, 0, 1.00053, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  14.5833% {\n    transform: matrix3d(1.00012, 0, 0, 0, 0, 1.00042, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  12.5% {\n    transform: matrix3d(1, 0, 0, 0, 0, 1.00027, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  10.4167% {\n    transform: matrix3d(0.99991, 0, 0, 0, 0, 1.00013, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  8.33333% {\n    transform: matrix3d(0.99986, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  6.25% {\n    transform: matrix3d(0.99983, 0, 0, 0, 0, 0.99991, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  4.16667% {\n    transform: matrix3d(0.99982, 0, 0, 0, 0, 0.99985, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  2.08333% {\n    transform: matrix3d(0.99983, 0, 0, 0, 0, 0.99984, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  0% {\n    opacity: 1;\n    transform: matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n}\n@keyframes pops-anim-roll-reverse {\n  0% {\n    transform: perspective(1000px) rotate3d(1, 0, 0, 0deg);\n  }\n  100% {\n    transform: perspective(1000px) rotate3d(1, 0, 0, 90deg);\n  }\n}\n@keyframes pops-anim-sandra-reverse {\n  0% {\n    opacity: 1;\n    transform: scale3d(1, 1, 1);\n  }\n  100% {\n    opacity: 0;\n    transform: scale3d(1.1, 1.1, 1);\n  }\n}\n@keyframes pops-anim-gather-reverse {\n  0% {\n    opacity: 0;\n    transform: scale(5, 0);\n  }\n  100% {\n    opacity: 0;\n    transform: scale(5, 0);\n  }\n}\n\n@-webkit-keyframes pops-motion-fadeInTop {\n  0% {\n    opacity: 0;\n    -webkit-transform: translateY(-30px);\n    transform: translateY(-30px);\n  }\n  100% {\n    opacity: 1;\n    -webkit-transform: translateX(0);\n    transform: translateX(0);\n  }\n}\n@keyframes pops-motion-fadeInTop {\n  0% {\n    opacity: 0;\n    transform: translateY(-30px);\n    -ms-transform: translateY(-30px);\n  }\n  100% {\n    opacity: 1;\n    transform: translateX(0);\n    -ms-transform: translateX(0);\n  }\n}\n@-webkit-keyframes pops-motion-fadeOutTop {\n  0% {\n    opacity: 10;\n    -webkit-transform: translateY(0);\n    transform: translateY(0);\n  }\n  100% {\n    opacity: 0;\n    -webkit-transform: translateY(-30px);\n    transform: translateY(-30px);\n  }\n}\n@keyframes pops-motion-fadeOutTop {\n  0% {\n    opacity: 1;\n    transform: translateY(0);\n    -ms-transform: translateY(0);\n  }\n  100% {\n    opacity: 0;\n    transform: translateY(-30px);\n    -ms-transform: translateY(-30px);\n  }\n}\n@-webkit-keyframes pops-motion-fadeInBottom {\n  0% {\n    opacity: 0;\n    -webkit-transform: translateY(20px);\n    transform: translateY(20px);\n  }\n  100% {\n    opacity: 1;\n    -webkit-transform: translateY(0);\n    transform: translateY(0);\n  }\n}\n@keyframes pops-motion-fadeInBottom {\n  0% {\n    opacity: 0;\n    -webkit-transform: translateY(20px);\n    transform: translateY(20px);\n    -ms-transform: translateY(20px);\n  }\n  100% {\n    opacity: 1;\n    -webkit-transform: translateY(0);\n    transform: translateY(0);\n    -ms-transform: translateY(0);\n  }\n}\n@-webkit-keyframes pops-motion-fadeOutBottom {\n  0% {\n    opacity: 1;\n    -webkit-transform: translateY(0);\n    transform: translateY(0);\n  }\n  100% {\n    opacity: 0;\n    -webkit-transform: translateY(20px);\n    transform: translateY(20px);\n  }\n}\n@keyframes pops-motion-fadeOutBottom {\n  0% {\n    opacity: 1;\n    -webkit-transform: translateY(0);\n    transform: translateY(0);\n    -ms-transform: translateY(0);\n  }\n  100% {\n    opacity: 0;\n    -webkit-transform: translateY(20px);\n    transform: translateY(20px);\n    -ms-transform: translateY(20px);\n  }\n}\n@-webkit-keyframes pops-motion-fadeInLeft {\n  0% {\n    opacity: 0;\n    -webkit-transform: translateX(-20px);\n    transform: translateX(-20px);\n  }\n  100% {\n    opacity: 1;\n    -webkit-transform: translateX(0);\n    transform: translateX(0);\n  }\n}\n@keyframes pops-motion-fadeInLeft {\n  0% {\n    opacity: 0;\n    -webkit-transform: translateX(-30px);\n    transform: translateX(-30px);\n    -ms-transform: translateX(-30px);\n  }\n  100% {\n    opacity: 1;\n    -webkit-transform: translateX(0);\n    transform: translateX(0);\n    -ms-transform: translateX(0);\n  }\n}\n@-webkit-keyframes pops-motion-fadeOutLeft {\n  0% {\n    opacity: 1;\n    -webkit-transform: translateX(0);\n    transform: translateX(0);\n  }\n  100% {\n    opacity: 0;\n    -webkit-transform: translateX(-30px);\n    transform: translateX(-30px);\n  }\n}\n@keyframes pops-motion-fadeOutLeft {\n  0% {\n    opacity: 1;\n    -webkit-transform: translateX(0);\n    transform: translateX(0);\n    -ms-transform: translateX(0);\n  }\n  100% {\n    opacity: 0;\n    -webkit-transform: translateX(-20px);\n    transform: translateX(-20px);\n    -ms-transform: translateX(-20px);\n  }\n}\n@-webkit-keyframes pops-motion-fadeInRight {\n  0% {\n    opacity: 0;\n    -webkit-transform: translateX(20px);\n    transform: translateX(20px);\n  }\n  100% {\n    opacity: 1;\n    -webkit-transform: translateX(0);\n    transform: translateX(0);\n  }\n}\n@keyframes pops-motion-fadeInRight {\n  0% {\n    opacity: 0;\n    -webkit-transform: translateX(20px);\n    transform: translateX(20px);\n    -ms-transform: translateX(20px);\n  }\n  100% {\n    opacity: 1;\n    -webkit-transform: translateX(0);\n    transform: translateX(0);\n    -ms-transform: translateX(0);\n  }\n}\n@-webkit-keyframes pops-motion-fadeOutRight {\n  0% {\n    opacity: 1;\n    -webkit-transform: translateX(0);\n    transform: translateX(0);\n  }\n  100% {\n    opacity: 0;\n    -webkit-transform: translateX(20px);\n    transform: translateX(20px);\n  }\n}\n@keyframes pops-motion-fadeOutRight {\n  0% {\n    opacity: 1;\n    -webkit-transform: translateX(0);\n    transform: translateX(0);\n    -ms-transform: translateX(0);\n  }\n  100% {\n    opacity: 0;\n    -webkit-transform: translateX(20px);\n    transform: translateX(20px);\n    -ms-transform: translateX(20px);\n  }\n}\n\n/* 动画 */\n.pops-anim[anim="pops-anim-spread"] {\n  animation: pops-anim-spread 0.3s;\n}\n.pops-anim[anim="pops-anim-shake"] {\n  animation: pops-anim-shake 0.3s;\n}\n.pops-anim[anim="pops-anim-rolling-left"] {\n  animation: pops-anim-rolling-left 0.3s;\n}\n.pops-anim[anim="pops-anim-rolling-right"] {\n  animation: pops-anim-rolling-right 0.3s;\n}\n.pops-anim[anim="pops-anim-slide-top"] {\n  animation: pops-anim-slide-top 0.3s;\n}\n.pops-anim[anim="pops-anim-slide-bottom"] {\n  animation: pops-anim-slide-bottom 0.3s;\n}\n.pops-anim[anim="pops-anim-slide-left"] {\n  animation: pops-anim-slide-left 0.3s;\n}\n.pops-anim[anim="pops-anim-slide-right"] {\n  animation: pops-anim-slide-right 0.3s;\n}\n.pops-anim[anim="pops-anim-fadein"] {\n  animation: pops-anim-fadein 0.3s;\n}\n.pops-anim[anim="pops-anim-fadein-zoom"] {\n  animation: pops-anim-fadein-zoom 0.3s;\n}\n.pops-anim[anim="pops-anim-fadein-alert"] {\n  animation: pops-anim-fadein-alert 0.3s;\n}\n.pops-anim[anim="pops-anim-don"] {\n  animation: pops-anim-don 0.3s;\n}\n.pops-anim[anim="pops-anim-roll"] {\n  animation: pops-anim-roll 0.3s;\n}\n.pops-anim[anim="pops-anim-sandra"] {\n  animation: pops-anim-sandra 0.3s;\n}\n.pops-anim[anim="pops-anim-gather"] {\n  animation: pops-anim-gather 0.3s;\n}\n.pops-anim[anim="pops-anim-spread-reverse"] {\n  animation: pops-anim-spread-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-shake-reverse"] {\n  animation: pops-anim-shake-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-rolling-left-reverse"] {\n  animation: pops-anim-rolling-left-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-rolling-right-reverse"] {\n  animation: pops-anim-rolling-right-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-slide-top-reverse"] {\n  animation: pops-anim-slide-top-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-slide-bottom-reverse"] {\n  animation: pops-anim-slide-bottom-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-slide-left-reverse"] {\n  animation: pops-anim-slide-left-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-slide-right-reverse"] {\n  animation: pops-anim-slide-right-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-fadein-reverse"] {\n  animation: pops-anim-fadein-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-fadein-zoom-reverse"] {\n  animation: pops-anim-fadein-zoom-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-fadein-alert-reverse"] {\n  animation: pops-anim-fadein-alert-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-don-reverse"] {\n  animation: pops-anim-don-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-roll-reverse"] {\n  animation: pops-anim-roll-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-sandra-reverse"] {\n  animation: pops-anim-sandra-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-gather-reverse"] {\n  animation: pops-anim-gather-reverse 0.3s;\n}\n',
+    anim: '@keyframes rotating {\n  0% {\n    transform: rotate(0);\n  }\n  to {\n    transform: rotate(360deg);\n  }\n}\n@keyframes iframeLoadingChange_85 {\n  0% {\n    background: linear-gradient(to right, #4995dd, #fff, rgb(202 224 246));\n  }\n  20% {\n    background: linear-gradient(to right, #4995dd, #ead0d0, rgb(123 185 246));\n  }\n  40% {\n    background: linear-gradient(to right, #4995dd, #f4b7b7, rgb(112 178 244));\n  }\n  60% {\n    background: linear-gradient(to right, #4995dd, #ec9393, rgb(80 163 246));\n  }\n  80% {\n    background: linear-gradient(to right, #4995dd, #e87f7f, rgb(25 139 253));\n  }\n  100% {\n    background: linear-gradient(to right, #4995dd, #ee2c2c, rgb(0 124 247));\n  }\n  from {\n    width: 75%;\n  }\n  to {\n    width: 100%;\n  }\n}\n@keyframes iframeLoadingChange {\n  0% {\n    background: linear-gradient(to right, #4995dd, #fff, rgb(202 224 246));\n  }\n  20% {\n    background: linear-gradient(to right, #4995dd, #ead0d0, rgb(123 185 246));\n  }\n  40% {\n    background: linear-gradient(to right, #4995dd, #f4b7b7, rgb(112 178 244));\n  }\n  60% {\n    background: linear-gradient(to right, #4995dd, #ec9393, rgb(80 163 246));\n  }\n  80% {\n    background: linear-gradient(to right, #4995dd, #e87f7f, rgb(25 139 253));\n  }\n  100% {\n    background: linear-gradient(to right, #4995dd, #ee2c2c, rgb(0 124 247));\n  }\n  from {\n    width: 0;\n  }\n  to {\n    width: 75%;\n  }\n}\n\n@keyframes searchSelectFalIn {\n  from {\n    opacity: 0;\n    display: none;\n  }\n  to {\n    display: block;\n    opacity: 1;\n  }\n}\n@keyframes searchSelectFalOut {\n  from {\n    display: block;\n    opacity: 1;\n  }\n  to {\n    opacity: 0;\n    display: none;\n  }\n}\n\n@keyframes pops-anim-wait-rotate {\n  from {\n    transform: rotate(0);\n  }\n  to {\n    transform: rotate(360deg);\n  }\n}\n@keyframes pops-anim-spread {\n  0% {\n    opacity: 0;\n    transform: scaleX(0);\n  }\n  100% {\n    opacity: 1;\n    transform: scaleX(1);\n  }\n}\n@keyframes pops-anim-shake {\n  0%,\n  100% {\n    transform: translateX(0);\n  }\n  10%,\n  30%,\n  50%,\n  70%,\n  90% {\n    transform: translateX(-10px);\n  }\n  20%,\n  40%,\n  60%,\n  80% {\n    transform: translateX(10px);\n  }\n}\n@keyframes pops-anim-rolling-left {\n  0% {\n    opacity: 0;\n    transform: translateX(-100%) rotate(-120deg);\n  }\n  100% {\n    opacity: 1;\n    transform: translateX(0) rotate(0);\n  }\n}\n@keyframes pops-anim-rolling-right {\n  0% {\n    opacity: 0;\n    transform: translateX(100%) rotate(120deg);\n  }\n  100% {\n    opacity: 1;\n    transform: translateX(0) rotate(0);\n  }\n}\n@keyframes pops-anim-slide-top {\n  0% {\n    opacity: 0;\n    transform: translateY(-200%);\n  }\n  100% {\n    opacity: 1;\n    transform: translateY(0);\n  }\n}\n@keyframes pops-anim-slide-bottom {\n  0% {\n    opacity: 0;\n    transform: translateY(200%);\n  }\n  100% {\n    opacity: 1;\n    transform: translateY(0);\n  }\n}\n@keyframes pops-anim-slide-left {\n  0% {\n    opacity: 0;\n    transform: translateX(-200%);\n  }\n  100% {\n    opacity: 1;\n    transform: translateX(0);\n  }\n}\n@keyframes pops-anim-slide-right {\n  0% {\n    transform: translateX(200%);\n  }\n  100% {\n    opacity: 1;\n    transform: translateX(0);\n  }\n}\n@keyframes pops-anim-fadein {\n  0% {\n    opacity: 0;\n  }\n  100% {\n    opacity: 1;\n  }\n}\n@keyframes pops-anim-fadein-zoom {\n  0% {\n    opacity: 0;\n    transform: scale(0.5);\n  }\n  100% {\n    opacity: 1;\n    transform: scale(1);\n  }\n}\n@keyframes pops-anim-fadein-alert {\n  0% {\n    transform: scale(0.5);\n  }\n  45% {\n    transform: scale(1.05);\n  }\n  80% {\n    transform: scale(0.95);\n  }\n  100% {\n    transform: scale(1);\n  }\n}\n@keyframes pops-anim-don {\n  0% {\n    opacity: 0;\n    transform: matrix3d(0.7, 0, 0, 0, 0, 0.7, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  2.08333% {\n    transform: matrix3d(0.75266, 0, 0, 0, 0, 0.76342, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  4.16667% {\n    transform: matrix3d(0.81071, 0, 0, 0, 0, 0.84545, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  6.25% {\n    transform: matrix3d(0.86808, 0, 0, 0, 0, 0.9286, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  8.33333% {\n    transform: matrix3d(0.92038, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  10.4167% {\n    transform: matrix3d(0.96482, 0, 0, 0, 0, 1.05202, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  12.5% {\n    transform: matrix3d(1, 0, 0, 0, 0, 1.08204, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  14.5833% {\n    transform: matrix3d(1.02563, 0, 0, 0, 0, 1.09149, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  16.6667% {\n    transform: matrix3d(1.04227, 0, 0, 0, 0, 1.08453, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  18.75% {\n    transform: matrix3d(1.05102, 0, 0, 0, 0, 1.06666, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  20.8333% {\n    transform: matrix3d(1.05334, 0, 0, 0, 0, 1.04355, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  22.9167% {\n    transform: matrix3d(1.05078, 0, 0, 0, 0, 1.02012, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  25% {\n    transform: matrix3d(1.04487, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  27.0833% {\n    transform: matrix3d(1.03699, 0, 0, 0, 0, 0.98534, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  29.1667% {\n    transform: matrix3d(1.02831, 0, 0, 0, 0, 0.97688, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  31.25% {\n    transform: matrix3d(1.01973, 0, 0, 0, 0, 0.97422, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  33.3333% {\n    transform: matrix3d(1.01191, 0, 0, 0, 0, 0.97618, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  35.4167% {\n    transform: matrix3d(1.00526, 0, 0, 0, 0, 0.98122, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  37.5% {\n    transform: matrix3d(1, 0, 0, 0, 0, 0.98773, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  39.5833% {\n    transform: matrix3d(0.99617, 0, 0, 0, 0, 0.99433, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  41.6667% {\n    transform: matrix3d(0.99368, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  43.75% {\n    transform: matrix3d(0.99237, 0, 0, 0, 0, 1.00413, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  45.8333% {\n    transform: matrix3d(0.99202, 0, 0, 0, 0, 1.00651, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  47.9167% {\n    transform: matrix3d(0.99241, 0, 0, 0, 0, 1.00726, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  50% {\n    opacity: 1;\n    transform: matrix3d(0.99329, 0, 0, 0, 0, 1.00671, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  52.0833% {\n    transform: matrix3d(0.99447, 0, 0, 0, 0, 1.00529, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  54.1667% {\n    transform: matrix3d(0.99577, 0, 0, 0, 0, 1.00346, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  56.25% {\n    transform: matrix3d(0.99705, 0, 0, 0, 0, 1.0016, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  58.3333% {\n    transform: matrix3d(0.99822, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  60.4167% {\n    transform: matrix3d(0.99921, 0, 0, 0, 0, 0.99884, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  62.5% {\n    transform: matrix3d(1, 0, 0, 0, 0, 0.99816, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  64.5833% {\n    transform: matrix3d(1.00057, 0, 0, 0, 0, 0.99795, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  66.6667% {\n    transform: matrix3d(1.00095, 0, 0, 0, 0, 0.99811, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  68.75% {\n    transform: matrix3d(1.00114, 0, 0, 0, 0, 0.99851, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  70.8333% {\n    transform: matrix3d(1.00119, 0, 0, 0, 0, 0.99903, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  72.9167% {\n    transform: matrix3d(1.00114, 0, 0, 0, 0, 0.99955, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  75% {\n    transform: matrix3d(1.001, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  77.0833% {\n    transform: matrix3d(1.00083, 0, 0, 0, 0, 1.00033, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  79.1667% {\n    transform: matrix3d(1.00063, 0, 0, 0, 0, 1.00052, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  81.25% {\n    transform: matrix3d(1.00044, 0, 0, 0, 0, 1.00058, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  83.3333% {\n    transform: matrix3d(1.00027, 0, 0, 0, 0, 1.00053, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  85.4167% {\n    transform: matrix3d(1.00012, 0, 0, 0, 0, 1.00042, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  87.5% {\n    transform: matrix3d(1, 0, 0, 0, 0, 1.00027, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  89.5833% {\n    transform: matrix3d(0.99991, 0, 0, 0, 0, 1.00013, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  91.6667% {\n    transform: matrix3d(0.99986, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  93.75% {\n    transform: matrix3d(0.99983, 0, 0, 0, 0, 0.99991, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  95.8333% {\n    transform: matrix3d(0.99982, 0, 0, 0, 0, 0.99985, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  97.9167% {\n    transform: matrix3d(0.99983, 0, 0, 0, 0, 0.99984, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  100% {\n    opacity: 1;\n    transform: matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n}\n@keyframes pops-anim-roll {\n  0% {\n    transform: perspective(1000px) rotate3d(1, 0, 0, 90deg);\n  }\n  100% {\n    transform: perspective(1000px) rotate3d(1, 0, 0, 0deg);\n  }\n}\n@keyframes pops-anim-sandra {\n  0% {\n    opacity: 0;\n    transform: scale3d(1.1, 1.1, 1);\n  }\n  100% {\n    opacity: 1;\n    transform: scale3d(1, 1, 1);\n  }\n}\n@keyframes pops-anim-gather {\n  0% {\n    opacity: 0;\n    transform: scale(5, 0);\n  }\n  100% {\n    opacity: 1;\n    transform: scale(1, 1);\n  }\n}\n@keyframes pops-anim-spread-reverse {\n  0% {\n    opacity: 1;\n    transform: scaleX(1);\n  }\n  100% {\n    opacity: 0;\n    transform: scaleX(0);\n  }\n}\n@keyframes pops-anim-shake-reverse {\n  0%,\n  100% {\n    transform: translateX(10px);\n  }\n  10%,\n  30%,\n  50%,\n  70%,\n  90% {\n    transform: translateX(-10px);\n  }\n  20%,\n  40%,\n  60%,\n  80% {\n    transform: translateX(0);\n  }\n}\n@keyframes pops-anim-rolling-left-reverse {\n  0% {\n    opacity: 1;\n    transform: translateX(0) rotate(0);\n  }\n  100% {\n    opacity: 0;\n    transform: translateX(-100%) rotate(-120deg);\n  }\n}\n@keyframes pops-anim-rolling-right-reverse {\n  0% {\n    opacity: 1;\n    transform: translateX(0) rotate(0);\n  }\n  100% {\n    opacity: 0;\n    transform: translateX(100%) rotate(120deg);\n  }\n}\n@keyframes pops-anim-slide-top-reverse {\n  0% {\n    opacity: 1;\n    transform: translateY(0);\n  }\n  100% {\n    opacity: 0;\n    transform: translateY(-200%);\n  }\n}\n@keyframes pops-anim-slide-bottom-reverse {\n  0% {\n    opacity: 1;\n    transform: translateY(0);\n  }\n  100% {\n    opacity: 0;\n    transform: translateY(200%);\n  }\n}\n@keyframes pops-anim-slide-left-reverse {\n  0% {\n    opacity: 1;\n    transform: translateX(0);\n  }\n  100% {\n    opacity: 0;\n    transform: translateX(-200%);\n  }\n}\n@keyframes pops-anim-slide-right-reverse {\n  0% {\n    opacity: 1;\n    transform: translateX(0);\n  }\n  100% {\n    transform: translateX(200%);\n  }\n}\n@keyframes pops-anim-fadein-reverse {\n  0% {\n    opacity: 1;\n  }\n  100% {\n    opacity: 0;\n  }\n}\n@keyframes pops-anim-fadein-zoom-reverse {\n  0% {\n    opacity: 1;\n    transform: scale(1);\n  }\n  100% {\n    opacity: 0;\n    transform: scale(0.5);\n  }\n}\n@keyframes pops-anim-fadein-alert-reverse {\n  0% {\n    transform: scale(1);\n  }\n  45% {\n    transform: scale(0.95);\n  }\n  80% {\n    transform: scale(1.05);\n  }\n  100% {\n    transform: scale(0.5);\n  }\n}\n@keyframes pops-anim-don-reverse {\n  100% {\n    opacity: 0;\n    transform: matrix3d(0.7, 0, 0, 0, 0, 0.7, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  97.9167% {\n    transform: matrix3d(0.75266, 0, 0, 0, 0, 0.76342, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  95.8333% {\n    transform: matrix3d(0.81071, 0, 0, 0, 0, 0.84545, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  93.75% {\n    transform: matrix3d(0.86808, 0, 0, 0, 0, 0.9286, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  91.6667% {\n    transform: matrix3d(0.92038, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  89.5833% {\n    transform: matrix3d(0.96482, 0, 0, 0, 0, 1.05202, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  87.5% {\n    transform: matrix3d(1, 0, 0, 0, 0, 1.08204, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  85.4167% {\n    transform: matrix3d(1.02563, 0, 0, 0, 0, 1.09149, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  83.3333% {\n    transform: matrix3d(1.04227, 0, 0, 0, 0, 1.08453, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  81.25% {\n    transform: matrix3d(1.05102, 0, 0, 0, 0, 1.06666, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  79.1667% {\n    transform: matrix3d(1.05334, 0, 0, 0, 0, 1.04355, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  77.0833% {\n    transform: matrix3d(1.05078, 0, 0, 0, 0, 1.02012, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  75% {\n    transform: matrix3d(1.04487, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  72.9167% {\n    transform: matrix3d(1.03699, 0, 0, 0, 0, 0.98534, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  70.8333% {\n    transform: matrix3d(1.02831, 0, 0, 0, 0, 0.97688, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  68.75% {\n    transform: matrix3d(1.01973, 0, 0, 0, 0, 0.97422, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  66.6667% {\n    transform: matrix3d(1.01191, 0, 0, 0, 0, 0.97618, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  64.5833% {\n    transform: matrix3d(1.00526, 0, 0, 0, 0, 0.98122, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  62.5% {\n    transform: matrix3d(1, 0, 0, 0, 0, 0.98773, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  60.4167% {\n    transform: matrix3d(0.99617, 0, 0, 0, 0, 0.99433, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  58.3333% {\n    transform: matrix3d(0.99368, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  56.25% {\n    transform: matrix3d(0.99237, 0, 0, 0, 0, 1.00413, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  54.1667% {\n    transform: matrix3d(0.99202, 0, 0, 0, 0, 1.00651, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  52.0833% {\n    transform: matrix3d(0.99241, 0, 0, 0, 0, 1.00726, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  50% {\n    opacity: 1;\n    transform: matrix3d(0.99329, 0, 0, 0, 0, 1.00671, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  47.9167% {\n    transform: matrix3d(0.99447, 0, 0, 0, 0, 1.00529, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  45.8333% {\n    transform: matrix3d(0.99577, 0, 0, 0, 0, 1.00346, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  43.75% {\n    transform: matrix3d(0.99705, 0, 0, 0, 0, 1.0016, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  41.6667% {\n    transform: matrix3d(0.99822, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  39.5833% {\n    transform: matrix3d(0.99921, 0, 0, 0, 0, 0.99884, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  37.5% {\n    transform: matrix3d(1, 0, 0, 0, 0, 0.99816, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  35.4167% {\n    transform: matrix3d(1.00057, 0, 0, 0, 0, 0.99795, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  33.3333% {\n    transform: matrix3d(1.00095, 0, 0, 0, 0, 0.99811, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  31.25% {\n    transform: matrix3d(1.00114, 0, 0, 0, 0, 0.99851, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  29.1667% {\n    transform: matrix3d(1.00119, 0, 0, 0, 0, 0.99903, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  27.0833% {\n    transform: matrix3d(1.00114, 0, 0, 0, 0, 0.99955, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  25% {\n    transform: matrix3d(1.001, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  22.9167% {\n    transform: matrix3d(1.00083, 0, 0, 0, 0, 1.00033, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  20.8333% {\n    transform: matrix3d(1.00063, 0, 0, 0, 0, 1.00052, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  18.75% {\n    transform: matrix3d(1.00044, 0, 0, 0, 0, 1.00058, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  16.6667% {\n    transform: matrix3d(1.00027, 0, 0, 0, 0, 1.00053, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  14.5833% {\n    transform: matrix3d(1.00012, 0, 0, 0, 0, 1.00042, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  12.5% {\n    transform: matrix3d(1, 0, 0, 0, 0, 1.00027, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  10.4167% {\n    transform: matrix3d(0.99991, 0, 0, 0, 0, 1.00013, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  8.33333% {\n    transform: matrix3d(0.99986, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  6.25% {\n    transform: matrix3d(0.99983, 0, 0, 0, 0, 0.99991, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  4.16667% {\n    transform: matrix3d(0.99982, 0, 0, 0, 0, 0.99985, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  2.08333% {\n    transform: matrix3d(0.99983, 0, 0, 0, 0, 0.99984, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n  0% {\n    opacity: 1;\n    transform: matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);\n  }\n}\n@keyframes pops-anim-roll-reverse {\n  0% {\n    transform: perspective(1000px) rotate3d(1, 0, 0, 0deg);\n  }\n  100% {\n    transform: perspective(1000px) rotate3d(1, 0, 0, 90deg);\n  }\n}\n@keyframes pops-anim-sandra-reverse {\n  0% {\n    opacity: 1;\n    transform: scale3d(1, 1, 1);\n  }\n  100% {\n    opacity: 0;\n    transform: scale3d(1.1, 1.1, 1);\n  }\n}\n@keyframes pops-anim-gather-reverse {\n  0% {\n    opacity: 0;\n    transform: scale(5, 0);\n  }\n  100% {\n    opacity: 0;\n    transform: scale(5, 0);\n  }\n}\n\n@-webkit-keyframes pops-motion-fadeInTop {\n  0% {\n    opacity: 0;\n    -webkit-transform: translateY(-30px);\n    transform: translateY(-30px);\n  }\n  100% {\n    opacity: 1;\n    -webkit-transform: translateX(0);\n    transform: translateX(0);\n  }\n}\n@keyframes pops-motion-fadeInTop {\n  0% {\n    opacity: 0;\n    transform: translateY(-30px);\n    -ms-transform: translateY(-30px);\n  }\n  100% {\n    opacity: 1;\n    transform: translateX(0);\n    -ms-transform: translateX(0);\n  }\n}\n@-webkit-keyframes pops-motion-fadeOutTop {\n  0% {\n    opacity: 10;\n    -webkit-transform: translateY(0);\n    transform: translateY(0);\n  }\n  100% {\n    opacity: 0;\n    -webkit-transform: translateY(-30px);\n    transform: translateY(-30px);\n  }\n}\n@keyframes pops-motion-fadeOutTop {\n  0% {\n    opacity: 1;\n    transform: translateY(0);\n    -ms-transform: translateY(0);\n  }\n  100% {\n    opacity: 0;\n    transform: translateY(-30px);\n    -ms-transform: translateY(-30px);\n  }\n}\n@-webkit-keyframes pops-motion-fadeInBottom {\n  0% {\n    opacity: 0;\n    -webkit-transform: translateY(20px);\n    transform: translateY(20px);\n  }\n  100% {\n    opacity: 1;\n    -webkit-transform: translateY(0);\n    transform: translateY(0);\n  }\n}\n@keyframes pops-motion-fadeInBottom {\n  0% {\n    opacity: 0;\n    -webkit-transform: translateY(20px);\n    transform: translateY(20px);\n    -ms-transform: translateY(20px);\n  }\n  100% {\n    opacity: 1;\n    -webkit-transform: translateY(0);\n    transform: translateY(0);\n    -ms-transform: translateY(0);\n  }\n}\n@-webkit-keyframes pops-motion-fadeOutBottom {\n  0% {\n    opacity: 1;\n    -webkit-transform: translateY(0);\n    transform: translateY(0);\n  }\n  100% {\n    opacity: 0;\n    -webkit-transform: translateY(20px);\n    transform: translateY(20px);\n  }\n}\n@keyframes pops-motion-fadeOutBottom {\n  0% {\n    opacity: 1;\n    -webkit-transform: translateY(0);\n    transform: translateY(0);\n    -ms-transform: translateY(0);\n  }\n  100% {\n    opacity: 0;\n    -webkit-transform: translateY(20px);\n    transform: translateY(20px);\n    -ms-transform: translateY(20px);\n  }\n}\n@-webkit-keyframes pops-motion-fadeInLeft {\n  0% {\n    opacity: 0;\n    -webkit-transform: translateX(-20px);\n    transform: translateX(-20px);\n  }\n  100% {\n    opacity: 1;\n    -webkit-transform: translateX(0);\n    transform: translateX(0);\n  }\n}\n@keyframes pops-motion-fadeInLeft {\n  0% {\n    opacity: 0;\n    -webkit-transform: translateX(-30px);\n    transform: translateX(-30px);\n    -ms-transform: translateX(-30px);\n  }\n  100% {\n    opacity: 1;\n    -webkit-transform: translateX(0);\n    transform: translateX(0);\n    -ms-transform: translateX(0);\n  }\n}\n@-webkit-keyframes pops-motion-fadeOutLeft {\n  0% {\n    opacity: 1;\n    -webkit-transform: translateX(0);\n    transform: translateX(0);\n  }\n  100% {\n    opacity: 0;\n    -webkit-transform: translateX(-30px);\n    transform: translateX(-30px);\n  }\n}\n@keyframes pops-motion-fadeOutLeft {\n  0% {\n    opacity: 1;\n    -webkit-transform: translateX(0);\n    transform: translateX(0);\n    -ms-transform: translateX(0);\n  }\n  100% {\n    opacity: 0;\n    -webkit-transform: translateX(-20px);\n    transform: translateX(-20px);\n    -ms-transform: translateX(-20px);\n  }\n}\n@-webkit-keyframes pops-motion-fadeInRight {\n  0% {\n    opacity: 0;\n    -webkit-transform: translateX(20px);\n    transform: translateX(20px);\n  }\n  100% {\n    opacity: 1;\n    -webkit-transform: translateX(0);\n    transform: translateX(0);\n  }\n}\n@keyframes pops-motion-fadeInRight {\n  0% {\n    opacity: 0;\n    -webkit-transform: translateX(20px);\n    transform: translateX(20px);\n    -ms-transform: translateX(20px);\n  }\n  100% {\n    opacity: 1;\n    -webkit-transform: translateX(0);\n    transform: translateX(0);\n    -ms-transform: translateX(0);\n  }\n}\n@-webkit-keyframes pops-motion-fadeOutRight {\n  0% {\n    opacity: 1;\n    -webkit-transform: translateX(0);\n    transform: translateX(0);\n  }\n  100% {\n    opacity: 0;\n    -webkit-transform: translateX(20px);\n    transform: translateX(20px);\n  }\n}\n@keyframes pops-motion-fadeOutRight {\n  0% {\n    opacity: 1;\n    -webkit-transform: translateX(0);\n    transform: translateX(0);\n    -ms-transform: translateX(0);\n  }\n  100% {\n    opacity: 0;\n    -webkit-transform: translateX(20px);\n    transform: translateX(20px);\n    -ms-transform: translateX(20px);\n  }\n}\n\n/* 动画 */\n.pops-anim[anim="pops-anim-spread"] {\n  animation: pops-anim-spread 0.3s;\n}\n.pops-anim[anim="pops-anim-shake"] {\n  animation: pops-anim-shake 0.3s;\n}\n.pops-anim[anim="pops-anim-rolling-left"] {\n  animation: pops-anim-rolling-left 0.3s;\n}\n.pops-anim[anim="pops-anim-rolling-right"] {\n  animation: pops-anim-rolling-right 0.3s;\n}\n.pops-anim[anim="pops-anim-slide-top"] {\n  animation: pops-anim-slide-top 0.3s;\n}\n.pops-anim[anim="pops-anim-slide-bottom"] {\n  animation: pops-anim-slide-bottom 0.3s;\n}\n.pops-anim[anim="pops-anim-slide-left"] {\n  animation: pops-anim-slide-left 0.3s;\n}\n.pops-anim[anim="pops-anim-slide-right"] {\n  animation: pops-anim-slide-right 0.3s;\n}\n.pops-anim[anim="pops-anim-fadein"] {\n  animation: pops-anim-fadein 0.3s;\n}\n.pops-anim[anim="pops-anim-fadein-zoom"] {\n  animation: pops-anim-fadein-zoom 0.3s;\n}\n.pops-anim[anim="pops-anim-fadein-alert"] {\n  animation: pops-anim-fadein-alert 0.3s;\n}\n.pops-anim[anim="pops-anim-don"] {\n  animation: pops-anim-don 0.3s;\n}\n.pops-anim[anim="pops-anim-roll"] {\n  animation: pops-anim-roll 0.3s;\n}\n.pops-anim[anim="pops-anim-sandra"] {\n  animation: pops-anim-sandra 0.3s;\n}\n.pops-anim[anim="pops-anim-gather"] {\n  animation: pops-anim-gather 0.3s;\n}\n.pops-anim[anim="pops-anim-spread-reverse"] {\n  animation: pops-anim-spread-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-shake-reverse"] {\n  animation: pops-anim-shake-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-rolling-left-reverse"] {\n  animation: pops-anim-rolling-left-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-rolling-right-reverse"] {\n  animation: pops-anim-rolling-right-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-slide-top-reverse"] {\n  animation: pops-anim-slide-top-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-slide-bottom-reverse"] {\n  animation: pops-anim-slide-bottom-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-slide-left-reverse"] {\n  animation: pops-anim-slide-left-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-slide-right-reverse"] {\n  animation: pops-anim-slide-right-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-fadein-reverse"] {\n  animation: pops-anim-fadein-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-fadein-zoom-reverse"] {\n  animation: pops-anim-fadein-zoom-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-fadein-alert-reverse"] {\n  animation: pops-anim-fadein-alert-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-don-reverse"] {\n  animation: pops-anim-don-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-roll-reverse"] {\n  animation: pops-anim-roll-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-sandra-reverse"] {\n  animation: pops-anim-sandra-reverse 0.3s;\n}\n.pops-anim[anim="pops-anim-gather-reverse"] {\n  animation: pops-anim-gather-reverse 0.3s;\n}\n',
     alertCSS: "",
     confirmCSS: "",
     promptCSS:
@@ -4973,13 +5071,13 @@
     drawerCSS:
       '.pops[type-value="drawer"] {\n  position: fixed;\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  box-shadow:\n    0px 16px 48px 16px rgba(0, 0, 0, 0.08),\n    0px 12px 32px rgba(0, 0, 0, 0.12),\n    0px 8px 16px -8px rgba(0, 0, 0, 0.16);\n  overflow: hidden;\n  transition: all 0.3s;\n}\n\n.pops[type-value="drawer"][direction="top"] {\n  width: 100%;\n  left: 0;\n  right: 0;\n  top: 0;\n}\n.pops[type-value="drawer"][direction="bottom"] {\n  width: 100%;\n  left: 0;\n  right: 0;\n  bottom: 0;\n}\n.pops[type-value="drawer"][direction="left"] {\n  height: 100%;\n  top: 0;\n  bottom: 0;\n  left: 0;\n}\n.pops[type-value="drawer"][direction="right"] {\n  height: 100%;\n  top: 0;\n  bottom: 0;\n  right: 0;\n}\n',
     folderCSS:
-      '.pops-folder-list {\n  --folder-arrow-fill-color: #d4d7de;\n  --folder-arrow-active-fill-color: #06a7ff;\n  --header-breadcrumb-text-color: #06a7ff;\n  --header-breadcrumb-all-files-text-color: var(--header-breadcrumb-text-color);\n  --header-breadcrumb-all-files-first-text-color: var(--header-breadcrumb-text-color);\n  --header-breadcrumb-all-files-last-text-color: #999999;\n  --table-header-row-text-color: #818999;\n  --table-body-td-text-color: rgb(247, 248, 250, var(--pops-bg-opacity));\n  --table-body-th-text-color: rgb(247, 248, 250, var(--pops-bg-opacity));\n  --table-body-row-text-color: #05082c;\n  --table-body-row-file-name-text-color: #05082c;\n  --table-body-row-hover-bd-color: rgb(245, 246, 247, var(--pops-bg-opacity));\n  --table-body-row-hover-bg-color: rgb(245, 246, 247, var(--pops-bg-opacity));\n  --table-body-row-file-name-hover-text-color: #06a7ff;\n  --table-body-row-content-text-color: #818999;\n}\n.pops-folder-list .cursor-p {\n  cursor: pointer;\n}\n.pops-folder-list a {\n  background: 0 0;\n  text-decoration: none;\n  -webkit-tap-highlight-color: transparent;\n  color: var(--header-breadcrumb-text-color);\n}\ntable.pops-folder-list-table__body,\ntable.pops-folder-list-table__header {\n  width: 100%;\n  table-layout: fixed;\n  border-collapse: collapse;\n  border-spacing: 0;\n  padding: 0 20px;\n}\ntable.pops-folder-list-table__body,\ntable.pops-folder-list-table__header {\n  height: 100%;\n  background: 0 0;\n  overflow: hidden;\n  display: -webkit-box;\n  display: -ms-flexbox;\n  -ms-flex-direction: column;\n  -webkit-box-orient: vertical;\n  -webkit-box-direction: normal;\n}\ntable.pops-folder-list-table__body {\n  height: 100%;\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n}\n.pops-folder-list table tr {\n  line-height: normal;\n  align-content: center;\n}\n.pops-folder-list-table__header-row {\n  height: 50px;\n  line-height: normal;\n  align-content: center;\n  color: var(--table-header-row-text-color);\n  text-align: left;\n  font-size: 12px;\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n}\n.pops-folder-list-table__body-row {\n  height: 50px;\n  line-height: normal;\n  align-content: center;\n  color: var(--table-body-row-text-color);\n  font-size: 12px;\n}\n.pops-folder-list-table__body-row:hover {\n  background-color: var(--table-body-row-hover-bg-color);\n  border-color: var(--table-body-row-hover-bd-color);\n  border: 0;\n  outline: none;\n}\n.pops-folder-list table th {\n  border: 0;\n  border-bottom: 1px solid var(--table-body-th-text-color);\n}\n.pops-folder-list table td {\n  border: 0;\n  border-bottom: 1px solid var(--table-body-td-text-color);\n  position: relative;\n}\n.pops-folder-list .list-name-text {\n  display: inline-block;\n  padding-left: 12px;\n  line-height: normal;\n  align-content: center;\n  max-width: 176px;\n}\n.pops-folder-list-file-name > div {\n  display: flex;\n  align-items: center;\n}\n\n.pops-mobile-folder-list-file-name {\n  display: flex;\n  align-items: center;\n}\n.pops-mobile-folder-list-file-name > div {\n  display: flex;\n  flex-wrap: wrap;\n  justify-content: flex-start;\n  align-items: flex-start;\n  padding: 6px 0px;\n  flex-direction: column;\n}\n.pops-mobile-folder-list-file-name img.pops-folder-list-file-icon {\n  width: 45px;\n  height: 45px;\n}\n.pops-mobile-folder-list-file-name a.pops-folder-list-file-name-title-text {\n  padding-left: unset;\n  max-width: 250px;\n  overflow-x: hidden;\n  font-weight: 400;\n  line-height: unset;\n  margin-bottom: 4px;\n  white-space: normal;\n  text-overflow: unset;\n}\n\n/* 修改滚动 */\n.pops-folder-content {\n  overflow: hidden !important;\n}\n.pops-folder-content .pops-folder-list {\n  height: 100%;\n  display: flex;\n  flex-direction: column;\n}\n.pops-folder-content .pops-folder-list-table__body-div {\n  height: 100%;\n  flex: 1 auto;\n  overflow: auto;\n  padding-bottom: 0;\n}\n.pops-mobile-folder-content .pops-folder-list-table__body-div {\n  height: 100%;\n  flex: 1 auto;\n  overflow: auto;\n  padding-bottom: 0;\n}\n.pops-folder-content table.pops-folder-list-table__body {\n  overflow: auto;\n}\n.pops-folder-content .pops-folder-list-table__header-div {\n  flex: 0;\n}\n.pops-mobile-folder-content .pops-folder-list-table__header-div {\n  display: none;\n}\n\n.pops-folder-list .pops-folder-list-file-name-title-text {\n  color: var(--table-body-row-file-name-text-color);\n}\n.pops-folder-list .pops-folder-list-file-name-title-text:hover {\n  text-decoration: none;\n  color: var(--table-body-row-file-name-hover-text-color);\n}\n.pops-folder-list .text-ellip {\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n}\n.pops-folder-list .content {\n  color: var(--table-body-row-content-text-color);\n  position: relative;\n  width: 100%;\n  text-align: left;\n}\n.pops-folder-list .inline-block-v-middle {\n  display: inline-block;\n  vertical-align: middle;\n}\n.pops-folder-list .flex-a-i-center {\n  display: flex;\n  align-items: center;\n}\n.pops-folder-list .u-file-icon {\n  display: inline-block;\n  vertical-align: middle;\n}\n.pops-folder-list .u-file-icon--list {\n  width: 32px;\n  height: 32px;\n}\n.pops-folder-list .pops-folder-list-file-icon {\n  line-height: normal;\n  align-content: center;\n  position: relative;\n  vertical-align: middle;\n}\n.pops-folder-list .pops-folder-file-list-breadcrumb-primary {\n  flex: 1;\n  display: -webkit-box;\n  display: -webkit-flex;\n  display: -ms-flexbox;\n  display: flex;\n  -webkit-box-align: center;\n  -webkit-align-items: center;\n  -ms-flex-align: center;\n  align-items: center;\n  -webkit-box-orient: horizontal;\n  -webkit-box-direction: normal;\n  -webkit-flex-direction: row;\n  -ms-flex-direction: row;\n  flex-direction: row;\n  min-height: 17px;\n  flex-wrap: wrap;\n}\n.pops-folder-list .pops-folder-list-table__sort {\n  display: inline-flex;\n  margin-left: 4px;\n  flex-direction: column;\n}\n\n.pops-folder-list .pops-folder-icon-arrow {\n  width: 10px;\n  height: 10px;\n  fill: var(--folder-arrow-fill-color);\n}\n.pops-folder-list .pops-folder-icon-active {\n  fill: var(--folder-arrow-active-fill-color);\n}\n.pops-folder-list .pops-folder-file-list-breadcrumb {\n  padding: 4px 20px;\n  -webkit-box-sizing: border-box;\n  box-sizing: border-box;\n  display: -webkit-box;\n  display: -webkit-flex;\n  display: -ms-flexbox;\n  display: flex;\n  -webkit-box-align: center;\n  -webkit-align-items: center;\n  -ms-flex-align: center;\n  align-items: center;\n  -webkit-box-orient: horizontal;\n  -webkit-box-direction: normal;\n  -webkit-flex-direction: row;\n  -ms-flex-direction: row;\n  flex-direction: row;\n  -webkit-box-pack: start;\n  -webkit-justify-content: start;\n  -ms-flex-pack: start;\n  justify-content: flex-start;\n  min-height: 35px;\n}\n.pops-folder-list .pops-folder-file-list-breadcrumb-allFiles {\n  font-size: 12px;\n  color: var(--header-breadcrumb-all-files-text-color);\n  line-height: normal;\n  align-content: center;\n  font-weight: 700;\n  display: inline-block;\n  max-width: 140px;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  word-wrap: normal;\n}\n.pops-folder-list .pops-folder-file-list-breadcrumb-allFiles:last-child a {\n  color: var(--header-breadcrumb-all-files-last-text-color);\n}\n.pops-folder-list .pops-folder-file-list-breadcrumb-allFiles:first-child a {\n  font-size: 14px;\n  color: var(--header-breadcrumb-all-files-first-text-color);\n}\n.pops-folder-list .pops-folder-file-list-breadcrumb .iconArrow {\n  width: 16px;\n  height: 16px;\n}\n.pops-folder-list .iconArrow {\n  background: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAASCAMAAABYd88+AAAABGdBTUEAALGPC/xhBQAAAAFzUkdCAK7OHOkAAABFUExURUdwTOLi4uLi4t7e3uPj49/f397e3t3d3f///97e3vDw8N3d3d7e3t3d3d3d3ejo6N/f397e3t7e3t3d3d/f393d3d3d3RK+NoEAAAAWdFJOUwAnM4YPU/iQA+UIeMDaHhY41i7zX7UebpjFAAAAUElEQVQI15XOORaAIAwE0LATXHCd+x9VfCiksXCq+UUWou8oZ1vXHrt7YVBiYkW4gdMKYFIC4CSATWCNHWPuM6HuHkr1x3N0ZrBu/9gl0b9c3+kF7C7hS1YAAAAASUVORK5CYII=)\n    55% 50%/6px 9px no-repeat;\n}\n\n@media (prefers-color-scheme: dark) {\n  .pops[type-value="folder"] {\n    --pops-title-border-color: rgb(73, 83, 102, var(--pops-bg-opacity));\n    --pops-bottom-btn-controls-border-color: rgb(73, 83, 102, var(--pops-bg-opacity));\n  }\n  .pops-folder-list {\n    --header-breadcrumb-text-color: #06a7ff;\n    --header-breadcrumb-all-files-text-color: var(--header-breadcrumb-text-color);\n    --header-breadcrumb-all-files-first-text-color: var(--header-breadcrumb-text-color);\n    --header-breadcrumb-all-files-last-text-color: #818999;\n    --table-body-row-text-color: #f7f8fa;\n    --table-body-td-text-color: rgb(73, 83, 102, var(--pops-bg-opacity));\n    --table-body-th-text-color: rgb(73, 83, 102, var(--pops-bg-opacity));\n    --table-body-td-text-color: #495366;\n    --table-body-row-hover-bd-color: #1f2022;\n    --table-body-row-hover-bg-color: #1f2022;\n    --table-body-row-file-name-text-color: #f7f8fa;\n  }\n}\n',
+      '.pops-folder-list {\n  --folder-arrow-fill-color: #d4d7de;\n  --folder-arrow-active-fill-color: #06a7ff;\n  --header-breadcrumb-text-color: #06a7ff;\n  --header-breadcrumb-all-files-text-color: var(--header-breadcrumb-text-color);\n  --header-breadcrumb-all-files-first-text-color: var(--header-breadcrumb-text-color);\n  --header-breadcrumb-all-files-last-text-color: #999999;\n  --table-header-row-text-color: #818999;\n  --table-body-td-text-color: rgb(247, 248, 250, var(--pops-bg-opacity));\n  --table-body-th-text-color: rgb(247, 248, 250, var(--pops-bg-opacity));\n  --table-body-row-text-color: #05082c;\n  --table-body-row-file-name-text-color: #05082c;\n  --table-body-row-hover-bd-color: rgb(245, 246, 247, var(--pops-bg-opacity));\n  --table-body-row-hover-bg-color: rgb(245, 246, 247, var(--pops-bg-opacity));\n  --table-body-row-file-name-hover-text-color: #06a7ff;\n  --table-body-row-content-text-color: #818999;\n}\n.pops-folder-list .cursor-p {\n  cursor: pointer;\n}\n.pops-folder-list a {\n  background: 0 0;\n  text-decoration: none;\n  -webkit-tap-highlight-color: transparent;\n  color: var(--header-breadcrumb-text-color);\n}\ntable.pops-folder-list-table__body,\ntable.pops-folder-list-table__header {\n  width: 100%;\n  table-layout: fixed;\n  border-collapse: collapse;\n  border-spacing: 0;\n}\n.pops-folder-list-table__header-div,\n.pops-folder-list-table__body-div {\n  padding: 0 20px;\n}\ntable.pops-folder-list-table__body,\ntable.pops-folder-list-table__header {\n  height: auto;\n  background: 0 0;\n  overflow: hidden;\n  -ms-flex-direction: column;\n  -webkit-box-orient: vertical;\n  -webkit-box-direction: normal;\n}\ntable.pops-folder-list-table__body {\n  height: auto;\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n}\n.pops-folder-list table tr {\n  line-height: normal;\n  align-content: center;\n}\n.pops-folder-list-table__header-row {\n  height: 50px;\n  line-height: normal;\n  align-content: center;\n  color: var(--table-header-row-text-color);\n  text-align: left;\n  font-size: 12px;\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n}\n.pops-folder-list-table__body-row {\n  height: 50px;\n  line-height: normal;\n  align-content: center;\n  color: var(--table-body-row-text-color);\n  font-size: 12px;\n}\n.pops-folder-list-table__body-row:hover {\n  background-color: var(--table-body-row-hover-bg-color);\n  border-color: var(--table-body-row-hover-bd-color);\n  border: 0;\n  outline: none;\n}\n.pops-folder-list table th {\n  border: 0;\n  border-bottom: 1px solid var(--table-body-th-text-color);\n}\n.pops-folder-list table td {\n  border: 0;\n  border-bottom: 1px solid var(--table-body-td-text-color);\n  position: relative;\n}\n.pops-folder-list .list-name-text {\n  display: inline-block;\n  padding-left: 12px;\n  line-height: normal;\n  align-content: center;\n  max-width: 176px;\n}\n.pops-folder-list-file-name > div {\n  display: flex;\n  align-items: center;\n}\n\n.pops-mobile-folder-list-file-name {\n  display: flex;\n  align-items: center;\n}\n.pops-mobile-folder-list-file-name > div {\n  display: flex;\n  flex-wrap: wrap;\n  justify-content: flex-start;\n  align-items: flex-start;\n  padding: 6px 0px;\n  flex-direction: column;\n}\n.pops-mobile-folder-list-file-name img.pops-folder-list-file-icon {\n  width: 45px;\n  height: 45px;\n}\n.pops-mobile-folder-list-file-name a.pops-folder-list-file-name-title-text {\n  padding-left: unset;\n  max-width: 250px;\n  overflow-x: hidden;\n  font-weight: 400;\n  line-height: unset;\n  margin-bottom: 4px;\n  white-space: normal;\n  text-overflow: unset;\n}\n\n/* 修改滚动 */\n.pops-folder-content {\n  overflow: hidden !important;\n}\n.pops-folder-content .pops-folder-list {\n  height: 100%;\n  display: flex;\n  flex-direction: column;\n}\n.pops-folder-content .pops-folder-list-table__body-div {\n  height: 100%;\n  flex: 1 auto;\n  overflow: auto;\n  padding-bottom: 0;\n}\n.pops-mobile-folder-content .pops-folder-list-table__body-div {\n  height: 100%;\n  flex: 1 auto;\n  overflow: auto;\n  padding-bottom: 0;\n}\n.pops-folder-content table.pops-folder-list-table__body {\n  overflow: auto;\n}\n.pops-folder-content .pops-folder-list-table__header-div {\n  flex: 0;\n}\n.pops-mobile-folder-content .pops-folder-list-table__header-div {\n  display: none;\n}\n\n.pops-folder-list .pops-folder-list-file-name-title-text {\n  color: var(--table-body-row-file-name-text-color);\n}\n.pops-folder-list .pops-folder-list-file-name-title-text:hover {\n  text-decoration: none;\n  color: var(--table-body-row-file-name-hover-text-color);\n}\n.pops-folder-list .text-ellip {\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n}\n.pops-folder-list .content {\n  color: var(--table-body-row-content-text-color);\n  position: relative;\n  width: 100%;\n  text-align: left;\n}\n.pops-folder-list .inline-block-v-middle {\n  display: inline-block;\n  vertical-align: middle;\n}\n.pops-folder-list .flex-a-i-center {\n  display: flex;\n  align-items: center;\n}\n.pops-folder-list .u-file-icon {\n  display: inline-block;\n  vertical-align: middle;\n}\n.pops-folder-list .u-file-icon--list {\n  width: 32px;\n  height: 32px;\n}\n.pops-folder-list .pops-folder-list-file-icon {\n  line-height: normal;\n  align-content: center;\n  position: relative;\n  vertical-align: middle;\n}\n.pops-folder-list .pops-folder-file-list-breadcrumb-primary {\n  flex: 1;\n  display: -webkit-box;\n  display: -webkit-flex;\n  display: -ms-flexbox;\n  display: flex;\n  -webkit-box-align: center;\n  -webkit-align-items: center;\n  -ms-flex-align: center;\n  align-items: center;\n  -webkit-box-orient: horizontal;\n  -webkit-box-direction: normal;\n  -webkit-flex-direction: row;\n  -ms-flex-direction: row;\n  flex-direction: row;\n  min-height: 17px;\n  flex-wrap: wrap;\n}\n.pops-folder-list .pops-folder-list-table__sort {\n  display: inline-flex;\n  margin-left: 4px;\n  flex-direction: column;\n}\n\n.pops-folder-list .pops-folder-icon-arrow {\n  width: 10px;\n  height: 10px;\n  fill: var(--folder-arrow-fill-color);\n}\n.pops-folder-list .pops-folder-icon-active {\n  fill: var(--folder-arrow-active-fill-color);\n}\n.pops-folder-list .pops-folder-file-list-breadcrumb {\n  padding: 4px 20px;\n  -webkit-box-sizing: border-box;\n  box-sizing: border-box;\n  display: -webkit-box;\n  display: -webkit-flex;\n  display: -ms-flexbox;\n  display: flex;\n  -webkit-box-align: center;\n  -webkit-align-items: center;\n  -ms-flex-align: center;\n  align-items: center;\n  -webkit-box-orient: horizontal;\n  -webkit-box-direction: normal;\n  -webkit-flex-direction: row;\n  -ms-flex-direction: row;\n  flex-direction: row;\n  -webkit-box-pack: start;\n  -webkit-justify-content: start;\n  -ms-flex-pack: start;\n  justify-content: flex-start;\n  min-height: 35px;\n}\n.pops-folder-list .pops-folder-file-list-breadcrumb-allFiles {\n  font-size: 12px;\n  color: var(--header-breadcrumb-all-files-text-color);\n  line-height: normal;\n  align-content: center;\n  font-weight: 700;\n  display: inline-block;\n  max-width: 140px;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  word-wrap: normal;\n}\n.pops-folder-list .pops-folder-file-list-breadcrumb-allFiles:last-child a {\n  color: var(--header-breadcrumb-all-files-last-text-color);\n}\n.pops-folder-list .pops-folder-file-list-breadcrumb-allFiles:first-child a {\n  font-size: 14px;\n  color: var(--header-breadcrumb-all-files-first-text-color);\n}\n.pops-folder-list .pops-folder-file-list-breadcrumb .iconArrow {\n  width: 16px;\n  height: 16px;\n}\n.pops-folder-list .iconArrow {\n  background: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAASCAMAAABYd88+AAAABGdBTUEAALGPC/xhBQAAAAFzUkdCAK7OHOkAAABFUExURUdwTOLi4uLi4t7e3uPj49/f397e3t3d3f///97e3vDw8N3d3d7e3t3d3d3d3ejo6N/f397e3t7e3t3d3d/f393d3d3d3RK+NoEAAAAWdFJOUwAnM4YPU/iQA+UIeMDaHhY41i7zX7UebpjFAAAAUElEQVQI15XOORaAIAwE0LATXHCd+x9VfCiksXCq+UUWou8oZ1vXHrt7YVBiYkW4gdMKYFIC4CSATWCNHWPuM6HuHkr1x3N0ZrBu/9gl0b9c3+kF7C7hS1YAAAAASUVORK5CYII=)\n    55% 50%/6px 9px no-repeat;\n}\n\n@media (prefers-color-scheme: dark) {\n  .pops[type-value="folder"] {\n    --pops-title-border-color: rgb(73, 83, 102, var(--pops-bg-opacity));\n    --pops-bottom-btn-controls-border-color: rgb(73, 83, 102, var(--pops-bg-opacity));\n  }\n  .pops-folder-list {\n    --header-breadcrumb-text-color: #06a7ff;\n    --header-breadcrumb-all-files-text-color: var(--header-breadcrumb-text-color);\n    --header-breadcrumb-all-files-first-text-color: var(--header-breadcrumb-text-color);\n    --header-breadcrumb-all-files-last-text-color: #818999;\n    --table-body-row-text-color: #f7f8fa;\n    --table-body-td-text-color: rgb(73, 83, 102, var(--pops-bg-opacity));\n    --table-body-th-text-color: rgb(73, 83, 102, var(--pops-bg-opacity));\n    --table-body-td-text-color: #495366;\n    --table-body-row-hover-bd-color: #1f2022;\n    --table-body-row-hover-bg-color: #1f2022;\n    --table-body-row-file-name-text-color: #f7f8fa;\n  }\n}\n',
     panelCSS:
-      '.pops[type-value="panel"] {\n  --pops-bg-color: #f2f2f2;\n  --pops-color: #333333;\n  --panel-title-bg-color: #ffffff;\n\n  --panel-aside-bg-color: #ffffff;\n  --panel-aside-hover-color: rgb(64, 158, 255);\n  --panel-aside-hover-bg-color: rgba(64, 158, 255, 0.1);\n\n  --pops-panel-forms-margin-top-bottom: 10px;\n  --pops-panel-forms-margin-left-right: 20px;\n  --pops-panel-forms-header-icon-size: calc(var(--pops-panel-forms-container-li-padding-left-right) + 1px);\n  --pops-panel-forms-header-padding-top-bottom: 15px;\n  --pops-panel-forms-header-padding-left-right: 10px;\n  --pops-panel-forms-container-item-left-text-gap: 6px;\n  --pops-panel-forms-container-item-left-desc-text-size: 0.8em;\n  --pops-panel-forms-container-item-left-desc-text-color: #6c6c6c;\n  --pops-panel-forms-container-item-bg-color: #ffffff;\n  --pops-panel-forms-container-item-title-color: #333;\n  --pops-panel-forms-container-item-border-radius: 6px;\n  --pops-panel-forms-container-item-margin-top-bottom: 10px;\n  --pops-panel-forms-container-item-margin-left-right: var(--pops-panel-forms-margin-left-right);\n  --pops-panel-forms-container-li-border-color: var(--pops-bd-color);\n  --pops-panel-forms-container-li-padding-top-bottom: 12px;\n  --pops-panel-forms-container-li-padding-left-right: 16px;\n\n  --pops-panel-forms-container-deepMenu-item-active-bg: #e9e9e9;\n}\n.pops[type-value="panel"] {\n  color: var(--pops-color);\n  background: var(--pops-bg-color);\n}\n.pops[type-value] .pops-panel-title {\n  background: var(--panel-title-bg-color);\n}\n\n/* ↓panel的CSS↓ */\n/* 左侧的列表 */\naside.pops-panel-aside {\n  box-sizing: border-box;\n  flex-shrink: 0;\n  max-width: 200px;\n  min-width: 100px;\n  height: 100%;\n  background: var(--panel-aside-bg-color);\n  border-right: 1px solid var(--panel-aside-bg-color);\n  font-size: 0.9em;\n  display: flex;\n  flex-direction: column;\n  justify-content: space-between;\n}\naside.pops-panel-aside .pops-panel-aside-top-container {\n  overflow: auto;\n}\naside.pops-panel-aside ul li {\n  margin: 6px 8px;\n  border-radius: 4px;\n  padding: 6px 10px;\n  cursor: default;\n  display: flex;\n  align-items: center;\n  justify-content: flex-start;\n}\naside.pops-panel-aside .pops-is-visited,\naside.pops-panel-aside ul li:not(.pops-panel-disabled-aside-hover-css):hover {\n  color: var(--panel-aside-hover-color);\n  background: var(--panel-aside-hover-bg-color);\n}\n/* 左侧的列表 */\n\n/* 底部的容器 */\n.pops-panel-bottom-wrapper {\n  background: var(--panel-aside-bg-color);\n  border-top: 1px solid #ebeef5;\n}\n.pops-panel-bottom-wrapper:has(.pops-panel-bottom-left-container:empty):has(.pops-panel-bottom-right-container:empty) {\n  border-top: 0;\n}\n.pops-panel-bottom-container {\n  display: flex;\n  flex-wrap: nowrap;\n  justify-content: space-between;\n}\n.pops-panel-bottom-left-container {\n}\n.pops-panel-bottom-right-container {\n}\n.pops-panel-bottom-wrapper .pops-panel-bottom-item {\n  list-style-type: none;\n  margin: 6px 8px;\n  border-radius: 4px;\n  padding: 6px 10px;\n  cursor: default;\n}\n.pops-panel-bottom-wrapper:not(.pops-panel-disable-bottom-item-hover-css) .pops-panel-bottom-item:hover {\n  color: var(--panel-aside-hover-color);\n  background: var(--panel-aside-hover-bg-color);\n}\n/* 底部的容器 */\n\n.pops-panel-content {\n  display: flex;\n  flex-direction: row;\n  flex: 1;\n  overflow: auto;\n  flex-basis: auto;\n  box-sizing: border-box;\n  min-width: 0;\n  bottom: 0 !important;\n}\n\n.pops-panel-section-wrapper {\n  width: 100%;\n  overflow: hidden;\n  display: flex;\n  flex-direction: column;\n}\n\nsection.pops-panel-container {\n  width: 100%;\n  overflow: hidden;\n  display: flex;\n  flex-direction: column;\n}\nsection.pops-panel-container .pops-panel-container-header-ul,\nsection.pops-panel-container .pops-panel-deepMenu-container-header-ul {\n  border-bottom: 1px solid rgba(223, 223, 223, var(--pops-bg-opacity));\n  flex: 0 auto;\n}\nsection.pops-panel-container .pops-panel-container-header-ul li,\nsection.pops-panel-container .pops-panel-container-header-ul li.pops-panel-container-header-title-text {\n  display: flex;\n  justify-content: flex-start !important;\n  margin: 0px !important;\n  padding: var(--pops-panel-forms-header-padding-top-bottom)\n    calc(var(--pops-panel-forms-margin-left-right) + var(--pops-panel-forms-container-li-padding-left-right));\n  text-align: left;\n}\nsection.pops-panel-container ul.pops-panel-container-main-ul {\n  overflow: auto;\n  /*flex: 1;*/\n}\nsection.pops-panel-container > ul li:not(.pops-panel-forms-container-item) {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  margin: var(--pops-panel-forms-margin-top-bottom)\n    calc(var(--pops-panel-forms-margin-left-right) + var(--pops-panel-forms-margin-left-right));\n  gap: 10px;\n}\nsection.pops-panel-container .pops-panel-forms-container-item-header-text {\n  margin: 10px;\n  margin-left: calc(\n    var(--pops-panel-forms-margin-left-right) + var(--pops-panel-forms-container-li-padding-left-right)\n  );\n  font-size: 0.9em;\n  text-align: left;\n  color: var(--pops-panel-forms-container-item-title-color);\n}\nsection.pops-panel-container li.pops-panel-forms-container-item {\n  /* 去除<li>左侧的圆点 */\n  display: block;\n}\nsection.pops-panel-container .pops-panel-forms-container-item ul.pops-panel-forms-container-item-formlist {\n  border-radius: var(--pops-panel-forms-container-item-border-radius);\n  background: var(--pops-panel-forms-container-item-bg-color);\n  margin: var(--pops-panel-forms-container-item-margin-top-bottom) var(--pops-panel-forms-margin-left-right);\n}\nsection.pops-panel-container .pops-panel-forms-container-item ul.pops-panel-forms-container-item-formlist li {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  padding: var(--pops-panel-forms-container-li-padding-top-bottom)\n    var(--pops-panel-forms-container-li-padding-left-right);\n  margin: 0px 0px;\n  border-bottom: 1px solid var(--pops-panel-forms-container-li-border-color);\n  text-align: left;\n}\n/*section.pops-panel-container\n	.pops-panel-forms-container-item\n	ul\n	li.pops-panel-deepMenu-nav-item {\n	padding: var(--pops-panel-forms-container-li-padding-top-bottom) 0px;\n	margin: 0px var(--pops-panel-forms-container-li-padding-left-right);\n	border-bottom: 1px solid var(--pops-panel-forms-container-li-border-color);\n}*/\nsection.pops-panel-container\n  .pops-panel-forms-container-item\n  ul.pops-panel-forms-container-item-formlist\n  li:last-child {\n  border: 0px;\n}\n/* 左侧的文字 */\nsection.pops-panel-container .pops-panel-item-left-text {\n  display: flex;\n  flex-direction: column;\n  gap: var(--pops-panel-forms-container-item-left-text-gap);\n}\n\n/* 左侧的主文字 */\n/*section.pops-panel-container .pops-panel-item-left-main-text {\n	\n}*/\n/* 左侧的描述文字 */\nsection.pops-panel-container .pops-panel-item-left-desc-text {\n  font-size: var(--pops-panel-forms-container-item-left-desc-text-size);\n  color: var(--pops-panel-forms-container-item-left-desc-text-color);\n}\n\n/* 折叠面板 */\nsection.pops-panel-container .pops-panel-forms-fold {\n  border-radius: var(--pops-panel-forms-container-item-border-radius);\n  background: var(--pops-panel-forms-container-item-bg-color);\n  margin: var(--pops-panel-forms-margin-top-bottom) var(--pops-panel-forms-margin-left-right);\n}\nsection.pops-panel-container .pops-panel-forms-fold .pops-panel-forms-fold-container {\n  display: flex;\n  align-items: center;\n  fill: #6c6c6c;\n  justify-content: space-between;\n  margin: 0px var(--pops-panel-forms-container-li-padding-left-right) !important;\n  padding: var(--pops-panel-forms-container-li-padding-top-bottom) 0px !important;\n}\nsection.pops-panel-container .pops-panel-forms-fold[data-fold-enable] .pops-panel-forms-fold-container-icon {\n  transform: rotate(90deg);\n}\nsection.pops-panel-container .pops-panel-forms-fold .pops-panel-forms-fold-container-icon {\n  width: 15px;\n  height: 15px;\n  display: flex;\n  align-items: center;\n  transform: rotate(-90deg);\n  transition: transform 0.3s;\n}\n/* 折叠状态 */\nsection.pops-panel-container .pops-panel-forms-fold[data-fold-enable] .pops-panel-forms-container-item-formlist {\n  height: 0;\n}\n/* 非折叠状态 */\nsection.pops-panel-container .pops-panel-forms-fold ul.pops-panel-forms-container-item-formlist {\n  margin: 0;\n}\nsection.pops-panel-container .pops-panel-forms-fold .pops-panel-forms-container-item-formlist {\n  transition: height 0.3s;\n  overflow: hidden;\n  border-radius: unset;\n  background: unset;\n  margin: 0;\n  height: calc-size(auto, size);\n}\n/* 折叠面板 */\n\n/* 姑且认为小于600px的屏幕为移动端 */\n@media (max-width: 600px) {\n  /* 兼容移动端CSS */\n  .pops[type-value="panel"] {\n    --pops-panel-forms-margin-left-right: 10px;\n  }\n  .pops[type-value="panel"] {\n    width: 92%;\n    width: 92vw;\n    width: 92dvw;\n  }\n  .pops[type-value="panel"] .pops-panel-content aside.pops-panel-aside {\n    max-width: 20%;\n    min-width: auto;\n  }\n  .pops[type-value="panel"] section.pops-panel-container .pops-panel-forms-container-item > div {\n    text-align: left;\n    --pops-panel-forms-margin-left-right: 0px;\n  }\n  .pops[type-value="panel"] section.pops-panel-container .pops-panel-forms-container-item ul {\n    margin: 0px !important;\n  }\n  .pops[type-value="panel"] section.pops-panel-container > ul > li {\n    margin: 10px 10px;\n  }\n  .pops[type-value="panel"] section.pops-panel-container > ul > li div:nth-child(2) {\n    max-width: 55%;\n  }\n  .pops[type-value="panel"] .pops-panel-select .el-select__selected-item.el-select__placeholder {\n    max-width: -moz-available;\n    max-width: -webkit-fill-available;\n  }\n  .pops[type-value="panel"] section.pops-panel-container > ul > li .pops-panel-input span.pops-panel-input__suffix {\n    padding: 0 4px;\n  }\n  .pops[type-value="panel"] section.pops-panel-container .pops-panel-select select {\n    min-width: 88px !important;\n    width: -moz-available;\n    width: -webkit-fill-available;\n  }\n  .pops[type-value="panel"] section.pops-panel-container .pops-panel-container-header-ul li {\n    font-size: 16px;\n  }\n  .pops[type-value="panel"] .pops-panel-title p[pops],\n  .pops[type-value="panel"] section.pops-panel-container > ul li,\n  .pops[type-value="panel"] aside.pops-panel-aside ul li {\n    font-size: 14px;\n  }\n}\n/* switch的CSS */\n.pops-panel-switch {\n  --panel-switch-core-bd-color: rgb(220, 223, 230, var(--pops-bd-opacity));\n  --panel-switch-core-bg-color: rgb(220, 223, 230, var(--pops-bg-opacity));\n  --panel-switch-circle-color: #dcdfe6;\n  --panel-switch-circle-bg-color: rgb(255, 255, 255, var(--pops-bg-opacity));\n  --panel-switch-checked-circle-color: #409eff;\n  --panel-switch-checked-core-bd-color: rgb(64, 158, 255, var(--pops-bd-opacity));\n  --panel-switch-checked-core-bg-color: rgb(64, 158, 255, var(--pops-bg-opacity));\n}\n.pops-panel-switch {\n  display: inline-flex;\n  flex-direction: row-reverse;\n  align-items: center;\n  position: relative;\n  font-size: 14px;\n  line-height: normal;\n  align-content: center;\n  height: 32px;\n  vertical-align: middle;\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n}\n.pops-panel-switch input.pops-panel-switch__input {\n  position: absolute;\n  width: 0;\n  height: 0;\n  opacity: 0;\n  margin: 0;\n}\n.pops-panel-switch:has(input.pops-panel-switch__input:disabled),\n.pops-panel-switch[data-disabled],\n.pops-panel-switch[data-disabled] .pops-panel-switch__core,\n.pops-panel-switch input.pops-panel-switch__input:disabled + .pops-panel-switch__core {\n  cursor: not-allowed;\n  opacity: 0.6;\n}\n.pops-panel-switch span.pops-panel-switch__core {\n  display: inline-flex;\n  position: relative;\n  align-items: center;\n  min-width: 40px;\n  height: 20px;\n  border: 1px solid var(--panel-switch-core-bd-color);\n  outline: 0;\n  border-radius: 10px;\n  box-sizing: border-box;\n  background: var(--panel-switch-core-bg-color);\n  cursor: pointer;\n  transition:\n    border-color 0.3s,\n    background-color 0.3s;\n}\n.pops-panel-switch .pops-panel-switch__action {\n  position: absolute;\n  left: 1px;\n  border-radius: 100%;\n  transition: all 0.3s;\n  width: 16px;\n  height: 16px;\n  display: flex;\n  justify-content: center;\n  align-items: center;\n  background-color: var(--panel-switch-circle-bg-color);\n  color: var(--panel-switch-circle-color);\n}\n.pops-panel-switch.pops-panel-switch-is-checked span.pops-panel-switch__core {\n  border-color: var(--panel-switch-checked-core-bd-color);\n  background-color: var(--panel-switch-checked-core-bg-color);\n}\n.pops-panel-switch.pops-panel-switch-is-checked .pops-panel-switch__action {\n  left: calc(100% - 17px);\n  color: var(--panel-switch-checked-circle-color);\n}\n/* switch的CSS */\n\n/* slider旧的CSS */\nsection.pops-panel-container .pops-panel-slider:has(> input[type="range"]) {\n  overflow: hidden;\n  height: 25px;\n  line-height: normal;\n  align-content: center;\n  display: flex;\n  align-items: center;\n}\nsection.pops-panel-container .pops-panel-slider input[type="range"] {\n  height: 6px;\n  background: rgb(228, 231, 237, var(--pops-bg-opacity));\n  outline: 0;\n  -webkit-appearance: none;\n  appearance: none;\n  width: 100%;\n}\nsection.pops-panel-container .pops-panel-slider input[type="range"]::-webkit-slider-thumb {\n  width: 20px;\n  height: 20px;\n  border-radius: 50%;\n  border: 1px solid rgb(64, 158, 255, var(--pops-bd-opacity));\n  background-color: rgb(255, 255, 255, var(--pops-bg-opacity));\n  box-shadow:\n    0 0 2px rgba(0, 0, 0, 0.3),\n    0 3px 5px rgba(0, 0, 0, 0.2);\n  cursor: pointer;\n  -webkit-appearance: none;\n  appearance: none;\n  border-image: linear-gradient(#409eff, #409eff) 0 fill/9 25 9 0/0 0 0 100vw;\n}\nsection.pops-panel-container .pops-panel-slider input[type="range"]::-moz-range-thumb {\n  width: 20px;\n  height: 20px;\n  border-radius: 50%;\n  border: 1px solid rgb(64, 159, 255, var(--pops-bd-opacity));\n  background-color: rgb(255, 255, 255, var(--pops-bg-opacity));\n  box-shadow:\n    0 0 2px rgba(0, 0, 0, 0.3),\n    0 3px 5px rgba(0, 0, 0, 0.2);\n  cursor: pointer;\n  -webkit-appearance: none;\n  appearance: none;\n}\nsection.pops-panel-container .pops-panel-slider input[type="range"]::-moz-range-progress {\n  height: 6px;\n  border-image: linear-gradient(#409eff, #409eff) 0 fill/9 25 9 0/0 0 0 100vw;\n}\n/* slider旧的CSS */\n\n/* slider的CSS */\n.pops-slider {\n  --pops-slider-color-white: #ffffff;\n  --pops-slider-color-primary: #409eff;\n  --pops-slider-color-info: #909399;\n  --pops-slider-text-color-placeholder: #a8abb2;\n  --pops-slider-border-color-light: #e4e7ed;\n  --pops-slider-border-radius-circle: 100%;\n  --pops-slider-transition-duration-fast: 0.2s;\n\n  --pops-slider-main-bg-color: var(--pops-slider-color-primary);\n  --pops-slider-runway-bg-color: var(--pops-slider-border-color-light);\n  --pops-slider-stop-bg-color: var(--pops-slider-color-white);\n  --pops-slider-disabled-color: var(--pops-slider-text-color-placeholder);\n  --pops-slider-border-radius: 3px;\n  --pops-slider-height: 6px;\n  --pops-slider-button-size: 20px;\n  --pops-slider-button-wrapper-size: 36px;\n  --pops-slider-button-wrapper-offset: -15px;\n}\n\n.pops-slider {\n  width: 100%;\n  height: 32px;\n  display: flex;\n  align-items: center;\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n}\n\n.pops-slider-width {\n  flex: 0 0 52%;\n  margin-left: 10px;\n}\n\n.pops-slider__runway {\n  flex: 1;\n  height: var(--pops-slider-height);\n  background-color: var(--pops-slider-runway-bg-color);\n  border-radius: var(--pops-slider-border-radius);\n  position: relative;\n  cursor: pointer;\n}\n\n.pops-slider__runway.show-input {\n  margin-right: 30px;\n  width: auto;\n}\n\n.pops-slider__runway.pops-slider-is-disabled {\n  cursor: default;\n}\n\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__bar {\n  background-color: var(--pops-slider-disabled-color);\n}\n\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button {\n  border-color: var(--pops-slider-disabled-color);\n}\n\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button:hover,\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button.hover,\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button.dragging {\n  cursor: not-allowed;\n}\n\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button:hover,\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button.hover,\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button.dragging {\n  transform: scale(1);\n}\n\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button:hover,\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button.hover,\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button.dragging {\n  cursor: not-allowed;\n}\n\n.pops-slider__input {\n  flex-shrink: 0;\n  width: 130px;\n}\n\n.pops-slider__bar {\n  height: var(--pops-slider-height);\n  background-color: var(--pops-slider-main-bg-color);\n  border-top-left-radius: var(--pops-slider-border-radius);\n  border-bottom-left-radius: var(--pops-slider-border-radius);\n  position: absolute;\n}\n\n.pops-slider__button-wrapper {\n  height: var(--pops-slider-button-wrapper-size);\n  width: var(--pops-slider-button-wrapper-size);\n  position: absolute;\n  z-index: 1;\n  top: var(--pops-slider-button-wrapper-offset);\n  transform: translate(-50%);\n  background-color: transparent;\n  text-align: center;\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n  line-height: normal;\n  outline: none;\n}\n\n.pops-slider__button-wrapper:after {\n  display: inline-block;\n  content: "";\n  height: 100%;\n  vertical-align: middle;\n}\n\n.pops-slider__button:hover,\n.pops-slider__button.hover {\n  cursor: grab;\n}\n\n.pops-slider__button {\n  display: inline-block;\n  width: var(--pops-slider-button-size);\n  height: var(--pops-slider-button-size);\n  vertical-align: middle;\n  border: solid 2px var(--pops-slider-main-bg-color);\n  background-color: var(--pops-slider-color-white);\n  border-radius: 50%;\n  box-sizing: border-box;\n  transition: var(--pops-slider-transition-duration-fast);\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n}\n\n.pops-slider__button:hover,\n.pops-slider__button.hover,\n.pops-slider__button.dragging {\n  transform: scale(1.2);\n}\n\n.pops-slider__button:hover,\n.pops-slider__button.hover {\n  cursor: grab;\n}\n\n.pops-slider__button.dragging {\n  cursor: grabbing;\n}\n\n.pops-slider__stop {\n  position: absolute;\n  height: var(--pops-slider-height);\n  width: var(--pops-slider-height);\n  border-radius: var(--pops-slider-border-radius-circle);\n  background-color: var(--pops-slider-stop-bg-color);\n  transform: translate(-50%);\n}\n\n.pops-slider__marks {\n  top: 0;\n  left: 12px;\n  width: 18px;\n  height: 100%;\n}\n\n.pops-slider__marks-text {\n  position: absolute;\n  transform: translate(-50%);\n  font-size: 14px;\n  color: var(--pops-slider-color-info);\n  margin-top: 15px;\n  white-space: pre;\n}\n\n.pops-slider.is-vertical {\n  position: relative;\n  display: inline-flex;\n  width: auto;\n  height: 100%;\n  flex: 0;\n}\n\n.pops-slider.is-vertical .pops-slider__runway {\n  width: var(--pops-slider-height);\n  height: 100%;\n  margin: 0 16px;\n}\n\n.pops-slider.is-vertical .pops-slider__bar {\n  width: var(--pops-slider-height);\n  height: auto;\n  border-radius: 0 0 3px 3px;\n}\n\n.pops-slider.is-vertical .pops-slider__button-wrapper {\n  top: auto;\n  left: var(--pops-slider-button-wrapper-offset);\n  transform: translateY(50%);\n}\n\n.pops-slider.is-vertical .pops-slider__stop {\n  transform: translateY(50%);\n}\n\n.pops-slider.is-vertical .pops-slider__marks-text {\n  margin-top: 0;\n  left: 15px;\n  transform: translateY(50%);\n}\n\n.pops-slider--large {\n  height: 40px;\n}\n\n.pops-slider--small {\n  height: 24px;\n}\n/* slider的CSS */\n\n/* input的CSS */\n.pops-panel-input {\n  --el-disabled-text-color: #a8abb2;\n  --el-disabled-bg-color: #f5f7fa;\n  --el-disabled-border-color: #e4e7ed;\n  --el-color-danger: #f56c6c;\n\n  --pops-panel-components-input-border-radius: 4px;\n  --pops-panel-components-input-text-color: #000000;\n  --pops-panel-components-input-text-bg-color: transparent;\n  --pops-panel-components-input-text-default-padding: 8px;\n  --pops-panel-components-input-bd-color: #dcdfe6;\n  --pops-panel-components-input-bg-color: #ffffff;\n  --pops-panel-components-input-hover-bd-color: #c0c4cc;\n  --pops-panel-components-input-focus-bd-color: #409eff;\n  --pops-panel-components-input-suffix-color: #a8abb2;\n  --pops-panel-components-input-suffix-bg-color: #ffffff;\n}\n.pops-panel-input {\n  display: flex;\n  align-items: center;\n  flex-direction: column;\n  position: relative;\n  box-shadow: none;\n  width: 200px;\n  border: 0px;\n}\n.pops-panel-input_inner {\n  display: flex;\n  align-items: center;\n  width: 100%;\n  border: 1px solid var(--pops-panel-components-input-bd-color);\n  border-radius: var(--pops-panel-components-input-border-radius);\n  background-color: var(--pops-panel-components-input-bg-color);\n  box-shadow: none;\n}\n.pops-panel-input_inner:hover {\n  border: 1px solid var(--pops-panel-components-input-hover-bd-color);\n}\n.pops-panel-input:has(input:disabled):hover {\n  --pops-panel-components-input-hover-bd-color: var(--pops-panel-components-input-bd-color);\n}\n.pops-panel-input_inner:has(input:focus) {\n  outline: 0;\n  border: 1px solid var(--pops-panel-components-input-focus-bd-color);\n  border-radius: var(--pops-panel-components-input-border-radius);\n  box-shadow: none;\n}\n.pops-panel-input input {\n  display: inline-flex;\n  justify-content: center;\n  text-align: start;\n  align-items: center;\n  align-content: center;\n  white-space: nowrap;\n  cursor: text;\n  box-sizing: border-box;\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n  vertical-align: middle;\n  -webkit-appearance: none;\n  appearance: none;\n  color: var(--pops-panel-components-input-text-color);\n  background-color: var(--pops-panel-components-input-text-bg-color);\n  outline: 0;\n  transition: 0.1s;\n  border: 0;\n  font-size: 14px;\n  font-weight: 500;\n  line-height: normal;\n  height: 32px;\n  width: 100%;\n  flex: 1;\n  /*margin-right: calc(1em + 8px);*/\n  margin: 0px;\n  padding: var(--pops-panel-components-input-text-default-padding);\n}\n.pops-panel-input input[type="search"]::-webkit-search-cancel-button {\n  -webkit-appearance: none;\n  display: none;\n}\n/* 颜色选择器不需要那么宽 */\n.pops-panel-input:has(input[type="color"]) {\n  width: 50px;\n}\n.pops-panel-input input[type="color"] {\n  padding: 0px;\n}\n.pops-panel-input_inner:has(input[type="file"]) {\n  border: 0px;\n  background: transparent;\n}\n.pops-panel-input input[type="file"] {\n  padding: 0px;\n  line-height: 32px;\n}\n.pops-panel-input span.pops-panel-input__suffix {\n  display: inline-flex;\n  white-space: nowrap;\n  flex-shrink: 0;\n  flex-wrap: nowrap;\n  height: 100%;\n  height: -moz-available;\n  height: -webkit-fill-available;\n  text-align: center;\n  color: var(--pops-panel-components-input-suffix-color);\n  background: var(--pops-panel-components-input-suffix-bg-color);\n  transition: all 0.3s;\n  pointer-events: none;\n  padding: 0 8px;\n  position: relative;\n  right: 0px;\n  border-top-right-radius: 4px;\n  border-bottom-right-radius: 4px;\n  border: 1px solid transparent;\n}\n.pops-panel-input span.pops-panel-input__suffix-inner {\n  pointer-events: all;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n}\n/* 如果包含清空图标的按钮，则默认隐藏清空图标，当:hover、:focus、:focus-within、:active时显示清空图标 */\n.pops-panel-input span.pops-panel-input__suffix:has(svg[data-type="circleClose"]) {\n  display: none;\n}\n.pops-panel-input:hover span.pops-panel-input__suffix:has(svg[data-type="circleClose"]),\n.pops-panel-input:focus span.pops-panel-input__suffix:has(svg[data-type="circleClose"]),\n.pops-panel-input:focus-within span.pops-panel-input__suffix:has(svg[data-type="circleClose"]),\n.pops-panel-input:active span.pops-panel-input__suffix:has(svg[data-type="circleClose"]) {\n  display: inline-flex;\n}\n/* 当清空图标显示时或查看图标存在时，则隐藏输入框的padding-right */\n.pops-panel-input:hover:has(span.pops-panel-input__suffix svg[data-type="circleClose"]) input,\n.pops-panel-input:focus:has(span.pops-panel-input__suffix svg[data-type="circleClose"]) input,\n.pops-panel-input:focus-within:has(span.pops-panel-input__suffix svg[data-type="circleClose"]) input,\n.pops-panel-input:active:has(span.pops-panel-input__suffix svg[data-type="circleClose"]) input,\n.pops-panel-input:has(span.pops-panel-input__suffix svg[data-type="view"]) input,\n.pops-panel-input:has(span.pops-panel-input__suffix svg[data-type="hide"]) input {\n  padding-right: 0;\n}\n.pops-panel-input .pops-panel-icon {\n  cursor: pointer;\n}\n.pops-panel-input .pops-panel-icon {\n  height: inherit;\n  line-height: normal;\n  align-content: center;\n  display: flex;\n  justify-content: center;\n  align-items: center;\n  transition: all 0.3s;\n}\n.pops-panel-input .pops-panel-icon svg {\n  height: 1em;\n  width: 1em;\n}\n\n.pops-input-disabled {\n  background-color: var(--pops-components-is-disabled-bg-color);\n  border-radius: 4px;\n}\n.pops-panel-input.pops-input-disabled:hover {\n  --pops-panel-components-input-hover-bd-color: var(--pops-panel-components-input-bd-color);\n}\n.pops-panel-input input:disabled,\n.pops-panel-input input:disabled + .pops-panel-input__suffix {\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n  color: var(--el-disabled-text-color);\n  -webkit-text-fill-color: var(--el-disabled-text-color);\n  cursor: not-allowed;\n}\n.pops-panel-input input:disabled + .pops-panel-input__suffix {\n  display: none;\n}\n/* 校验样式 */\n.pops-panel-input:has(.pops-panel-input-valid-error) {\n  --pops-panel-components-input-bd-color: var(--el-color-danger) !important;\n  --pops-panel-components-input-hover-bd-color: var(--pops-panel-components-input-bd-color);\n  --pops-panel-components-input-focus-bd-color: var(--pops-panel-components-input-bd-color);\n}\n.pops-panel-input .pops-panel-input-valid-error {\n  width: 100%;\n  color: var(--el-color-danger);\n  font-weight: 500;\n  font-size: 0.8em;\n  box-sizing: border-box;\n  vertical-align: middle;\n  display: inline-flex;\n  position: relative;\n}\n/* input的CSS */\n\n/* textarea的CSS */\n.pops-panel-textarea {\n  --pops-panel-components-textarea-text-color: #000000;\n  --pops-panel-components-textarea-text-bg-color: #ffffff;\n  --pops-panel-components-textarea-bd-color: #dcdfe6;\n  --pops-panel-components-textarea-hover-bd-color: #c0c4cc;\n  --pops-panel-components-textarea-focus-bd-color: #409eff;\n}\n.pops-panel-textarea textarea {\n  width: 100%;\n  /*vertical-align: bottom;*/\n  position: relative;\n  display: block;\n  resize: none;\n  padding: 5px 11px;\n  /*line-height: 1;*/\n  box-sizing: border-box;\n  font-size: inherit;\n  font-family: inherit;\n  color: var(--pops-panel-components-textarea-text-color);\n  background-color: var(--pops-panel-components-textarea-text-bg-color);\n  background-image: none;\n  -webkit-appearance: none;\n  appearance: none;\n  box-shadow: none;\n  border-radius: 0;\n  transition: box-shadow 0.2s cubic-bezier(0.645, 0.045, 0.355, 1);\n  border: 1px solid var(--pops-panel-components-textarea-bd-color);\n}\n.pops-panel-textarea textarea:hover {\n  border-color: var(--pops-panel-components-textarea-hover-bd-color);\n}\n.pops-panel-textarea:has(textarea:disabled):hover {\n  --pops-panel-components-textarea-hover-bd-color: var(--pops-panel-components-textarea-bd-color);\n}\n.pops-panel-textarea-disable {\n  --pops-panel-components-textarea-text-bg-color: var(--pops-components-is-disabled-bg-color) !important;\n  --pops-panel-components-textarea-text-color: var(--pops-components-is-disabled-text-color);\n}\n.pops-panel-textarea-disable textarea {\n  cursor: not-allowed;\n}\n.pops-panel-textarea textarea:focus {\n  outline: 0;\n  border-color: var(--pops-panel-components-textarea-focus-bd-color);\n}\n/* textarea的CSS */\n\n/* select的CSS */\n.pops-panel-select {\n  --pops-panel-components-select-disabled-text-color: #a8abb2;\n  --pops-panel-components-select-text-color: #000000;\n  --pops-panel-components-select-bd-color: rgb(184, 184, 184, var(--pops-bd-opacity));\n  --pops-panel-components-select-hover-bd-color: rgb(184, 184, 184, var(--pops-bd-opacity));\n  --pops-panel-components-select-bg-color: rgb(255, 255, 255, var(--pops-bg-opacity));\n}\n.pops-panel-select {\n  border: 0;\n}\n.pops-panel-select select {\n  width: 100%;\n  height: 32px;\n  line-height: normal;\n  align-content: center;\n  min-width: 200px;\n  border: 1px solid var(--pops-panel-components-select-bd-color);\n  border-radius: 5px;\n  text-align: center;\n  outline: 0;\n  color: var(--pops-panel-components-select-text-color);\n  background-color: var(--pops-panel-components-select-bg-color);\n  box-shadow: none;\n}\n.pops-panel-select select:hover {\n  border: 1px solid var(--pops-panel-components-select-hover-bd-color);\n}\n.pops-panel-select-disable {\n  --pops-panel-components-select-text-color: var(--pops-components-is-disabled-text-color);\n  --pops-panel-components-select-bg-color: var(--pops-components-is-disabled-bg-color);\n}\n.pops-panel-select-disable select {\n  cursor: not-allowed;\n}\n.pops-panel-select-disable select:hover {\n  box-shadow: none;\n  --pops-panel-components-select-hover-bd-color: var(--pops-panel-components-select-bd-color);\n}\n.pops-panel-select select:focus {\n  border: 1px solid rgb(64, 158, 255, var(--pops-bd-opacity));\n  box-shadow: none;\n}\n/* select的CSS */\n\n/* select dialog 的CSS */\n.pops-panel-select[data-mode="dialog"] {\n}\n/* select dialog 的CSS */\n\n/* select horizontal 的CSS */\n.pops-panel-select[data-mode="horizontal"] {\n  --pops-panel-components-select-horizontal-selected-text-color: #626aef;\n  --pops-panel-components-select-horizontal-selected-bg-color: #eff0fd;\n}\n.pops-panel-select[data-mode="horizontal"] .el-select__wrapper {\n  padding: 0;\n  gap: 0;\n  border: 0;\n}\n.pops-panel-select[data-mode="horizontal"] .select-item {\n  flex: 1;\n  display: flex;\n  justify-content: center;\n  align-items: center;\n  border: 1px solid var(--el-border-color);\n  height: -moz-available;\n  height: -webkit-fill-available;\n  border-left: 0;\n}\n.pops-panel-select[data-mode="horizontal"] .select-item:hover {\n  color: var(--el-color-primary);\n}\n.pops-panel-select[data-mode="horizontal"] .select-item:first-child {\n  border-left: 1px solid var(--el-border-color);\n  border-top-left-radius: var(--el-border-radius-base);\n  border-bottom-left-radius: var(--el-border-radius-base);\n}\n.pops-panel-select[data-mode="horizontal"] .select-item:last-child {\n  border-top-right-radius: var(--el-border-radius-base);\n  border-bottom-right-radius: var(--el-border-radius-base);\n}\n.pops-panel-select[data-mode="horizontal"] .select-item.select__selected-item {\n  color: var(--pops-panel-components-select-horizontal-selected-text-color);\n  background-color: var(--pops-panel-components-select-horizontal-selected-bg-color);\n  border-color: var(--pops-panel-components-select-horizontal-selected-bg-color);\n}\n.pops-panel-select[data-mode="horizontal"] .select-item:has(+ .select__selected-item) {\n  border-right: 0;\n}\n.pops-panel-select[data-mode="horizontal"] .select-item[disabled] {\n  color: var(--pops-panel-components-select-disabled-text-color);\n  --pops-panel-components-select-horizontal-selected-text-color: var(\n    --pops-panel-components-select-disabled-text-color\n  );\n  cursor: not-allowed;\n  background: unset;\n}\n/* select horizontal 的CSS */\n\n/* select-multiple的CSS*/\n.pops-panel-select-multiple,\n.pops-panel-select {\n  --el-border-radius-base: 4px;\n  --el-fill-color-blank: #ffffff;\n  --el-transition-duration: 0.3s;\n  --el-border-color: #cbcbcb;\n  --el-text-color-placeholder: #a8abb2;\n  --color: inherit;\n  --el-select-input-color: #a8abb2;\n  --el-select-input-font-size: 14px;\n  --el-text-color-regular: #606266;\n  --el-color-info: #909399;\n  --el-color-info-light-9: #f4f4f5;\n  --el-color-info-light-8: #e9e9eb;\n  --el-color-primary-light-9: #ecf5ff;\n  --el-color-primary-light-8: #d9ecff;\n  --el-color-primary: #409eff;\n  --el-color-white: #ffffff;\n  width: 200px;\n}\n.pops-panel-select .el-select__wrapper,\n.pops-panel-select-multiple .el-select__wrapper {\n  display: flex;\n  align-items: center;\n  position: relative;\n  box-sizing: border-box;\n  cursor: pointer;\n  text-align: left;\n  font-size: 14px;\n  padding: 4px 12px;\n  gap: 6px;\n  min-height: 32px;\n  line-height: normal;\n  align-content: center;\n  border-radius: var(--el-border-radius-base);\n  background-color: var(--el-fill-color-blank);\n  transition: var(--el-transition-duration);\n  transform: translateZ(0);\n  border: 1px solid var(--el-border-color);\n}\n.pops-panel-select .el-select__wrapper.is-focused,\n.pops-panel-select-multiple .el-select__wrapper.is-focused {\n  --el-border-color: var(--el-color-primary);\n}\n.pops-panel-select .el-select__selection,\n.pops-panel-select-multiple .el-select__selection {\n  position: relative;\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  flex: 1;\n  min-width: 0;\n  gap: 6px;\n}\n.pops-panel-select .el-select__selection[data-selected-text-align="left"] {\n  justify-content: left;\n}\n.pops-panel-select .el-select__selection[data-selected-text-align="center"] {\n  justify-content: center;\n}\n.pops-panel-select .el-select__selection[data-selected-text-align="right"] {\n  justify-content: right;\n}\n.pops-panel-select .el-select__selected-item,\n.pops-panel-select-multiple .el-select__selected-item {\n  display: flex;\n  flex-wrap: wrap;\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n}\n.pops-panel-select .el-select__selected-item span {\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n}\n.pops-panel-select .el-select__selected-item.el-select__choose_tag .el-tag,\n.pops-panel-select-multiple .el-select__selected-item.el-select__choose_tag .el-tag {\n  max-width: 200px;\n}\n.pops-panel-select .el-select__input-wrapper,\n.pops-panel-select-multiple .el-select__input-wrapper {\n  max-width: 100%;\n}\n.pops-panel-select .el-select__selection.is-near,\n.pops-panel-select-multiple .el-select__selection.is-near {\n  margin-left: -8px;\n}\n.pops-panel-select .el-select__placeholder,\n.pops-panel-select-multiple .el-select__placeholder {\n  position: absolute;\n  display: block;\n  top: 50%;\n  transform: translateY(-50%);\n  width: 100%;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  color: var(--el-input-text-color, var(--el-text-color-regular));\n}\n.pops-panel-select .el-select__placeholder.is-transparent,\n.pops-panel-select-multiple .el-select__placeholder.is-transparent {\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n  color: var(--el-text-color-placeholder);\n}\n.pops-panel-select .el-select__prefix,\n.pops-panel-select .el-select__suffix,\n.pops-panel-select-multiple .el-select__prefix,\n.pops-panel-select-multiple .el-select__suffix {\n  display: flex;\n  align-items: center;\n  flex-shrink: 0;\n  gap: 6px;\n  color: var(--el-input-icon-color, var(--el-text-color-placeholder));\n}\n.pops-panel-select .el-icon,\n.pops-panel-select-multiple .el-icon {\n  --color: inherit;\n  height: 1em;\n  width: 1em;\n  line-height: normal;\n  align-content: center;\n  display: inline-flex;\n  justify-content: center;\n  align-items: center;\n  position: relative;\n  fill: currentColor;\n  color: var(--color);\n  font-size: inherit;\n}\n.pops-panel-select .el-icon svg,\n.pops-panel-select-multiple .el-icon svg {\n  height: 1em;\n  width: 1em;\n}\n.pops-panel-select .el-select__caret,\n.pops-panel-select-multiple .el-select__caret {\n  color: var(--el-select-input-color);\n  font-size: var(--el-select-input-font-size);\n  transition: transform var(--el-transition-duration);\n  transform: rotate(0);\n  cursor: pointer;\n}\n/* 把箭头旋转 */\n.pops-panel-select[data-show-option] .el-select__caret,\n.pops-panel-select-multiple[data-show-option] .el-select__caret {\n  transform: rotate(180deg);\n}\n.pops-panel-select-multiple .el-tag {\n  --el-tag-font-size: 12px;\n  --el-tag-border-radius: 4px;\n  --el-tag-border-radius-rounded: 9999px;\n}\n.pops-panel-select-multiple .el-tag {\n  background-color: var(--el-tag-bg-color);\n  border-color: var(--el-tag-border-color);\n  color: var(--el-tag-text-color);\n  display: inline-flex;\n  justify-content: center;\n  align-items: center;\n  vertical-align: middle;\n  height: 24px;\n  padding: 0 9px;\n  font-size: var(--el-tag-font-size);\n  line-height: normal;\n  align-content: center;\n  border-width: 1px;\n  border-style: solid;\n  border-radius: var(--el-tag-border-radius);\n  box-sizing: border-box;\n  white-space: nowrap;\n  --el-icon-size: 14px;\n  --el-tag-bg-color: var(--el-color-primary-light-9);\n  --el-tag-border-color: var(--el-color-primary-light-8);\n  --el-tag-hover-color: var(--el-color-primary);\n}\n.pops-panel-select-multiple .el-select__selection .el-tag {\n  cursor: pointer;\n  border-color: transparent;\n}\n.pops-panel-select-multiple .el-tag.el-tag--info {\n  --el-tag-bg-color: var(--el-color-info-light-9);\n  --el-tag-border-color: var(--el-color-info-light-8);\n  --el-tag-hover-color: var(--el-color-info);\n}\n.pops-panel-select-multiple .el-tag.el-tag--info {\n  --el-tag-text-color: var(--el-color-info);\n}\n.pops-panel-select-multiple .el-tag.is-closable {\n  padding-right: 5px;\n}\n.pops-panel-select-multiple .el-select__selection .el-tag .el-tag__content {\n  min-width: 0;\n}\n.pops-panel-select-multiple .el-tag .el-tag__close {\n  flex-shrink: 0;\n  color: var(--el-tag-text-color);\n}\n.pops-panel-select-multiple .el-tag .el-tag__close:hover {\n  color: var(--el-color-white);\n  background-color: var(--el-tag-hover-color);\n}\n.pops-panel-select-multiple .el-tag .el-icon {\n  border-radius: 50%;\n  cursor: pointer;\n  font-size: calc(var(--el-icon-size) - 2px);\n  height: var(--el-icon-size);\n  width: var(--el-icon-size);\n}\n.pops-panel-select-multiple .el-tag .el-tag__close {\n  margin-left: 6px;\n}\n.pops-panel-select-multiple .el-select__tags-text {\n  display: block;\n  line-height: normal;\n  align-content: center;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n/* 禁用样式 */\n.pops-panel-select-disable {\n  --el-fill-color-blank: #f5f7fa;\n  --color: #a8abb2;\n  --el-border-color: #cbcbcb;\n}\n.pops-panel-select-disable .el-tag.el-tag--info {\n  --el-tag-bg-color: #e7e7e7;\n  --el-tag-text-color: var(--pops-components-is-disabled-text-color);\n}\n.pops-panel-select-disable .el-select__selection .el-tag,\n.pops-panel-select-disable .el-tag .el-tag__close:hover,\n.pops-panel-select-disable .el-select__wrapper,\n.pops-panel-select-disable .el-select__caret {\n  cursor: not-allowed;\n}\n/* select-multiple的CSS*/\n\n/* deepMenu的css */\n.pops-panel-deepMenu-nav-item {\n  cursor: pointer;\n}\n.pops-panel-deepMenu-nav-item:active {\n  background: var(--pops-panel-forms-container-deepMenu-item-active-bg);\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n}\nsection.pops-panel-container .pops-panel-forms-container-item ul li.pops-panel-deepMenu-nav-item:active {\n  padding: var(--pops-panel-forms-container-li-padding-top-bottom)\n    var(--pops-panel-forms-container-li-padding-left-right);\n  margin: 0px;\n}\n/* 去除上个兄弟item的底部边框颜色 */\nsection.pops-panel-container .pops-panel-forms-container-item ul li:has(+ .pops-panel-deepMenu-nav-item:active) {\n  border-bottom: 1px solid transparent;\n}\n/* 第一个和最后一个跟随圆角 */\nsection.pops-panel-container .pops-panel-forms-container-item ul li.pops-panel-deepMenu-nav-item:first-child:active {\n  border-top-left-radius: var(--pops-panel-forms-container-item-border-radius);\n  border-top-right-radius: var(--pops-panel-forms-container-item-border-radius);\n}\nsection.pops-panel-container .pops-panel-forms-container-item ul li.pops-panel-deepMenu-nav-item:last-child:active {\n  border-bottom-left-radius: var(--pops-panel-forms-container-item-border-radius);\n  border-bottom-right-radius: var(--pops-panel-forms-container-item-border-radius);\n}\n.pops-panel-deepMenu-nav-item .pops-panel-deepMenu {\n  display: flex;\n  align-items: center;\n  color: #6c6c6c;\n  fill: #6c6c6c;\n}\n.pops-panel-deepMenu-nav-item .pops-panel-deepMenu-arrowRight-icon {\n  width: 15px;\n  height: 15px;\n  display: flex;\n  align-items: center;\n}\nsection.pops-panel-deepMenu-container .pops-panel-container-header-ul li.pops-panel-deepMenu-container-header {\n  display: flex;\n  align-items: center;\n  width: -moz-available;\n  width: -webkit-fill-available;\n  padding: var(--pops-panel-forms-header-padding-top-bottom)\n    calc(\n      var(--pops-panel-forms-margin-left-right) + var(--pops-panel-forms-container-li-padding-left-right) -\n        var(--pops-panel-forms-header-icon-size)\n    );\n  gap: 0px;\n}\n.pops-panel-deepMenu-container .pops-panel-deepMenu-container-left-arrow-icon {\n  width: var(--pops-panel-forms-header-icon-size);\n  height: var(--pops-panel-forms-header-icon-size);\n  display: flex;\n  align-items: center;\n  cursor: pointer;\n}\n/* 修复safari上图标大小未正常显示 */\n.pops-panel-deepMenu-container .pops-panel-deepMenu-container-left-arrow-icon > svg {\n  width: inherit;\n  height: inherit;\n}\n/* deepMenu的css */\n\n/* 文字对齐 */\n.pops-panel-item-left-desc-text:has(code) {\n  display: flex;\n  align-items: baseline;\n  flex-wrap: wrap;\n}\n\n@media (prefers-color-scheme: dark) {\n  .pops[type-value="panel"] {\n    --pops-bg-color: #000000;\n    --pops-color: #f2f2f2;\n    --panel-title-bg-color: #000000;\n    --panel-aside-bg-color: #262626;\n    --pops-panel-forms-container-item-left-desc-text-color: #6c6c6c;\n    --pops-panel-forms-container-item-bg-color: #262626;\n    --pops-panel-forms-container-item-title-color: #c1c1c1;\n\n    --pops-panel-forms-container-li-border-color: rgb(51, 51, 51, var(--pops-bd-opacity));\n    --pops-panel-forms-container-deepMenu-item-active-bg: #333333;\n  }\n  .pops[type-value="panel"] .pops-panel-deepMenu-container .pops-panel-deepMenu-container-left-arrow-icon {\n    fill: #f2f2f2;\n  }\n\n  /* switch的CSS */\n  .pops-panel-switch {\n    --panel-switch-core-bd-color: rgb(220, 223, 230, var(--pops-bd-opacity));\n    --panel-switch-core-bg-color: rgb(220, 223, 230, var(--pops-bg-opacity));\n    --panel-switch-circle-color: #dcdfe6;\n    --panel-switch-circle-bg-color: rgb(255, 255, 255, var(--pops-bg-opacity));\n    --panel-switch-checked-circle-color: #409eff;\n    --panel-switch-checked-core-bd-color: rgb(64, 158, 255, var(--pops-bd-opacity));\n    --panel-switch-checked-core-bg-color: rgb(64, 158, 255, var(--pops-bg-opacity));\n  }\n  /* select的CSS */\n  .pops-panel-select {\n    --pops-panel-components-select-text-color: #f2f2f2;\n    --pops-panel-components-select-bd-color: rgb(51, 51, 51, var(--pops-bd-opacity));\n    --pops-panel-components-select-bg-color: #141414;\n  }\n  /* select-multiple的CSS*/\n  .pops-panel-select-multiple {\n    --el-fill-color-blank: #141414;\n    --el-border-color: #4c4d4f;\n    --el-text-color-placeholder: #a8abb2;\n    --el-select-input-color: #a8abb2;\n    --el-text-color-regular: #606266;\n    --el-color-info: #909399;\n    --el-color-info-light-8: #e9e9eb;\n    --el-color-primary-light-9: #ecf5ff;\n    --el-color-primary-light-8: #d9ecff;\n    --el-color-primary: #409eff;\n    --el-color-white: #ffffff;\n  }\n  .pops-panel-select-multiple .el-tag {\n    --el-color-info-light-9: #202121;\n  }\n  .pops-panel-select-multiple-disable {\n    --el-border-color: rgb(51, 51, 51, var(--pops-bd-opacity));\n  }\n  .pops-panel-select-multiple-disable .el-tag.el-tag--info {\n    --el-tag-bg-color: #2f2f2f;\n  }\n  /* select-multiple的CSS*/\n  /* slider的CSS */\n  .pops-slider {\n    --pops-slider-border-color-light: #414243;\n  }\n  /* input的CSS */\n  .pops-panel-input {\n    --pops-panel-components-input-text-color: #f2f2f2;\n    --pops-panel-components-input-bd-color: #4f5052;\n    --pops-panel-components-input-bg-color: #141414;\n    --pops-panel-components-input-hover-bd-color: #6f7175;\n    --pops-panel-components-input-focus-bd-color: #409eff;\n    --pops-panel-components-input-suffix-color: #a8abb2;\n    --pops-panel-components-input-suffix-bg-color: var(--pops-dark-color);\n  }\n  /* textarea的CSS */\n  .pops-panel-textarea {\n    --pops-panel-components-textarea-text-color: #f2f2f2;\n    --pops-panel-components-textarea-text-bg-color: #141414;\n    --pops-panel-components-textarea-bd-color: #4f5052;\n    --pops-panel-components-textarea-hover-bd-color: #6f7175;\n    --pops-panel-components-textarea-focus-bd-color: #409eff;\n  }\n  .pops-panel-textarea-disable {\n    --pops-panel-components-textarea-text-color: var(--pops-components-is-disabled-text-color);\n    --pops-panel-components-textarea-text-bg-color: var(--pops-components-is-disabled-bg-color);\n  }\n  /* slider */\n  .pops-slider {\n    --pops-slider-text-color-placeholder: #8d9095;\n  }\n}\n',
+      '.pops[type-value="panel"] {\n  --pops-bg-color: #f2f2f2;\n  --pops-color: #333333;\n  --panel-title-bg-color: #ffffff;\n\n  --panel-aside-bg-color: #ffffff;\n  --panel-aside-hover-color: rgb(64, 158, 255);\n  --panel-aside-hover-bg-color: rgba(64, 158, 255, 0.1);\n\n  --pops-panel-forms-margin-top-bottom: 10px;\n  --pops-panel-forms-margin-left-right: 20px;\n  --pops-panel-forms-header-icon-size: calc(var(--pops-panel-forms-container-li-padding-left-right) + 1px);\n  --pops-panel-forms-header-padding-top-bottom: 15px;\n  --pops-panel-forms-header-padding-left-right: 10px;\n  --pops-panel-forms-container-item-left-text-gap: 6px;\n  --pops-panel-forms-container-item-left-desc-text-size: 0.8em;\n  --pops-panel-forms-container-item-left-desc-text-color: #6c6c6c;\n  --pops-panel-forms-container-item-bg-color: #ffffff;\n  --pops-panel-forms-container-item-title-color: #333;\n  --pops-panel-forms-container-item-border-radius: 6px;\n  --pops-panel-forms-container-item-margin-top-bottom: 10px;\n  --pops-panel-forms-container-item-margin-left-right: var(--pops-panel-forms-margin-left-right);\n  --pops-panel-forms-container-li-border-color: var(--pops-bd-color);\n  --pops-panel-forms-container-li-padding-top-bottom: 12px;\n  --pops-panel-forms-container-li-padding-left-right: 16px;\n\n  --pops-panel-forms-container-deepMenu-item-active-bg: #e9e9e9;\n}\n.pops[type-value="panel"] {\n  color: var(--pops-color);\n  background: var(--pops-bg-color);\n}\n.pops[type-value] .pops-panel-title {\n  background: var(--panel-title-bg-color);\n}\n\n/* ↓panel的CSS↓ */\n/* 左侧的列表 */\naside.pops-panel-aside {\n  box-sizing: border-box;\n  flex-shrink: 0;\n  max-width: 200px;\n  min-width: 100px;\n  height: 100%;\n  background: var(--panel-aside-bg-color);\n  border-right: 1px solid var(--panel-aside-bg-color);\n  font-size: 0.9em;\n  display: flex;\n  flex-direction: column;\n  justify-content: space-between;\n}\naside.pops-panel-aside .pops-panel-aside-top-container {\n  overflow: auto;\n}\naside.pops-panel-aside ul li {\n  margin: 6px 8px;\n  border-radius: 4px;\n  padding: 6px 10px;\n  cursor: default;\n  display: flex;\n  align-items: center;\n  justify-content: flex-start;\n}\naside.pops-panel-aside .pops-is-visited,\naside.pops-panel-aside ul li:not(.pops-panel-disabled-aside-hover-css):hover {\n  color: var(--panel-aside-hover-color);\n  background: var(--panel-aside-hover-bg-color);\n}\n/* 左侧的列表 */\n\n/* 底部的容器 */\n.pops-panel-bottom-wrapper {\n  background: var(--panel-aside-bg-color);\n  border-top: 1px solid #ebeef5;\n}\n.pops-panel-bottom-wrapper:has(.pops-panel-bottom-left-container:empty):has(.pops-panel-bottom-right-container:empty) {\n  border-top: 0;\n}\n.pops-panel-bottom-container {\n  display: flex;\n  flex-wrap: nowrap;\n  justify-content: space-between;\n}\n.pops-panel-bottom-left-container {\n}\n.pops-panel-bottom-right-container {\n}\n.pops-panel-bottom-wrapper .pops-panel-bottom-item {\n  list-style-type: none;\n  margin: 6px 8px;\n  border-radius: 4px;\n  padding: 6px 10px;\n  cursor: default;\n}\n.pops-panel-bottom-wrapper:not(.pops-panel-disable-bottom-item-hover-css) .pops-panel-bottom-item:hover {\n  color: var(--panel-aside-hover-color);\n  background: var(--panel-aside-hover-bg-color);\n}\n/* 底部的容器 */\n\n.pops-panel-content {\n  display: flex;\n  flex-direction: row;\n  flex: 1;\n  overflow: auto;\n  flex-basis: auto;\n  box-sizing: border-box;\n  min-width: 0;\n  bottom: 0 !important;\n}\n\n.pops-panel-section-wrapper {\n  width: 100%;\n  overflow: hidden;\n  display: flex;\n  flex-direction: column;\n}\n\nsection.pops-panel-container {\n  width: 100%;\n  overflow: hidden;\n  display: flex;\n  flex-direction: column;\n}\nsection.pops-panel-container .pops-panel-container-header-ul,\nsection.pops-panel-container .pops-panel-deepMenu-container-header-ul {\n  border-bottom: 1px solid rgba(223, 223, 223, var(--pops-bg-opacity));\n  flex: 0 auto;\n}\nsection.pops-panel-container .pops-panel-container-header-ul li,\nsection.pops-panel-container .pops-panel-container-header-ul li.pops-panel-container-header-title-text {\n  display: flex;\n  justify-content: flex-start !important;\n  margin: 0px !important;\n  padding: var(--pops-panel-forms-header-padding-top-bottom)\n    calc(var(--pops-panel-forms-margin-left-right) + var(--pops-panel-forms-container-li-padding-left-right));\n  text-align: left;\n}\nsection.pops-panel-container ul.pops-panel-container-main-ul {\n  overflow: auto;\n  /*flex: 1;*/\n}\nsection.pops-panel-container > ul li:not(.pops-panel-forms-container-item) {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  margin: var(--pops-panel-forms-margin-top-bottom)\n    calc(var(--pops-panel-forms-margin-left-right) + var(--pops-panel-forms-margin-left-right));\n  gap: 10px;\n}\nsection.pops-panel-container .pops-panel-forms-container-item-header-text {\n  margin: 10px;\n  margin-left: calc(\n    var(--pops-panel-forms-margin-left-right) + var(--pops-panel-forms-container-li-padding-left-right)\n  );\n  font-size: 0.9em;\n  text-align: left;\n  color: var(--pops-panel-forms-container-item-title-color);\n}\nsection.pops-panel-container li.pops-panel-forms-container-item {\n  /* 去除<li>左侧的圆点 */\n  display: block;\n}\nsection.pops-panel-container .pops-panel-forms-container-item ul.pops-panel-forms-container-item-formlist {\n  border-radius: var(--pops-panel-forms-container-item-border-radius);\n  background: var(--pops-panel-forms-container-item-bg-color);\n  margin: var(--pops-panel-forms-container-item-margin-top-bottom) var(--pops-panel-forms-margin-left-right);\n}\nsection.pops-panel-container .pops-panel-forms-container-item ul.pops-panel-forms-container-item-formlist li {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  padding: var(--pops-panel-forms-container-li-padding-top-bottom)\n    var(--pops-panel-forms-container-li-padding-left-right);\n  margin: 0px 0px;\n  border-bottom: 1px solid var(--pops-panel-forms-container-li-border-color);\n  text-align: left;\n}\n/*section.pops-panel-container\n	.pops-panel-forms-container-item\n	ul\n	li.pops-panel-deepMenu-nav-item {\n	padding: var(--pops-panel-forms-container-li-padding-top-bottom) 0px;\n	margin: 0px var(--pops-panel-forms-container-li-padding-left-right);\n	border-bottom: 1px solid var(--pops-panel-forms-container-li-border-color);\n}*/\nsection.pops-panel-container\n  .pops-panel-forms-container-item\n  ul.pops-panel-forms-container-item-formlist\n  li:last-child {\n  border: 0px;\n}\n/* 左侧的文字 */\nsection.pops-panel-container .pops-panel-item-left-text {\n  display: flex;\n  flex-direction: column;\n  gap: var(--pops-panel-forms-container-item-left-text-gap);\n}\n\n/* 左侧的主文字 */\n/*section.pops-panel-container .pops-panel-item-left-main-text {\n	\n}*/\n/* 左侧的描述文字 */\nsection.pops-panel-container .pops-panel-item-left-desc-text {\n  font-size: var(--pops-panel-forms-container-item-left-desc-text-size);\n  color: var(--pops-panel-forms-container-item-left-desc-text-color);\n}\n\n/* 折叠面板 */\nsection.pops-panel-container .pops-panel-forms-fold {\n  border-radius: var(--pops-panel-forms-container-item-border-radius);\n  background: var(--pops-panel-forms-container-item-bg-color);\n  margin: var(--pops-panel-forms-margin-top-bottom) var(--pops-panel-forms-margin-left-right);\n}\nsection.pops-panel-container .pops-panel-forms-fold .pops-panel-forms-fold-container {\n  display: flex;\n  align-items: center;\n  fill: #6c6c6c;\n  justify-content: space-between;\n  margin: 0px var(--pops-panel-forms-container-li-padding-left-right) !important;\n  padding: var(--pops-panel-forms-container-li-padding-top-bottom) 0px !important;\n}\nsection.pops-panel-container .pops-panel-forms-fold[data-fold-enable] .pops-panel-forms-fold-container-icon {\n  transform: rotate(90deg);\n}\nsection.pops-panel-container .pops-panel-forms-fold .pops-panel-forms-fold-container-icon {\n  width: 15px;\n  height: 15px;\n  display: flex;\n  align-items: center;\n  transform: rotate(-90deg);\n  transition: transform 0.3s;\n}\n/* 折叠状态 */\nsection.pops-panel-container .pops-panel-forms-fold[data-fold-enable] .pops-panel-forms-container-item-formlist {\n  height: 0;\n}\n/* 非折叠状态 */\nsection.pops-panel-container .pops-panel-forms-fold ul.pops-panel-forms-container-item-formlist {\n  margin: 0;\n}\nsection.pops-panel-container .pops-panel-forms-fold .pops-panel-forms-container-item-formlist {\n  transition: height 0.3s;\n  overflow: hidden;\n  border-radius: unset;\n  background: unset;\n  margin: 0;\n  height: calc-size(auto, size);\n}\n/* 折叠面板 */\n\n/* 姑且认为小于600px的屏幕为移动端 */\n@media (max-width: 600px) {\n  /* 兼容移动端CSS */\n  .pops[type-value="panel"] {\n    --pops-panel-forms-margin-left-right: 10px;\n  }\n  .pops[type-value="panel"] {\n    width: 92%;\n    width: 92vw;\n    width: 92dvw;\n  }\n  .pops[type-value="panel"] .pops-panel-content aside.pops-panel-aside {\n    max-width: 20%;\n    min-width: auto;\n  }\n  .pops[type-value="panel"] section.pops-panel-container .pops-panel-forms-container-item > div {\n    text-align: left;\n    --pops-panel-forms-margin-left-right: 0px;\n  }\n  .pops[type-value="panel"] section.pops-panel-container .pops-panel-forms-container-item ul {\n    margin: 0px !important;\n  }\n  .pops[type-value="panel"] section.pops-panel-container > ul > li {\n    margin: 10px 10px;\n  }\n  .pops[type-value="panel"] section.pops-panel-container > ul > li div:nth-child(2) {\n    max-width: 55%;\n  }\n  .pops[type-value="panel"] .pops-panel-select .el-select__selected-item.el-select__placeholder {\n    max-width: -moz-available;\n    max-width: -webkit-fill-available;\n  }\n  .pops[type-value="panel"] section.pops-panel-container > ul > li .pops-panel-input span.pops-panel-input__suffix {\n    padding: 0 4px;\n  }\n  .pops[type-value="panel"] section.pops-panel-container .pops-panel-select select {\n    min-width: 88px !important;\n    width: -moz-available;\n    width: -webkit-fill-available;\n  }\n  .pops[type-value="panel"] section.pops-panel-container .pops-panel-container-header-ul li {\n    font-size: 16px;\n  }\n  .pops[type-value="panel"] .pops-panel-title p[pops],\n  .pops[type-value="panel"] section.pops-panel-container > ul li,\n  .pops[type-value="panel"] aside.pops-panel-aside ul li {\n    font-size: 14px;\n  }\n}\n/* switch的CSS */\n.pops-panel-switch {\n  --panel-switch-core-bd-color: rgb(220, 223, 230, var(--pops-bd-opacity));\n  --panel-switch-core-bg-color: rgb(220, 223, 230, var(--pops-bg-opacity));\n  --panel-switch-circle-color: #dcdfe6;\n  --panel-switch-circle-bg-color: rgb(255, 255, 255, var(--pops-bg-opacity));\n  --panel-switch-checked-circle-color: #409eff;\n  --panel-switch-checked-core-bd-color: rgb(64, 158, 255, var(--pops-bd-opacity));\n  --panel-switch-checked-core-bg-color: rgb(64, 158, 255, var(--pops-bg-opacity));\n}\n.pops-panel-switch {\n  display: inline-flex;\n  flex-direction: row-reverse;\n  align-items: center;\n  position: relative;\n  font-size: 14px;\n  line-height: normal;\n  align-content: center;\n  height: 32px;\n  vertical-align: middle;\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n}\n.pops-panel-switch input.pops-panel-switch__input {\n  position: absolute;\n  width: 0;\n  height: 0;\n  opacity: 0;\n  margin: 0;\n}\n.pops-panel-switch:has(input.pops-panel-switch__input:disabled),\n.pops-panel-switch[data-disabled],\n.pops-panel-switch[data-disabled] .pops-panel-switch__core,\n.pops-panel-switch input.pops-panel-switch__input:disabled + .pops-panel-switch__core {\n  cursor: not-allowed;\n  opacity: 0.6;\n}\n.pops-panel-switch span.pops-panel-switch__core {\n  display: inline-flex;\n  position: relative;\n  align-items: center;\n  min-width: 40px;\n  height: 20px;\n  border: 1px solid var(--panel-switch-core-bd-color);\n  outline: 0;\n  border-radius: 10px;\n  box-sizing: border-box;\n  background: var(--panel-switch-core-bg-color);\n  cursor: pointer;\n  transition:\n    border-color 0.3s,\n    background-color 0.3s;\n}\n.pops-panel-switch .pops-panel-switch__action {\n  position: absolute;\n  left: 1px;\n  border-radius: 100%;\n  transition: all 0.3s;\n  width: 16px;\n  height: 16px;\n  display: flex;\n  justify-content: center;\n  align-items: center;\n  background-color: var(--panel-switch-circle-bg-color);\n  color: var(--panel-switch-circle-color);\n}\n.pops-panel-switch.pops-panel-switch-is-checked span.pops-panel-switch__core {\n  border-color: var(--panel-switch-checked-core-bd-color);\n  background-color: var(--panel-switch-checked-core-bg-color);\n}\n.pops-panel-switch.pops-panel-switch-is-checked .pops-panel-switch__action {\n  left: calc(100% - 17px);\n  color: var(--panel-switch-checked-circle-color);\n}\n/* switch的CSS */\n\n/* slider旧的CSS */\nsection.pops-panel-container .pops-panel-slider:has(> input[type="range"]) {\n  overflow: hidden;\n  height: 25px;\n  line-height: normal;\n  align-content: center;\n  display: flex;\n  align-items: center;\n}\nsection.pops-panel-container .pops-panel-slider input[type="range"] {\n  height: 6px;\n  background: rgb(228, 231, 237, var(--pops-bg-opacity));\n  outline: 0;\n  -webkit-appearance: none;\n  appearance: none;\n  width: 100%;\n}\nsection.pops-panel-container .pops-panel-slider input[type="range"]::-webkit-slider-thumb {\n  width: 20px;\n  height: 20px;\n  border-radius: 50%;\n  border: 1px solid rgb(64, 158, 255, var(--pops-bd-opacity));\n  background-color: rgb(255, 255, 255, var(--pops-bg-opacity));\n  box-shadow:\n    0 0 2px rgba(0, 0, 0, 0.3),\n    0 3px 5px rgba(0, 0, 0, 0.2);\n  cursor: pointer;\n  -webkit-appearance: none;\n  appearance: none;\n  border-image: linear-gradient(#409eff, #409eff) 0 fill/9 25 9 0/0 0 0 100vw;\n}\nsection.pops-panel-container .pops-panel-slider input[type="range"]::-moz-range-thumb {\n  width: 20px;\n  height: 20px;\n  border-radius: 50%;\n  border: 1px solid rgb(64, 159, 255, var(--pops-bd-opacity));\n  background-color: rgb(255, 255, 255, var(--pops-bg-opacity));\n  box-shadow:\n    0 0 2px rgba(0, 0, 0, 0.3),\n    0 3px 5px rgba(0, 0, 0, 0.2);\n  cursor: pointer;\n  -webkit-appearance: none;\n  appearance: none;\n}\nsection.pops-panel-container .pops-panel-slider input[type="range"]::-moz-range-progress {\n  height: 6px;\n  border-image: linear-gradient(#409eff, #409eff) 0 fill/9 25 9 0/0 0 0 100vw;\n}\n/* slider旧的CSS */\n\n/* slider的CSS */\n.pops-slider {\n  --pops-slider-color-white: #ffffff;\n  --pops-slider-color-primary: #409eff;\n  --pops-slider-color-info: #909399;\n  --pops-slider-text-color-placeholder: #a8abb2;\n  --pops-slider-border-color-light: #e4e7ed;\n  --pops-slider-border-radius-circle: 100%;\n  --pops-slider-transition-duration-fast: 0.2s;\n\n  --pops-slider-main-bg-color: var(--pops-slider-color-primary);\n  --pops-slider-runway-bg-color: var(--pops-slider-border-color-light);\n  --pops-slider-stop-bg-color: var(--pops-slider-color-white);\n  --pops-slider-disabled-color: var(--pops-slider-text-color-placeholder);\n  --pops-slider-border-radius: 3px;\n  --pops-slider-height: 6px;\n  --pops-slider-button-size: 20px;\n  --pops-slider-button-wrapper-size: 36px;\n  --pops-slider-button-wrapper-offset: -15px;\n  --pops-slider-value-text-gap: 10px;\n}\n\n.pops-slider {\n  width: 100%;\n  height: 32px;\n  display: flex;\n  align-items: center;\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n}\n\n.pops-slider-width {\n  flex: 0 0 52%;\n  margin-left: 10px;\n}\n\n.pops-slider:has(.pops-slider__value_text:not(:empty)) {\n  gap: var(--pops-slider-value-text-gap);\n}\n.pops-slider__runway {\n  flex: 1;\n  height: var(--pops-slider-height);\n  background-color: var(--pops-slider-runway-bg-color);\n  border-radius: var(--pops-slider-border-radius);\n  position: relative;\n  cursor: pointer;\n}\n\n.pops-slider__runway.show-input {\n  margin-right: 30px;\n  width: auto;\n}\n\n.pops-slider__runway.pops-slider-is-disabled {\n  cursor: default;\n}\n\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__bar {\n  background-color: var(--pops-slider-disabled-color);\n}\n\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button {\n  border-color: var(--pops-slider-disabled-color);\n}\n\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button:hover,\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button.hover,\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button.dragging {\n  cursor: not-allowed;\n}\n\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button:hover,\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button.hover,\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button.dragging {\n  transform: scale(1);\n}\n\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button:hover,\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button.hover,\n.pops-slider__runway.pops-slider-is-disabled .pops-slider__button.dragging {\n  cursor: not-allowed;\n}\n\n.pops-slider__input {\n  flex-shrink: 0;\n  width: 130px;\n}\n\n.pops-slider__bar {\n  height: var(--pops-slider-height);\n  background-color: var(--pops-slider-main-bg-color);\n  border-top-left-radius: var(--pops-slider-border-radius);\n  border-bottom-left-radius: var(--pops-slider-border-radius);\n  position: absolute;\n}\n\n.pops-slider__button-wrapper {\n  height: var(--pops-slider-button-wrapper-size);\n  width: var(--pops-slider-button-wrapper-size);\n  position: absolute;\n  z-index: 1;\n  top: var(--pops-slider-button-wrapper-offset);\n  transform: translate(-50%);\n  background-color: transparent;\n  text-align: center;\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n  line-height: normal;\n  outline: none;\n}\n\n.pops-slider__button-wrapper:after {\n  display: inline-block;\n  content: "";\n  height: 100%;\n  vertical-align: middle;\n}\n\n.pops-slider__button:hover,\n.pops-slider__button.hover {\n  cursor: grab;\n}\n\n.pops-slider__button {\n  display: inline-block;\n  width: var(--pops-slider-button-size);\n  height: var(--pops-slider-button-size);\n  vertical-align: middle;\n  border: solid 2px var(--pops-slider-main-bg-color);\n  background-color: var(--pops-slider-color-white);\n  border-radius: 50%;\n  box-sizing: border-box;\n  transition: var(--pops-slider-transition-duration-fast);\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n}\n\n.pops-slider__button:hover,\n.pops-slider__button.hover,\n.pops-slider__button.dragging {\n  transform: scale(1.2);\n}\n\n.pops-slider__button:hover,\n.pops-slider__button.hover {\n  cursor: grab;\n}\n\n.pops-slider__button.dragging {\n  cursor: grabbing;\n}\n\n.pops-slider__stop {\n  position: absolute;\n  height: var(--pops-slider-height);\n  width: var(--pops-slider-height);\n  border-radius: var(--pops-slider-border-radius-circle);\n  background-color: var(--pops-slider-stop-bg-color);\n  transform: translate(-50%);\n}\n\n.pops-slider__marks {\n  top: 0;\n  left: 12px;\n  width: 18px;\n  height: 100%;\n}\n\n.pops-slider__marks-text {\n  position: absolute;\n  transform: translate(-50%);\n  font-size: 14px;\n  color: var(--pops-slider-color-info);\n  margin-top: 15px;\n  white-space: pre;\n}\n\n.pops-slider.is-vertical {\n  position: relative;\n  display: inline-flex;\n  width: auto;\n  height: 100%;\n  flex: 0;\n}\n\n.pops-slider.is-vertical .pops-slider__runway {\n  width: var(--pops-slider-height);\n  height: 100%;\n  margin: 0 16px;\n}\n\n.pops-slider.is-vertical .pops-slider__bar {\n  width: var(--pops-slider-height);\n  height: auto;\n  border-radius: 0 0 3px 3px;\n}\n\n.pops-slider.is-vertical .pops-slider__button-wrapper {\n  top: auto;\n  left: var(--pops-slider-button-wrapper-offset);\n  transform: translateY(50%);\n}\n\n.pops-slider.is-vertical .pops-slider__stop {\n  transform: translateY(50%);\n}\n\n.pops-slider.is-vertical .pops-slider__marks-text {\n  margin-top: 0;\n  left: 15px;\n  transform: translateY(50%);\n}\n\n.pops-slider--large {\n  height: 40px;\n}\n\n.pops-slider--small {\n  height: 24px;\n}\n/* slider的CSS */\n\n/* input的CSS */\n.pops-panel-input {\n  --el-disabled-text-color: #a8abb2;\n  --el-disabled-bg-color: #f5f7fa;\n  --el-disabled-border-color: #e4e7ed;\n  --el-color-danger: #f56c6c;\n\n  --pops-panel-components-input-border-radius: 4px;\n  --pops-panel-components-input-text-color: #000000;\n  --pops-panel-components-input-text-bg-color: transparent;\n  --pops-panel-components-input-text-default-padding: 8px;\n  --pops-panel-components-input-bd-color: #dcdfe6;\n  --pops-panel-components-input-bg-color: #ffffff;\n  --pops-panel-components-input-hover-bd-color: #c0c4cc;\n  --pops-panel-components-input-focus-bd-color: #409eff;\n  --pops-panel-components-input-suffix-color: #a8abb2;\n  --pops-panel-components-input-suffix-bg-color: #ffffff;\n}\n.pops-panel-input {\n  display: flex;\n  align-items: center;\n  flex-direction: column;\n  position: relative;\n  box-shadow: none;\n  width: 200px;\n  border: 0px;\n}\n.pops-panel-input_inner {\n  display: flex;\n  align-items: center;\n  width: 100%;\n  border: 1px solid var(--pops-panel-components-input-bd-color);\n  border-radius: var(--pops-panel-components-input-border-radius);\n  background-color: var(--pops-panel-components-input-bg-color);\n  box-shadow: none;\n}\n.pops-panel-input_inner:hover {\n  border: 1px solid var(--pops-panel-components-input-hover-bd-color);\n}\n.pops-panel-input:has(input:disabled):hover {\n  --pops-panel-components-input-hover-bd-color: var(--pops-panel-components-input-bd-color);\n}\n.pops-panel-input_inner:has(input:focus) {\n  outline: 0;\n  border: 1px solid var(--pops-panel-components-input-focus-bd-color);\n  border-radius: var(--pops-panel-components-input-border-radius);\n  box-shadow: none;\n}\n.pops-panel-input input {\n  display: inline-flex;\n  justify-content: center;\n  text-align: start;\n  align-items: center;\n  align-content: center;\n  white-space: nowrap;\n  cursor: text;\n  box-sizing: border-box;\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n  vertical-align: middle;\n  -webkit-appearance: none;\n  appearance: none;\n  color: var(--pops-panel-components-input-text-color);\n  background-color: var(--pops-panel-components-input-text-bg-color);\n  outline: 0;\n  transition: 0.1s;\n  border: 0;\n  font-size: 14px;\n  font-weight: 500;\n  line-height: normal;\n  height: 32px;\n  width: 100%;\n  flex: 1;\n  /*margin-right: calc(1em + 8px);*/\n  margin: 0px;\n  padding: var(--pops-panel-components-input-text-default-padding);\n}\n.pops-panel-input input[type="search"]::-webkit-search-cancel-button {\n  -webkit-appearance: none;\n  display: none;\n}\n/* 颜色选择器不需要那么宽 */\n.pops-panel-input:has(input[type="color"]) {\n  width: 50px;\n}\n.pops-panel-input input[type="color"] {\n  padding: 0px;\n}\n.pops-panel-input_inner:has(input[type="file"]) {\n  border: 0px;\n  background: transparent;\n}\n.pops-panel-input input[type="file"] {\n  padding: 0px;\n  line-height: 32px;\n}\n.pops-panel-input span.pops-panel-input__suffix {\n  display: inline-flex;\n  white-space: nowrap;\n  flex-shrink: 0;\n  flex-wrap: nowrap;\n  height: 100%;\n  height: -moz-available;\n  height: -webkit-fill-available;\n  text-align: center;\n  color: var(--pops-panel-components-input-suffix-color);\n  background: var(--pops-panel-components-input-suffix-bg-color);\n  transition: all 0.3s;\n  pointer-events: none;\n  padding: 0 8px;\n  position: relative;\n  right: 0px;\n  border-top-right-radius: 4px;\n  border-bottom-right-radius: 4px;\n  border: 1px solid transparent;\n}\n.pops-panel-input span.pops-panel-input__suffix-inner {\n  pointer-events: all;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n}\n/* 如果包含清空图标的按钮，则默认隐藏清空图标，当:hover、:focus、:focus-within、:active时显示清空图标 */\n.pops-panel-input span.pops-panel-input__suffix:has(svg[data-type="circleClose"]) {\n  display: none;\n}\n.pops-panel-input:hover span.pops-panel-input__suffix:has(svg[data-type="circleClose"]),\n.pops-panel-input:focus span.pops-panel-input__suffix:has(svg[data-type="circleClose"]),\n.pops-panel-input:focus-within span.pops-panel-input__suffix:has(svg[data-type="circleClose"]),\n.pops-panel-input:active span.pops-panel-input__suffix:has(svg[data-type="circleClose"]) {\n  display: inline-flex;\n}\n/* 当清空图标显示时或查看图标存在时，则隐藏输入框的padding-right */\n.pops-panel-input:hover:has(span.pops-panel-input__suffix svg[data-type="circleClose"]) input,\n.pops-panel-input:focus:has(span.pops-panel-input__suffix svg[data-type="circleClose"]) input,\n.pops-panel-input:focus-within:has(span.pops-panel-input__suffix svg[data-type="circleClose"]) input,\n.pops-panel-input:active:has(span.pops-panel-input__suffix svg[data-type="circleClose"]) input,\n.pops-panel-input:has(span.pops-panel-input__suffix svg[data-type="view"]) input,\n.pops-panel-input:has(span.pops-panel-input__suffix svg[data-type="hide"]) input {\n  padding-right: 0;\n}\n.pops-panel-input .pops-panel-icon {\n  cursor: pointer;\n}\n.pops-panel-input .pops-panel-icon {\n  height: inherit;\n  line-height: normal;\n  align-content: center;\n  display: flex;\n  justify-content: center;\n  align-items: center;\n  transition: all 0.3s;\n}\n.pops-panel-input .pops-panel-icon svg {\n  height: 1em;\n  width: 1em;\n}\n\n.pops-input-disabled {\n  background-color: var(--pops-components-is-disabled-bg-color);\n  border-radius: 4px;\n}\n.pops-panel-input.pops-input-disabled:hover {\n  --pops-panel-components-input-hover-bd-color: var(--pops-panel-components-input-bd-color);\n}\n.pops-panel-input input:disabled,\n.pops-panel-input input:disabled + .pops-panel-input__suffix {\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n  color: var(--el-disabled-text-color);\n  -webkit-text-fill-color: var(--el-disabled-text-color);\n  cursor: not-allowed;\n}\n.pops-panel-input input:disabled + .pops-panel-input__suffix {\n  display: none;\n}\n/* 校验样式 */\n.pops-panel-input:has(.pops-panel-input-valid-error) {\n  --pops-panel-components-input-bd-color: var(--el-color-danger) !important;\n  --pops-panel-components-input-hover-bd-color: var(--pops-panel-components-input-bd-color);\n  --pops-panel-components-input-focus-bd-color: var(--pops-panel-components-input-bd-color);\n}\n.pops-panel-input .pops-panel-input-valid-error {\n  width: 100%;\n  color: var(--el-color-danger);\n  font-weight: 500;\n  font-size: 0.8em;\n  box-sizing: border-box;\n  vertical-align: middle;\n  display: inline-flex;\n  position: relative;\n}\n/* input的CSS */\n\n/* textarea的CSS */\n.pops-panel-textarea {\n  --pops-panel-components-textarea-text-color: #000000;\n  --pops-panel-components-textarea-text-bg-color: #ffffff;\n  --pops-panel-components-textarea-bd-color: #dcdfe6;\n  --pops-panel-components-textarea-hover-bd-color: #c0c4cc;\n  --pops-panel-components-textarea-focus-bd-color: #409eff;\n}\n.pops-panel-textarea textarea {\n  width: 100%;\n  /*vertical-align: bottom;*/\n  position: relative;\n  display: block;\n  resize: none;\n  padding: 5px 11px;\n  /*line-height: 1;*/\n  box-sizing: border-box;\n  font-size: inherit;\n  font-family: inherit;\n  color: var(--pops-panel-components-textarea-text-color);\n  background-color: var(--pops-panel-components-textarea-text-bg-color);\n  background-image: none;\n  -webkit-appearance: none;\n  appearance: none;\n  box-shadow: none;\n  border-radius: 0;\n  transition: box-shadow 0.2s cubic-bezier(0.645, 0.045, 0.355, 1);\n  border: 1px solid var(--pops-panel-components-textarea-bd-color);\n}\n.pops-panel-textarea textarea:hover {\n  border-color: var(--pops-panel-components-textarea-hover-bd-color);\n}\n.pops-panel-textarea:has(textarea:disabled):hover {\n  --pops-panel-components-textarea-hover-bd-color: var(--pops-panel-components-textarea-bd-color);\n}\n.pops-panel-textarea-disable {\n  --pops-panel-components-textarea-text-bg-color: var(--pops-components-is-disabled-bg-color) !important;\n  --pops-panel-components-textarea-text-color: var(--pops-components-is-disabled-text-color);\n}\n.pops-panel-textarea-disable textarea {\n  cursor: not-allowed;\n}\n.pops-panel-textarea textarea:focus {\n  outline: 0;\n  border-color: var(--pops-panel-components-textarea-focus-bd-color);\n}\n/* textarea的CSS */\n\n/* select的CSS */\n.pops-panel-select {\n  --pops-panel-components-select-disabled-text-color: #a8abb2;\n  --pops-panel-components-select-text-color: #000000;\n  --pops-panel-components-select-bd-color: rgb(184, 184, 184, var(--pops-bd-opacity));\n  --pops-panel-components-select-hover-bd-color: rgb(184, 184, 184, var(--pops-bd-opacity));\n  --pops-panel-components-select-bg-color: rgb(255, 255, 255, var(--pops-bg-opacity));\n}\n.pops-panel-select {\n  border: 0;\n}\n.pops-panel-select select {\n  width: 100%;\n  height: 32px;\n  line-height: normal;\n  align-content: center;\n  min-width: 200px;\n  border: 1px solid var(--pops-panel-components-select-bd-color);\n  border-radius: 5px;\n  text-align: center;\n  outline: 0;\n  color: var(--pops-panel-components-select-text-color);\n  background-color: var(--pops-panel-components-select-bg-color);\n  box-shadow: none;\n}\n.pops-panel-select select:hover {\n  border: 1px solid var(--pops-panel-components-select-hover-bd-color);\n}\n.pops-panel-select-disable {\n  --pops-panel-components-select-text-color: var(--pops-components-is-disabled-text-color);\n  --pops-panel-components-select-bg-color: var(--pops-components-is-disabled-bg-color);\n}\n.pops-panel-select-disable select {\n  cursor: not-allowed;\n}\n.pops-panel-select-disable select:hover {\n  box-shadow: none;\n  --pops-panel-components-select-hover-bd-color: var(--pops-panel-components-select-bd-color);\n}\n.pops-panel-select select:focus {\n  border: 1px solid rgb(64, 158, 255, var(--pops-bd-opacity));\n  box-shadow: none;\n}\n/* select的CSS */\n\n/* select dialog 的CSS */\n.pops-panel-select[data-mode="dialog"] {\n}\n/* select dialog 的CSS */\n\n/* select horizontal 的CSS */\n.pops-panel-select[data-mode="horizontal"] {\n  --pops-panel-components-select-horizontal-selected-text-color: #626aef;\n  --pops-panel-components-select-horizontal-selected-bg-color: #eff0fd;\n}\n.pops-panel-select[data-mode="horizontal"] .el-select__wrapper {\n  padding: 0;\n  gap: 0;\n  border: 0;\n}\n.pops-panel-select[data-mode="horizontal"] .select-item {\n  flex: 1;\n  display: flex;\n  justify-content: center;\n  align-items: center;\n  border: 1px solid var(--el-border-color);\n  height: -moz-available;\n  height: -webkit-fill-available;\n  border-left: 0;\n}\n.pops-panel-select[data-mode="horizontal"] .select-item:hover {\n  color: var(--el-color-primary);\n}\n.pops-panel-select[data-mode="horizontal"] .select-item:first-child {\n  border-left: 1px solid var(--el-border-color);\n  border-top-left-radius: var(--el-border-radius-base);\n  border-bottom-left-radius: var(--el-border-radius-base);\n}\n.pops-panel-select[data-mode="horizontal"] .select-item:last-child {\n  border-top-right-radius: var(--el-border-radius-base);\n  border-bottom-right-radius: var(--el-border-radius-base);\n}\n.pops-panel-select[data-mode="horizontal"] .select-item.select__selected-item {\n  color: var(--pops-panel-components-select-horizontal-selected-text-color);\n  background-color: var(--pops-panel-components-select-horizontal-selected-bg-color);\n  border-color: var(--pops-panel-components-select-horizontal-selected-bg-color);\n}\n.pops-panel-select[data-mode="horizontal"] .select-item:has(+ .select__selected-item) {\n  border-right: 0;\n}\n.pops-panel-select[data-mode="horizontal"] .select-item[disabled] {\n  color: var(--pops-panel-components-select-disabled-text-color);\n  --pops-panel-components-select-horizontal-selected-text-color: var(\n    --pops-panel-components-select-disabled-text-color\n  );\n  cursor: not-allowed;\n  background: unset;\n}\n/* select horizontal 的CSS */\n\n/* select-multiple的CSS*/\n.pops-panel-select-multiple,\n.pops-panel-select {\n  --el-border-radius-base: 4px;\n  --el-fill-color-blank: #ffffff;\n  --el-transition-duration: 0.3s;\n  --el-border-color: #cbcbcb;\n  --el-text-color-placeholder: #a8abb2;\n  --color: inherit;\n  --el-select-input-color: #a8abb2;\n  --el-select-input-font-size: 14px;\n  --el-text-color-regular: #606266;\n  --el-color-info: #909399;\n  --el-color-info-light-9: #f4f4f5;\n  --el-color-info-light-8: #e9e9eb;\n  --el-color-primary-light-9: #ecf5ff;\n  --el-color-primary-light-8: #d9ecff;\n  --el-color-primary: #007dfe;\n  --el-color-white: #ffffff;\n  width: 200px;\n}\n.pops-panel-select .el-select__wrapper,\n.pops-panel-select-multiple .el-select__wrapper {\n  display: flex;\n  align-items: center;\n  position: relative;\n  box-sizing: border-box;\n  cursor: pointer;\n  text-align: left;\n  font-size: 14px;\n  padding: 4px 12px;\n  gap: 6px;\n  min-height: 32px;\n  line-height: normal;\n  align-content: center;\n  border-radius: var(--el-border-radius-base);\n  background-color: var(--el-fill-color-blank);\n  transition: var(--el-transition-duration);\n  transform: translateZ(0);\n  border: 1px solid var(--el-border-color);\n}\n.pops-panel-select .el-select__wrapper.is-focused,\n.pops-panel-select-multiple .el-select__wrapper.is-focused {\n  --el-border-color: var(--el-color-primary);\n}\n.pops-panel-select .el-select__selection,\n.pops-panel-select-multiple .el-select__selection {\n  position: relative;\n  display: flex;\n  flex-wrap: wrap;\n  align-items: center;\n  flex: 1;\n  min-width: 0;\n  gap: 6px;\n}\n.pops-panel-select .el-select__selection[data-selected-text-align="left"] {\n  justify-content: left;\n}\n.pops-panel-select .el-select__selection[data-selected-text-align="center"] {\n  justify-content: center;\n}\n.pops-panel-select .el-select__selection[data-selected-text-align="right"] {\n  justify-content: right;\n}\n.pops-panel-select .el-select__selected-item,\n.pops-panel-select-multiple .el-select__selected-item {\n  display: flex;\n  flex-wrap: wrap;\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n}\n.pops-panel-select .el-select__selected-item span {\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n}\n.pops-panel-select .el-select__selected-item.el-select__choose_tag .el-tag,\n.pops-panel-select-multiple .el-select__selected-item.el-select__choose_tag .el-tag {\n  max-width: 200px;\n}\n.pops-panel-select .el-select__input-wrapper,\n.pops-panel-select-multiple .el-select__input-wrapper {\n  max-width: 100%;\n}\n.pops-panel-select .el-select__selection.is-near,\n.pops-panel-select-multiple .el-select__selection.is-near {\n  margin-left: -8px;\n}\n.pops-panel-select .el-select__placeholder,\n.pops-panel-select-multiple .el-select__placeholder {\n  position: absolute;\n  display: block;\n  top: 50%;\n  transform: translateY(-50%);\n  width: 100%;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n  color: var(--el-input-text-color, var(--el-text-color-regular));\n}\n.pops-panel-select .el-select__placeholder.is-transparent,\n.pops-panel-select-multiple .el-select__placeholder.is-transparent {\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n  color: var(--el-text-color-placeholder);\n}\n.pops-panel-select .el-select__prefix,\n.pops-panel-select .el-select__suffix,\n.pops-panel-select-multiple .el-select__prefix,\n.pops-panel-select-multiple .el-select__suffix {\n  display: flex;\n  align-items: center;\n  flex-shrink: 0;\n  gap: 6px;\n  color: var(--el-input-icon-color, var(--el-text-color-placeholder));\n}\n.pops-panel-select .el-icon,\n.pops-panel-select-multiple .el-icon {\n  --color: inherit;\n  height: 1em;\n  width: 1em;\n  line-height: normal;\n  align-content: center;\n  display: inline-flex;\n  justify-content: center;\n  align-items: center;\n  position: relative;\n  fill: currentColor;\n  color: var(--color);\n  font-size: inherit;\n}\n.pops-panel-select .el-icon svg,\n.pops-panel-select-multiple .el-icon svg {\n  height: 1em;\n  width: 1em;\n}\n.pops-panel-select .el-select__caret,\n.pops-panel-select-multiple .el-select__caret {\n  color: var(--el-select-input-color);\n  font-size: var(--el-select-input-font-size);\n  transition: transform var(--el-transition-duration);\n  transform: rotate(0);\n  cursor: pointer;\n}\n/* 把箭头旋转 */\n.pops-panel-select[data-show-option] .el-select__caret,\n.pops-panel-select-multiple[data-show-option] .el-select__caret {\n  transform: rotate(180deg);\n}\n.pops-panel-select-multiple .el-tag {\n  --el-tag-font-size: 12px;\n  --el-tag-border-radius: 4px;\n  --el-tag-border-radius-rounded: 9999px;\n}\n.pops-panel-select-multiple .el-tag {\n  background-color: var(--el-tag-bg-color);\n  border-color: var(--el-tag-border-color);\n  color: var(--el-tag-text-color);\n  display: inline-flex;\n  justify-content: center;\n  align-items: center;\n  vertical-align: middle;\n  height: 24px;\n  padding: 0 9px;\n  font-size: var(--el-tag-font-size);\n  line-height: normal;\n  align-content: center;\n  border-width: 1px;\n  border-style: solid;\n  border-radius: var(--el-tag-border-radius);\n  box-sizing: border-box;\n  white-space: nowrap;\n  --el-icon-size: 14px;\n  --el-tag-bg-color: var(--el-color-primary-light-9);\n  --el-tag-border-color: var(--el-color-primary-light-8);\n  --el-tag-hover-color: var(--el-color-primary);\n}\n.pops-panel-select-multiple .el-select__selection .el-tag {\n  cursor: pointer;\n  border-color: transparent;\n}\n.pops-panel-select-multiple .el-tag.el-tag--info {\n  --el-tag-bg-color: var(--el-color-info-light-9);\n  --el-tag-border-color: var(--el-color-info-light-8);\n  --el-tag-hover-color: var(--el-color-info);\n}\n.pops-panel-select-multiple .el-tag.el-tag--info {\n  --el-tag-text-color: var(--el-color-info);\n}\n.pops-panel-select-multiple .el-tag.is-closable {\n  padding-right: 5px;\n}\n.pops-panel-select-multiple .el-select__selection .el-tag .el-tag__content {\n  min-width: 0;\n}\n.pops-panel-select-multiple .el-tag .el-tag__close {\n  flex-shrink: 0;\n  color: var(--el-tag-text-color);\n}\n.pops-panel-select-multiple .el-tag .el-tag__close:hover {\n  color: var(--el-color-white);\n  background-color: var(--el-tag-hover-color);\n}\n.pops-panel-select-multiple .el-tag .el-icon {\n  border-radius: 50%;\n  cursor: pointer;\n  font-size: calc(var(--el-icon-size) - 2px);\n  height: var(--el-icon-size);\n  width: var(--el-icon-size);\n}\n.pops-panel-select-multiple .el-tag .el-tag__close {\n  margin-left: 6px;\n}\n.pops-panel-select-multiple .el-select__tags-text {\n  display: block;\n  line-height: normal;\n  align-content: center;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n/* 禁用样式 */\n.pops-panel-select-disable {\n  --el-fill-color-blank: #f5f7fa;\n  --color: #a8abb2;\n  --el-border-color: #cbcbcb;\n}\n.pops-panel-select-disable .el-tag.el-tag--info {\n  --el-tag-bg-color: #e7e7e7;\n  --el-tag-text-color: var(--pops-components-is-disabled-text-color);\n}\n.pops-panel-select-disable .el-select__selection .el-tag,\n.pops-panel-select-disable .el-tag .el-tag__close:hover,\n.pops-panel-select-disable .el-select__wrapper,\n.pops-panel-select-disable .el-select__caret {\n  cursor: not-allowed;\n}\n/* select-multiple的CSS*/\n\n/* deepMenu的css */\n.pops-panel-deepMenu-nav-item {\n  cursor: pointer;\n}\n.pops-panel-deepMenu-nav-item:active {\n  background: var(--pops-panel-forms-container-deepMenu-item-active-bg);\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n}\nsection.pops-panel-container .pops-panel-forms-container-item ul li.pops-panel-deepMenu-nav-item:active {\n  padding: var(--pops-panel-forms-container-li-padding-top-bottom)\n    var(--pops-panel-forms-container-li-padding-left-right);\n  margin: 0px;\n}\n/* 去除上个兄弟item的底部边框颜色 */\nsection.pops-panel-container .pops-panel-forms-container-item ul li:has(+ .pops-panel-deepMenu-nav-item:active) {\n  border-bottom: 1px solid transparent;\n}\n/* 第一个和最后一个跟随圆角 */\nsection.pops-panel-container .pops-panel-forms-container-item ul li.pops-panel-deepMenu-nav-item:first-child:active {\n  border-top-left-radius: var(--pops-panel-forms-container-item-border-radius);\n  border-top-right-radius: var(--pops-panel-forms-container-item-border-radius);\n}\nsection.pops-panel-container .pops-panel-forms-container-item ul li.pops-panel-deepMenu-nav-item:last-child:active {\n  border-bottom-left-radius: var(--pops-panel-forms-container-item-border-radius);\n  border-bottom-right-radius: var(--pops-panel-forms-container-item-border-radius);\n}\n.pops-panel-deepMenu-nav-item .pops-panel-deepMenu {\n  display: flex;\n  align-items: center;\n  color: #6c6c6c;\n  fill: #6c6c6c;\n}\n.pops-panel-deepMenu-nav-item .pops-panel-deepMenu-arrowRight-icon {\n  width: 15px;\n  height: 15px;\n  display: flex;\n  align-items: center;\n}\nsection.pops-panel-deepMenu-container .pops-panel-container-header-ul li.pops-panel-deepMenu-container-header {\n  display: flex;\n  align-items: center;\n  width: -moz-available;\n  width: -webkit-fill-available;\n  padding: var(--pops-panel-forms-header-padding-top-bottom)\n    calc(\n      var(--pops-panel-forms-margin-left-right) + var(--pops-panel-forms-container-li-padding-left-right) -\n        var(--pops-panel-forms-header-icon-size)\n    );\n  gap: 0px;\n}\n.pops-panel-deepMenu-container .pops-panel-deepMenu-container-left-arrow-icon {\n  width: var(--pops-panel-forms-header-icon-size);\n  height: var(--pops-panel-forms-header-icon-size);\n  display: flex;\n  align-items: center;\n  cursor: pointer;\n}\n/* 修复safari上图标大小未正常显示 */\n.pops-panel-deepMenu-container .pops-panel-deepMenu-container-left-arrow-icon > svg {\n  width: inherit;\n  height: inherit;\n}\n/* deepMenu的css */\n\n/* 文字对齐 */\n.pops-panel-item-left-desc-text:has(code) {\n  display: flex;\n  align-items: baseline;\n  flex-wrap: wrap;\n}\n\n@media (prefers-color-scheme: dark) {\n  .pops[type-value="panel"] {\n    --pops-bg-color: #000000;\n    --pops-color: #f2f2f2;\n    --panel-title-bg-color: #000000;\n    --panel-aside-bg-color: #262626;\n    --pops-panel-forms-container-item-left-desc-text-color: #6c6c6c;\n    --pops-panel-forms-container-item-bg-color: #262626;\n    --pops-panel-forms-container-item-title-color: #c1c1c1;\n\n    --pops-panel-forms-container-li-border-color: rgb(51, 51, 51, var(--pops-bd-opacity));\n    --pops-panel-forms-container-deepMenu-item-active-bg: #333333;\n  }\n  .pops[type-value="panel"] .pops-panel-deepMenu-container .pops-panel-deepMenu-container-left-arrow-icon {\n    fill: #f2f2f2;\n  }\n\n  /* switch的CSS */\n  .pops-panel-switch {\n    --panel-switch-core-bd-color: rgb(220, 223, 230, var(--pops-bd-opacity));\n    --panel-switch-core-bg-color: rgb(220, 223, 230, var(--pops-bg-opacity));\n    --panel-switch-circle-color: #dcdfe6;\n    --panel-switch-circle-bg-color: rgb(255, 255, 255, var(--pops-bg-opacity));\n    --panel-switch-checked-circle-color: #409eff;\n    --panel-switch-checked-core-bd-color: rgb(64, 158, 255, var(--pops-bd-opacity));\n    --panel-switch-checked-core-bg-color: rgb(64, 158, 255, var(--pops-bg-opacity));\n  }\n  /* select的CSS */\n  .pops-panel-select {\n    --pops-panel-components-select-text-color: #f2f2f2;\n    --pops-panel-components-select-bd-color: rgb(51, 51, 51, var(--pops-bd-opacity));\n    --pops-panel-components-select-bg-color: #141414;\n  }\n  /* select-multiple的CSS*/\n  .pops-panel-select-multiple {\n    --el-fill-color-blank: #141414;\n    --el-border-color: #4c4d4f;\n    --el-text-color-placeholder: #a8abb2;\n    --el-select-input-color: #a8abb2;\n    --el-text-color-regular: #606266;\n    --el-color-info: #909399;\n    --el-color-info-light-8: #e9e9eb;\n    --el-color-primary-light-9: #ecf5ff;\n    --el-color-primary-light-8: #d9ecff;\n    --el-color-primary: #007dfe;\n    --el-color-white: #ffffff;\n  }\n  .pops-panel-select-multiple .el-tag {\n    --el-color-info-light-9: #202121;\n  }\n  .pops-panel-select-multiple-disable {\n    --el-border-color: rgb(51, 51, 51, var(--pops-bd-opacity));\n  }\n  .pops-panel-select-multiple-disable .el-tag.el-tag--info {\n    --el-tag-bg-color: #2f2f2f;\n  }\n  /* select-multiple的CSS*/\n  /* slider的CSS */\n  .pops-slider {\n    --pops-slider-border-color-light: #414243;\n  }\n  /* input的CSS */\n  .pops-panel-input {\n    --pops-panel-components-input-text-color: #f2f2f2;\n    --pops-panel-components-input-bd-color: #4f5052;\n    --pops-panel-components-input-bg-color: #141414;\n    --pops-panel-components-input-hover-bd-color: #6f7175;\n    --pops-panel-components-input-focus-bd-color: #409eff;\n    --pops-panel-components-input-suffix-color: #a8abb2;\n    --pops-panel-components-input-suffix-bg-color: var(--pops-dark-color);\n  }\n  /* textarea的CSS */\n  .pops-panel-textarea {\n    --pops-panel-components-textarea-text-color: #f2f2f2;\n    --pops-panel-components-textarea-text-bg-color: #141414;\n    --pops-panel-components-textarea-bd-color: #4f5052;\n    --pops-panel-components-textarea-hover-bd-color: #6f7175;\n    --pops-panel-components-textarea-focus-bd-color: #409eff;\n  }\n  .pops-panel-textarea-disable {\n    --pops-panel-components-textarea-text-color: var(--pops-components-is-disabled-text-color);\n    --pops-panel-components-textarea-text-bg-color: var(--pops-components-is-disabled-bg-color);\n  }\n  /* slider */\n  .pops-slider {\n    --pops-slider-text-color-placeholder: #8d9095;\n  }\n}\n',
     rightClickMenu:
       '.pops-rightClickMenu {\n  --pops-right-context-color: #000000;\n  --pops-right-context-bg-color: rgb(255, 255, 255, 0.733);\n  --pops-right-context-backdrop-filter: blur(10px);\n  --pops-right-context-z-index: 10000;\n  --pops-right-context-bd-radius: 6px;\n  --pops-right-context-menu-shadow-color: rgb(114, 114, 114, 0.251);\n  --pops-right-context-menu-row-bd-radius: 6px;\n  --pops-right-context-menu-row-visited-color: rgb(0, 0, 0, 0.067);\n  --pops-right-context-menu-row-hover-color: rgb(0, 0, 0, 0.067);\n}\n.pops-rightClickMenu * {\n  -webkit-box-sizing: border-box;\n  box-sizing: border-box;\n  margin: 0;\n  padding: 0;\n  -webkit-tap-highlight-color: transparent;\n  scrollbar-width: thin;\n}\n.pops-rightClickMenu {\n  position: fixed;\n  z-index: var(--pops-right-context-z-index);\n  text-align: center;\n  border-radius: var(--pops-right-context-bd-radius);\n  font-size: 16px;\n  font-weight: 500;\n  color: var(--pops-right-context-color);\n  background: var(--pops-right-context-bg-color);\n  box-shadow: 0 0.25rem 0.5rem 0.125rem var(--pops-right-context-menu-shadow-color);\n  -webkit-backdrop-filter: var(--pops-right-context-backdrop-filter);\n  backdrop-filter: var(--pops-right-context-backdrop-filter);\n}\n.pops-rightClickMenu[data-position="absolute"] {\n  position: absolute;\n}\n/* scale动画 */\n.pops-rightClickMenu-anim-scale {\n  transition:\n    opacity 150ms cubic-bezier(0.2, 0, 0.2, 1),\n    transform 150ms cubic-bezier(0.2, 0, 0.2, 1);\n  transform: scale(0.85);\n}\n.pops-rightClickMenu-anim-scale-open {\n  transform: scale(1);\n}\n.pops-rightClickMenu-anim-scale-not-open {\n  opacity: 0;\n}\n/* 展开动画 */\n.pops-rightClickMenu-anim-grid {\n  display: grid;\n  transition: 0.3s;\n  grid-template-rows: 0fr;\n}\n.pops-rightClickMenu-anim-show {\n  grid-template-rows: 1fr;\n}\n.pops-rightClickMenu-is-visited {\n  background: var(--pops-right-context-menu-row-visited-color);\n}\ni.pops-rightClickMenu-icon {\n  height: 1em;\n  width: 1em;\n  line-height: normal;\n  align-content: center;\n  display: inline-flex;\n  justify-content: center;\n  align-items: center;\n  position: relative;\n  fill: currentColor;\n  color: inherit;\n  font-size: inherit;\n  margin-right: 6px;\n}\ni.pops-rightClickMenu-icon[is-loading="true"] {\n  animation: rotating 2s linear infinite;\n}\n.pops-rightClickMenu li:hover {\n  background: var(--pops-right-context-menu-row-hover-color);\n  cursor: pointer;\n}\n.pops-rightClickMenu ul {\n  margin: 0;\n  padding: 0;\n  display: flex;\n  flex-direction: column;\n  align-items: flex-start;\n  justify-content: center;\n  overflow: hidden;\n}\n.pops-rightClickMenu ul li {\n  padding: 5px 10px;\n  margin: 5px 5px;\n  border-radius: var(--pops-right-context-menu-row-bd-radius);\n  display: flex;\n  width: -moz-available;\n  width: -webkit-fill-available;\n  text-align: left;\n  align-items: center;\n  -webkit-user-select: none;\n  -moz-user-select: none;\n  -ms-user-select: none;\n  user-select: none;\n}\n\n@media (prefers-color-scheme: dark) {\n  /*.pops-rightClickMenu {\n		--pops-right-context-menu-shadow-color: #3c3c3c;\n	}*/\n}\n@media (hover: hover) {\n  .pops-rightClickMenu ul li:active {\n    transform: scale(0.98);\n  }\n}\n',
     panelComponents_Select:
-      ".pops {\n  max-height: 300px;\n}\n.select-container {\n  --el-font-size-base: 14px;\n  --el-text-color-regular: #606266;\n  --el-color-primary: #409eff;\n  --el-fill-color-light: #f5f7fa;\n  --el-disable-color: #a8abb2;\n}\n.select-item {\n  cursor: pointer;\n  font-size: var(--el-font-size-base);\n  padding: 0 20px 0 20px;\n  position: relative;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  color: var(--el-text-color-regular);\n  min-height: 34px;\n  display: flex;\n  flex-direction: column;\n  justify-content: center;\n  align-items: flex-start;\n  box-sizing: border-box;\n}\n.select-item[aria-disabled],\n.select-item[disabled] {\n  cursor: not-allowed;\n  color: var(--el-disable-color);\n  background: unset;\n}\n.select-item:hover {\n  background-color: var(--el-fill-color-light);\n}\n.select-item.select-item-is-selected:has(.pops-panel-input input) {\n  background-color: #e7e7e7;\n}\n.select-item.select-item-is-selected {\n  color: var(--el-color-primary);\n  font-weight: 700;\n}\n.select-item.select-item-is-selected:not(:has(.pops-panel-input))::after {\n  content: \"\";\n  position: absolute;\n  top: 50%;\n  right: 12px;\n  border-top: none;\n  border-right: none;\n  background-repeat: no-repeat;\n  background-position: center;\n  background-color: var(--el-color-primary);\n  mask: url(\"data:image/svg+xml;utf8,%3Csvg class='icon' width='200' height='200' viewBox='0 0 1024 1024' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill='currentColor' d='M406.656 706.944L195.84 496.256a32 32 0 10-45.248 45.248l256 256 512-512a32 32 0 00-45.248-45.248L406.592 706.944z'%3E%3C/path%3E%3C/svg%3E\")\n    no-repeat;\n  mask-size: 100% 100%;\n  -webkit-mask: url(\"data:image/svg+xml;utf8,%3Csvg class='icon' width='200' height='200' viewBox='0 0 1024 1024' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill='currentColor' d='M406.656 706.944L195.84 496.256a32 32 0 10-45.248 45.248l256 256 512-512a32 32 0 00-45.248-45.248L406.592 706.944z'%3E%3C/path%3E%3C/svg%3E\")\n    no-repeat;\n  -webkit-mask-size: 100% 100%;\n  transform: translateY(-50%);\n  width: 12px;\n  height: 12px;\n}\n\n.select-item .pops-panel-input {\n  width: 100%;\n  margin: 5px 0px;\n}\n.select-item .pops-panel-input:has(.pops-panel-input-valid-error) {\n  margin-bottom: 0px;\n}\n\n.select-item .select-item-text {\n  white-space: nowrap;\n  text-overflow: ellipsis;\n  overflow: hidden;\n}\n\n@media (prefers-color-scheme: dark) {\n  .select-container {\n    --el-text-color-regular: #f2f2f2;\n    --el-disable-color: #8d9095;\n    --el-fill-color-light: #262727;\n  }\n}\n",
+      ".pops {\n  max-height: 300px;\n}\n.select-container {\n  --el-font-size-base: 14px;\n  --el-text-color-regular: #191b20;\n  --el-color-primary: #007dfe;\n  --el-fill-color-light: #f5f7fa;\n  --el-disable-color: #a8abb2;\n}\n.select-item {\n  cursor: pointer;\n  font-size: var(--el-font-size-base);\n  padding: 0 20px 0 20px;\n  position: relative;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  color: var(--el-text-color-regular);\n  min-height: 34px;\n  display: flex;\n  flex-direction: column;\n  justify-content: center;\n  align-items: flex-start;\n  box-sizing: border-box;\n}\n.select-item[aria-disabled],\n.select-item[disabled] {\n  cursor: not-allowed;\n  color: var(--el-disable-color);\n  background: unset;\n}\n.select-item:hover {\n  background-color: var(--el-fill-color-light);\n}\n.select-item.select-item-is-selected:has(.pops-panel-input input) {\n  background-color: #e7e7e7;\n}\n.select-item.select-item-is-selected {\n  color: var(--el-color-primary);\n  font-weight: 700;\n}\n.select-item.select-item-is-selected:not(:has(.pops-panel-input))::after {\n  content: \"\";\n  position: absolute;\n  top: 50%;\n  right: 12px;\n  border-top: none;\n  border-right: none;\n  background-repeat: no-repeat;\n  background-position: center;\n  background-color: var(--el-color-primary);\n  mask: url(\"data:image/svg+xml;utf8,%3Csvg class='icon' width='200' height='200' viewBox='0 0 1024 1024' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill='currentColor' d='M406.656 706.944L195.84 496.256a32 32 0 10-45.248 45.248l256 256 512-512a32 32 0 00-45.248-45.248L406.592 706.944z'%3E%3C/path%3E%3C/svg%3E\")\n    no-repeat;\n  mask-size: 100% 100%;\n  -webkit-mask: url(\"data:image/svg+xml;utf8,%3Csvg class='icon' width='200' height='200' viewBox='0 0 1024 1024' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill='currentColor' d='M406.656 706.944L195.84 496.256a32 32 0 10-45.248 45.248l256 256 512-512a32 32 0 00-45.248-45.248L406.592 706.944z'%3E%3C/path%3E%3C/svg%3E\")\n    no-repeat;\n  -webkit-mask-size: 100% 100%;\n  transform: translateY(-50%);\n  width: 12px;\n  height: 12px;\n}\n\n.select-item .pops-panel-input {\n  width: 100%;\n  margin: 5px 0px;\n}\n.select-item .pops-panel-input:has(.pops-panel-input-valid-error) {\n  margin-bottom: 0px;\n}\n\n.select-item .select-item-text {\n  white-space: nowrap;\n  text-overflow: ellipsis;\n  overflow: hidden;\n}\n\n@media (prefers-color-scheme: dark) {\n  .select-container {\n    --el-text-color-regular: #f2f2f2;\n    --el-disable-color: #8d9095;\n    --el-fill-color-light: #262727;\n  }\n}\n",
     skeletonCSS:
       ".pops-skeleton-item {\n  --el-skeleton-color: #f0f2f5;\n  --el-skeleton-to-color: #e6e8eb;\n  width: 100%;\n  height: 18px;\n  border-radius: 4px;\n  background: var(--el-skeleton-color);\n  display: inline-block;\n}\n.pops-skeleton-item[data-circle] {\n  border-radius: 50%;\n}\n.pops-skeleton-item[data-img] {\n  width: unset;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  border-radius: 0px;\n}\n.pops-skeleton-item[data-img] svg {\n  color: #dcdfe6;\n  fill: currentcolor;\n  width: 22%;\n  height: 22%;\n}\n.pops-skeleton-item[data-animated] {\n  background: linear-gradient(\n    90deg,\n    var(--el-skeleton-color) 25%,\n    var(--el-skeleton-to-color) 37%,\n    var(--el-skeleton-color) 63%\n  );\n  background-size: 400% 100%;\n  animation: pops-el-skeleton-loading 1.4s ease infinite;\n}\n@keyframes pops-el-skeleton-loading {\n  0% {\n    background-position: 100% 50%;\n  }\n  100% {\n    background-position: 0 50%;\n  }\n}\n",
   };
@@ -5090,11 +5188,11 @@
       return function (after_obj, before_obj) {
         const beforeValue = getBeforeValueFun(before_obj);
         const afterValue = getAfterValueFun(after_obj);
-        if (sortByDesc)
+        if (sortByDesc) {
           if (afterValue > beforeValue) return -1;
           else if (afterValue < beforeValue) return 1;
           else return 0;
-        else if (afterValue < beforeValue) return -1;
+        } else if (afterValue < beforeValue) return -1;
         else if (afterValue > beforeValue) return 1;
         else return 0;
       };
@@ -5682,7 +5780,7 @@
       else return target;
     },
     handleOnly(type, config) {
-      if (config.only)
+      if (config.only) {
         if (type === "loading" || type === "tooltip" || type === "rightClickMenu") {
           const inst = PopsInstData[type];
           if (inst) PopsInstHandler.removeInstance([inst], "", true);
@@ -5700,6 +5798,7 @@
             "",
             true
           );
+      }
       if (type !== "rightClickMenu") config = this.handleZIndex(config);
       return config;
     },
@@ -5838,7 +5937,7 @@
         popsType,
         config,
         `
-			<div class="pops-title pops-${popsType}-title" style="text-align: ${config.title.position};${headerStyle}">${config.title.html ? config.title.text : `<p pops class="pops-${popsType}-title-text" style="${headerPStyle}">${config.title.text}</p>`}${headerBtnHTML}</div>
+			<div class="pops-title pops-${popsType}-title pops-user-select-none" style="text-align: ${config.title.position};${headerStyle}">${config.title.html ? config.title.text : `<p pops class="pops-${popsType}-title-text" style="${headerPStyle}">${config.title.text}</p>`}${headerBtnHTML}</div>
 			<div class="pops-content pops-${popsType}-content" style="${contentStyle}">${config.content.html ? config.content.text : `<p pops class="pops-${popsType}-content-text" style="${contentPStyle}">${config.content.text}</p>`}</div>${bottomBtnHTML}`,
         bottomBtnHTML,
         zIndex
@@ -6046,7 +6145,7 @@
         popsType,
         config,
         `
-            <div class="pops-title pops-${popsType}-title" style="text-align: ${config.title.position};${headerStyle}">${config.title.html ? config.title.text : `<p pops class="pops-${popsType}-title-text" style="${headerPStyle}">${config.title.text}</p>`}${headerBtnHTML}</div>
+            <div class="pops-title pops-${popsType}-title pops-user-select-none" style="text-align: ${config.title.position};${headerStyle}">${config.title.html ? config.title.text : `<p pops class="pops-${popsType}-title-text" style="${headerPStyle}">${config.title.text}</p>`}${headerBtnHTML}</div>
                         <div class="pops-content pops-${popsType}-content" style="${contentStyle}">${config.content.html ? config.content.text : `<p pops class="pops-${popsType}-content-text" style="${contentPStyle}">${config.content.text}</p>`}</div>${bottomBtnHTML}`,
         bottomBtnHTML,
         zIndex
@@ -6257,7 +6356,7 @@
         popsType,
         config,
         `
-            ${config.title.enable ? `<div class="pops-title pops-${popsType}-title" style="${headerStyle}">${config.title.html ? config.title.text : `<p pops class="pops-${popsType}-title-text" style="width: 100%;text-align: ${config.title.position};${headerPStyle}">${config.title.text}</p>`}${headerBtnHTML}</div>` : ""}
+            ${config.title.enable ? `<div class="pops-title pops-${popsType}-title pops-user-select-none" style="${headerStyle}">${config.title.html ? config.title.text : `<p pops class="pops-${popsType}-title-text" style="width: 100%;text-align: ${config.title.position};${headerPStyle}">${config.title.text}</p>`}${headerBtnHTML}</div>` : ""}
             <div class="pops-content pops-${popsType}-content" style="${contentStyle}">${config.content.html ? config.content.text : `<p pops class="pops-${popsType}-content-text" style="${contentPStyle}">${config.content.text}</p>`}</div>${bottomBtnHTML}`,
         bottomBtnHTML,
         zIndex
@@ -6522,8 +6621,8 @@
                       fileName: "内部-测试文件.zip",
                       fileSize: 1025e3,
                       fileType: "zip",
-                      createTime: 1702038410440,
-                      latestTime: 1702039602126,
+                      createTime: 0x18c496514c8,
+                      latestTime: 0x18c497743ce,
                       isFolder: false,
                       index: 1,
                       clickEvent(event, config) {
@@ -6545,8 +6644,8 @@
           fileName: "测试文件.apk",
           fileSize: 30125682,
           fileType: "apk",
-          createTime: 1702036410440,
-          latestTime: 1702039410440,
+          createTime: 0x18c49469048,
+          latestTime: 0x18c49745708,
           isFolder: false,
           index: 1,
           clickEvent() {
@@ -6755,7 +6854,7 @@
         popsType,
         config,
         `
-            <div class="pops-title pops-${popsType}-title" style="text-align: ${config.title.position};${headerStyle}">${config.title.html ? config.title.text : `<p pops class="pops-${popsType}-title-text" style="${headerPStyle}">${config.title.text}</p>`}${headerBtnHTML}</div>
+            <div class="pops-title pops-${popsType}-title pops-user-select-none" style="text-align: ${config.title.position};${headerStyle}">${config.title.html ? config.title.text : `<p pops class="pops-${popsType}-title-text" style="${headerPStyle}">${config.title.text}</p>`}${headerBtnHTML}</div>
 			<div class="pops-content pops-${popsType}-content ${popsUtils.isPhone() ? "pops-mobile-folder-content" : ""}">
                 <div class="pops-folder-list">
                     <div class="pops-folder-file-list-breadcrumb">
@@ -7149,16 +7248,16 @@
           if (downloadInfo) {
             const downloadUrl = this.updateFileLink($row, downloadInfo);
             if (downloadUrl) {
-              if (typeof downloadInfo.mode === "string")
+              if (typeof downloadInfo.mode === "string") {
                 if (downloadInfo.mode === "a" || downloadInfo.mode === "aBlank") {
                   const $anchor = popsDOMUtils.createElement("a");
                   if (downloadInfo.mode === "aBlank") $anchor.setAttribute("target", "_blank");
                   $anchor.href = downloadUrl;
                   $anchor.click();
-                } else if (downloadInfo.mode === "open" || downloadInfo.mode === "openBlank")
+                } else if (downloadInfo.mode === "open" || downloadInfo.mode === "openBlank") {
                   if (downloadInfo.mode === "openBlank") globalThis.open(downloadUrl, "_blank");
                   else globalThis.open(downloadUrl);
-                else if (downloadInfo.mode === "iframe") {
+                } else if (downloadInfo.mode === "iframe") {
                   const $downloadIframe = popsDOMUtils.createElement("iframe");
                   $downloadIframe.src = downloadUrl;
                   $downloadIframe.onload = function () {
@@ -7169,8 +7268,9 @@
                   $shadowRoot.appendChild($downloadIframe);
                   popsUtils.setTimeout(() => {
                     popsDOMUtils.remove($downloadIframe);
-                  }, 180 * 1e3);
+                  }, 18e4);
                 } else console.error("未知的下载模式", downloadInfo);
+              }
             }
           }
         }
@@ -7215,13 +7315,13 @@
                 beforeVal = new Date(beforeVal || "").getTime();
                 afterVal = new Date(afterVal || "").getTime();
               }
-              if (beforeVal > afterVal)
+              if (beforeVal > afterVal) {
                 if (isDesc) return -1;
                 else return 1;
-              else if (beforeVal < afterVal)
+              } else if (beforeVal < afterVal) {
                 if (isDesc) return 1;
                 else return -1;
-              else return 0;
+              } else return 0;
             });
             onlyFileDataConfigList.sort((beforeConfig, afterConfig) => {
               let beforeVal = beforeConfig[sortName];
@@ -7235,13 +7335,13 @@
                 beforeVal = new Date(beforeVal).getTime();
                 afterVal = new Date(afterVal).getTime();
               }
-              if (beforeVal > afterVal)
+              if (beforeVal > afterVal) {
                 if (isDesc) return -1;
                 else return 1;
-              else if (beforeVal < afterVal)
+              } else if (beforeVal < afterVal) {
                 if (isDesc) return 1;
                 else return -1;
-              else return 0;
+              } else return 0;
             });
           }
           return [...onlyFolderDataConfigList, ...onlyFileDataConfigList];
@@ -7435,7 +7535,7 @@
         popsType,
         config,
         `
-            <div class="pops-title pops-${popsType}-title" style="text-align: ${config.title.position};${headerStyle}">${config.title.html ? titleText : `<p pops class="pops-${popsType}-title-text" style="${headerPStyle}">${titleText}</p>`}${headerBtnHTML}</div>
+            <div class="pops-title pops-${popsType}-title pops-user-select-none" style="text-align: ${config.title.position};${headerStyle}">${config.title.html ? titleText : `<p pops class="pops-${popsType}-title-text" style="${headerPStyle}">${titleText}</p>`}${headerBtnHTML}</div>
 			<div class="pops-content pops-${popsType}-content">
                 <div class="pops-${popsType}-content-global-loading"></div>
                 <iframe src="${config.url}" pops ${config.sandbox ? "sandbox='allow-forms allow-same-origin allow-scripts'" : ""}>
@@ -8117,7 +8217,7 @@
                       console.warn(`select当前选项为空`);
                       return;
                     }
-                    if (isSelectedInfo.addCustomInput)
+                    if (isSelectedInfo.addCustomInput) {
                       if (isSelectedInfo.value === "") {
                         if (isSelectedInfo.customInputStoreKey) {
                           console.log(`select删除自定义输入的值`);
@@ -8130,7 +8230,7 @@
                         if (isSelectedInfo.customInputStoreKey)
                           window.localStorage.setItem(isSelectedInfo.customInputStoreKey, isSelectedInfo.value);
                       }
-                    else
+                    } else
                       console.log(`select当前选项：${isSelectedInfo.value}，当前选项显示文本：${isSelectedInfo.text}`);
                   },
                   data: [
@@ -8336,8 +8436,10 @@
                           callback(event, value) {
                             console.log("滑块当前数值：", value);
                           },
-                          min: 1,
-                          max: 100,
+                          valueTextPosition: "right",
+                          min: 1e3,
+                          max: 1e4,
+                          step: 1e3,
                         },
                         {
                           className: "panel-button",
@@ -8681,7 +8783,7 @@
       const targetElement_Y_center_pos = targetElement_top + targetElement_height / 2 - toolTipElement_height / 2;
       let mouseX = 0;
       let mouseY = 0;
-      if (event != null)
+      if (event != null) {
         if (event instanceof MouseEvent || event instanceof PointerEvent) {
           mouseX = event.pageX;
           mouseY = event.y;
@@ -8693,6 +8795,7 @@
           if (typeof event.clientX === "number") mouseX = event.clientX;
           if (typeof event.clientY === "number") mouseY = event.clientY;
         }
+      }
       return {
         TOP: {
           left: targetElement_X_center_pos - otherDistance,
@@ -9281,6 +9384,7 @@
             itemLeftTextContainer: $li.querySelector(".pops-panel-item-left-text"),
             slider: $li.querySelector(".pops-slider"),
             runAway: $li.querySelector(".pops-slider__runway"),
+            valueText: null,
             bar: $li.querySelector(".pops-slider__bar"),
             buttonWrapper: $li.querySelector(".pops-slider__button-wrapper"),
             button: $li.querySelector(".pops-slider__button"),
@@ -9289,6 +9393,7 @@
           $tooltip: null,
           init() {
             this.initEleData();
+            this.initSliderValueText();
             this.setToolTipEvent();
             this.setPanEvent();
             this.onRunAwayClick();
@@ -9331,6 +9436,32 @@
             Reflect.set(this.$ele.slider, "data-max", this.max);
             Reflect.set(this.$ele.slider, "data-value", this.value);
             Reflect.set(this.$ele.slider, "data-step", this.step);
+          },
+          initSliderValueText() {
+            if (
+              !(typeof viewConfig.isShowValueText === "function"
+                ? viewConfig.isShowValueText()
+                : (viewConfig.isShowValueText ?? false))
+            )
+              return;
+            const showText =
+              typeof viewConfig.getShowValueText == "function"
+                ? viewConfig.getShowValueText(this.value)
+                : this.value.toString();
+            const valueTextWidth =
+              typeof viewConfig.valueTextWidth === "function"
+                ? viewConfig.valueTextWidth(this.value)
+                : (viewConfig.valueTextWidth ?? "2em");
+            const $value = popsDOMUtils.createElement("div", {
+              className: "pops-slider__value_text",
+              textContent: showText,
+            });
+            popsDOMUtils.css($value, "width", valueTextWidth);
+            const position = viewConfig.valueTextPosition ?? "left";
+            if (position == "left") popsDOMUtils.before(this.$ele.runAway, $value);
+            else if (position == "right") popsDOMUtils.after(this.$ele.runAway, $value);
+            else throw new Error("valueTextPosition is not support");
+            this.$ele.valueText = $value;
           },
           initTotalWidth() {
             this.$data.totalWidth = popsDOMUtils.width(this.$ele.runAway);
@@ -9494,6 +9625,7 @@
             this.$data.dragPercent = dragPercent;
             this.setSliderPosition(this.$data.dragPercent);
             this.showToolTip();
+            this.updateValueText();
             if (oldValue !== this.value) this.valueChangeCallBack(event, this.value);
           },
           dragEndCallBack(dragX) {
@@ -9502,6 +9634,14 @@
             else if (dragX >= this.$data.totalWidth) this.$data.dragWidth = this.$data.totalWidth;
             else this.$data.dragWidth = dragX;
             this.closeToolTip();
+          },
+          updateValueText() {
+            if (!this.$ele.valueText) return;
+            const valueText =
+              typeof viewConfig.getShowValueText === "function"
+                ? viewConfig.getShowValueText(this.value)
+                : this.value.toString();
+            this.$ele.valueText.textContent = valueText;
           },
           setPanEvent() {
             const AnyTouch = popsUtils.AnyTouch();
@@ -9716,7 +9856,7 @@
               popsDOMUtils.preventEvent(evt);
               if (this.isDisabled()) return;
               this.removeCircleIcon();
-              if (inputType === "password")
+              if (inputType === "password") {
                 if (this.$data.isVisible) {
                   this.$data.isVisible = false;
                   this.setInputType("text");
@@ -9726,7 +9866,7 @@
                   this.setInputType("password");
                   this.setCircleIcon(PopsIcon.getIcon("view"));
                 }
-              else {
+              } else {
                 this.setInputValue("");
                 this.$el.input.focus();
                 this.$el.input.dispatchEvent(new Event("input"));
@@ -9755,10 +9895,10 @@
                     this.$el.input.valueAsDate
                   );
                 else ret = viewConfig.callback(event, this.$el.input.value);
-                if (ret)
+                if (ret) {
                   if (ret.valid) this.removeValidErrorMsg();
                   else this.addValidErrorMsg(ret.message);
-                else this.removeValidErrorMsg();
+                } else this.removeValidErrorMsg();
               }
             });
           },
@@ -10153,7 +10293,7 @@
                       position: "center",
                     },
                     content: {
-                      text: `<ul class="select-container"></ul>`,
+                      text: `<ul class="select-container pops-user-select-none"></ul>`,
                       html: true,
                     },
                     btn: {
@@ -10410,7 +10550,7 @@
               PopsSafeUtils.setSafeHTML(
                 this.$el.$container,
                 `
-              <div class="el-select__wrapper">
+              <div class="el-select__wrapper pops-user-select-none">
               </div>`
               );
               this.$el.$wrapper = $li.querySelector(".el-select__wrapper");
@@ -10846,7 +10986,7 @@
                     position: "center",
                   },
                   content: {
-                    text: `<ul class="select-container"></ul>`,
+                    text: `<ul class="select-container pops-user-select-none"></ul>`,
                     html: true,
                   },
                   btn: {
@@ -11421,7 +11561,7 @@
         popsType,
         config,
         `
-			<div class="pops-title pops-${popsType}-title" style="text-align: ${config.title.position};${headerStyle}">${config.title.html ? config.title.text : `<p pops class="pops-${popsType}-title-text" class="pops-${popsType}-title-text" style="${headerPStyle}">${config.title.text}</p>`}${headerBtnHTML}</div>
+			<div class="pops-title pops-${popsType}-title pops-user-select-none" style="text-align: ${config.title.position};${headerStyle}">${config.title.html ? config.title.text : `<p pops class="pops-${popsType}-title-text" class="pops-${popsType}-title-text" style="${headerPStyle}">${config.title.text}</p>`}${headerBtnHTML}</div>
 			<div class="pops-content pops-${popsType}-content">
 				<aside class="pops-${popsType}-aside pops-user-select-none">
 					<ul class="pops-${popsType}-aside-top-container"></ul>
@@ -11527,7 +11667,7 @@
           (evt) => {
             if (evt.key === "Escape" && !evt.ctrlKey && !evt.shiftKey && !evt.altKey && !evt.metaKey) {
               const $exitBtn = $panelRightSectionWrapper.querySelector(
-                ".pops-panel-deepMenu-container-left-arrow-icon"
+                ".pops-panel-container:last-child .pops-panel-deepMenu-container-left-arrow-icon"
               );
               if ($exitBtn) $exitBtn.click();
             }
@@ -11690,7 +11830,7 @@
         popsType,
         config,
         `
-            <div class="pops-title pops-${popsType}-title" style="text-align: ${config.title.position};${headerStyle}">${config.title.html ? config.title.text : `<p pops class="pops-${popsType}-title-text" style="${headerPStyle}">${config.title.text}</p>`}${headerBtnHTML}</div>
+            <div class="pops-title pops-${popsType}-title pops-user-select-none" style="text-align: ${config.title.position};${headerStyle}">${config.title.html ? config.title.text : `<p pops class="pops-${popsType}-title-text" style="${headerPStyle}">${config.title.text}</p>`}${headerBtnHTML}</div>
             <div class="pops-content pops-${popsType}-content" style="${contentPStyle}">${config.content.row ? '<textarea name="pops-input-text" pops="" placeholder="' + config.content.placeholder + '"></textarea>' : '<input name="pops-input-text" pops="" placeholder="' + config.content.placeholder + '" type="' + (config.content.password ? "password" : "text") + '">'}</div>${bottomBtnHTML}`,
         bottomBtnHTML,
         zIndex
@@ -12083,7 +12223,14 @@
             emitter.emit("pops:before-append-to-page", $shadowRoot, $shadowContainer);
             popsDOMUtils.appendBody($shadowContainer);
           }
-          this.handlerShowMenuCSS(menuElement, menuEvent);
+          let posInfo;
+          if (menuEvent instanceof TouchEvent)
+            posInfo = {
+              clientX: menuEvent.touches?.[0].clientX || 0,
+              clientY: menuEvent.touches?.[0].clientY || 0,
+            };
+          else posInfo = menuEvent;
+          this.handlerShowMenuCSS(menuElement, posInfo);
           return menuElement;
         },
         showClildMenu(menuEvent, posInfo, dataConfig, $root, $targetLi, $listenerRootNode) {
@@ -12625,18 +12772,17 @@
         },
         removeInputChangeEvent() {
           for (let index = 0; index < SearchSuggestion.$evt.offInputChangeEvtHandler.length; index++) {
-            const handler = SearchSuggestion.$evt.offInputChangeEvtHandler[index];
-            handler();
+            (0, SearchSuggestion.$evt.offInputChangeEvtHandler[index])();
             SearchSuggestion.$evt.offInputChangeEvtHandler.splice(index, 1);
             index--;
           }
         },
         showEvent() {
           SearchSuggestion.updateStyleSheet();
-          if (config.toHideWithNotResult)
+          if (config.toHideWithNotResult) {
             if (SearchSuggestion.$data.isEmpty) SearchSuggestion.hide(true);
             else SearchSuggestion.show();
-          else SearchSuggestion.show();
+          } else SearchSuggestion.show();
         },
         setShowEvent(option = defaultListenerOption) {
           if (config.followPosition === "target")
@@ -12733,13 +12879,14 @@
           const documentWidth = popsDOMUtils.width(document);
           const arrowHeight = config.useArrow ? popsDOMUtils.height(SearchSuggestion.$el.$arrow) : 0;
           let position = config.position;
-          if (config.position === "auto")
+          if (config.position === "auto") {
             if (
               targetRect.bottom + (popsDOMUtils.height(SearchSuggestion.$el.$dropdownWrapper) + arrowHeight) >
               documentHeight
             )
               position = "top";
             else position = "bottom";
+          }
           if (position === "top") {
             if (config.positionTopToReverse) SearchSuggestion.$el.root.setAttribute("data-top-reverse", "true");
             if (config.useFoldAnimation) SearchSuggestion.$el.root.setAttribute("data-popper-placement", "top");
@@ -12895,7 +13042,7 @@
       return nextNumber;
     };
   };
-  var MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER === void 0 ? 9007199254740991 : Number.MAX_SAFE_INTEGER;
+  var MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER === void 0 ? 0x1fffffffffffff : Number.MAX_SAFE_INTEGER;
   var TWO_TO_THE_POWER_OF_TWENTY_NINE = 536870912;
   var TWO_TO_THE_POWER_OF_THIRTY = TWO_TO_THE_POWER_OF_TWENTY_NINE * 2;
   var createGenerateUniqueNumber = (cache, lastNumberWeakMap) => {
@@ -13126,13 +13273,13 @@
   };
   var loadOrReturnBroker = createLoadOrReturnBroker(
     load,
-    `(()=>{var e={455(e,t){!function(e){"use strict";var t=function(e){return function(t){var r=e(t);return t.add(r),r}},r=function(e){return function(t,r){return e.set(t,r),r}},n=void 0===Number.MAX_SAFE_INTEGER?9007199254740991:Number.MAX_SAFE_INTEGER,o=536870912,s=2*o,a=function(e,t){return function(r){var a=t.get(r),i=void 0===a?r.size:a<s?a+1:0;if(!r.has(i))return e(r,i);if(r.size<o){for(;r.has(i);)i=Math.floor(Math.random()*s);return e(r,i)}if(r.size>n)throw new Error("Congratulations, you created a collection of unique numbers which uses all available integers!");for(;r.has(i);)i=Math.floor(Math.random()*n);return e(r,i)}},i=new WeakMap,u=r(i),c=a(u,i),l=t(c);e.addUniqueNumber=l,e.generateUniqueNumber=c}(t)}},t={};function r(n){var o=t[n];if(void 0!==o)return o.exports;var s=t[n]={exports:{}};return e[n].call(s.exports,s,s.exports,r),s.exports}(()=>{"use strict";const e=-32603,t=-32602,n=-32601,o=(e,t)=>Object.assign(new Error(e),{status:t}),s=t=>o('The handler of the method called "'.concat(t,'" returned an unexpected result.'),e),a=(t,r)=>async({data:{id:a,method:i,params:u}})=>{const c=r[i];try{if(void 0===c)throw(e=>o('The requested method called "'.concat(e,'" is not supported.'),n))(i);const r=void 0===u?c():c(u);if(void 0===r)throw(t=>o('The handler of the method called "'.concat(t,'" returned no required result.'),e))(i);const l=r instanceof Promise?await r:r;if(null===a){if(void 0!==l.result)throw s(i)}else{if(void 0===l.result)throw s(i);const{result:e,transferables:r=[]}=l;t.postMessage({id:a,result:e},r)}}catch(e){const{message:r,status:n=-32603}=e;t.postMessage({error:{code:n,message:r},id:a})}};var i=r(455);const u=new Map,c=(e,r,n)=>({...r,connect:({port:t})=>{t.start();const n=e(t,r),o=(0,i.generateUniqueNumber)(u);return u.set(o,()=>{n(),t.close(),u.delete(o)}),{result:o}},disconnect:({portId:e})=>{const r=u.get(e);if(void 0===r)throw(e=>o('The specified parameter called "portId" with the given value "'.concat(e,'" does not identify a port connected to this worker.'),t))(e);return r(),{result:null}},isSupported:async()=>{if(await new Promise(e=>{const t=new ArrayBuffer(0),{port1:r,port2:n}=new MessageChannel;r.onmessage=({data:t})=>e(null!==t),n.postMessage(t,[t])})){const e=n();return{result:e instanceof Promise?await e:e}}return{result:!1}}}),l=(e,t,r=()=>!0)=>{const n=c(l,t,r),o=a(e,n);return e.addEventListener("message",o),()=>e.removeEventListener("message",o)},d=(e,t)=>r=>{const n=t.get(r);if(void 0===n)return Promise.resolve(!1);const[o,s]=n;return e(o),t.delete(r),s(!1),Promise.resolve(!0)},m=(e,t,r,n)=>(o,s,a)=>{const i=o+s-t.timeOrigin,u=i-t.now();return new Promise(t=>{e.set(a,[r(n,u,i,e,t,a),t])})},f=new Map,h=d(globalThis.clearTimeout,f),p=new Map,v=d(globalThis.clearTimeout,p),w=((e,t)=>{const r=(n,o,s,a)=>{const i=n-e.now();i>0?o.set(a,[t(r,i,n,o,s,a),s]):(o.delete(a),s(!0))};return r})(performance,globalThis.setTimeout),g=m(f,performance,globalThis.setTimeout,w),T=m(p,performance,globalThis.setTimeout,w);l(self,{clear:async({timerId:e,timerType:t})=>({result:await("interval"===t?h(e):v(e))}),set:async({delay:e,now:t,timerId:r,timerType:n})=>({result:await("interval"===n?g:T)(e,t,r)})})})()})();`
+    `(()=>{var e={455(e,t){!function(e){"use strict";var t=function(e){return function(t){var r=e(t);return t.add(r),r}},r=function(e){return function(t,r){return e.set(t,r),r}},n=void 0===Number.MAX_SAFE_INTEGER?9007199254740991:Number.MAX_SAFE_INTEGER,o=536870912,s=2*o,a=function(e,t){return function(r){var a=t.get(r),i=void 0===a?r.size:a<s?a+1:0;if(!r.has(i))return e(r,i);if(r.size<o){for(;r.has(i);)i=Math.floor(Math.random()*s);return e(r,i)}if(r.size>n)throw new Error("Congratulations, you created a collection of unique numbers which uses all available integers!");for(;r.has(i);)i=Math.floor(Math.random()*n);return e(r,i)}},i=new WeakMap,u=r(i),c=a(u,i),l=t(c);e.addUniqueNumber=l,e.generateUniqueNumber=c}(t)}};const t={};function r(n){const o=t[n];if(void 0!==o)return o.exports;const s=t[n]={exports:{}};return e[n].call(s.exports,s,s.exports,r),s.exports}(()=>{"use strict";const e=-32603,t=-32602,n=-32601,o=(e,t)=>Object.assign(new Error(e),{status:t}),s=t=>o('The handler of the method called "'.concat(t,'" returned an unexpected result.'),e),a=(t,r)=>async({data:{id:a,method:i,params:u}})=>{const c=r[i];try{if(void 0===c)throw(e=>o('The requested method called "'.concat(e,'" is not supported.'),n))(i);const r=void 0===u?c():c(u);if(void 0===r)throw(t=>o('The handler of the method called "'.concat(t,'" returned no required result.'),e))(i);const l=r instanceof Promise?await r:r;if(null===a){if(void 0!==l.result)throw s(i)}else{if(void 0===l.result)throw s(i);const{result:e,transferables:r=[]}=l;t.postMessage({id:a,result:e},r)}}catch(e){const{message:r,status:n=-32603}=e;t.postMessage({error:{code:n,message:r},id:a})}};var i=r(455);const u=new Map,c=(e,r,n)=>({...r,connect:({port:t})=>{t.start();const n=e(t,r),o=(0,i.generateUniqueNumber)(u);return u.set(o,()=>{n(),t.close(),u.delete(o)}),{result:o}},disconnect:({portId:e})=>{const r=u.get(e);if(void 0===r)throw(e=>o('The specified parameter called "portId" with the given value "'.concat(e,'" does not identify a port connected to this worker.'),t))(e);return r(),{result:null}},isSupported:async()=>{if(await new Promise(e=>{const t=new ArrayBuffer(0),{port1:r,port2:n}=new MessageChannel;r.onmessage=({data:t})=>e(null!==t),n.postMessage(t,[t])})){const e=n();return{result:e instanceof Promise?await e:e}}return{result:!1}}}),l=(e,t,r=()=>!0)=>{const n=c(l,t,r),o=a(e,n);return e.addEventListener("message",o),()=>e.removeEventListener("message",o)},d=(e,t)=>r=>{const n=t.get(r);if(void 0===n)return Promise.resolve(!1);const[o,s]=n;return e(o),t.delete(r),s(!1),Promise.resolve(!0)},m=(e,t,r,n)=>(o,s,a)=>{const i=o+s-t.timeOrigin,u=i-t.now();return new Promise(t=>{e.set(a,[r(n,u,i,e,t,a),t])})},f=new Map,h=d(globalThis.clearTimeout,f),p=new Map,w=d(globalThis.clearTimeout,p),v=((e,t)=>{const r=(n,o,s,a)=>{const i=n-e.now();i>0?o.set(a,[t(r,i,n,o,s,a),s]):(o.delete(a),s(!0))};return r})(performance,globalThis.setTimeout),g=m(f,performance,globalThis.setTimeout,v),T=m(p,performance,globalThis.setTimeout,v);l(self,{clear:async({timerId:e,timerType:t})=>({result:await("interval"===t?h(e):w(e))}),set:async({delay:e,now:t,timerId:r,timerType:n})=>({result:await("interval"===n?g:T)(e,t,r)})})})()})();`
   );
   var clearInterval$1 = (timerId) => loadOrReturnBroker().clearInterval(timerId);
   var clearTimeout$1 = (timerId) => loadOrReturnBroker().clearTimeout(timerId);
   var setInterval$1 = (...args) => loadOrReturnBroker().setInterval(...args);
   var setTimeout$1 = (...args) => loadOrReturnBroker().setTimeout(...args);
-  var version$1 = "2.12.2";
+  var version$1 = "2.15.4";
   var ajaxHooker = function () {
     const version = "1.4.8";
     const hookInst = {
@@ -13526,8 +13673,8 @@
             let val = response[key];
             if (key === "json" && typeof val === "object") val = catchError(JSON.stringify.bind(JSON), val);
             const res = new Response(val, {
-              status: 200,
-              statusText: "OK",
+              status: response.status || 200,
+              statusText: response.statusText || "OK",
             });
             defineProp(res, "type", () => "basic");
             defineProp(res, "url", () => request.url);
@@ -13786,9 +13933,10 @@
           xhr.open = fakeXhrOpen;
           xhr.setRequestHeader = (header, value) => {
             ah.originalMethods.setRequestHeader(header, value);
-            if (xhr.readyState === 1)
+            if (xhr.readyState === 1) {
               if (ah.headers[header]) ah.headers[header] += ", " + value;
               else ah.headers[header] = value;
+            }
           };
           xhr.addEventListener = function (...args) {
             if (xhrAsyncEvents.includes(args[0])) ah.hookedEvents[args[0]].add(args[1]);
@@ -14066,71 +14214,6 @@
       };
     })();
   };
-  var ColorConversion = class {
-    isHex(str) {
-      if (typeof str !== "string") return false;
-      if (!str.match(/^(#|)[0-9a-fA-F]{6}$/)) return false;
-      return true;
-    }
-    hexToRgba(hex, opacity) {
-      if (!this.isHex(hex)) throw new TypeError(`输入错误的hex：${hex}`);
-      return hex && hex.replace(/\s+/g, "").length === 7
-        ? `rgba(${parseInt(`0x${hex.slice(1, 3)}`)},${parseInt(`0x${hex.slice(3, 5)}`)},${parseInt(`0x${hex.slice(5, 7)}`)},${opacity})`
-        : "";
-    }
-    hexToRgb(hex) {
-      if (!this.isHex(hex)) throw new TypeError(`输入错误的hex：${hex}`);
-      hex = hex.replace("#", "");
-      const hxs = hex.match(/../g);
-      for (let index = 0; index < 3; index++) {
-        const value = parseInt(hxs[index], 16);
-        Reflect.set(hxs, index, value);
-      }
-      return hxs;
-    }
-    rgbToHex(redValue, greenValue, blueValue) {
-      const validPattern = /^\d{1,3}$/;
-      if (
-        !validPattern.test(redValue.toString()) ||
-        !validPattern.test(greenValue.toString()) ||
-        !validPattern.test(blueValue.toString())
-      )
-        throw new TypeError("输入错误的rgb颜色值");
-      const hexs = [redValue.toString(16), greenValue.toString(16), blueValue.toString(16)];
-      for (let index = 0; index < 3; index++) if (hexs[index].length == 1) hexs[index] = `0${hexs[index]}`;
-      return `#${hexs.join("")}`;
-    }
-    getDarkColor(color, level) {
-      if (!this.isHex(color)) throw new TypeError(`输入错误的hex：${color}`);
-      if (typeof level !== "number") level = Number(level);
-      if (isNaN(level)) throw new TypeError(`输入错误的level：${level}`);
-      if (level < 0 || level > 1) throw new TypeError(`level must between 0~1.0: ${level}`);
-      const rgbc = this.hexToRgb(color);
-      for (let index = 0; index < 3; index++) {
-        const rgbcItemValue = rgbc[index];
-        let value = Math.floor(Number(rgbcItemValue) * (1 - level));
-        if (value > 255) value = 255;
-        else if (value < 0) value = 0;
-        Reflect.set(rgbc, index, value);
-      }
-      return this.rgbToHex(rgbc[0], rgbc[1], rgbc[2]);
-    }
-    getLightColor(color, level) {
-      if (!this.isHex(color)) throw new TypeError(`输入错误的hex：${color}`);
-      if (typeof level !== "number") level = Number(level);
-      if (isNaN(level)) throw new TypeError(`输入错误的level：${level}`);
-      if (level < 0 || level > 1) throw new TypeError(`level must between 0~1.0: ${level}`);
-      const rgbc = this.hexToRgb(color);
-      for (let index = 0; index < 3; index++) {
-        const rgbcItemValue = Number(rgbc[index]);
-        let value = Math.floor(255 - rgbcItemValue * level + rgbcItemValue);
-        if (value > 255) value = 255;
-        else if (value < 0) value = 0;
-        Reflect.set(rgbc, index, value);
-      }
-      return this.rgbToHex(rgbc[0], rgbc[1], rgbc[2]);
-    }
-  };
   var TryCatch = function (...args) {
     let callbackFunction = null;
     let context = null;
@@ -14164,10 +14247,11 @@
           console.log(`%c ${error}`, "color: #f20000");
           console.trace(callback);
         }
-        if (handleErrorFunc)
+        if (handleErrorFunc) {
           if (typeof handleErrorFunc === "string")
             result = new Function(handleErrorFunc).apply(funcThis, [...args, error]);
           else result = handleErrorFunc.apply(funcThis, [...args, error]);
+        }
       }
       return result;
     }
@@ -14218,13 +14302,13 @@
         else
           switch (typeof obj) {
             case "object":
-              if (typeof obj[Symbol.iterator] === "function")
+              if (typeof obj[Symbol.iterator] === "function") {
                 if (obj instanceof Map) flag = obj.size === 0;
                 else {
                   const length = obj.length;
                   if (typeof length === "number") flag = length === 0;
                 }
-              else if (obj?.toString() === "[object Object]") flag = Object.keys(obj).length === 0;
+              } else if (obj?.toString() === "[object Object]") flag = Object.keys(obj).length === 0;
               break;
             case "number":
               flag = isNaN(obj) ? true : obj === 0;
@@ -14307,6 +14391,513 @@
     }
   };
   var commonUtil = new CommonUtil$1();
+  var DocumentCookieHandler = class {
+    windowApi = {
+      window,
+      document,
+    };
+    constructor(windowApiOption) {
+      if (windowApiOption) this.windowApi = Object.assign({}, windowApiOption);
+    }
+    getCookiesList() {
+      if (this.windowApi.document.cookie.trim() === "") return [];
+      return this.windowApi.document.cookie.split(";");
+    }
+    get(cookieName) {
+      if (typeof cookieName !== "string") throw new TypeError(".get 参数cookieName 必须为字符串");
+      const cookies = this.getCookiesList();
+      let findValue = void 0;
+      for (const cookieItem of cookies) {
+        const itemSplit = cookieItem.trim().split("=");
+        const itemName = itemSplit[0];
+        itemSplit.splice(0, 1);
+        const itemValue = decodeURIComponent(itemSplit.join(""));
+        if (itemName === cookieName) {
+          findValue = {
+            domain: this.windowApi.window.location.hostname,
+            expirationDate: null,
+            hostOnly: true,
+            httpOnly: false,
+            name: cookieName,
+            path: "/",
+            sameSite: "unspecified",
+            secure: true,
+            session: false,
+            value: itemValue,
+          };
+          break;
+        }
+      }
+      return findValue;
+    }
+    list(option, callback) {
+      if (option == null) throw new Error(".list 参数不能为空");
+      const resultData = [];
+      let error;
+      try {
+        let defaultOption = {
+          url: this.windowApi.window.location.href,
+          domain: this.windowApi.window.location.hostname,
+          name: "",
+          path: "/",
+        };
+        defaultOption = commonUtil.assign(defaultOption, option);
+        this.getCookiesList().forEach((item) => {
+          item = item.trim();
+          const itemSplit = item.split("=");
+          const itemName = itemSplit[0];
+          itemSplit.splice(0, 1);
+          const itemValue = decodeURIComponent(itemSplit.join(""));
+          const nameRegexp =
+            defaultOption.name instanceof RegExp ? defaultOption.name : new RegExp(`^${defaultOption.name}`, "g");
+          if (itemName.match(nameRegexp))
+            resultData.push({
+              domain: this.windowApi.window.location.hostname,
+              expirationDate: null,
+              hostOnly: true,
+              httpOnly: false,
+              name: itemName,
+              path: "/",
+              sameSite: "unspecified",
+              secure: true,
+              session: false,
+              value: itemValue,
+            });
+        });
+      } catch (e) {
+        error = e;
+      }
+      if (typeof callback === "function") callback(resultData, error);
+      else
+        return {
+          cookies: resultData,
+          error,
+        };
+    }
+    getList(option) {
+      if (option == null) throw new Error(".list 参数不能为空");
+      const resultData = [];
+      let defaultOption = {
+        url: this.windowApi.window.location.href,
+        domain: this.windowApi.window.location.hostname,
+        name: "",
+        path: "/",
+      };
+      defaultOption = commonUtil.assign(defaultOption, option);
+      this.getCookiesList().forEach((item) => {
+        item = item.trim();
+        const itemSplit = item.split("=");
+        const itemName = itemSplit[0];
+        itemSplit.splice(0, 1);
+        const itemValue = decodeURIComponent(itemSplit.join(""));
+        const nameRegexp =
+          defaultOption.name instanceof RegExp ? defaultOption.name : new RegExp(`^${defaultOption.name}`, "g");
+        if (itemName.match(nameRegexp))
+          resultData.push({
+            domain: this.windowApi.window.location.hostname,
+            expirationDate: null,
+            hostOnly: true,
+            httpOnly: false,
+            name: itemName,
+            path: "/",
+            sameSite: "unspecified",
+            secure: true,
+            session: false,
+            value: itemValue,
+          });
+      });
+      return resultData;
+    }
+    set(option, callback) {
+      let errorInfo;
+      try {
+        let defaultOption = {
+          url: this.windowApi.window.location.href,
+          name: "",
+          value: "",
+          domain: "",
+          path: "/",
+          secure: true,
+          httpOnly: false,
+          expirationDate: Math.floor(Date.now()) + 2592e3,
+        };
+        defaultOption = commonUtil.assign(defaultOption, option);
+        const life = defaultOption.expirationDate ? defaultOption.expirationDate : Math.floor(Date.now()) + 2592e3;
+        let cookieStr = `${defaultOption.name}=${decodeURIComponent(defaultOption.value)};expires=${new Date(life).toGMTString()}; path=/`;
+        if (commonUtil.isNull(defaultOption.domain)) cookieStr += `; domain=${defaultOption.domain}`;
+        this.windowApi.document.cookie = cookieStr;
+      } catch (error) {
+        errorInfo = error;
+      } finally {
+        if (typeof callback === "function") callback(errorInfo);
+      }
+    }
+    delete(option, callback) {
+      let errorInfo;
+      try {
+        let defaultOption = {
+          url: this.windowApi.window.location.href,
+          name: "",
+          path: "/",
+          firstPartyDomain: "",
+        };
+        defaultOption = commonUtil.assign(defaultOption, option);
+        let cookieStr = `${defaultOption.name}=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=${defaultOption.path}`;
+        if (commonUtil.isNull(defaultOption.firstPartyDomain))
+          cookieStr += `; domain=${defaultOption.firstPartyDomain};`;
+        this.windowApi.document.cookie = cookieStr;
+      } catch (error) {
+        errorInfo = error;
+      } finally {
+        if (typeof callback === "function") callback(errorInfo);
+      }
+    }
+    parseCookie(cookieStr) {
+      if (cookieStr.trim() === "") return [];
+      const cookies = cookieStr.split(";");
+      const result = [];
+      for (const cookieItem of cookies) {
+        const itemSplit = cookieItem.trim().split("=");
+        const itemName = itemSplit[0];
+        itemSplit.splice(0, 1);
+        const itemValue = decodeURIComponent(itemSplit.join(""));
+        result.push({
+          key: itemName,
+          value: itemValue,
+        });
+      }
+      return result;
+    }
+  };
+  var CookieManagerApiNameList = ["document.cookie", "cookieStore", "GM_cookie", "GM.cookie"];
+  var isSupportGM_cookie = () => {
+    if (
+      ((typeof GM_cookie === "object" && GM_cookie) || typeof GM_cookie === "function") &&
+      typeof GM_cookie?.list === "function" &&
+      typeof GM_cookie?.set === "function" &&
+      typeof GM_cookie?.delete === "function"
+    )
+      return true;
+    return false;
+  };
+  var isSupportGM_async_cookie = () => {
+    if (
+      ((typeof GM === "object" && GM) || typeof GM === "function") &&
+      ((typeof GM?.cookie === "object" && GM?.cookie) || typeof GM?.cookie === "function") &&
+      typeof GM?.cookie?.list === "function" &&
+      typeof GM?.cookie?.set === "function" &&
+      typeof GM?.cookie?.delete === "function"
+    )
+      return true;
+    return false;
+  };
+  var __GM_cookie__ = (() => (isSupportGM_cookie() ? GM_cookie : void 0))();
+  var __GM_async_cookie__ = (() => (isSupportGM_async_cookie() ? GM?.cookie : void 0))();
+  var __document_cookie__ = new DocumentCookieHandler();
+  var CookieManagerService = class {
+    __defaultCookieHandler = "document.cookie";
+    __option = {};
+    constructor(option = { baseCookieHandler: this.__defaultCookieHandler }) {
+      this.setOptions(option);
+    }
+    get totalCookieManagerApiNameList() {
+      return CookieManagerApiNameList;
+    }
+    get baseCookieHandler() {
+      const baseCookieHandler =
+        (typeof this.__option.baseCookieHandler === "function"
+          ? this.__option.baseCookieHandler(this.__defaultCookieHandler)
+          : this.__option.baseCookieHandler) ?? this.__defaultCookieHandler;
+      if (typeof baseCookieHandler === "string") {
+        if (!this.totalCookieManagerApiNameList.includes(baseCookieHandler))
+          throw new Error(`unknown cookie handler: ${baseCookieHandler}`);
+      } else throw new TypeError(`unknown cookie handler type: ${baseCookieHandler}`);
+      return baseCookieHandler;
+    }
+    get cookieManager() {
+      if (this.baseCookieHandler === "GM_cookie")
+        return {
+          list(options, callback) {
+            __GM_cookie__.list(options, (result) => {
+              callback(result);
+            });
+          },
+          set(cookieInfo, callback) {
+            __GM_cookie__.set(cookieInfo, (result) => {
+              callback(result);
+            });
+          },
+          delete(cookieInfo, callback) {
+            __GM_cookie__.delete(cookieInfo, (result) => {
+              callback(result);
+            });
+          },
+        };
+      else if (this.baseCookieHandler === "GM.cookie")
+        return {
+          list(_options, callback) {
+            __GM_async_cookie__.list().then((result) => {
+              callback(result);
+            });
+          },
+          set(cookieInfo, callback) {
+            __GM_async_cookie__
+              .set(cookieInfo)
+              .then((result) => {
+                callback(result ?? null);
+              })
+              .catch((reason) => {
+                callback(reason);
+              });
+          },
+          delete(cookieInfo, callback) {
+            __GM_async_cookie__
+              .delete(cookieInfo)
+              .then((result) => {
+                callback(result ?? null);
+              })
+              .catch((reason) => {
+                callback(reason);
+              });
+          },
+        };
+      else if (this.baseCookieHandler === "cookieStore") {
+        const cookieStore = globalThis.cookieStore;
+        return {
+          list(_options, callback) {
+            cookieStore
+              .getAll()
+              .then((result) => {
+                result.forEach((it) => {
+                  if (it.domain == null) it.domain = globalThis.location.hostname;
+                });
+                callback(result);
+              })
+              .catch((reason) => {
+                console.error(reason);
+              });
+          },
+          set(cookieInfo, callback) {
+            cookieStore
+              .set(cookieInfo)
+              .then(() => {
+                callback();
+              })
+              .catch((reason) => {
+                callback(reason);
+              });
+          },
+          delete(cookieInfo, callback) {
+            cookieStore
+              .delete(cookieInfo)
+              .then(() => {
+                callback();
+              })
+              .catch((reason) => {
+                callback(reason);
+              });
+          },
+        };
+      } else return __document_cookie__;
+    }
+    get isSupportGM_cookie() {
+      return isSupportGM_cookie();
+    }
+    get isSupportGM_async_cookie() {
+      return isSupportGM_async_cookie();
+    }
+    get isSupportCookieStore() {
+      const __cookie_store__ = globalThis.cookieStore;
+      if (__cookie_store__ == null) return false;
+      if (typeof __cookie_store__.set !== "function") return false;
+      if (typeof __cookie_store__.getAll !== "function") return false;
+      if (typeof __cookie_store__.delete !== "function") return false;
+      if (typeof __cookie_store__.get !== "function") return false;
+      if (typeof __cookie_store__.addEventListener !== "function") return false;
+      if (typeof __cookie_store__.removeEventListener !== "function") return false;
+      if (typeof __cookie_store__.dispatchEvent !== "function") return false;
+      return true;
+    }
+    setOptions(option) {
+      this.__option = option;
+    }
+    listAll() {
+      return new Promise((resolve, reject) => {
+        try {
+          this.cookieManager.list({}, (cookieListResult) => {
+            let __cookieListResult__ = cookieListResult || [];
+            __cookieListResult__ = __cookieListResult__.sort((a, b) => a.name.localeCompare(b.name));
+            resolve(__cookieListResult__);
+          });
+        } catch (error) {
+          console.error(error);
+          reject(error);
+        }
+      });
+    }
+    clear(filter) {
+      return new Promise((resolve, reject) => {
+        try {
+          this.cookieManager.list({}, async (cookieListResult) => {
+            const __cookieListResult__ = cookieListResult || [];
+            const result = {
+              success: 0,
+              error: 0,
+              ignore: 0,
+            };
+            for (let index = 0; index < __cookieListResult__.length; index++) {
+              const cookieListItem = __cookieListResult__[index];
+              if (typeof filter === "function" && filter(cookieListItem)) {
+                result.ignore++;
+                continue;
+              }
+              if (
+                await new Promise((deleteResolve) => {
+                  this.delete(cookieListItem).then((deleteResult) => {
+                    deleteResolve(deleteResult);
+                  });
+                })
+              )
+                result.error++;
+              else result.success++;
+            }
+            resolve(result);
+          });
+        } catch (error) {
+          console.error(error);
+          reject(error);
+        }
+      });
+    }
+    get(cookieInfo, callback) {
+      return new Promise(async (resolve, reject) => {
+        try {
+          const cookieInfos = await this.listAll();
+          const name = typeof cookieInfo === "string" ? cookieInfo : cookieInfo.name;
+          resolve(
+            cookieInfos.find((item) => {
+              return item.name === name;
+            })
+          );
+        } catch (error) {
+          console.error(error);
+          callback?.(error);
+          reject(error);
+        }
+      });
+    }
+    add(cookieInfo, callback) {
+      return new Promise((resolve, reject) => {
+        try {
+          Reflect.deleteProperty(cookieInfo, "hostOnly");
+          this.cookieManager.set(cookieInfo, (error) => {
+            callback?.(error);
+            resolve(error);
+          });
+        } catch (error) {
+          console.error(error);
+          reject(error);
+        }
+      });
+    }
+    delete(cookieInfo, callback) {
+      return new Promise((resolve, reject) => {
+        try {
+          if (typeof cookieInfo === "string") cookieInfo = { name: cookieInfo };
+          this.cookieManager.delete(cookieInfo, (error) => {
+            callback?.(error);
+            resolve(error);
+          });
+        } catch (error) {
+          console.error(error);
+          reject(error);
+        }
+      });
+    }
+    update(cookieInfo, callback) {
+      return new Promise(async (resolve) => {
+        let result;
+        try {
+          if (this.baseCookieHandler === "document.cookie" || this.baseCookieHandler === "cookieStore") {
+            const deleteError = await this.delete(cookieInfo);
+            if (deleteError) throw new TypeError(deleteError.toString());
+          }
+          const addError = await this.add(cookieInfo);
+          if (addError) throw new TypeError(addError.toString());
+        } catch (error) {
+          result = error;
+        } finally {
+          callback?.(result);
+          resolve(result);
+        }
+      });
+    }
+  };
+  var ColorConversion = class {
+    isHex(str) {
+      if (typeof str !== "string") return false;
+      if (!str.match(/^(#|)[0-9a-fA-F]{6}$/)) return false;
+      return true;
+    }
+    hexToRgba(hex, opacity) {
+      if (!this.isHex(hex)) throw new TypeError(`输入错误的hex：${hex}`);
+      return hex && hex.replace(/\s+/g, "").length === 7
+        ? `rgba(${parseInt(`0x${hex.slice(1, 3)}`)},${parseInt(`0x${hex.slice(3, 5)}`)},${parseInt(`0x${hex.slice(5, 7)}`)},${opacity})`
+        : "";
+    }
+    hexToRgb(hex) {
+      if (!this.isHex(hex)) throw new TypeError(`输入错误的hex：${hex}`);
+      hex = hex.replace("#", "");
+      const hxs = hex.match(/../g);
+      for (let index = 0; index < 3; index++) {
+        const value = parseInt(hxs[index], 16);
+        Reflect.set(hxs, index, value);
+      }
+      return hxs;
+    }
+    rgbToHex(redValue, greenValue, blueValue) {
+      const validPattern = /^\d{1,3}$/;
+      if (
+        !validPattern.test(redValue.toString()) ||
+        !validPattern.test(greenValue.toString()) ||
+        !validPattern.test(blueValue.toString())
+      )
+        throw new TypeError("输入错误的rgb颜色值");
+      const hexs = [redValue.toString(16), greenValue.toString(16), blueValue.toString(16)];
+      for (let index = 0; index < 3; index++) if (hexs[index].length == 1) hexs[index] = `0${hexs[index]}`;
+      return `#${hexs.join("")}`;
+    }
+    getDarkColor(color, level) {
+      if (!this.isHex(color)) throw new TypeError(`输入错误的hex：${color}`);
+      if (typeof level !== "number") level = Number(level);
+      if (isNaN(level)) throw new TypeError(`输入错误的level：${level}`);
+      if (level < 0 || level > 1) throw new TypeError(`level must between 0~1.0: ${level}`);
+      const rgbc = this.hexToRgb(color);
+      for (let index = 0; index < 3; index++) {
+        const rgbcItemValue = rgbc[index];
+        let value = Math.floor(Number(rgbcItemValue) * (1 - level));
+        if (value > 255) value = 255;
+        else if (value < 0) value = 0;
+        Reflect.set(rgbc, index, value);
+      }
+      return this.rgbToHex(rgbc[0], rgbc[1], rgbc[2]);
+    }
+    getLightColor(color, level) {
+      if (!this.isHex(color)) throw new TypeError(`输入错误的hex：${color}`);
+      if (typeof level !== "number") level = Number(level);
+      if (isNaN(level)) throw new TypeError(`输入错误的level：${level}`);
+      if (level < 0 || level > 1) throw new TypeError(`level must between 0~1.0: ${level}`);
+      const rgbc = this.hexToRgb(color);
+      for (let index = 0; index < 3; index++) {
+        const rgbcItemValue = Number(rgbc[index]);
+        let value = Math.floor(255 - rgbcItemValue * level + rgbcItemValue);
+        if (value > 255) value = 255;
+        else if (value < 0) value = 0;
+        Reflect.set(rgbc, index, value);
+      }
+      return this.rgbToHex(rgbc[0], rgbc[1], rgbc[2]);
+    }
+  };
   var UtilsDictionary = class {
     items;
     constructor(...args) {
@@ -14708,27 +15299,35 @@
         return (charStr === "x" ? randomValue : (randomValue & 3) | 8).toString(16);
       });
   };
+  var isStatusSuccess = (statusCode) => {
+    if (typeof statusCode === "string") {
+      statusCode = parseInt(statusCode);
+      if (isNaN(statusCode)) return false;
+      if (statusCode.toString().length !== 3) return false;
+    }
+    return Math.floor(statusCode / 100) === 2;
+  };
   var Httpx = class {
     GM_Api = { xmlHttpRequest: null };
-    HttpxRequestHook = {
+    HttpxInterceptRequest = {
       $config: { configList: [] },
-      async beforeRequestCallBack(details) {
-        if (typeof details.allowInterceptConfig === "boolean") {
-          if (!details.allowInterceptConfig) return details;
-        } else if (details.allowInterceptConfig != null) {
+      async beforeRequestCallBack(requestOption) {
+        if (typeof requestOption.allowInterceptConfig === "boolean") {
+          if (!requestOption.allowInterceptConfig) return requestOption;
+        } else if (requestOption.allowInterceptConfig != null) {
           if (
-            typeof details.allowInterceptConfig.beforeRequest === "boolean" &&
-            !details.allowInterceptConfig.beforeRequest
+            typeof requestOption.allowInterceptConfig.beforeRequest === "boolean" &&
+            !requestOption.allowInterceptConfig.beforeRequest
           )
-            return details;
+            return requestOption;
         }
         for (let index = 0; index < this.$config.configList.length; index++) {
           const item = this.$config.configList[index];
           if (typeof item.fn === "function") {
-            if ((await item.fn(details)) == null) return;
+            if ((await item.fn(requestOption)) == null) return;
           }
         }
-        return details;
+        return requestOption;
       },
       add(fn) {
         if (typeof fn === "function") {
@@ -14754,40 +15353,42 @@
         this.$config.configList = [];
       },
     };
-    HttpxResponseHook = {
+    HttpxInterceptResponse = {
       $config: { configList: [] },
-      async successResponseCallBack(response, details) {
-        if (typeof details.allowInterceptConfig === "boolean") {
-          if (!details.allowInterceptConfig) return details;
-        } else if (details.allowInterceptConfig != null) {
+      async successResponseCallBack(response, resolveOption) {
+        const requestOption = resolveOption.requestOption;
+        if (typeof requestOption.allowInterceptConfig === "boolean") {
+          if (!requestOption.allowInterceptConfig) return response;
+        } else if (requestOption.allowInterceptConfig != null) {
           if (
-            typeof details.allowInterceptConfig.afterResponseSuccess === "boolean" &&
-            !details.allowInterceptConfig.afterResponseSuccess
+            typeof requestOption.allowInterceptConfig.afterResponseSuccess === "boolean" &&
+            !requestOption.allowInterceptConfig.afterResponseSuccess
           )
-            return details;
+            return response;
         }
         for (let index = 0; index < this.$config.configList.length; index++) {
           const item = this.$config.configList[index];
-          if (typeof item.successFn === "function") {
-            if ((await item.successFn(response, details)) == null) return;
+          if (typeof item.data.successFn === "function") {
+            if ((await item.data.successFn(response, resolveOption)) == null) return;
           }
         }
         return response;
       },
       async errorResponseCallBack(data) {
-        if (typeof data.details.allowInterceptConfig === "boolean") {
-          if (!data.details.allowInterceptConfig) return data;
-        } else if (data.details.allowInterceptConfig != null) {
+        const requestOption = data.resolveOption.requestOption;
+        if (typeof requestOption.allowInterceptConfig === "boolean") {
+          if (!requestOption.allowInterceptConfig) return data;
+        } else if (requestOption.allowInterceptConfig != null) {
           if (
-            typeof data.details.allowInterceptConfig.afterResponseError === "boolean" &&
-            !data.details.allowInterceptConfig.afterResponseError
+            typeof requestOption.allowInterceptConfig.afterResponseError === "boolean" &&
+            !requestOption.allowInterceptConfig.afterResponseError
           )
             return data;
         }
         for (let index = 0; index < this.$config.configList.length; index++) {
           const item = this.$config.configList[index];
-          if (typeof item.errorFn === "function") {
-            if ((await item.errorFn(data)) == null) return;
+          if (typeof item.data.errorFn === "function") {
+            if ((await item.data.errorFn(data)) == null) return;
           }
         }
         return data;
@@ -14796,8 +15397,10 @@
         const id = GenerateUUID();
         this.$config.configList.push({
           id,
-          successFn,
-          errorFn,
+          data: {
+            successFn,
+            errorFn,
+          },
         });
         return id;
       },
@@ -14838,8 +15441,9 @@
         let url = userRequestOption.url || this.context.#defaultRequestOption.url;
         if (typeof url === "string") {
           url = url.trim();
-          if (url.startsWith("http://") || url.startsWith("https://"));
-          else if (typeof this.context.#defaultInitOption.baseURL === "string")
+          if (url.startsWith("http://") || url.startsWith("https://")) {
+            if (this.context.#defaultInitOption.isAutoHttps) url = url.replace(/^http:\/\//, "https://");
+          } else if (typeof this.context.#defaultInitOption.baseURL === "string")
             url = this.context.#defaultInitOption.baseURL + url;
         }
         const requestOption = {
@@ -14860,6 +15464,8 @@
           anonymous: userRequestOption.anonymous || this.context.#defaultRequestOption.anonymous,
           fetch: userRequestOption.fetch || this.context.#defaultRequestOption.fetch,
           fetchInit: commonUtil.deepClone(this.context.#defaultRequestOption.fetchInit),
+          maxRetryCount: userRequestOption.maxRetryCount ?? this.context.#defaultRequestOption.maxRetryCount,
+          __retryCount: userRequestOption.__retryCount ?? this.context.#defaultRequestOption.__retryCount,
           allowInterceptConfig: {
             beforeRequest: this.context.#defaultRequestOption.allowInterceptConfig.beforeRequest,
             afterResponseSuccess: this.context.#defaultRequestOption.allowInterceptConfig.afterResponseSuccess,
@@ -14871,7 +15477,7 @@
             that.context.HttpxResponseCallBack.onAbort(userRequestOption, resolve, reject, args);
           },
           onerror(...args) {
-            that.context.HttpxResponseCallBack.onError(userRequestOption, resolve, reject, args);
+            that.context.HttpxResponseCallBack.onError(userRequestOption, resolve, reject, args, void 0);
           },
           onloadstart(...args) {
             that.context.HttpxResponseCallBack.onLoadStart(userRequestOption, args);
@@ -14951,10 +15557,11 @@
                 urlSearch = new URLSearchParams(requestOption.data).toString();
               }
               if (deleteData) Reflect.deleteProperty(requestOption, "data");
-              if (urlSearch.trim() != "")
+              if (urlSearch.trim() != "") {
                 if (urlInst.search.trim() === "") urlInst.search = urlSearch;
                 else if (urlInst.search.trim().endsWith("&")) urlInst.search = urlInst.search + urlSearch;
                 else urlInst.search = `${urlInst.search}&${urlSearch}`;
+              }
               requestOption.url = urlInst.toString();
             } else if (method === "POST" && requestOption.headers != null) {
               const headersKeyList = Object.keys(requestOption.headers);
@@ -15010,14 +15617,15 @@
         const signal = abortController.signal;
         signal.onabort = () => {
           option.onabort({
+            error: "aborted",
             isFetch: true,
+            isSuccess: false,
             responseText: "",
             response: null,
             readyState: 4,
             responseHeaders: "",
             status: 0,
             statusText: "",
-            error: "aborted",
           });
         };
         fetchRequestOption.method = option.method ?? "GET";
@@ -15039,86 +15647,99 @@
     };
     HttpxResponseCallBack = {
       context: this,
-      async onAbort(details, resolve, _reject, argsResult) {
-        if (typeof details?.onabort === "function") details.onabort.apply(this, argsResult);
+      getDefaultInterceptConfig: () => {
+        return { isRetry: false };
+      },
+      async onAbort(requestOption, resolve, _reject, argsResult) {
+        if (typeof requestOption?.onabort === "function") requestOption.onabort.apply(this, argsResult);
         else if (typeof this.context.#defaultRequestOption?.onabort === "function")
           this.context.#defaultRequestOption.onabort.apply(this, argsResult);
         let response = argsResult;
         if (response.length) response = response[0];
-        if (
-          (await this.context.HttpxResponseHook.errorResponseCallBack({
-            type: "onabort",
-            error: new Error("request canceled"),
-            response: null,
-            details,
-          })) == null
-        )
-          return;
-        resolve({
+        const resolveOption = {
           data: response,
-          details,
+          isSuccess: false,
+          requestOption,
           msg: "请求被取消",
           status: false,
           statusCode: -1,
           type: "onabort",
-        });
+          InterceptConfig: this.getDefaultInterceptConfig(),
+        };
+        if (
+          (await this.context.HttpxInterceptResponse.errorResponseCallBack({
+            type: "onabort",
+            error: new Error("request cancel"),
+            response: null,
+            resolveOption,
+          })) == null
+        )
+          return;
+        resolve(resolveOption);
       },
-      async onTimeout(details, resolve, _reject, argsResult) {
-        if (typeof details?.ontimeout === "function") details.ontimeout.apply(this, argsResult);
+      async onTimeout(requestOption, resolve, _reject, argsResult) {
+        if (typeof requestOption?.ontimeout === "function") requestOption.ontimeout.apply(this, argsResult);
         else if (typeof this.context.#defaultRequestOption?.ontimeout === "function")
           this.context.#defaultRequestOption.ontimeout.apply(this, argsResult);
         let response = argsResult;
         if (response.length) response = response[0];
+        const resolveOption = {
+          data: response,
+          isSuccess: response.isSuccess ?? false,
+          requestOption,
+          msg: "请求超时",
+          status: response.isSuccess ?? false,
+          statusCode: 0,
+          type: "ontimeout",
+          InterceptConfig: this.getDefaultInterceptConfig(),
+        };
         if (
-          (await this.context.HttpxResponseHook.errorResponseCallBack({
+          (await this.context.HttpxInterceptResponse.errorResponseCallBack({
             type: "ontimeout",
-            error: new Error("request timeout"),
+            error: new Error("request timeout in " + requestOption.timeout + "ms"),
             response,
-            details,
+            resolveOption,
           })) == null
         )
           return;
-        resolve({
-          data: response,
-          details,
-          msg: "请求超时",
-          status: false,
-          statusCode: 0,
-          type: "ontimeout",
-        });
+        resolve(resolveOption);
       },
-      async onError(details, resolve, _reject, argsResult) {
-        if (typeof details?.onerror === "function") details.onerror.apply(this, argsResult);
+      async onError(requestOption, resolve, _reject, argsResult, reason) {
+        if (typeof requestOption?.onerror === "function") requestOption.onerror.apply(this, argsResult);
         else if (typeof this.context.#defaultRequestOption?.onerror === "function")
           this.context.#defaultRequestOption.onerror.apply(this, argsResult);
         let response = argsResult;
         if (response.length) response = response[0];
+        const resolveOption = {
+          data: response,
+          isSuccess: response.isSuccess ?? false,
+          requestOption,
+          msg: "请求失败",
+          status: response.isSuccess ?? false,
+          statusCode: response.status,
+          type: "onerror",
+          InterceptConfig: this.getDefaultInterceptConfig(),
+        };
         if (
-          (await this.context.HttpxResponseHook.errorResponseCallBack({
+          (await this.context.HttpxInterceptResponse.errorResponseCallBack({
             type: "onerror",
-            error: new Error("request error"),
+            error: new Error(reason ?? "request error"),
             response,
-            details,
+            resolveOption,
           })) == null
         )
           return;
-        resolve({
-          data: response,
-          details,
-          msg: "请求异常",
-          status: false,
-          statusCode: response["status"],
-          type: "onerror",
-        });
+        resolve(resolveOption);
       },
-      async onLoad(details, resolve, _reject, argsResult) {
+      async onLoad(requestOption, resolve, _reject, argsResult) {
         const originResponse = argsResult[0];
-        if (commonUtil.isNull(originResponse["responseText"]) && commonUtil.isNotNull(originResponse["response"]))
+        if (commonUtil.isNull(originResponse["responseText"]) && commonUtil.isNotNull(originResponse["response"])) {
           if (typeof originResponse["response"] === "object")
             TryCatch().run(() => {
               originResponse["responseText"] = JSON.stringify(originResponse["response"]);
             });
           else originResponse["responseText"] = originResponse["response"];
+        }
         if (
           originResponse["response"] == null &&
           typeof originResponse["responseText"] === "string" &&
@@ -15126,11 +15747,12 @@
         ) {
           const httpxResponseText = originResponse.responseText;
           let httpxResponse = httpxResponseText;
-          if (details.responseType === "json") httpxResponse = commonUtil.toJSON(httpxResponseText);
-          else if (details.responseType === "document")
+          if (requestOption.responseType === "json") httpxResponse = commonUtil.toJSON(httpxResponseText);
+          else if (requestOption.responseType === "document")
             httpxResponse = new DOMParser().parseFromString(httpxResponseText, "text/html");
-          else if (details.responseType === "arraybuffer") httpxResponse = new TextEncoder().encode(httpxResponseText);
-          else if (details.responseType === "blob") {
+          else if (requestOption.responseType === "arraybuffer")
+            httpxResponse = new TextEncoder().encode(httpxResponseText);
+          else if (requestOption.responseType === "blob") {
             const arrayBuffer = new TextEncoder().encode(httpxResponseText);
             httpxResponse = new Blob([arrayBuffer]);
           }
@@ -15155,56 +15777,71 @@
         const originResponseURL = Reflect.get(originResponse, "responseURL");
         if (originResponse["finalUrl"] == null && originResponseURL != null)
           Reflect.set(originResponse, "finalUrl", originResponseURL);
-        if (Math.floor(originResponse.status / 100) === 2) {
-          if ((await this.context.HttpxResponseHook.successResponseCallBack(originResponse, details)) == null) return;
-          resolve({
+        if (isStatusSuccess(originResponse.status)) {
+          const responseOption = {
             data: originResponse,
-            details,
+            isSuccess: true,
+            requestOption,
             msg: "请求成功",
             status: true,
             statusCode: originResponse.status,
             type: "onload",
-          });
-        } else this.context.HttpxResponseCallBack.onError(details, resolve, _reject, argsResult);
+            InterceptConfig: this.getDefaultInterceptConfig(),
+          };
+          if (
+            (await this.context.HttpxInterceptResponse.successResponseCallBack(originResponse, responseOption)) == null
+          )
+            return;
+          resolve(responseOption);
+        } else
+          this.context.HttpxResponseCallBack.onError(
+            requestOption,
+            resolve,
+            _reject,
+            argsResult,
+            "response status is not 2xx"
+          );
       },
-      onLoadStart(details, argsResult) {
-        if (typeof details?.onloadstart === "function") details.onloadstart.apply(this, argsResult);
+      onLoadStart(requestOption, argsResult) {
+        if (typeof requestOption?.onloadstart === "function") requestOption.onloadstart.apply(this, argsResult);
         else if (typeof this.context.#defaultRequestOption?.onloadstart === "function")
           this.context.#defaultRequestOption.onloadstart.apply(this, argsResult);
       },
-      onReadyStateChange(details, argsResult) {
-        if (typeof details?.onreadystatechange === "function") details.onreadystatechange.apply(this, argsResult);
+      onReadyStateChange(requestOption, argsResult) {
+        if (typeof requestOption?.onreadystatechange === "function")
+          requestOption.onreadystatechange.apply(this, argsResult);
         else if (typeof this.context.#defaultRequestOption?.onreadystatechange === "function")
           this.context.#defaultRequestOption.onreadystatechange.apply(this, argsResult);
       },
-      onProgress(details, argsResult) {
-        if (typeof details?.onprogress === "function") details.onprogress.apply(this, argsResult);
+      onProgress(requestOption, argsResult) {
+        if (typeof requestOption?.onprogress === "function") requestOption.onprogress.apply(this, argsResult);
         else if (typeof this.context.#defaultRequestOption?.onprogress === "function")
           this.context.#defaultRequestOption.onprogress.apply(this, argsResult);
       },
     };
     HttpxRequest = {
       context: this,
-      async request(details) {
-        if (this.context.#defaultInitOption.logDetails)
-          console.log("[Httpx-HttpxRequest.request] 请求前的配置👇", details);
-        if (typeof this.context.HttpxRequestHook.beforeRequestCallBack === "function") {
-          if ((await this.context.HttpxRequestHook.beforeRequestCallBack(details)) == null) return;
+      async request(requestOption) {
+        if (this.context.#defaultInitOption.isConsoleRequestOption)
+          console.log("[Httpx request] before request option:", requestOption);
+        if (typeof this.context.HttpxInterceptRequest.beforeRequestCallBack === "function") {
+          if ((await this.context.HttpxInterceptRequest.beforeRequestCallBack(requestOption)) == null) return;
         }
-        if (details.fetch) {
+        if (requestOption.fetch) {
           const { fetchOption, fetchRequestOption, abortController } =
-            this.context.HttpxRequestOption.handleFetchOption(details);
+            this.context.HttpxRequestOption.handleFetchOption(requestOption);
           return this.fetch(fetchOption, fetchRequestOption, abortController);
-        } else return this.xmlHttpRequest(details);
+        } else return this.xmlHttpRequest(requestOption);
       },
-      xmlHttpRequest(details) {
-        return this.context.GM_Api.xmlHttpRequest(details);
+      xmlHttpRequest(requestOption) {
+        return this.context.GM_Api.xmlHttpRequest(requestOption);
       },
       fetch(option, fetchRequestOption, abortController) {
         fetch(option.url, fetchRequestOption)
           .then(async (fetchResponse) => {
             const httpxResponse = {
               isFetch: true,
+              isSuccess: isStatusSuccess(fetchResponse.status),
               finalUrl: fetchResponse.url,
               readyState: 4,
               status: fetchResponse.status,
@@ -15266,18 +15903,20 @@
           .catch((error) => {
             if (error.name === "AbortError") return;
             option.onerror({
-              isFetch: true,
+              error,
               finalUrl: option.url,
+              isFetch: true,
+              isSuccess: false,
               readyState: 4,
-              status: 0,
-              statusText: "",
               responseHeaders: "",
               responseText: "",
-              error,
+              status: 0,
+              statusText: "",
             });
           });
         option.onloadstart({
           isFetch: true,
+          isSuccess: false,
           finalUrl: option.url,
           readyState: 1,
           responseHeaders: "",
@@ -15317,6 +15956,8 @@
       },
       user: void 0,
       password: void 0,
+      maxRetryCount: 0,
+      __retryCount: 0,
       onabort() {},
       onerror() {},
       ontimeout() {},
@@ -15326,7 +15967,8 @@
     };
     #defaultInitOption = {
       baseURL: void 0,
-      logDetails: false,
+      isConsoleRequestOption: false,
+      isAutoHttps: false,
     };
     constructor(option = {}) {
       if (typeof option.xmlHttpRequest !== "function")
@@ -15351,13 +15993,13 @@
             console.warn("[Httpx-interceptors-request] 请传入拦截器函数");
             return;
           }
-          return this.context.HttpxRequestHook.add(fn);
+          return this.context.HttpxInterceptRequest.add(fn);
         },
         eject(id) {
-          return this.context.HttpxRequestHook.delete(id);
+          return this.context.HttpxInterceptRequest.delete(id);
         },
         ejectAll() {
-          this.context.HttpxRequestHook.clearAll();
+          this.context.HttpxInterceptRequest.clearAll();
         },
       },
       response: {
@@ -15367,13 +16009,13 @@
             console.warn("[Httpx-interceptors-response] 必须传入一个拦截器函数");
             return;
           }
-          return this.context.HttpxResponseHook.add(successFn, errorFn);
+          return this.context.HttpxInterceptResponse.add(successFn, errorFn);
         },
         eject(id) {
-          return this.context.HttpxResponseHook.delete(id);
+          return this.context.HttpxInterceptResponse.delete(id);
         },
         ejectAll() {
-          this.context.HttpxResponseHook.clearAll();
+          this.context.HttpxInterceptResponse.clearAll();
         },
       },
     };
@@ -15418,27 +16060,51 @@
       userRequestOption.method = "PUT";
       return this.request(userRequestOption);
     }
-    request(details, beforeRequestOption) {
-      const userRequestOption = this.HttpxRequestOption.handleBeforeRequestOptionArgs(details);
+    request(requestOption, beforeRequestOption) {
+      const userRequestOption = this.HttpxRequestOption.handleBeforeRequestOptionArgs(requestOption);
       let abortFn = null;
       const promise = new globalThis.Promise(async (resolve, reject) => {
-        let requestOption = this.HttpxRequestOption.getRequestOption(
-          userRequestOption.method,
-          userRequestOption,
-          (resultOption) => {
-            resolve(resultOption);
-          },
-          (...args) => {
-            reject(...args);
+        const originResolve = resolve;
+        let maxRetryCount = userRequestOption.maxRetryCount ?? 0;
+        let currentRetryCount = 0;
+        let response = void 0;
+        while (true) {
+          if (currentRetryCount > maxRetryCount) break;
+          const retryOption = commonUtil.deepClone(userRequestOption);
+          retryOption["__retryCount"] = currentRetryCount;
+          response = await new globalThis.Promise(async (resolve2) => {
+            let currentRequestOption = this.HttpxRequestOption.getRequestOption(
+              retryOption.method,
+              retryOption,
+              (resultOption) => {
+                resolve2(resultOption);
+              },
+              (...args) => {
+                reject(...args);
+              }
+            );
+            currentRequestOption = this.HttpxRequestOption.removeRequestNullOption(currentRequestOption);
+            if (typeof beforeRequestOption === "function") beforeRequestOption(currentRequestOption);
+            const requestResult = await this.HttpxRequest.request(currentRequestOption);
+            if (requestResult != null && typeof requestResult.abort === "function")
+              abortFn = () => {
+                requestResult.abort();
+              };
+          });
+          if (response.InterceptConfig.isRetry) {
+            maxRetryCount++;
+            currentRetryCount++;
+            continue;
           }
-        );
-        requestOption = this.HttpxRequestOption.removeRequestNullOption(requestOption);
-        if (typeof beforeRequestOption === "function") beforeRequestOption(requestOption);
-        const requestResult = await this.HttpxRequest.request(requestOption);
-        if (requestResult != null && typeof requestResult.abort === "function")
-          abortFn = () => {
-            requestResult.abort();
-          };
+          if (response.type === "onerror" || response.type === "ontimeout" || !response.isSuccess) {
+            if (currentRetryCount < maxRetryCount) {
+              currentRetryCount++;
+              continue;
+            }
+          }
+          break;
+        }
+        originResolve(response);
       });
       promise.abort = () => {
         if (typeof abortFn === "function") abortFn();
@@ -15769,6 +16435,7 @@
     lock;
     unlock;
     run;
+    idleRun;
     isLock;
     constructor(callback, context, delayTime) {
       const that = this;
@@ -15790,8 +16457,22 @@
       this.run = async function (...args) {
         if (that.isLock()) return;
         that.lock();
-        await that.#callback.apply(this, args);
+        const result = await that.#callback.apply(this, args);
         that.unlock();
+        return result;
+      };
+      this.idleRun = async function (...args) {
+        if (that.isLock()) return;
+        return await new Promise((resolve) => {
+          if (typeof requestIdleCallback == "function")
+            requestIdleCallback(() => {
+              resolve(that.run(...args));
+            });
+          else
+            setTimeout(() => {
+              resolve(that.run(...args));
+            }, 0);
+        });
       };
     }
   };
@@ -16090,7 +16771,6 @@
                 break;
               case "object":
                 if (this.searchObject(module, query)) results.push(module);
-                break;
             }
           } else if (typeof query === "function") {
             if (query(module)) results.push(module);
@@ -16178,186 +16858,6 @@
       const h = this.#config.fontSize / 2;
       this.#ctx.fillStyle = this.#config.textColor;
       this.#ctx.fillText(txt, this.#width / 2 - w / 2, this.#height / 2 + h / 2);
-    }
-  };
-  var DocumentCookieHandler = class {
-    windowApi = {
-      window,
-      document,
-    };
-    constructor(windowApiOption) {
-      if (windowApiOption) this.windowApi = Object.assign({}, windowApiOption);
-    }
-    getCookiesList() {
-      if (this.windowApi.document.cookie.trim() === "") return [];
-      return this.windowApi.document.cookie.split(";");
-    }
-    get(cookieName) {
-      if (typeof cookieName !== "string") throw new TypeError(".get 参数cookieName 必须为字符串");
-      const cookies = this.getCookiesList();
-      let findValue = void 0;
-      for (const cookieItem of cookies) {
-        const itemSplit = cookieItem.trim().split("=");
-        const itemName = itemSplit[0];
-        itemSplit.splice(0, 1);
-        const itemValue = decodeURIComponent(itemSplit.join(""));
-        if (itemName === cookieName) {
-          findValue = {
-            domain: this.windowApi.window.location.hostname,
-            expirationDate: null,
-            hostOnly: true,
-            httpOnly: false,
-            name: cookieName,
-            path: "/",
-            sameSite: "unspecified",
-            secure: true,
-            session: false,
-            value: itemValue,
-          };
-          break;
-        }
-      }
-      return findValue;
-    }
-    list(option, callback) {
-      if (option == null) throw new Error(".list 参数不能为空");
-      const resultData = [];
-      let error;
-      try {
-        let defaultOption = {
-          url: this.windowApi.window.location.href,
-          domain: this.windowApi.window.location.hostname,
-          name: "",
-          path: "/",
-        };
-        defaultOption = commonUtil.assign(defaultOption, option);
-        this.getCookiesList().forEach((item) => {
-          item = item.trim();
-          const itemSplit = item.split("=");
-          const itemName = itemSplit[0];
-          itemSplit.splice(0, 1);
-          const itemValue = decodeURIComponent(itemSplit.join(""));
-          const nameRegexp =
-            defaultOption.name instanceof RegExp ? defaultOption.name : new RegExp(`^${defaultOption.name}`, "g");
-          if (itemName.match(nameRegexp))
-            resultData.push({
-              domain: this.windowApi.window.location.hostname,
-              expirationDate: null,
-              hostOnly: true,
-              httpOnly: false,
-              name: itemName,
-              path: "/",
-              sameSite: "unspecified",
-              secure: true,
-              session: false,
-              value: itemValue,
-            });
-        });
-      } catch (e) {
-        error = e;
-      }
-      if (typeof callback === "function") callback(resultData, error);
-      else
-        return {
-          cookies: resultData,
-          error,
-        };
-    }
-    getList(option) {
-      if (option == null) throw new Error(".list 参数不能为空");
-      const resultData = [];
-      let defaultOption = {
-        url: this.windowApi.window.location.href,
-        domain: this.windowApi.window.location.hostname,
-        name: "",
-        path: "/",
-      };
-      defaultOption = commonUtil.assign(defaultOption, option);
-      this.getCookiesList().forEach((item) => {
-        item = item.trim();
-        const itemSplit = item.split("=");
-        const itemName = itemSplit[0];
-        itemSplit.splice(0, 1);
-        const itemValue = decodeURIComponent(itemSplit.join(""));
-        const nameRegexp =
-          defaultOption.name instanceof RegExp ? defaultOption.name : new RegExp(`^${defaultOption.name}`, "g");
-        if (itemName.match(nameRegexp))
-          resultData.push({
-            domain: this.windowApi.window.location.hostname,
-            expirationDate: null,
-            hostOnly: true,
-            httpOnly: false,
-            name: itemName,
-            path: "/",
-            sameSite: "unspecified",
-            secure: true,
-            session: false,
-            value: itemValue,
-          });
-      });
-      return resultData;
-    }
-    set(option, callback) {
-      let errorInfo;
-      try {
-        let defaultOption = {
-          url: this.windowApi.window.location.href,
-          name: "",
-          value: "",
-          domain: "",
-          path: "/",
-          secure: true,
-          httpOnly: false,
-          expirationDate: Math.floor(Date.now()) + 3600 * 24 * 30,
-        };
-        defaultOption = commonUtil.assign(defaultOption, option);
-        const life = defaultOption.expirationDate
-          ? defaultOption.expirationDate
-          : Math.floor(Date.now()) + 3600 * 24 * 30;
-        let cookieStr = `${defaultOption.name}=${decodeURIComponent(defaultOption.value)};expires=${new Date(life).toGMTString()}; path=/`;
-        if (commonUtil.isNull(defaultOption.domain)) cookieStr += `; domain=${defaultOption.domain}`;
-        this.windowApi.document.cookie = cookieStr;
-      } catch (error) {
-        errorInfo = error;
-      } finally {
-        if (typeof callback === "function") callback(errorInfo);
-      }
-    }
-    delete(option, callback) {
-      let errorInfo;
-      try {
-        let defaultOption = {
-          url: this.windowApi.window.location.href,
-          name: "",
-          path: "/",
-          firstPartyDomain: "",
-        };
-        defaultOption = commonUtil.assign(defaultOption, option);
-        let cookieStr = `${defaultOption.name}=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=${defaultOption.path}`;
-        if (commonUtil.isNull(defaultOption.firstPartyDomain))
-          cookieStr += `; domain=${defaultOption.firstPartyDomain};`;
-        this.windowApi.document.cookie = cookieStr;
-      } catch (error) {
-        errorInfo = error;
-      } finally {
-        if (typeof callback === "function") callback(errorInfo);
-      }
-    }
-    parseCookie(cookieStr) {
-      if (cookieStr.trim() === "") return [];
-      const cookies = cookieStr.split(";");
-      const result = [];
-      for (const cookieItem of cookies) {
-        const itemSplit = cookieItem.trim().split("=");
-        const itemName = itemSplit[0];
-        itemSplit.splice(0, 1);
-        const itemValue = decodeURIComponent(itemSplit.join(""));
-        result.push({
-          key: itemName,
-          value: itemValue,
-        });
-      }
-      return result;
     }
   };
   var GMMenu = class {
@@ -16755,9 +17255,10 @@
             if (isSame) return;
             if (effect.scheduler) effect.scheduler();
             else effect.run();
-          } else if (effect.options.triggerMethod === "set")
+          } else if (effect.options.triggerMethod === "set") {
             if (effect.scheduler) effect.scheduler();
             else effect.run();
+          }
         });
       }
     }
@@ -16783,270 +17284,6 @@
       set.add(value);
       for (const key in value) this.traversal(value[key], set);
       return value;
-    }
-  };
-  var CookieManagerApiNameList = ["document.cookie", "cookieStore", "GM_cookie", "GM.cookie"];
-  var isSupportGM_cookie = () => {
-    if (
-      ((typeof GM_cookie === "object" && GM_cookie) || typeof GM_cookie === "function") &&
-      typeof GM_cookie?.list === "function" &&
-      typeof GM_cookie?.set === "function" &&
-      typeof GM_cookie?.delete === "function"
-    )
-      return true;
-    return false;
-  };
-  var isSupportGM_async_cookie = () => {
-    if (
-      ((typeof GM === "object" && GM) || typeof GM === "function") &&
-      ((typeof GM?.cookie === "object" && GM?.cookie) || typeof GM?.cookie === "function") &&
-      typeof GM?.cookie?.list === "function" &&
-      typeof GM?.cookie?.set === "function" &&
-      typeof GM?.cookie?.delete === "function"
-    )
-      return true;
-    return false;
-  };
-  var __GM_cookie__ = (() => (isSupportGM_cookie() ? GM_cookie : void 0))();
-  var __GM_async_cookie__ = (() => (isSupportGM_async_cookie() ? GM?.cookie : void 0))();
-  var __document_cookie__ = new DocumentCookieHandler();
-  var CookieManagerService = class {
-    __defaultCookieHandler = "document.cookie";
-    __option = {};
-    constructor(option = { baseCookieHandler: this.__defaultCookieHandler }) {
-      this.setOptions(option);
-    }
-    get totalCookieManagerApiNameList() {
-      return CookieManagerApiNameList;
-    }
-    get baseCookieHandler() {
-      const baseCookieHandler =
-        (typeof this.__option.baseCookieHandler === "function"
-          ? this.__option.baseCookieHandler(this.__defaultCookieHandler)
-          : this.__option.baseCookieHandler) ?? this.__defaultCookieHandler;
-      if (typeof baseCookieHandler === "string") {
-        if (!this.totalCookieManagerApiNameList.includes(baseCookieHandler))
-          throw new Error(`unknown cookie handler: ${baseCookieHandler}`);
-      } else throw new TypeError(`unknown cookie handler type: ${baseCookieHandler}`);
-      return baseCookieHandler;
-    }
-    get cookieManager() {
-      if (this.baseCookieHandler === "GM_cookie")
-        return {
-          list(options, callback) {
-            __GM_cookie__.list(options, (result) => {
-              callback(result);
-            });
-          },
-          set(cookieInfo, callback) {
-            __GM_cookie__.set(cookieInfo, (result) => {
-              callback(result);
-            });
-          },
-          delete(cookieInfo, callback) {
-            __GM_cookie__.delete(cookieInfo, (result) => {
-              callback(result);
-            });
-          },
-        };
-      else if (this.baseCookieHandler === "GM.cookie")
-        return {
-          list(_options, callback) {
-            __GM_async_cookie__.list().then((result) => {
-              callback(result);
-            });
-          },
-          set(cookieInfo, callback) {
-            __GM_async_cookie__
-              .set(cookieInfo)
-              .then((result) => {
-                callback(result ?? null);
-              })
-              .catch((reason) => {
-                callback(reason);
-              });
-          },
-          delete(cookieInfo, callback) {
-            __GM_async_cookie__
-              .delete(cookieInfo)
-              .then((result) => {
-                callback(result ?? null);
-              })
-              .catch((reason) => {
-                callback(reason);
-              });
-          },
-        };
-      else if (this.baseCookieHandler === "cookieStore") {
-        const cookieStore = globalThis.cookieStore;
-        return {
-          list(_options, callback) {
-            cookieStore
-              .getAll()
-              .then((result) => {
-                result.forEach((it) => {
-                  if (it.domain == null) it.domain = globalThis.location.hostname;
-                });
-                callback(result);
-              })
-              .catch((reason) => {
-                console.error(reason);
-              });
-          },
-          set(cookieInfo, callback) {
-            cookieStore
-              .set(cookieInfo)
-              .then(() => {
-                callback();
-              })
-              .catch((reason) => {
-                callback(reason);
-              });
-          },
-          delete(cookieInfo, callback) {
-            cookieStore
-              .delete(cookieInfo)
-              .then(() => {
-                callback();
-              })
-              .catch((reason) => {
-                callback(reason);
-              });
-          },
-        };
-      } else return __document_cookie__;
-    }
-    get isSupportGM_cookie() {
-      return isSupportGM_cookie();
-    }
-    get isSupportGM_async_cookie() {
-      return isSupportGM_async_cookie();
-    }
-    get isSupportCookieStore() {
-      const __cookie_store__ = globalThis.cookieStore;
-      if (__cookie_store__ == null) return false;
-      if (typeof __cookie_store__.set !== "function") return false;
-      if (typeof __cookie_store__.getAll !== "function") return false;
-      if (typeof __cookie_store__.delete !== "function") return false;
-      if (typeof __cookie_store__.get !== "function") return false;
-      if (typeof __cookie_store__.addEventListener !== "function") return false;
-      if (typeof __cookie_store__.removeEventListener !== "function") return false;
-      if (typeof __cookie_store__.dispatchEvent !== "function") return false;
-      return true;
-    }
-    setOptions(option) {
-      this.__option = option;
-    }
-    listAll() {
-      return new Promise((resolve, reject) => {
-        try {
-          this.cookieManager.list({}, (cookieListResult) => {
-            let __cookieListResult__ = cookieListResult || [];
-            __cookieListResult__ = __cookieListResult__.sort((a, b) => a.name.localeCompare(b.name));
-            resolve(__cookieListResult__);
-          });
-        } catch (error) {
-          console.error(error);
-          reject(error);
-        }
-      });
-    }
-    clear(filter) {
-      return new Promise((resolve, reject) => {
-        try {
-          this.cookieManager.list({}, async (cookieListResult) => {
-            const __cookieListResult__ = cookieListResult || [];
-            const result = {
-              success: 0,
-              error: 0,
-              ignore: 0,
-            };
-            for (let index = 0; index < __cookieListResult__.length; index++) {
-              const cookieListItem = __cookieListResult__[index];
-              if (typeof filter === "function" && filter(cookieListItem)) {
-                result.ignore++;
-                continue;
-              }
-              if (
-                await new Promise((deleteResolve) => {
-                  this.delete(cookieListItem).then((deleteResult) => {
-                    deleteResolve(deleteResult);
-                  });
-                })
-              )
-                result.error++;
-              else result.success++;
-            }
-            resolve(result);
-          });
-        } catch (error) {
-          console.error(error);
-          reject(error);
-        }
-      });
-    }
-    get(cookieInfo, callback) {
-      return new Promise(async (resolve, reject) => {
-        try {
-          const cookieInfos = await this.listAll();
-          const name = typeof cookieInfo === "string" ? cookieInfo : cookieInfo.name;
-          resolve(
-            cookieInfos.find((item) => {
-              return item.name === name;
-            })
-          );
-        } catch (error) {
-          console.error(error);
-          callback?.(error);
-          reject(error);
-        }
-      });
-    }
-    add(cookieInfo, callback) {
-      return new Promise((resolve, reject) => {
-        try {
-          Reflect.deleteProperty(cookieInfo, "hostOnly");
-          this.cookieManager.set(cookieInfo, (error) => {
-            callback?.(error);
-            resolve(error);
-          });
-        } catch (error) {
-          console.error(error);
-          reject(error);
-        }
-      });
-    }
-    delete(cookieInfo, callback) {
-      return new Promise((resolve, reject) => {
-        try {
-          if (typeof cookieInfo === "string") cookieInfo = { name: cookieInfo };
-          this.cookieManager.delete(cookieInfo, (error) => {
-            callback?.(error);
-            resolve(error);
-          });
-        } catch (error) {
-          console.error(error);
-          reject(error);
-        }
-      });
-    }
-    update(cookieInfo, callback) {
-      return new Promise(async (resolve) => {
-        let result;
-        try {
-          if (this.baseCookieHandler === "document.cookie" || this.baseCookieHandler === "cookieStore") {
-            const deleteError = await this.delete(cookieInfo);
-            if (deleteError) throw new TypeError(deleteError.toString());
-          }
-          const addError = await this.add(cookieInfo);
-          if (addError) throw new TypeError(addError.toString());
-        } catch (error) {
-          result = error;
-        } finally {
-          callback?.(result);
-          resolve(result);
-        }
-      });
     }
   };
   var utils$1 = new (class Utils {
@@ -17264,6 +17501,10 @@
       });
       return formatType;
     }
+    isToday(time) {
+      const today = Date.now();
+      return utils$1.formatTime(time, "yyyyMMdd") === utils$1.formatTime(today, "yyyyMMdd");
+    }
     formatToTimeStamp(text) {
       if (typeof text !== "string") throw new Error("Utils.formatToTimeStamp 参数 text 必须为 string 类型");
       if (text.length === 8) {
@@ -17313,18 +17554,18 @@
       let diffValue = Math.round(Math.abs((bigDate - smallDate) / remainderValue));
       if (type === "auto") {
         const timeDifference = bigTimeStamp - smallTimeStamp;
-        diffValue = Math.floor(timeDifference / (24 * 3600 * 1e3));
+        diffValue = Math.floor(timeDifference / 864e5);
         if (diffValue > 0) diffValue = `${diffValue}天`;
         else {
-          const leave1 = timeDifference % (24 * 3600 * 1e3);
-          const hours = Math.floor(leave1 / (3600 * 1e3));
+          const leave1 = timeDifference % 864e5;
+          const hours = Math.floor(leave1 / 36e5);
           if (hours > 0) diffValue = `${hours}小时`;
           else {
-            const leave2 = leave1 % (3600 * 1e3);
-            const minutes = Math.floor(leave2 / (60 * 1e3));
+            const leave2 = leave1 % 36e5;
+            const minutes = Math.floor(leave2 / 6e4);
             if (minutes > 0) diffValue = `${minutes}分钟`;
             else {
-              const leave3 = leave2 % (60 * 1e3);
+              const leave3 = leave2 % 6e4;
               diffValue = `${Math.round(leave3 / 1e3)}秒`;
             }
           }
@@ -17565,13 +17806,13 @@
     }
     getRandomValue(...args) {
       const result = [...args];
-      if (result.length > 1)
+      if (result.length > 1) {
         if (result.length === 2 && typeof result[0] === "number" && typeof result[1] === "number") {
           const leftNumber = result[0] > result[1] ? result[1] : result[0];
           const rightNumber = result[0] > result[1] ? result[0] : result[1];
           return Math.round(Math.random() * (rightNumber - leftNumber)) + leftNumber;
         } else return result[Math.floor(Math.random() * result.length)];
-      else if (result.length === 1) {
+      } else if (result.length === 1) {
         const paramData = result[0];
         if (Array.isArray(paramData)) return paramData[Math.floor(Math.random() * paramData.length)];
         else if (typeof paramData === "object" && Object.keys(paramData).length > 0)
@@ -18041,10 +18282,10 @@
           }
         });
       }
-      if (release)
+      if (release) {
         if (functionNameList.length === 0) releaseAll();
         else releaseOne();
-      else if (functionNameList.length === 0) recoveryAll();
+      } else if (functionNameList.length === 0) recoveryAll();
       else recoveryOne();
     }
     parseBase64ToBlob(dataUri) {
@@ -18178,10 +18419,10 @@
         mimetype: "text/plain",
       }
     ) {
-      if (typeof data === "object")
+      if (typeof data === "object") {
         if (data instanceof Element) data = data.outerHTML;
         else data = JSON.stringify(data);
-      else if (typeof data !== "string") data = data.toString();
+      } else if (typeof data !== "string") data = data.toString();
       let textType = typeof info === "object" ? info.type : info;
       if (textType.includes("html")) textType = "text/html";
       else textType = "text/plain";
@@ -18437,11 +18678,11 @@
       const sortFunc = function (afterInst, beforeInst) {
         const beforeValue = getTargetValue(beforeInst);
         const afterValue = getTargetValue(afterInst);
-        if (sortByDesc)
+        if (sortByDesc) {
           if (beforeValue < afterValue) return -1;
           else if (beforeValue > afterValue) return 1;
           else return 0;
-        else if (beforeValue > afterValue) return -1;
+        } else if (beforeValue > afterValue) return -1;
         else if (beforeValue < afterValue) return 1;
         else return 0;
       };
@@ -18744,13 +18985,8 @@
       let isAsync = args[args.length - 1];
       if (typeof isAsync === "boolean") args.splice(args.length - 1, 1);
       else isAsync = false;
-      if (isAsync) {
-        const AsyncFunctionConstructor = Object.getPrototypeOf(async function () {}).constructor;
-        return new AsyncFunctionConstructor(...args);
-      } else {
-        const FunctionConstructor = Object.getPrototypeOf(function () {}).constructor;
-        return new FunctionConstructor(...args);
-      }
+      if (isAsync) return new (Object.getPrototypeOf(async function () {}).constructor)(...args);
+      else return new (Object.getPrototypeOf(function () {}).constructor)(...args);
     }
     hasWorkerCSP(timeout = 1500) {
       return new Promise((resolve) => {
@@ -18842,6 +19078,59 @@
       if (isNaN(otherPosition.y)) throw new Error(`Invalid y: ${otherPosition.y}`);
       return Math.sqrt(Math.pow(otherPosition.x - position.x, 2) + Math.pow(otherPosition.y - position.y, 2));
     }
+    isSame(target1, target2) {
+      if (Object.is(target1, target2)) return true;
+      if (target1 == null || target2 == null || typeof target1 !== "object" || typeof target2 !== "object")
+        return false;
+      const tagA = Object.prototype.toString.call(target1);
+      if (tagA !== Object.prototype.toString.call(target2)) return false;
+      if (tagA === "[object Date]") return target1.getTime() === target2.getTime();
+      if (tagA === "[object RegExp]") return target1.source === target2.source && target1.flags === target2.flags;
+      function deepEqual(a, b, stack) {
+        if (a === b) return true;
+        if (stack.get(a) === b) return true;
+        stack.set(a, b);
+        const keysA = Reflect.ownKeys(a);
+        const keysB = Reflect.ownKeys(b);
+        if (keysA.length !== keysB.length) return false;
+        if (a instanceof Map) {
+          if (a.size !== b.size) return false;
+          for (const [k, v] of a) if (!b.has(k) || !deepEqual(v, b.get(k), stack)) return false;
+          return true;
+        }
+        if (a instanceof Set) {
+          if (a.size !== b.size) return false;
+          const arrB = [...b];
+          for (const v of a) {
+            const i = arrB.findIndex((x) => deepEqual(x, v, new WeakMap(stack)));
+            if (i < 0) return false;
+            arrB.splice(i, 1);
+          }
+          return true;
+        }
+        for (const k of keysA) {
+          if (!keysB.includes(k)) return false;
+          if (!deepEqual(a[k], b[k], stack)) return false;
+        }
+        return stableStringify(a) === stableStringify(b);
+      }
+      function stableStringify(value) {
+        const seen = new WeakSet();
+        return JSON.stringify(value, function replacer(key, val) {
+          if (key !== "" && val && typeof val === "object") {
+            if (seen.has(val)) return "[Circular]";
+            seen.add(val);
+          }
+          if (val && typeof val === "object" && !Array.isArray(val)) {
+            const sorted = {};
+            for (const k of Object.keys(val).sort()) sorted[k] = val[k];
+            return sorted;
+          }
+          return val;
+        });
+      }
+      return deepEqual(target1, target2, new WeakMap());
+    }
   })();
   var _GM_addValueChangeListener = (() =>
     typeof GM_addValueChangeListener != "undefined" ? GM_addValueChangeListener : void 0)();
@@ -18861,7 +19150,6 @@
     typeof GM_unregisterMenuCommand != "undefined" ? GM_unregisterMenuCommand : void 0)();
   var _GM_xmlhttpRequest = (() => (typeof GM_xmlhttpRequest != "undefined" ? GM_xmlhttpRequest : void 0))();
   var _unsafeWindow = (() => (typeof unsafeWindow != "undefined" ? unsafeWindow : void 0))();
-  var _monkeyWindow = (() => window)();
   function CompatibleProcessing() {
     try {
       if (typeof Object.assign !== "function")
@@ -18924,7 +19212,7 @@
     },
     get config() {
       return {
-        parent: document.body || document.documentElement,
+        parent: null,
         useShadowRoot: true,
         shadowRootMode: "open",
         animation: true,
@@ -18947,6 +19235,7 @@
         isLimitWidth: false,
         limitWidthNum: 200,
         limitWidthWrap: "no-wrap",
+        isTextWrap: false,
         consoleLogContent: false,
         afterRender: null,
       };
@@ -19242,6 +19531,10 @@
 .qmsg .qmsg-content-wrapper .qmsg-content-text[data-limitWidthWrap="wrap"] {
   white-space: normal;
 }
+.qmsg .qmsg-content-wrapper .qmsg-content-text[data-overflowWrap] {
+  white-space: unset;
+  overflow-wrap: anywhere;
+}
 .qmsg .qmsg-content-wrapper [class^="qmsg-content-"]:not(.qmsg-content-text) {
   display: flex;
   align-items: center;
@@ -19471,9 +19764,10 @@
           if (QmsgUtils.isNumber(limitWidthNum)) limitWidthNum = limitWidthNum + "px";
         } else limitWidthNum = limitWidthNum.toString() + "px";
         $content.style.maxWidth = limitWidthNum;
-        $content.style.width = limitWidthNum;
         $content.setAttribute("data-limitWidthWrap", this.setting.limitWidthWrap);
       } else $content.setAttribute("data-limitWidthWrap", "no-wrap");
+      if (this.setting.isTextWrap) $content.setAttribute("data-overflowWrap", "true");
+      else $content.removeAttribute("data-overflowWrap");
       QmsgUtils.setSafeHTML(
         this.$el.$item,
         `
@@ -19489,14 +19783,22 @@
       const $contentContainer = this.$el.$item.querySelector(".qmsg-content-wrapper");
       this.$el.$item.classList.add(QmsgUtils.getNameSpacify("item"));
       this.$el.$item.setAttribute(QmsgUtils.getNameSpacify("uuid"), this.uuid);
-      let $shadowContainer;
+      let $shadowContainer = null;
+      const shadowContainer_CLASSNAME = "qmsg-shadow-container";
       let $shadowRoot;
       let $wrapper;
-      $shadowContainer = document.querySelector(".qmsg-shadow-container");
-      $shadowRoot = this.setting.useShadowRoot ? $shadowContainer?.shadowRoot : $shadowContainer;
-      if (!$shadowContainer) {
+      if (this.setting.parent instanceof Element) {
+        for (const $el of Array.from(this.setting.parent.childNodes))
+          if ($el instanceof HTMLElement && $el.matches(".qmsg-shadow-container")) {
+            $shadowContainer = $el;
+            break;
+          }
+      } else $shadowContainer = document.querySelector(".qmsg-shadow-container");
+      if ($shadowContainer) $shadowRoot = this.setting.useShadowRoot ? $shadowContainer?.shadowRoot : $shadowContainer;
+      else {
+        const $parent = this.setting.parent ?? document.body ?? document.documentElement;
         $shadowContainer = document.createElement("div");
-        $shadowContainer.className = "qmsg-shadow-container";
+        $shadowContainer.className = shadowContainer_CLASSNAME;
         if (this.setting.useShadowRoot)
           $shadowRoot = $shadowContainer.attachShadow({ mode: this.setting.shadowRootMode });
         else $shadowRoot = $shadowContainer;
@@ -19508,7 +19810,7 @@
           QmsgUtils.setSafeHTML(__$ownStyle__, this.setting.style);
           $contentContainer.insertAdjacentElement("afterend", __$ownStyle__);
         }
-        this.setting.parent.appendChild($shadowContainer);
+        $parent.appendChild($shadowContainer);
       }
       if ($shadowRoot == null)
         throw new TypeError("QmsgInst " + QmsgDefaultConfig.PLUGIN_NAME + " $shadowRoot is null");
@@ -19584,13 +19886,11 @@
       if (this.setting.timeout != null && typeof this.setting.timeout === "string")
         this.setting.timeout = parseInt(this.setting.timeout);
       if (isNaN(this.setting.timeout)) this.setting.timeout = QmsgDefaultConfig.config.timeout;
-      if (
-        !(
-          this.setting.timeout != null &&
-          parseInt(this.setting.timeout.toString()) >= 0 &&
-          parseInt(this.setting.timeout.toString()) <= Number.MAX_VALUE
-        )
-      )
+      if (!(
+        this.setting.timeout != null &&
+        parseInt(this.setting.timeout.toString()) >= 0 &&
+        parseInt(this.setting.timeout.toString()) <= Number.MAX_VALUE
+      ))
         this.setting.timeout = QmsgDefaultConfig.config.timeout;
       if (typeof this.setting.zIndex === "function") this.setting.zIndex = this.setting.zIndex();
       if (this.setting.zIndex != null && typeof this.setting.zIndex === "string")
@@ -19746,7 +20046,7 @@
       },
     },
   };
-  var version = "1.7.2";
+  var version = "1.7.4";
   CompatibleProcessing();
   var Qmsg = class {
     $data;
@@ -19769,7 +20069,7 @@
       for (const key in globalConfig) {
         if (!Object.hasOwn(globalConfig, key)) continue;
         const descriptor = Object.getOwnPropertyDescriptor(globalConfig, key);
-        if (descriptor)
+        if (descriptor) {
           if ("get" in descriptor) {
             Reflect.deleteProperty(that.INS_DEFAULT, key);
             Object.defineProperty(that.INS_DEFAULT, key, {
@@ -19785,7 +20085,7 @@
               enumerable: true,
             });
           } else throw new TypeError("Qmsg.config: descriptor.get or descriptor.value is null");
-        else Reflect.set(that.INS_DEFAULT, key, globalConfig[key]);
+        } else Reflect.set(that.INS_DEFAULT, key, globalConfig[key]);
       }
       return that.INS_DEFAULT;
     }
@@ -20074,7 +20374,7 @@
     },
     formatTimeStamp(time, endTime) {
       if (typeof time === "number") {
-        if (time < 0xe8d4a51000) {
+        if (time < 1e12) {
           const padZeroLength = String(Date.now()).length - String(time).length;
           time = time * Math.pow(10, padZeroLength);
         }
@@ -20082,20 +20382,20 @@
       let result = time;
       let oldTime = new Date(typeof time === "string" ? time.replace(/-/g, "/") : time);
       let timeDifference = new Date(endTime ?? Date.now()).getTime() - oldTime.getTime();
-      let days = Math.floor(timeDifference / (24 * 3600 * 1e3));
-      if (days > 0)
+      let days = Math.floor(timeDifference / 864e5);
+      if (days > 0) {
         if (days > 7) result = utils.formatTime(oldTime.getTime());
         else result = days + "天前";
-      else {
-        let leave1 = timeDifference % (24 * 3600 * 1e3);
-        let hours = Math.floor(leave1 / (3600 * 1e3));
+      } else {
+        let leave1 = timeDifference % 864e5;
+        let hours = Math.floor(leave1 / 36e5);
         if (hours > 0) result = hours + "小时前";
         else {
-          let leave2 = leave1 % (3600 * 1e3);
-          let minutes = Math.floor(leave2 / (60 * 1e3));
+          let leave2 = leave1 % 36e5;
+          let minutes = Math.floor(leave2 / 6e4);
           if (minutes > 0) result = minutes + "分钟前";
           else {
-            let leave3 = leave2 % (60 * 1e3);
+            let leave3 = leave2 % 6e4;
             result = Math.round(leave3 / 1e3) + "秒前";
           }
         }
@@ -20253,20 +20553,20 @@
           const $network = $alert.$shadowRoot.querySelector(".btn-control[data-mode='network']");
           const $clipboard = $alert.$shadowRoot.querySelector(".btn-control[data-mode='clipboard']");
           const updateConfigToStorage = async (data) => {
-            if (confirm(translateCallback("是否清空脚本存储的配置？（如果点击取消按钮，则仅做配置覆盖处理）")))
-              if (typeof _GM_listValues === "function")
+            if (confirm(translateCallback("是否清空脚本存储的配置？（如果点击取消按钮，则仅做配置覆盖处理）"))) {
+              if (typeof _GM_listValues === "function") {
                 if (typeof _GM_deleteValue === "function") {
                   _GM_listValues().forEach((key) => {
                     _GM_deleteValue(key);
                   });
                   qmsg.success(translateCallback("已清空脚本存储的配置"));
                 } else qmsg.error(translateCallback("不支持GM_deleteValue函数，无法执行删除脚本配置"));
-              else qmsg.error(translateCallback("不支持GM_listValues函数，无法清空脚本存储的配置"));
+              } else qmsg.error(translateCallback("不支持GM_listValues函数，无法清空脚本存储的配置"));
+            }
             if (typeof _GM_setValues === "function") _GM_setValues(data);
             else
               Object.keys(data).forEach((key) => {
-                const value = data[key];
-                _GM_setValue(key, value);
+                _GM_setValue(key, data[key]);
               });
             qmsg.success(translateCallback("配置导入完毕"));
             importEndCallBack?.();
@@ -20519,7 +20819,8 @@
         $textarea.value = configDataStr;
       };
       const click_callback = () => {
-        let supportURL = _GM_info?.script?.supportURL || _GM_info?.script?.namespace;
+        const script = _GM_info?.script;
+        const supportURL = (script && "supportURL" in script && script.supportURL) || script?.namespace;
         if (typeof supportURL === "string" && utils.isNotNull(supportURL)) window.open(supportURL, "_blank");
       };
       return [
@@ -20619,7 +20920,7 @@
       if (Array.isArray(args)) resultValueList = resultValueList.concat(args);
       else {
         const handleArgs = (obj) => {
-          if (typeof obj === "object" && obj != null)
+          if (typeof obj === "object" && obj != null) {
             if (obj instanceof Element) resultValueList.push(obj);
             else if (Array.isArray(obj)) handleArgs(obj);
             else {
@@ -20630,7 +20931,7 @@
               }
               if (typeof destory === "function") resultValueList.push(destory);
             }
-          else resultValueList.push(obj);
+          } else resultValueList.push(obj);
         };
         handleArgs(args);
       }
@@ -20673,8 +20974,7 @@
     };
     execDestoryFnAndClear = () => {
       for (let index = this.data.destoryFnList.length - 1; index >= 0; index--) {
-        const destoryFnItem = this.data.destoryFnList[index];
-        destoryFnItem();
+        (0, this.data.destoryFnList[index])();
         this.data.destoryFnList.splice(index, 1);
       }
     };
@@ -20721,8 +21021,7 @@
     destory() {
       this.cacheData = null;
       for (let index = this.callbacks.length - 1; index >= 0; index--) {
-        const cb = this.callbacks[index];
-        cb();
+        (0, this.callbacks[index])();
         this.callbacks.splice(index, 1);
       }
     }
@@ -21794,12 +22093,12 @@
       );
     },
     transformKey(key) {
-      if (Array.isArray(key))
+      if (Array.isArray(key)) {
         if (key.length > 1) {
           const keyArray = [...key].sort();
           return JSON.stringify(keyArray);
         } else return key[0];
-      else return key;
+      } else return key;
     },
     getDynamicValue(key, defaultValue) {
       let isInit = false;
@@ -21846,7 +22145,7 @@
   var utils = utils$1.noConflict();
   var domUtils = domUtils$2.noConflict();
   var __pops__ = pops;
-  var log = new utils.Log(_GM_info, _unsafeWindow.console || _monkeyWindow.console);
+  var log = new utils.Log(_GM_info, _unsafeWindow.console || globalThis.console);
   var SCRIPT_NAME = _GM_info?.script?.name || void 0;
   var AnyTouch = pops.fn.Utils.AnyTouch();
   log.config({
@@ -21929,7 +22228,7 @@
       if (data.type === "onabort") qmsg.warning("请求取消", toastConfig);
       else if (data.type === "onerror") {
         const errorString = data.response?.error;
-        if (typeof errorString === "string" && utils.isNotNull(errorString))
+        if (typeof errorString === "string" && utils.isNotNull(errorString)) {
           if (errorString.includes("@connect list")) {
             const detailsUrl =
               "details" in data && typeof data.details?.url === "string" ? (data.details?.url ?? "") : "";
@@ -21938,7 +22237,7 @@
               timeout: 5e3,
             });
           } else qmsg.error(errorString, toastConfig);
-        else qmsg.error("请求异常", toastConfig);
+        } else qmsg.error("请求异常", toastConfig);
       } else if (data.type === "ontimeout") qmsg.error("请求超时", toastConfig);
       else qmsg.error("其它错误", toastConfig);
       return data;
@@ -21961,9 +22260,10 @@
   var $$ = domUtils$2.selectorAll.bind(domUtils$2);
   domUtils$2.remove.bind(domUtils$2);
   var cookieManager = new utils.CookieManagerService({ baseCookieHandler: "GM_cookie" });
-  if (!cookieManager.isSupportGM_cookie)
+  if (!cookieManager.isSupportGM_cookie) {
     if (cookieManager.isSupportCookieStore) cookieManager.setOptions({ baseCookieHandler: "cookieStore" });
     else cookieManager.setOptions({ baseCookieHandler: "document.cookie" });
+  }
   new utils.DocumentCookieHandler();
   var _SCRIPT_NAME_ = SCRIPT_NAME || "抖音优化";
   var ApiConfig = {
@@ -22798,7 +23098,8 @@
     const isFollow = isIndex && pathname.startsWith("/follow");
     const isFollowLive = isIndex && pathname.startsWith("/follow/live/");
     const isRootLive = isIndex && pathname.startsWith("/root/live/");
-    const isLive = hostname === "live.douyin.com" || isFollowLive || isRootLive;
+    const isPortalLive = isIndex && searchParams.has("live_web_rid");
+    const isLive = hostname === "live.douyin.com" || isFollowLive || isRootLive || isPortalLive;
     const isLiveUCenter = isLive && pathname.startsWith("/ucenter/");
     const isCreator = hostname === "creator.douyin.com";
     const isRecommend = isIndex && pathname === "/" && searchParams.has("recommend");
@@ -22939,15 +23240,9 @@
       return this.getSnapshot(href).isHot;
     },
   };
-  var waitNodeWithSignal = (selectorOrFinder, options) => {
+  function waitForDom(query, options) {
     const signal = options?.signal;
     const timeoutMs = options?.timeoutMs ?? 1e4;
-    const query = () => {
-      if (typeof selectorOrFinder === "function") return selectorOrFinder() ?? null;
-      const root = options?.root ?? (typeof document !== "undefined" ? document : null);
-      if (!root || typeof root.querySelector !== "function") return null;
-      return root.querySelector(selectorOrFinder);
-    };
     if (signal?.aborted) return Promise.resolve(null);
     const existing = query();
     if (existing) return Promise.resolve(existing);
@@ -22988,6 +23283,7 @@
         observer.observe(observeTarget, {
           childList: true,
           subtree: true,
+          ...(options?.attributeFilter?.length ? { attributeFilter: options.attributeFilter } : {}),
         });
       } catch {
         finish(query());
@@ -22999,69 +23295,22 @@
         }, timeoutMs);
       check();
     });
-  };
-  var waitNodeListWithSignal = (selector, options) => {
-    const signal = options?.signal;
-    const timeoutMs = options?.timeoutMs ?? 1e4;
-    const queryAll = () => {
-      const root = options?.root ?? (typeof document !== "undefined" ? document : null);
-      if (!root || typeof root.querySelectorAll !== "function") return [];
-      return Array.from(root.querySelectorAll(selector));
-    };
-    if (signal?.aborted) return Promise.resolve(null);
-    const existing = queryAll();
-    if (existing.length > 0) return Promise.resolve(existing);
-    if (timeoutMs <= 0 || typeof MutationObserver === "undefined" || typeof document === "undefined")
-      return Promise.resolve(null);
-    return new Promise((resolve) => {
-      let settled = false;
-      let observer = null;
-      let timerId;
-      const finish = (value) => {
-        if (settled) return;
-        settled = true;
-        if (timerId !== void 0) {
-          clearTimeout(timerId);
-          timerId = void 0;
-        }
-        if (observer) {
-          observer.disconnect();
-          observer = null;
-        }
-        signal?.removeEventListener("abort", onAbort);
-        resolve(value);
-      };
-      const onAbort = () => finish(null);
-      const check = () => {
-        if (settled) return;
-        if (signal?.aborted) {
-          finish(null);
-          return;
-        }
-        const found = queryAll();
-        if (found.length > 0) finish(found);
-      };
-      signal?.addEventListener("abort", onAbort, { once: true });
-      const observeTarget = options?.root ?? document.documentElement ?? document;
-      observer = new MutationObserver(check);
-      try {
-        observer.observe(observeTarget, {
-          childList: true,
-          subtree: true,
-        });
-      } catch {
-        const fallback = queryAll();
-        finish(fallback.length > 0 ? fallback : null);
-        return;
-      }
-      if (Number.isFinite(timeoutMs))
-        timerId = setTimeout(() => {
-          const finalMatches = queryAll();
-          finish(finalMatches.length > 0 ? finalMatches : null);
-        }, timeoutMs);
-      check();
-    });
-  };
+  }
+  var waitNodeWithSignal = (selectorOrFinder, options) =>
+    waitForDom(() => {
+      if (typeof selectorOrFinder === "function") return selectorOrFinder() ?? null;
+      return (
+        (options?.root ?? (typeof document !== "undefined" ? document : null))?.querySelector?.(selectorOrFinder) ??
+        null
+      );
+    }, options);
+  var waitNodeListWithSignal = (selector, options) =>
+    waitForDom(() => {
+      const nodes = (options?.root ?? (typeof document !== "undefined" ? document : null))?.querySelectorAll?.(
+        selector
+      );
+      return nodes?.length ? Array.from(nodes) : null;
+    }, options);
   var onDomReady = (callback, signal) => {
     if (signal?.aborted) return () => {};
     if (typeof document === "undefined" || document.readyState !== "loading") {
@@ -23310,55 +23559,6 @@
             entry.cleanups.push(unsubscribe);
             return unsubscribe;
           },
-          async runAsync(task, onError) {
-            if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) return;
-            try {
-              return await task(controller.signal);
-            } catch (error) {
-              if (controller.signal.aborted) return;
-              entry.lastError = error;
-              if (onError) onError(error);
-              else
-                log.error(`[FeatureRuntime:${runtimeName}] runAsync failed`, {
-                  id: entry.id,
-                  scope: entry.definition.scope,
-                  error,
-                });
-              return;
-            }
-          },
-          setTimeout(callback, delayMs) {
-            if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) return () => {};
-            let cleared = false;
-            const timerId = globalThis.setTimeout(() => {
-              if (cleared || !entry.active || entry.generation !== currentGeneration || controller.signal.aborted)
-                return;
-              cleared = true;
-              try {
-                callback();
-              } catch (error) {
-                entry.lastError = error;
-                log.error(`[FeatureRuntime:${runtimeName}] setTimeout callback failed`, {
-                  id: entry.id,
-                  scope: entry.definition.scope,
-                  error,
-                });
-              }
-            }, delayMs);
-            const cancel = () => {
-              if (cleared) return;
-              cleared = true;
-              clearTimeout(timerId);
-            };
-            entry.cleanups.push(cancel);
-            return cancel;
-          },
-          waitNode(selectorOrFinder, timeoutMs) {
-            return waitNodeWithSignal(selectorOrFinder, {
-              timeoutMs,
-              signal: controller.signal,
-            });
-          },
           onCleanup(fn) {
             if (typeof fn !== "function") return;
             if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
@@ -23366,15 +23566,6 @@
               return;
             }
             entry.cleanups.push(fn);
-          },
-          adopt(resource) {
-            const list = toCleanupList(resource);
-            if (!list.length) return;
-            if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
-              runCleanups(entry, list);
-              return;
-            }
-            entry.cleanups.push(...list);
           },
         };
         try {
@@ -23844,17 +24035,19 @@
       reconcileOnRouteChange: options.reconcileOnRouteChange,
       waitDomReady: options.waitDomReady,
       resolveStateKey(input) {
-        const values = readValues(input.settings);
+        let values;
         let enabled;
-        if (options.isEnabled)
+        if (options.isEnabled) {
+          values = readValues(input.settings);
           enabled = options.isEnabled({
             ...input,
             values,
           });
-        else if (mode === "or") enabled = keyList.some((key) => input.settings.isEnabled(key, reverse));
+        } else if (mode === "or") enabled = keyList.some((key) => input.settings.isEnabled(key, reverse));
         else enabled = keyList.every((key) => input.settings.isEnabled(key, reverse));
         if (!enabled) return null;
         if (!trackValues) return "enabled";
+        values ??= readValues(input.settings);
         return serializeFeatureStateKey(isArrayKey ? values : values[0]);
       },
       mount(ctx) {
@@ -24712,7 +24905,6 @@
   var DEFAULT_PRIORITY = "frame";
   var DEFAULT_ERROR_POLICY = "disable-task";
   var DEFAULT_MAX_CONSECUTIVE_ERRORS = 3;
-  var MAX_RETRY_BACKOFF_MS = 3e4;
   var MAX_SELECTOR_GATE_MUTATION_RECORDS = 40;
   var SELECTOR_GATE_BUDGET_MS = 2;
   var MAX_PENDING_RECORDS_PER_TASK = 300;
@@ -24829,7 +25021,7 @@
     }
     return seen.size > 0 ? Array.from(seen) : EMPTY_ELEMENTS;
   };
-  var createMutationBatch = (isFullScan, reason, recordCount, records, targetRoot) => {
+  var createMutationBatch = (isFullScan, reason, recordCount, records, targetRoot, mayHaveRemoval) => {
     if (isFullScan || records.length === 0)
       return {
         isFullScan,
@@ -24845,6 +25037,7 @@
     let cachedAttributeTargets;
     return {
       isFullScan: false,
+      mayHaveRemoval,
       reason,
       recordCount,
       records,
@@ -24864,6 +25057,7 @@
   };
   var clearTaskBatch = (task) => {
     task.pendingFullScan = false;
+    task.pendingRemoval = false;
     task.pendingReason = void 0;
     task.pendingChunks = [];
     task.pendingChunkRecordTotal = 0;
@@ -24884,8 +25078,9 @@
     const reason = task.pendingReason ?? (isFullScan ? "immediate" : "mutation");
     const recordCount = task.pendingRecordCount;
     const records = isFullScan ? EMPTY_RECORDS : flattenRecordChunks(task.pendingChunks);
+    const removed = task.pendingRemoval;
     clearTaskBatch(task);
-    return createMutationBatch(isFullScan, reason, recordCount, records, task.group.target);
+    return createMutationBatch(isFullScan, reason, recordCount, records, task.group.target, removed);
   };
   var markTaskQueued = (task, reason) => {
     if (task.cleaned || task.disabled) return false;
@@ -24920,7 +25115,7 @@
     } else if (task.pendingReason == null) task.pendingReason = "mutation";
     return true;
   };
-  var enqueueTaskMutations = (task, mutations) => {
+  var enqueueTaskMutations = (task, mutations, bypass) => {
     const shouldSchedule = markTaskQueued(task, "mutation");
     if (task.cleaned || mutations.length === 0) return shouldSchedule;
     task.pendingRecordCount += mutations.length;
@@ -24932,6 +25127,16 @@
       task.pendingChunkRecordTotal = 0;
       return shouldSchedule;
     }
+    const selector = task.removalSelector;
+    if (selector && !task.pendingRemoval)
+      task.pendingRemoval = mutations.some(({ removedNodes }) => {
+        if (!removedNodes?.length) return false;
+        if (bypass) return true;
+        return Array.from(removedNodes).some(
+          (node) =>
+            isElement(node) && (typeof selector === "string" ? subtreeMatchesSelector(node, selector) : selector(node))
+        );
+      });
     task.pendingChunks.push(mutations);
     task.pendingChunkRecordTotal += mutations.length;
     return shouldSchedule;
@@ -25003,7 +25208,6 @@
   });
   var handleTaskSuccess = (task) => {
     task.consecutiveErrorCount = 0;
-    task.backoffUntil = 0;
     task.lastSuccessfulRun = Date.now();
   };
   var reportTaskError = (task, error) => {
@@ -25015,8 +25219,7 @@
       consecutiveErrorCount: task.consecutiveErrorCount,
       errorPolicy: task.errorPolicy,
     });
-    const policy = task.errorPolicy;
-    if (policy === "disable-task" && task.consecutiveErrorCount >= task.maxConsecutiveErrors) {
+    if (task.errorPolicy === "disable-task" && task.consecutiveErrorCount >= task.maxConsecutiveErrors) {
       task.disabled = true;
       task.disabledReason = `连续失败 ${task.consecutiveErrorCount} 次，已熔断暂停`;
       task.pending = false;
@@ -25026,22 +25229,6 @@
         scope: task.scope,
         consecutiveErrorCount: task.consecutiveErrorCount,
         reason: task.disabledReason,
-        error,
-      });
-    } else if (policy === "retry-with-backoff") {
-      const baseMs = Math.max(task.minIntervalMs, 100);
-      const delayMs = Math.min(MAX_RETRY_BACKOFF_MS, baseMs * 2 ** (task.consecutiveErrorCount - 1));
-      task.backoffUntil = performance.now() + delayMs;
-      if (task.consecutiveErrorCount >= task.maxConsecutiveErrors * 2) {
-        task.disabled = true;
-        task.disabledReason = `退避重试连续失败 ${task.consecutiveErrorCount} 次，已熔断暂停`;
-        task.pending = false;
-        task.dirty = false;
-        clearTaskBatch(task);
-      }
-      log.error(`[DouYinMutationScheduler] task "${task.id}" failed (backoff ${delayMs}ms)`, {
-        scope: task.scope,
-        consecutiveErrorCount: task.consecutiveErrorCount,
         error,
       });
     } else
@@ -25085,7 +25272,7 @@
   var elementMatchesSelfOrAncestor = (element, selector) => {
     return element.matches(selector) || element.closest(selector) != null;
   };
-  var addedContainerMatchesSelector = (container, selector) => {
+  var subtreeMatchesSelector = (container, selector) => {
     if (isElement(container)) return container.matches(selector) || container.querySelector(selector) != null;
     return container.querySelector(selector) != null;
   };
@@ -25126,14 +25313,15 @@
       else {
         const addedContainers = entry.addedContainers;
         for (let containerIndex = 0; containerIndex < addedContainers.length; containerIndex++)
-          if (addedContainerMatchesSelector(addedContainers[containerIndex], selector)) {
+          if (subtreeMatchesSelector(addedContainers[containerIndex], selector)) {
             hit = true;
             break;
           }
       }
-      if (hit)
+      if (hit) {
         if (matched === void 0) matched = [entry.record];
         else matched.push(entry.record);
+      }
     }
     return {
       status: "matched",
@@ -25236,9 +25424,7 @@
     task.pending = true;
     if (task.pendingReason == null) task.pendingReason = task.pendingFullScan ? "overflow" : "dirty";
     const now = performance.now();
-    const minIntervalWait = task.lastRunAt + task.minIntervalMs - now;
-    const backoffWait = task.backoffUntil - now;
-    const remainingWaitMs = Math.max(minIntervalWait, backoffWait);
+    const remainingWaitMs = task.lastRunAt + task.minIntervalMs - now;
     scheduleFlush(task.group, task.priority, remainingWaitMs > 0 ? Math.ceil(remainingWaitMs) : 0);
   };
   var executeTask = (task, pendingTaskCount) => {
@@ -25285,7 +25471,7 @@
     let minWaitMs;
     for (const task of group.tasks.values()) {
       if (task.priority !== priority || !task.pending || task.cleaned || task.disabled || task.running) continue;
-      const waitMs = Math.max(task.lastRunAt + task.minIntervalMs - now, task.backoffUntil - now);
+      const waitMs = task.lastRunAt + task.minIntervalMs - now;
       if (waitMs <= 0) {
         scheduleFlush(group, priority, 0);
         return;
@@ -25315,7 +25501,7 @@
       const task = tasksSnapshot[index];
       if (task.priority !== priority || !task.pending || task.cleaned || task.disabled || task.running) continue;
       const now = performance.now();
-      const waitMs = Math.max(task.lastRunAt + task.minIntervalMs - now, task.backoffUntil - now);
+      const waitMs = task.lastRunAt + task.minIntervalMs - now;
       if (waitMs > 0) {
         DouYinPerformance.increment(`observer.scheduler.${task.scope}.skipped`, 1, {
           taskId: task.id,
@@ -25442,9 +25628,10 @@
           }
           const enqueueStartedAt = diagnosticsEnabled ? performance.now() : 0;
           matchedTaskCount++;
-          if (enqueueTaskMutations(task, taskMutations))
+          if (enqueueTaskMutations(task, taskMutations, bypassRemainingTasks)) {
             if (task.priority === "idle") shouldScheduleIdle = true;
             else shouldScheduleFrame = true;
+          }
           if (diagnosticsEnabled) enqueueMs += performance.now() - enqueueStartedAt;
         }
         if (firstBypassedTaskIndex !== -1)
@@ -25571,6 +25758,7 @@
     if (!task.id.trim()) throw new Error("DouYinMutationScheduler task id is required");
     const effectiveWakeSelectors = task.wakeSelectors ?? task.mutationSelectors;
     validateMutationSelectors(task.id, effectiveWakeSelectors);
+    if (typeof task.removalSelector === "string") validateMutationSelectors(task.id, [task.removalSelector]);
     tasksById.get(task.id)?.cleanup();
     const group = getOrCreateGroup(task.target, task.config);
     const priority = task.priority ?? DEFAULT_PRIORITY;
@@ -25590,7 +25778,6 @@
       totalErrorCount: 0,
       lastError: void 0,
       lastSuccessfulRun: void 0,
-      backoffUntil: 0,
       pending: false,
       running: false,
       dirty: false,
@@ -26518,8 +26705,8 @@
         "has_login_show",
         JSON.stringify({
           count: 1,
-          lastTime: now - 1e3 * 60 * 60 * 12,
-          firstTime: now - 1e3 * 60 * 60 * 12,
+          lastTime: now - 432e5,
+          firstTime: now - 432e5,
         })
       );
       result.push(() => {
@@ -26773,22 +26960,14 @@
             Object.keys(public_area_common?.individual_strategy_result || {}).length !== 0
           ) {
             if (this.$data.block_lucky_bag) flag = true;
-          } else if (chat_by === "0") {
-          } else if (chat_by === "5") {
-          } else if (chat_by === "11") {
           }
         } else if (method === "WebcastRoomMessage") {
           if (this.$data.block_room_message) flag = true;
           if (biz_scene === "live_recommend") {
-          } else if (payload?.system_top_msg) {
-          }
+          } else payload?.system_top_msg;
         } else if (method === "WebcastFansclubMessage") {
         } else if (method === "WebcastEmojiChatMessage") {
           if (this.$data.block_emoji) flag = true;
-        } else if (method === "WebcastExhibitionChatMessage") {
-        } else if (method === "WebcastScreenChatMessage") {
-        } else if (method === "WebcastLikeMessage") {
-        } else if (method === "WebcastRoomStatsMessage") {
         }
       }
       if (!flag)
@@ -27115,14 +27294,14 @@
               continue;
             if (!Panel.getValue(keyboardConfig.enableKey)) continue;
             if (typeof keyboardConfig.callback === "function") {
-              const result = keyboardConfig.callback({
-                code,
-                otherCodeList,
-                keyboardEvent,
-              });
-              if (result == null) continue;
-              else if (typeof result === "boolean" && result) {
-              }
+              if (
+                keyboardConfig.callback({
+                  code,
+                  otherCodeList,
+                  keyboardEvent,
+                }) == null
+              )
+                continue;
             }
             flag = true;
             break;
@@ -27229,6 +27408,11 @@
       ];
     },
   };
+  var isNavigationHidden = ({ route, settings }) => {
+    const override = settings.get("search-shieldLeftNavigator");
+    if (route.isSearch && (override == 0 || override == 1)) return override == 1;
+    return settings.isEnabled("shieldLeftNavigator");
+  };
   var BlockLeftNavigator = {
     init() {
       douYinFeatureRuntime.registerMany([
@@ -27239,16 +27423,20 @@
           keys: ["shieldLeftNavigator", "search-shieldLeftNavigator"],
           reconcileOnRouteChange: true,
           trackValues: false,
-          isEnabled: ({ route, settings }) => {
-            const mainValue = settings.isEnabled("shieldLeftNavigator");
-            const childValue = settings.get("search-shieldLeftNavigator");
-            if (route.isSearch) {
-              if (childValue == 1) return true;
-              if (childValue == 0) return false;
-            }
-            return mainValue;
-          },
+          isEnabled: isNavigationHidden,
           mount: () => this.shieldLeftNavigator(),
+        }),
+        defineMenuFeature({
+          id: "dy-left-navigator-collapse",
+          scope: "route-family",
+          keys: ["dy-left-navigator-collapse", "shieldLeftNavigator", "search-shieldLeftNavigator", "mobileMode"],
+          matchRoute: isDouYinNonLiveIndexRoute,
+          trackValues: false,
+          isEnabled: (input) =>
+            input.settings.isEnabled("dy-left-navigator-collapse") &&
+            !input.settings.isEnabled("mobileMode") &&
+            !isNavigationHidden(input),
+          mount: () => this.collapseLeftNavigator(),
         }),
         ...[
           ["shieldLeftNavigator-tab-home", () => this.block_tab_home()],
@@ -27277,6 +27465,53 @@
           })
         ),
       ]);
+    },
+    collapseLeftNavigator() {
+      return addStyle(`
+      @media (min-width: 900px) {
+        :root:not(:fullscreen):not(:has(.isCssFullScreen)) {
+          --navigation-width: 72px !important;
+          --navigation-expend-width: 72px !important;
+          & #douyin-navigation [class^="tab-"]:has(> a) {
+            /* 原站左右各留 16px，向两侧各扩 10px，保留 6px 外边距。 */
+            width: 60px !important;
+            margin-inline: -10px !important;
+            height: 54px !important;
+            & > a {
+              width: 100% !important;
+              height: 100% !important;
+              flex-direction: column !important;
+              align-items: center !important;
+              justify-content: center !important;
+              padding: 0 !important;
+              gap: 2px !important;
+              & > :is(div, svg):first-child, & > div:first-child > div {
+                margin: 0 !important;
+                padding: 0 !important;
+                width: 24px !important;
+              }
+              & > div:nth-child(2) {
+                align-self: center !important;
+                margin: 0 !important;
+                line-height: 16px !important;
+              }
+              & > div:nth-child(2) span {
+                font-size: 12px !important;
+                line-height: 16px !important;
+                white-space: nowrap;
+              }
+              /* 原站右侧的附加头像占一列，收缩时避免它挤掉入口文字。 */
+              & > div:nth-child(n+3) { display: none !important; }
+            }
+          }
+          & #douyin-navigation #panel-menu > div:has(> div > a) {
+            max-width: 100%;
+            margin-inline: 0;
+            overflow: auto;
+          }
+        }
+      }
+    `);
     },
     shieldLeftNavigator() {
       log.info("【屏蔽】左侧导航栏");
@@ -27606,8 +27841,7 @@
           if (cleaned || !$semi || !DouYinRouter.isSearch()) return;
           domUtils.remove($semi);
         });
-      } else if (DouYinRouter.isLive()) {
-      }
+      } else DouYinRouter.isLive();
       return result;
     },
     shieldNotifitation() {
@@ -27746,7 +27980,6 @@
       return addBlockCSS(`#douyin-header header div:has(>svg g[clip-path*="aiSearch"])`);
     },
   };
-  var DouYinBlockAdaptation = { init() {} };
   var DouYinBlock = {
     init() {
       douYinFeatureRuntime.batch(() => {
@@ -27754,7 +27987,6 @@
         blockLeftNavigatorOther.init();
         BlockTopNavigator.init();
         BlockSearchFrame.init();
-        DouYinBlockAdaptation.init();
         douYinFeatureRuntime.register(
           defineMenuFeature({
             id: "dy-block-continue-watching-phone-live",
@@ -27774,7 +28006,6 @@
       );
     },
   };
-  var DouYinChannel = { init() {} };
   var block_default$8 =
     '/* 从顶部往下弹出的下载抖音电脑版的drawer提示 */\n#douyin-web-download-guide-container,\n/* 由 DouYin.removeAds() 增量门控打标：壁纸引导 / 消息通知下载客户端 / 客户端登录引导（避免全站裸 div:has 与双重 :has():has()） */\n[data-dy-block-global-banner="true"],\n/* 前往电脑客户端，即享下载视频 */\n[data-e2e="video-share-container"] div:has(>div>div> a[download*="douyin-downloader"]):first-child,\n/* so.douyin.com的广告item */\n.card-item:has(.h5-ad-video-card),\n.card-item:has([data-is-ad="true"]),\n/* 左侧导航栏的下面的下载抖音精选 */\n[data-e2e="douyin-navigation"] div:has(>div:first-child>img[src*="douyin-pc-web"]),\n/* 左上角顶部的 抖音精选 */\n#douyin-navigation > a[href*="/jingxuan"]:empty,\n/* 直播页面 左侧导航栏的下面的下载抖音精选 */\n[data-e2e="douyin-navigation"] div:has(>div:only-child>img[src*="/webcast/douyin_live/media/"]),\n[data-e2e="douyin-navigation"] div:only-child:has(>img[src*="/webcast/douyin_live/media/"]) {\n  display: none !important;\n}\n';
   var DouYinGestureBackHashConfig = { videoCommentDrawer: "videoCommentDrawer" };
@@ -28218,15 +28449,14 @@
         : selectors;
     const hoverGroup = extraOptions?.hoverGroup;
     const result = [];
-    const delayTime = Panel.getDynamicValue(delayTimeKey, Panel.getDefaultValue(delayTimeKey));
-    result.push(delayTime.destory);
-    const hideCSSText = (__delayTime__ = delayTime.value) => {
+    let delayTime = Panel.getValue(delayTimeKey, Panel.getDefaultValue(delayTimeKey));
+    const hideCSSText = () => {
       const importantCSSText = opacityIsImportant ? " !important" : "";
-      if (__delayTime__ === 0)
+      if (delayTime === 0)
         return `
             ${selectors.join(",")}{
                 opacity: 0${importantCSSText};
-                transition: ${__delayTime__ === 0 ? "none !important;" : "opacity .3s linear !important;"}
+                transition: none !important;
 
                 &[${opacityHideAttrName}]{
                     opacity: 0${importantCSSText};
@@ -28258,11 +28488,10 @@
     result.push($style);
     const elementStates = new Map();
     const listenerId = Panel.addValueChangeListener(delayTimeKey, (_key, newValue) => {
-      const normalizedDelay =
-        typeof newValue === "number" && Number.isFinite(newValue) ? Math.max(0, newValue) : (delayTime.value ?? 0);
-      domUtils.html($style, hideCSSText(normalizedDelay));
+      delayTime = typeof newValue === "number" && Number.isFinite(newValue) ? Math.max(0, newValue) : (delayTime ?? 0);
+      domUtils.html($style, hideCSSText());
       [...elementStates.values()].forEach((state) => {
-        state.reschedule(normalizedDelay);
+        state.reschedule(delayTime);
       });
     });
     result.push(() => {
@@ -28405,7 +28634,7 @@
                 clearTimeout(state.timerId);
                 state.timerId = void 0;
                 state.pendingHide = false;
-                if (delayTime.value === 0) $el.setAttribute(opacityShowAttrName, "");
+                if (delayTime === 0) $el.setAttribute(opacityShowAttrName, "");
                 else {
                   $el.removeAttribute(opacityHideAttrName);
                   $el.setAttribute(opacityShowAttrName, "");
@@ -28414,13 +28643,13 @@
               hide(isEnableDelayTime = false, overrideDelayTime) {
                 clearTimeout(state.timerId);
                 state.timerId = void 0;
-                const effectiveDelay = overrideDelayTime ?? delayTime.value ?? 0;
+                const effectiveDelay = overrideDelayTime ?? delayTime ?? 0;
                 if (isEnableDelayTime && effectiveDelay > 0) {
                   state.pendingHide = true;
                   state.timerId = setTimeout(() => {
                     state.timerId = void 0;
                     state.pendingHide = false;
-                    state.hide(false, delayTime.value ?? 0);
+                    state.hide(false, delayTime ?? 0);
                   }, effectiveDelay);
                   return;
                 }
@@ -28439,9 +28668,10 @@
                   return;
                 }
                 if (state.pendingHide) state.hide(nextDelayTime > 0, nextDelayTime);
-                else if (!$el.hasAttribute(opacityShowAttrName))
+                else if (!$el.hasAttribute(opacityShowAttrName)) {
                   if (nextDelayTime <= 0) $el.removeAttribute(opacityHideAttrName);
                   else $el.setAttribute(opacityHideAttrName, "");
+                }
               },
               cleanup() {
                 clearTimeout(state.timerId);
@@ -29968,34 +30198,39 @@
       ];
     },
   };
+  var closeButtonGroups = (route) => ({
+    search: route.isSearch || route.isDiscover,
+    user: route.isUser,
+    video: route.isVideo,
+  });
   var DouYinVideoBlock = {
     init() {
       douYinFeatureRuntime.batch(() => {
-        const subRouteBindings = [
-          ["shieldSearchFloatingBar", () => this.blockSearchFloatingBar()],
-          ["shieldCloseFullScreenButton", () => this.blockCloseFullScreenButton()],
-        ];
-        const bindings = [
-          ["shieldRightExpandCommentButton", () => this.blockRightExpandCommentButton()],
-          ["dy-video-blockShopInfo", () => this.blockShopInfo()],
-          ["dy-video-blockDanmaku", () => this.blockDanmaku()],
-          ["dy-video-blockStartPlayIcon", () => this.blockStartPlayIcon()],
-          ["dy-video-watchAndRemoveFullScreenTip", (signal) => this.watchAndRemoveFullScreenTip(signal)],
-          ["dy-video-blockMessage", () => this.blockMessage()],
-        ];
+        const subRouteFeature = (key, variant, mount) => ({
+          id: `dy-video-block:${key}`,
+          scope: "route-family",
+          settings: [key],
+          matchRoute: isDouYinNonLiveIndexRoute,
+          resolveStateKey: ({ route, settings }) => (settings.isEnabled(key) ? variant(route) : null),
+          mount: ({ route }) => mount(route),
+        });
         douYinFeatureRuntime.registerMany([
-          ...subRouteBindings.map(([key, mountFn]) => ({
-            id: `dy-video-block:${key}`,
-            scope: "route",
-            settings: [key],
-            matchRoute: isDouYinNonLiveIndexRoute,
-            resolveStateKey: ({ route, settings }) => {
-              if (!settings.isEnabled(key)) return null;
-              return getDouYinVideoSubRouteVariant(route);
-            },
-            mount: mountFn,
-          })),
-          ...bindings.map(([key, mountFn]) =>
+          subRouteFeature("shieldSearchFloatingBar", getDouYinVideoSubRouteVariant, (route) =>
+            this.blockSearchFloatingBar(route)
+          ),
+          subRouteFeature(
+            "shieldCloseFullScreenButton",
+            (route) => JSON.stringify(closeButtonGroups(route)),
+            (route) => this.blockCloseFullScreenButton(route)
+          ),
+          ...[
+            ["shieldRightExpandCommentButton", () => this.blockRightExpandCommentButton()],
+            ["dy-video-blockShopInfo", () => this.blockShopInfo()],
+            ["dy-video-blockDanmaku", () => this.blockDanmaku()],
+            ["dy-video-blockStartPlayIcon", () => this.blockStartPlayIcon()],
+            ["dy-video-watchAndRemoveFullScreenTip", (signal) => this.watchAndRemoveFullScreenTip(signal)],
+            ["dy-video-blockMessage", () => this.blockMessage()],
+          ].map(([key, mountFn]) =>
             defineMenuFeature({
               id: `dy-video-block:${key}`,
               scope: "route",
@@ -30028,7 +30263,8 @@
 			}`),
       ];
     },
-    blockSearchFloatingBar() {
+    blockSearchFloatingBar(route = DouYinRouter.getSnapshot()) {
+      const variant = getDouYinVideoSubRouteVariant(route);
       log.info("【屏蔽】搜索悬浮栏");
       const result = [];
       result.push(
@@ -30038,25 +30274,25 @@
           '.douyin-player > div:has([data-e2e="searchbar-input"])'
         )
       );
-      if (DouYinRouter.isSearch() || DouYinRouter.isDiscover())
+      if (variant === "search-discover")
         result.push(
           addBlockCSS('#douyin-right-container > div > div > div > div:has( div> input[data-e2e="searchbar-input"])')
         );
-      else if (DouYinRouter.isUser())
+      else if (variant === "user")
         result.push(
           addBlockCSS('#douyin-right-container > div > div > div > div:has( div> input[data-e2e="searchbar-input"])')
         );
-      else if (DouYinRouter.isVideo())
+      else if (variant === "video")
         result.push(
           addBlockCSS(
             '[data-e2e="video-detail"] .video-detail-container > div > div > div:nth-child(2):has( div> input[data-e2e="searchbar-input"])'
           )
         );
-      else if (DouYinRouter.isNote())
+      else if (variant === "note")
         result.push(
           addBlockCSS('.note-detail-container > div > div:has( > div > div input[data-e2e="searchbar-input"])')
         );
-      else if (DouYinRouter.isJingXuan() || DouYinRouter.isHot())
+      else if (variant === "jingxuan-hot")
         result.push(
           addBlockCSS(
             '#douyin-right-container div:has([data-e2e="modal-video-container"]) div:has(>div>input[data-e2e="searchbar-input"])'
@@ -30064,7 +30300,8 @@
         );
       return result;
     },
-    blockCloseFullScreenButton() {
+    blockCloseFullScreenButton(route = DouYinRouter.getSnapshot()) {
+      const groups = closeButtonGroups(route);
       log.info("【屏蔽】网页全屏关闭按钮");
       const result = [];
       result.push(
@@ -30075,19 +30312,19 @@
           '.basePlayerContainer div:has(>svg path[d="M17.448 17.448a1.886 1.886 0 0 1-2.668 0L9 11.668l-5.78 5.78A1.886 1.886 0 1 1 .552 14.78L6.332 9 .552 3.22A1.886 1.886 0 1 1 3.22.552L9 6.332l5.78-5.78a1.886 1.886 0 1 1 2.668 2.668L11.668 9l5.78 5.78a1.886 1.886 0 0 1 0 2.668z"])'
         )
       );
-      if (DouYinRouter.isSearch() || DouYinRouter.isDiscover())
+      if (groups.search)
         result.push(
           addBlockCSS(
             '#douyin-right-container  div > div:has( > svg > path[d="M17.448 17.448a1.886 1.886 0 0 1-2.668 0L9 11.668l-5.78 5.78A1.886 1.886 0 1 1 .552 14.78L6.332 9 .552 3.22A1.886 1.886 0 1 1 3.22.552L9 6.332l5.78-5.78a1.886 1.886 0 1 1 2.668 2.668L11.668 9l5.78 5.78a1.886 1.886 0 0 1 0 2.668z"])'
           )
         );
-      if (DouYinRouter.isUser())
+      if (groups.user)
         result.push(
           addBlockCSS(
             '#douyin-right-container  div > div > div:has( > svg > path[d="M17.448 17.448a1.886 1.886 0 0 1-2.668 0L9 11.668l-5.78 5.78A1.886 1.886 0 1 1 .552 14.78L6.332 9 .552 3.22A1.886 1.886 0 1 1 3.22.552L9 6.332l5.78-5.78a1.886 1.886 0 1 1 2.668 2.668L11.668 9l5.78 5.78a1.886 1.886 0 0 1 0 2.668z"])'
           )
         );
-      if (DouYinRouter.isVideo())
+      if (groups.video)
         result.push(
           addBlockCSS(
             '#douyin-right-container  div > div > div:has( > svg > path[d="M17.448 17.448a1.886 1.886 0 0 1-2.668 0L9 11.668l-5.78 5.78A1.886 1.886 0 1 1 .552 14.78L6.332 9 .552 3.22A1.886 1.886 0 1 1 3.22.552L9 6.332l5.78-5.78a1.886 1.886 0 1 1 2.668 2.668L11.668 9l5.78 5.78a1.886 1.886 0 0 1 0 2.668z"])'
@@ -30152,6 +30389,44 @@
         '.xgplayer>div:has(path[d="M11.348 18.245l6.883-11.841A1.6 1.6 0 0 0 16.847 4L3.13 4.007c-1.402 0-2.125 1.675-1.165 2.696L6.59 11.62a.1.1 0 0 1 .023.04l1.816 6.23c.394 1.35 2.213 1.572 2.92.355zM3.13 5.508L16.848 5.5c.03 0 .043.007.05.01a.11.11 0 0 1 .036.04.11.11 0 0 1 .016.051c0 .008 0 .022-.016.05l-6.882 11.84a.14.14 0 0 1-.026.035.048.048 0 0 1-.012.008.117.117 0 0 1-.06.007.117.117 0 0 1-.059-.021.046.046 0 0 1-.01-.011.142.142 0 0 1-.016-.04l-1.644-5.64 4.84-3.803c.184-.145.014-.433-.201-.342l-5.669 2.39-4.137-4.399a.141.141 0 0 1-.026-.034.045.045 0 0 1-.004-.014.116.116 0 0 1 .01-.06.116.116 0 0 1 .037-.05.045.045 0 0 1 .013-.005.141.141 0 0 1 .042-.005z"])'
       );
     },
+  };
+  var childBranch = (parent, node) => {
+    const seen = new Set();
+    for (let child = parent.child; child && !seen.has(child); child = child.sibling) {
+      if (child === node || child === node.alternate) return child;
+      seen.add(child);
+    }
+  };
+  var committedFiber = (fiber) => {
+    if (!fiber.alternate) return fiber;
+    let root = fiber;
+    const visited = new Set();
+    while (root.return && typeof root.return === "object") {
+      if (visited.has(root)) return fiber;
+      visited.add(root);
+      const parent = root.return;
+      const other = parent.alternate;
+      if (root.alternate && other) {
+        if (parent.child && parent.child === other.child) {
+          const shared = childBranch(parent, root);
+          if (shared) return shared === root ? fiber : fiber.alternate;
+        } else if (root.alternate.return === parent) {
+          const member = childBranch(parent, root);
+          root = (member ? member === root.alternate : childBranch(other, root) === root) ? other : parent;
+          continue;
+        }
+      }
+      root = parent;
+    }
+    const state = root.stateNode;
+    return root.alternate && state?.current === root.alternate ? fiber.alternate : fiber;
+  };
+  var committedParent = (fiber) => {
+    const parent = fiber.return;
+    if (!parent || typeof parent !== "object") return null;
+    return (parent.child && parent.child === parent.alternate?.child) || fiber.alternate?.return === parent
+      ? committedFiber(parent)
+      : parent;
   };
   var LIVE_RAWDATA_FIELDS = [
     "liveStreamRoomId",
@@ -30320,11 +30595,19 @@
     });
     return finalizeVideoBitRateList(list);
   };
+  var summaryFlags$1 = ["isLive", "isAds", "isPicture", "isMixInfo", "isSeriesInfo", "isProduct"];
+  var observedCount = (value) => (typeof value === "number" && Number.isFinite(value) ? value : void 0);
+  var knownRuleCounts = Symbol("knownRuleCounts");
+  var coldRuleFlags = Symbol("coldRuleFlags");
+  var coldFields = new Set(["desc", "originDesc", "nickname", ...summaryFlags$1]);
+  var isColdRuleField = (field) => coldFields.has(field);
+  var originalCaption = (text) => text.replace(/ #(.+) /g, "").replace(/#(.+)/g, "");
   var populateAwemeFields = (data, awemeInfo, from, showLog, requiredFields) => {
     if (from === "network") {
       const awemeInfoWithNetWork = awemeInfo;
       const authorInfo = awemeInfoWithNetWork?.author;
       const statistics = awemeInfoWithNetWork?.statistics;
+      const inherited = awemeInfoWithNetWork[knownRuleCounts];
       const video = awemeInfoWithNetWork?.video;
       data.awemeId = awemeInfoWithNetWork.aweme_id;
       if (needsField(requiredFields, "nickname")) data.nickname = String(authorInfo?.nickname ?? "");
@@ -30334,7 +30617,7 @@
       if (needDesc || needOriginDesc) {
         const descText = String(awemeInfoWithNetWork.desc ?? "");
         if (needDesc) data.desc = descText;
-        if (needOriginDesc) data.originDesc = descText.replace(/ #(.+) /g, "").replace(/#(.+)/g, "");
+        if (needOriginDesc) data.originDesc = originalCaption(descText);
       }
       if (needsField(requiredFields, "width")) data.width = typeof video?.width === "number" ? video.width : 0;
       if (needsField(requiredFields, "height")) data.height = typeof video?.height === "number" ? video.height : 0;
@@ -30342,10 +30625,14 @@
       if (needsField(requiredFields, "musicAuthor")) data.musicAuthor = awemeInfoWithNetWork?.music?.author;
       if (needsField(requiredFields, "musicDuration")) data.musicDuration = awemeInfoWithNetWork?.music?.duration ?? 0;
       if (needsField(requiredFields, "musicTitle")) data.musicTitle = awemeInfoWithNetWork?.music?.title;
-      if (needsField(requiredFields, "collectCount")) data.collectCount = statistics?.collect_count ?? 0;
-      if (needsField(requiredFields, "commentCount")) data.commentCount = statistics?.comment_count ?? 0;
-      if (needsField(requiredFields, "diggCount")) data.diggCount = statistics?.digg_count ?? 0;
-      if (needsField(requiredFields, "shareCount")) data.shareCount = statistics?.share_count ?? 0;
+      if (needsField(requiredFields, "collectCount"))
+        data.collectCount = observedCount(statistics?.collect_count) ?? inherited?.collectCount ?? 0;
+      if (needsField(requiredFields, "commentCount"))
+        data.commentCount = observedCount(statistics?.comment_count) ?? inherited?.commentCount ?? 0;
+      if (needsField(requiredFields, "diggCount"))
+        data.diggCount = observedCount(statistics?.digg_count) ?? inherited?.diggCount ?? 0;
+      if (needsField(requiredFields, "shareCount"))
+        data.shareCount = observedCount(statistics?.share_count) ?? inherited?.shareCount ?? 0;
       const isPicture = awemeInfoWithNetWork.aweme_type === 68;
       if (needsField(requiredFields, "isPicture")) data.isPicture = isPicture;
       if (needsField(requiredFields, "duration")) data.duration = isPicture ? void 0 : video?.duration;
@@ -30353,12 +30640,13 @@
       if (needsField(requiredFields, "authorEnterpriseVerifyReason"))
         data.authorEnterpriseVerifyReason = authorInfo?.enterprise_verify_reason || "";
       if (needsField(requiredFields, "isFollow")) data.isFollow = Boolean(authorInfo?.follow_status);
-      if (needsField(requiredFields, "createTime"))
+      if (needsField(requiredFields, "createTime")) {
         if (typeof awemeInfoWithNetWork.create_time === "number") {
           let createTime = awemeInfoWithNetWork.create_time;
-          if (createTime > 0 && createTime < 0xe8d4a51000) createTime = createTime * 1e3;
+          if (createTime > 0 && createTime < 1e12) createTime = createTime * 1e3;
           data.createTime = createTime;
         } else data.createTime = void 0;
+      }
       if (needsField(requiredFields, "isAds")) data.isAds = isNetworkAwemeAds(awemeInfoWithNetWork, showLog);
       const needIsLive = needsField(requiredFields, "isLive");
       const needLiveRaw = needsAnyField(requiredFields, LIVE_RAWDATA_FIELDS);
@@ -30473,8 +30761,7 @@
                 utils.isNotNull(coverUrlList[0])
               )
                 cover = coverUrlList[0];
-              const videoBitRateListData = it?.video?.bit_rate;
-              const videoBitRateList = parseNetworkVideoBitRateList(videoBitRateListData, cover);
+              const videoBitRateList = parseNetworkVideoBitRateList(it?.video?.bit_rate, cover);
               pictureList.push({
                 width: it.width,
                 height: it.height,
@@ -30553,9 +30840,7 @@
           data.musicBackUrlList = musicBackUrlList;
         }
       }
-      return;
-    }
-    if (from === "dom") {
+    } else if (from === "dom") {
       const awemeInfoWithDOM = awemeInfo;
       const authorInfo = awemeInfoWithDOM.authorInfo;
       const video = awemeInfoWithDOM?.video;
@@ -30567,7 +30852,7 @@
       if (needDesc || needOriginDesc) {
         const descText = String(awemeInfoWithDOM.desc ?? "");
         if (needDesc) data.desc = descText;
-        if (needOriginDesc) data.originDesc = descText.replace(/ #(.+) /g, "").replace(/#(.+)/g, "");
+        if (needOriginDesc) data.originDesc = originalCaption(descText);
       }
       if (needsField(requiredFields, "width")) data.width = typeof video?.width === "number" ? video.width : 0;
       if (needsField(requiredFields, "height")) data.height = typeof video?.height === "number" ? video.height : 0;
@@ -30586,12 +30871,13 @@
       if (needsField(requiredFields, "authorEnterpriseVerifyReason"))
         data.authorEnterpriseVerifyReason = authorInfo?.enterpriseVerifyReason || "";
       if (needsField(requiredFields, "isFollow")) data.isFollow = Boolean(authorInfo?.followStatus);
-      if (needsField(requiredFields, "createTime"))
+      if (needsField(requiredFields, "createTime")) {
         if (typeof awemeInfoWithDOM.createTime === "number") {
           let createTime = awemeInfoWithDOM.createTime;
-          if (createTime > 0 && createTime < 0xe8d4a51000) createTime = createTime * 1e3;
+          if (createTime > 0 && createTime < 1e12) createTime = createTime * 1e3;
           data.createTime = createTime;
         } else data.createTime = void 0;
+      }
       if (needsField(requiredFields, "isAds")) data.isAds = isDomAwemeAds(awemeInfoWithDOM, showLog);
       const needIsLive = needsField(requiredFields, "isLive");
       const needLiveRaw = needsAnyField(requiredFields, LIVE_RAWDATA_FIELDS);
@@ -30703,8 +30989,7 @@
                 utils.isNotNull(coverUrlList[0])
               )
                 cover = coverUrlList[0];
-              const videoBitRateListData = it?.video?.bitRateList;
-              const videoBitRateList = parseDomVideoBitRateList(videoBitRateListData, cover);
+              const videoBitRateList = parseDomVideoBitRateList(it?.video?.bitRateList, cover);
               pictureList.push({
                 width: it.width,
                 height: it.height,
@@ -30777,9 +31062,11 @@
           data.musicBackUrlList = musicBackUrlList;
         }
       }
-      return;
+    } else throw new Error("from参数错误");
+    const flags = awemeInfo[coldRuleFlags];
+    if (flags) {
+      for (const field of summaryFlags$1) if (needsField(requiredFields, field)) data[field] = flags[field];
     }
-    throw new Error("from参数错误");
   };
   var AwemeInfoTransformer = class {
     getTemplateData() {
@@ -30846,26 +31133,30 @@
       return data;
     }
   };
-  var cloneAndOptionallyFreeze = (input, freeze, maxDepth = 10) => {
+  var awaitUpstream = async (upstream, callbacks) => {
+    await upstream;
+    return callbacks.resume?.();
+  };
+  var finishResponse = (result, callbacks) => result.finally(() => callbacks.finish?.());
+  var cloneAndOptionallyFreeze = (input, freeze) => {
     const seen = new WeakMap();
-    const visit = (value, depth) => {
+    const visit = (value) => {
       if (value === null || value === void 0 || typeof value !== "object") return value;
-      if (depth >= maxDepth) return value;
       const obj = value;
       if (seen.has(obj)) return seen.get(obj);
       if (value instanceof Date) return new Date(value.getTime());
       if (Array.isArray(value)) {
         const cloned = new Array(value.length);
         seen.set(obj, cloned);
-        for (let index = 0; index < value.length; index++) cloned[index] = visit(value[index], depth + 1);
+        for (let index = 0; index < value.length; index++) cloned[index] = visit(value[index]);
         return freeze ? Object.freeze(cloned) : cloned;
       }
       const out = {};
       seen.set(obj, out);
-      for (const key of Object.keys(value)) out[key] = visit(value[key], depth + 1);
+      for (const key of Object.keys(value)) out[key] = visit(value[key]);
       return freeze ? Object.freeze(out) : out;
     };
-    return visit(input, 0);
+    return visit(input);
   };
   var cloneConversionReadView = (conversion, deepFreeze) => {
     const cloned = cloneAndOptionallyFreeze(conversion, deepFreeze);
@@ -30877,20 +31168,120 @@
     }
     return cloned;
   };
-  var extractStatsProjection = (rawAweme, fullConversion) => {
-    const statistics = rawAweme?.statistics;
+  var projectedCounts = ["collectCount", "commentCount", "diggCount", "shareCount"];
+  var isProjectedCount = (key) => projectedCounts.some((field) => field === key);
+  var countNames = {
+    collectCount: "collect_count",
+    commentCount: "comment_count",
+    diggCount: "digg_count",
+    shareCount: "share_count",
+  };
+  var countKeys = new Set(Object.values(countNames));
+  var flagSources = {
+    isLive: ["cell_room"],
+    isAds: ["is_ads", "raw_ad_data", "web_raw_data"],
+    isPicture: ["aweme_type"],
+    isMixInfo: ["mix_info"],
+    isSeriesInfo: ["series_info"],
+    isProduct: ["entertainment_product_info"],
+  };
+  var summaryFlags = Object.keys(flagSources);
+  var retainedKeys = new Set(["aweme_id", "desc", "aweme_type", "author", "statistics"]);
+  var hasUnretainedStats = (keys) => {
+    for (const key of keys) if (!countKeys.has(key)) return true;
+    return false;
+  };
+  var invalidCount = (value) => value != null && observedCount(value) === void 0;
+  var rawStatValue = (key, value) => (countKeys.has(key) && !invalidCount(value) ? void 0 : value);
+  var needsInheritedCounts = (stats) =>
+    projectedCounts.some((field) => {
+      const key = countNames[field];
+      return Object.hasOwn(stats, key) && observedCount(stats[key]) === void 0;
+    });
+  function observedCountKeys(raw, matches, previous, patch, preserve) {
+    const stats = raw.statistics;
+    if (!stats) return;
+    let keys;
+    for (const key of countKeys)
+      if (
+        preserve?.has(key) || (patch && !Object.hasOwn(stats, key))
+          ? previous?.includes(key)
+          : matches(Reflect.get(stats, key))
+      )
+        (keys ??= []).push(key);
+    if (keys) return Object.freeze(keys);
+  }
+  var isStatsUpdate = (raw) =>
+    raw.statistics != null && Object.keys(raw).every((key) => key === "aweme_id" || key === "statistics");
+  var mergeStatsUpdate = (base, update) => ({
+    ...base,
+    statistics: {
+      ...base.statistics,
+      ...update.statistics,
+    },
+  });
+  var retainNewerStats = (raw, newer, current) => {
+    const stats = Object.fromEntries([
+      ...Object.entries(raw.statistics ?? {}).filter(([key]) => !newer.has(key)),
+      ...Object.entries(current?.statistics ?? {}).filter(([key]) => newer.has(key)),
+    ]);
     return {
-      collectCount: statistics?.collect_count ?? fullConversion?.collectCount ?? 0,
-      commentCount: statistics?.comment_count ?? fullConversion?.commentCount ?? 0,
-      diggCount: statistics?.digg_count ?? fullConversion?.diggCount ?? 0,
-      shareCount: statistics?.share_count ?? fullConversion?.shareCount ?? 0,
+      ...raw,
+      statistics: stats,
     };
   };
+  var extractStatsProjection = (rawAweme, previous) => {
+    const stats = rawAweme?.statistics;
+    return {
+      collectCount: observedCount(stats?.collect_count) ?? previous?.collectCount,
+      commentCount: observedCount(stats?.comment_count) ?? previous?.commentCount,
+      diggCount: observedCount(stats?.digg_count) ?? previous?.diggCount,
+      shareCount: observedCount(stats?.share_count) ?? previous?.shareCount,
+    };
+  };
+  var withKnownStats = (raw, known) => {
+    if (!known || raw.statistics === null) return raw;
+    const stats = raw.statistics;
+    const patch = {};
+    if (stats?.collect_count === void 0 && known.collectCount != null) patch.collect_count = known.collectCount;
+    if (stats?.comment_count === void 0 && known.commentCount != null) patch.comment_count = known.commentCount;
+    if (stats?.digg_count === void 0 && known.diggCount != null) patch.digg_count = known.diggCount;
+    if (stats?.share_count === void 0 && known.shareCount != null) patch.share_count = known.shareCount;
+    if (!Object.keys(patch).length) return raw;
+    return {
+      ...raw,
+      statistics: {
+        ...stats,
+        ...patch,
+      },
+    };
+  };
+  function coldNetworkFields(summary, snapshot) {
+    const raw = {
+      aweme_id: summary.awemeId,
+      ...(summary.desc !== void 0 && { desc: summary.desc }),
+      ...(snapshot.author !== void 0 && {
+        author: snapshot.author === null ? null : summary.nickname !== void 0 ? { nickname: summary.nickname } : {},
+      }),
+      ...(snapshot.statistics !== void 0 && {
+        statistics:
+          snapshot.statistics === null
+            ? null
+            : Object.fromEntries((snapshot.nullCounts ?? []).map((key) => [key, null])),
+      }),
+      ...(snapshot.awemeType !== void 0 && { aweme_type: snapshot.awemeType }),
+    };
+    const { statistics } = withKnownStats(raw, summary.statsProjection);
+    return {
+      ...raw,
+      ...(statistics && { statistics }),
+    };
+  }
   var extractColdRecord = (awemeId, rawAweme, statsProjection, fullConversion) => ({
     awemeId,
     statsProjection,
-    nickname: fullConversion?.nickname ?? rawAweme?.author?.nickname,
-    desc: fullConversion?.desc ?? rawAweme?.desc,
+    nickname: rawAweme?.author?.nickname,
+    desc: rawAweme?.desc,
     isLive: fullConversion?.isLive ?? (typeof rawAweme?.cell_room === "object" && rawAweme.cell_room != null),
     isAds: fullConversion?.isAds ?? isNetworkAwemeAds(rawAweme),
     isPicture: fullConversion?.isPicture ?? rawAweme?.aweme_type === 68,
@@ -30910,14 +31301,252 @@
       (typeof rawAweme?.entertainment_product_info?.buy_schema === "string" ||
         typeof rawAweme?.entertainment_product_info?.buy_panel_schema === "string"),
   });
+  function createSnapshot(input, patch, previous, locked, arrival, scope) {
+    const discardedContent =
+      hasUnretainedStats(Object.keys(input.statistics ?? {})) ||
+      (!!locked && !patch && hasUnretainedStats(locked.fields)) ||
+      (patch
+        ? !!previous?.discardedContent
+        : Object.keys(input).some((key) => !retainedKeys.has(key)) ||
+          Object.keys(input.author ?? {}).some((key) => key !== "nickname"));
+    const invalidCounts = observedCountKeys(input, invalidCount, previous?.invalidCounts, patch, locked?.rawOnlyFields);
+    return Object.freeze({
+      arrival: locked && previous ? previous.arrival : arrival,
+      scope: locked && previous ? previous.scope : scope,
+      observedFlags:
+        patch && previous
+          ? previous.observedFlags
+          : Object.freeze(summaryFlags.filter((field) => flagSources[field].some((key) => Object.hasOwn(input, key)))),
+      nullCounts: observedCountKeys(
+        input,
+        (value) => value === null,
+        previous?.nullCounts,
+        patch,
+        locked?.rawOnlyFields
+      ),
+      awemeType: patch ? previous?.awemeType : input.aweme_type,
+      author: patch ? previous?.author : input.author == null ? input.author : "present",
+      statistics: input.statistics == null ? input.statistics : "present",
+      invalidCounts,
+      discardedContent,
+      incompleteRaw: discardedContent || !!invalidCounts,
+    });
+  }
   var AwemeStore = class {
     hotCache = new Map();
     coldCache = new Map();
     pinnedAwemeIds = new Set();
+    resolvePins;
     transformer;
     recordSeq = 0;
+    responseSeq = 0;
+    pending = new Set();
+    waiting = new Map();
+    waitingConflicts = 0;
+    endWait(response) {
+      if (!this.waiting.delete(response)) return false;
+      response.callbacks.resume = void 0;
+      this.waitingConflicts -= response.superseded.size;
+      return true;
+    }
+    trimWaiting() {
+      while (this.waiting.size) {
+        const [oldest, limit] = this.waiting.entries().next().value;
+        if (this.waitingConflicts <= limit && this.waiting.size <= limit) return;
+        this.endWait(oldest);
+        oldest.detach();
+        DouYinPerformance.increment("aweme.store.upstreamExpired", 1, { limit });
+      }
+    }
+    waitForUpstream(response, upstream, limit, resume) {
+      if (this.pending.has(response)) {
+        response.callbacks.resume = () => {
+          this.endWait(response);
+          this.trimWaiting();
+          return resume();
+        };
+        this.waiting.set(response, limit);
+        this.waitingConflicts += response.superseded.size;
+        this.trimWaiting();
+      }
+      return awaitUpstream(upstream, response.callbacks);
+    }
+    isResponseActive(response) {
+      return this.pending.has(response);
+    }
+    processResponse(run, lifetime) {
+      const detach = () => {
+        lifetime.removeEventListener("abort", detach);
+        if (this.pending.delete(response)) {
+          response.callbacks.finish = void 0;
+          if (this.endWait(response)) this.trimWaiting();
+          response.superseded.clear();
+          response.stats.clear();
+          response.changedStats.clear();
+          response.relevantIds = void 0;
+        }
+      };
+      const response = {
+        order: ++this.responseSeq,
+        detach,
+        callbacks: {},
+        superseded: new Map(),
+        stats: new Map(),
+        changedStats: new Set(),
+      };
+      if (!lifetime.aborted) {
+        response.callbacks.finish = detach;
+        this.pending.add(response);
+        lifetime.addEventListener("abort", detach, { once: true });
+      }
+      let result = void 0;
+      try {
+        result = run(response);
+      } finally {
+        if (!result) detach();
+      }
+      if (result) return finishResponse(result, response.callbacks);
+    }
+    getHotSnapshot(awemeId) {
+      return this.hotCache.get(awemeId)?.snapshot;
+    }
+    getSnapshot(awemeId) {
+      return this.getHotSnapshot(awemeId) ?? this.coldCache.get(awemeId)?.snapshot;
+    }
     constructor(transformer = new AwemeInfoTransformer()) {
       this.transformer = transformer;
+    }
+    getRuleInput(raw, response) {
+      const id = raw.aweme_id;
+      if (!id) return raw;
+      const staged = response.stats.get(id);
+      const effective = extractStatsProjection(
+        raw,
+        staged?.latest ?? this.coldCache.get(id)?.statsProjection ?? this.hotCache.get(id)?.statsProjection
+      );
+      let view = raw;
+      const patch = isStatsUpdate(raw);
+      if (patch) {
+        const base = staged?.view ?? this.hotCache.get(id)?.rawAweme;
+        if (base) view = mergeStatsUpdate(staged ? base : cloneAndOptionallyFreeze(base, false), raw);
+        else {
+          const summary = this.getColdRecord(id);
+          const snapshot = this.coldCache.get(id)?.snapshot;
+          if (summary && snapshot)
+            view = {
+              ...mergeStatsUpdate(coldNetworkFields(summary, snapshot), raw),
+              [coldRuleFlags]: summary,
+            };
+        }
+      }
+      if (staged) {
+        if (!patch) staged.usingStoredContent = false;
+        staged.local = extractStatsProjection(raw, staged.local);
+        staged.latest = effective;
+        staged.view = view;
+      } else
+        response.stats.set(id, {
+          initialNulls: this.getSnapshot(id)?.nullCounts,
+          local: extractStatsProjection(raw),
+          inheritedReads: new Set(),
+          initial: effective,
+          latest: effective,
+          view,
+          contentChanged: false,
+          usingStoredContent: patch,
+        });
+      if (patch) {
+        const input = response.stats.get(id);
+        if (input.usingStoredContent && !input.inheritedReads.has("*"))
+          for (const key of Object.keys(raw.statistics)) {
+            (input.localRawKeys ??= new Set()).add(key);
+            input.rawBeforeChange?.delete(key);
+          }
+      }
+      const input = withKnownStats(view, effective);
+      if (input.statistics === null || (input.statistics && needsInheritedCounts(input.statistics)))
+        return {
+          ...input,
+          [knownRuleCounts]: effective,
+        };
+      return input;
+    }
+    recordRuleReads(response, id, reads) {
+      const input = response.stats.get(id);
+      if (!input) return;
+      const inherited = input.inheritedReads;
+      if (!reads.size || reads.has("*")) {
+        if (input.usingStoredContent) inherited.add("*");
+        for (const key of projectedCounts)
+          if (input.local[key] == null) {
+            inherited.add(key);
+            const rawKey = countNames[key];
+            if (input.usingStoredContent && !input.localRawKeys?.has(rawKey)) inherited.add(rawKey);
+          }
+      } else
+        for (const field of reads)
+          if (isProjectedCount(field) ? input.local[field] == null : input.usingStoredContent && field !== "awemeId")
+            inherited.add(field);
+      this.checkRuleReads(response, id);
+    }
+    checkRuleReads(response, id, current = this.coldCache.get(id) ?? this.hotCache.get(id)) {
+      const input = response.stats.get(id);
+      for (const field of input.inheritedReads)
+        if (
+          countKeys.has(field)
+            ? current && !!input.initialNulls?.includes(field) !== !!current.snapshot.nullCounts?.includes(field)
+            : isProjectedCount(field)
+              ? (input.lost === "both" && input.initial[field] != null) ||
+                (current && current.statsProjection[field] !== input.initial[field])
+              : input.contentChanged ||
+                input.lost === "both" ||
+                (input.lost === "hot" && !isColdRuleField(field)) ||
+                (field === "*" && input.rawBeforeChange?.size)
+        ) {
+          response.changedStats.add(id);
+          return;
+        }
+      response.changedStats.delete(id);
+    }
+    noteWrite(id, source, stats, written, rawPatch, replacesContent, snapshot) {
+      for (const pending of this.pending) {
+        if (source === pending || (pending.relevantIds && !pending.relevantIds.has(id))) continue;
+        if (!source || source.order > pending.order) {
+          const locked = pending.superseded.get(id);
+          if (locked !== null) {
+            if (!locked && this.waiting.has(pending)) this.waitingConflicts++;
+            const newer = locked ?? {
+              content: false,
+              fields: new Set(),
+            };
+            newer.content ||= replacesContent;
+            for (const [key, value] of Object.entries(written ?? {}))
+              if (countKeys.has(key) && observedCount(value) === void 0) (newer.rawOnlyFields ??= new Set()).add(key);
+              else newer.fields.add(key);
+            pending.superseded.set(id, newer);
+          }
+        }
+        const input = pending.stats.get(id);
+        if (!input) continue;
+        input.contentChanged ||= replacesContent;
+        if (rawPatch) {
+          const previous = this.hotCache.get(id)?.rawAweme.statistics;
+          for (const [key, value] of Object.entries(rawPatch)) {
+            if (input.localRawKeys?.has(key)) continue;
+            const before = rawStatValue(key, previous?.[key]);
+            const after = rawStatValue(key, value);
+            if (Object.is(before, after)) continue;
+            const changes = (input.rawBeforeChange ??= new Map());
+            if (!changes.has(key)) changes.set(key, before);
+            else if (Object.is(changes.get(key), after)) changes.delete(key);
+          }
+        }
+        this.checkRuleReads(pending, id, {
+          statsProjection: stats,
+          snapshot,
+        });
+      }
+      if (this.waiting.size) this.trimWaiting();
     }
     touchHotRecord(awemeId, record) {
       this.hotCache.delete(awemeId);
@@ -30931,28 +31560,106 @@
       const awemeId =
         options?.awemeId ?? rawAweme?.aweme_id ?? options?.fullConversion?.awemeId ?? options?.projection?.awemeId;
       if (typeof awemeId !== "string" || !awemeId) return false;
-      const fullConversion = options?.fullConversion ?? (options?.isFullProjection ? options.projection : void 0);
-      const statsProjection = extractStatsProjection(rawAweme, fullConversion);
-      if ((options?.recordMode ?? "hot") === "hot") {
-        if (this.hotCache.has(awemeId)) this.hotCache.delete(awemeId);
-        this.hotCache.set(awemeId, {
-          awemeId,
-          rawAweme,
-          statsProjection,
-          fullConversion,
-          seq: ++this.recordSeq,
+      const existingHot = this.hotCache.get(awemeId);
+      const existingCold = this.coldCache.get(awemeId);
+      const response = options?.response;
+      if (response && !this.pending.has(response)) return false;
+      const locked = response?.superseded.get(awemeId);
+      if (locked === null || (locked && !existingHot && !existingCold)) return false;
+      const patch = isStatsUpdate(rawAweme) || Boolean(locked?.content);
+      let input = rawAweme;
+      let projectionOnly = !!locked?.content;
+      if (locked && patch) {
+        const fields = Object.entries(rawAweme.statistics ?? {}).filter(
+          ([key, value]) =>
+            !locked.fields.has(key) && (!locked.content || (observedCount(value) !== void 0 && countKeys.has(key)))
+        );
+        if (!fields.length) return false;
+        projectionOnly ||= fields.every(([key, value]) => {
+          if (locked.rawOnlyFields?.has(key)) return true;
+          if (existingHot) {
+            const raw = existingHot.rawAweme.statistics;
+            return raw != null && Object.hasOwn(raw, key) && Object.is(Reflect.get(raw, key), value);
+          }
+          const previous = existingCold.snapshot;
+          if (!countKeys.has(key)) return previous.discardedContent;
+          return (
+            !!previous.nullCounts?.includes(key) === (value === null) &&
+            !!previous.invalidCounts?.includes(key) === invalidCount(value)
+          );
         });
-      } else {
-        const existingHot = this.hotCache.get(awemeId);
+        input = {
+          aweme_id: awemeId,
+          statistics: Object.fromEntries(fields),
+        };
+      } else if (locked) input = retainNewerStats(rawAweme, locked.fields, existingHot?.rawAweme);
+      const previousSnapshot = existingHot?.snapshot ?? existingCold?.snapshot;
+      const written = input.statistics;
+      const previousStats = existingCold?.statsProjection ?? existingHot?.statsProjection;
+      const statsProjection = extractStatsProjection(input, previousStats);
+      if (!projectionOnly && locked?.rawOnlyFields)
+        input = retainNewerStats(input, locked.rawOnlyFields, existingHot?.rawAweme);
+      const snapshot =
+        projectionOnly && previousSnapshot
+          ? projectedCounts.every((key) => previousStats?.[key] === statsProjection[key])
+            ? previousSnapshot
+            : Object.freeze({ ...previousSnapshot })
+          : createSnapshot(
+              input,
+              patch,
+              previousSnapshot,
+              locked,
+              response?.order ?? ++this.responseSeq,
+              options?.scope
+            );
+      const recordMode = locked ? "cold" : (options?.recordMode ?? "hot");
+      const rawPatch =
+        patch && !projectionOnly && (existingHot || (!existingCold && recordMode === "hot"))
+          ? input.statistics
+          : void 0;
+      this.noteWrite(awemeId, response, statsProjection, written, rawPatch, !patch, snapshot);
+      if ((existingCold || existingHot) && patch) {
         if (existingHot) {
+          existingHot.snapshot = snapshot;
           existingHot.statsProjection = statsProjection;
-          existingHot.rawAweme = rawAweme;
-          existingHot.fullConversion = fullConversion;
+          if (rawPatch)
+            existingHot.rawAweme = mergeStatsUpdate(existingHot.rawAweme, cloneAndOptionallyFreeze(input, false));
+          if (recordMode === "hot") {
+            existingHot.seq = ++this.recordSeq;
+            this.touchHotRecord(awemeId, existingHot);
+          }
         }
+        if (existingCold) {
+          existingCold.snapshot = snapshot;
+          existingCold.statsProjection = statsProjection;
+          if (!locked) this.touchColdRecord(awemeId, existingCold);
+        }
+        return !locked;
       }
-      if (this.coldCache.has(awemeId)) this.coldCache.delete(awemeId);
-      this.coldCache.set(awemeId, extractColdRecord(awemeId, rawAweme, statsProjection, fullConversion));
-      return true;
+      const fullConversion = locked
+        ? void 0
+        : (options?.fullConversion ?? (options?.isFullProjection ? options.projection : void 0));
+      if (recordMode === "hot" || existingHot) {
+        const record = {
+          snapshot,
+          awemeId,
+          rawAweme: cloneAndOptionallyFreeze(input, false),
+          statsProjection,
+          fullConversion: fullConversion && cloneAndOptionallyFreeze(fullConversion, false),
+          seq: recordMode === "cold" && existingHot ? existingHot.seq : ++this.recordSeq,
+        };
+        if (recordMode === "hot") this.hotCache.delete(awemeId);
+        this.hotCache.set(awemeId, record);
+      }
+      if (!locked && existingCold) this.coldCache.delete(awemeId);
+      if (!locked || existingCold) {
+        const summary = extractColdRecord(awemeId, input, statsProjection, patch ? void 0 : fullConversion);
+        this.coldCache.set(awemeId, {
+          ...summary,
+          snapshot,
+        });
+      }
+      return !locked;
     }
     touch(awemeId) {
       let touched = false;
@@ -30979,41 +31686,65 @@
     }
     setPinnedIds(awemeIds) {
       this.pinnedAwemeIds.clear();
+      this.resolvePins = typeof awemeIds === "function" ? awemeIds : void 0;
+      if (typeof awemeIds === "function") return;
       for (const awemeId of awemeIds)
         if (typeof awemeId === "string" && awemeId) {
           this.pinnedAwemeIds.add(awemeId);
           this.touch(awemeId);
         }
     }
+    resumePlayerPins(resolve) {
+      this.resolvePins ??= resolve;
+    }
     isPinned(awemeId) {
-      return this.pinnedAwemeIds.has(awemeId);
+      return this.pinnedAwemeIds.has(awemeId) || Boolean(this.resolvePins?.().has(awemeId));
     }
     getPinnedIds() {
-      return Array.from(this.pinnedAwemeIds);
+      return Array.from(new Set([...this.pinnedAwemeIds, ...(this.resolvePins?.() ?? [])]));
+    }
+    invalidateEvicted(id, lastCopy = true) {
+      for (const pending of this.pending) {
+        if (lastCopy && pending.superseded.has(id)) pending.superseded.set(id, null);
+        const input = pending.stats.get(id);
+        if (!input) continue;
+        if (lastCopy) input.lost = "both";
+        else input.lost ??= "hot";
+        this.checkRuleReads(pending, id);
+      }
     }
     trim(coldMaxLength = 500, hotMaxLength = 64) {
       const normalizedColdMax = Math.max(0, coldMaxLength);
       const normalizedHotMax = Math.max(0, Math.min(hotMaxLength, normalizedColdMax));
       const startedAt = DouYinPerformance.isEnabled() ? performance.now() : void 0;
+      const active =
+        (normalizedHotMax > 0 && this.hotSize > normalizedHotMax) ||
+        (normalizedColdMax > 0 && this.coldSize > normalizedColdMax)
+          ? this.resolvePins?.()
+          : void 0;
       let hotRemoved = 0;
       if (normalizedHotMax === 0) {
+        for (const key of this.hotCache.keys()) this.invalidateEvicted(key, !this.coldCache.has(key));
         hotRemoved = this.hotCache.size;
         this.hotCache.clear();
       } else if (this.hotCache.size > normalizedHotMax)
         for (const key of this.hotCache.keys()) {
           if (this.hotCache.size <= normalizedHotMax) break;
-          if (this.pinnedAwemeIds.has(key)) continue;
+          if (this.pinnedAwemeIds.has(key) || active?.has(key)) continue;
+          this.invalidateEvicted(key, !this.coldCache.has(key));
           this.hotCache.delete(key);
           hotRemoved++;
         }
       let coldRemoved = 0;
       if (normalizedColdMax === 0) {
+        for (const key of this.coldCache.keys()) if (!this.hotCache.has(key)) this.invalidateEvicted(key);
         coldRemoved = this.coldCache.size;
         this.coldCache.clear();
       } else if (this.coldCache.size > normalizedColdMax)
         for (const key of this.coldCache.keys()) {
           if (this.coldCache.size <= normalizedColdMax) break;
-          if (this.pinnedAwemeIds.has(key)) continue;
+          if (this.pinnedAwemeIds.has(key) || active?.has(key)) continue;
+          if (!this.hotCache.has(key)) this.invalidateEvicted(key);
           this.coldCache.delete(key);
           coldRemoved++;
         }
@@ -31025,7 +31756,7 @@
           coldRemoved,
           hotRemaining: this.hotCache.size,
           coldRemaining: this.coldCache.size,
-          pinnedCount: this.pinnedAwemeIds.size,
+          pinnedCount: active ? new Set([...this.pinnedAwemeIds, ...active]).size : this.pinnedAwemeIds.size,
         });
       return {
         hotRemoved,
@@ -31039,6 +31770,7 @@
       return this.hotCache.has(awemeId);
     }
     delete(awemeId) {
+      this.invalidateEvicted(awemeId);
       const deletedHot = this.hotCache.delete(awemeId);
       const deletedCold = this.coldCache.delete(awemeId);
       this.pinnedAwemeIds.delete(awemeId);
@@ -31078,8 +31810,9 @@
       const cold = this.coldCache.get(awemeId);
       if (!cold) return;
       if (options?.touch) this.touchColdRecord(awemeId, cold);
+      const { snapshot, ...summary } = cold;
       return Object.freeze({
-        ...cold,
+        ...summary,
         statsProjection: Object.freeze({ ...cold.statsProjection }),
       });
     }
@@ -31109,7 +31842,13 @@
     ensureFullConversionInternal(hot) {
       if (!hot.fullConversion)
         hot.fullConversion = this.transformer.parseAwemeInfoDictData(hot.rawAweme, "network", false);
-      return hot.fullConversion;
+      const { collectCount, commentCount, diggCount, shareCount } = hot.statsProjection;
+      const info = hot.fullConversion;
+      info.collectCount = collectCount ?? info.collectCount;
+      info.commentCount = commentCount ?? info.commentCount;
+      info.diggCount = diggCount ?? info.diggCount;
+      info.shareCount = shareCount ?? info.shareCount;
+      return info;
     }
     getFullConversionInfo(awemeId, options) {
       const hot = this.hotCache.get(awemeId);
@@ -31130,6 +31869,11 @@
       const pictureList = cloneAndOptionallyFreeze(conversion.pictureList ?? [], freezeDeep);
       const musicBackUrlList = [...(conversion.musicBackUrlList ?? [])];
       return Object.freeze({
+        awemeId,
+        uid: conversion.uid,
+        nickname: conversion.nickname,
+        desc: conversion.desc,
+        originDesc: conversion.originDesc,
         videoBitRateList: Object.freeze(videoBitRateList),
         pictureList: Object.freeze(pictureList),
         musicUrl: conversion.musicUrl,
@@ -31147,22 +31891,21 @@
       const hot = this.hotCache.get(awemeId);
       if (!hot) return;
       const transformAwemeInfo = this.getFullConversionInfo(awemeId, options);
-      const awemeInfo = cloneAndOptionallyFreeze(hot.rawAweme, Boolean(false));
+      const awemeInfo = cloneAndOptionallyFreeze(withKnownStats(hot.rawAweme, hot.statsProjection), Boolean(false));
       return Object.freeze({
         awemeInfo,
         transformAwemeInfo,
       });
     }
     getLegacyView(awemeId, options) {
-      const hot = this.hotCache.get(awemeId);
-      if (!hot) return;
-      const transformAwemeInfo = this.getFullConversionInfo(awemeId, options);
-      const awemeInfo = cloneAndOptionallyFreeze(hot.rawAweme, Boolean(false));
-      return Object.freeze({
-        awemeInfo,
-        transformAwemeInfo,
-        index: hot.seq,
-      });
+      const entry = this.getHotEntry(awemeId, options);
+      return (
+        entry &&
+        Object.freeze({
+          ...entry,
+          index: this.hotCache.get(awemeId).seq,
+        })
+      );
     }
     get hotSize() {
       return this.hotCache.size;
@@ -31171,9 +31914,10 @@
       return this.coldCache.size;
     }
     clearAll() {
+      for (const response of this.pending) response.detach();
       this.hotCache.clear();
       this.coldCache.clear();
-      this.pinnedAwemeIds.clear();
+      this.setPinnedIds([]);
       this.recordSeq = 0;
     }
     clear() {
@@ -31235,16 +31979,22 @@
   });
   var douYinAwemeStore = new AwemeStore();
   DouYinPerformance.registerBenchmarkReset("awemeStore", () => {
-    douYinAwemeStore.clear();
+    douYinAwemeStore.clearAll();
   });
   var PLAYER_ROOT_SELECTOR = ".basePlayerContainer, .xgplayer, .douyin-player";
   var ACTIVE_FEED_VIDEO_SELECTOR = '[data-e2e="feed-active-video"]';
-  var PLAYER_CONTROLS_SELECTOR = "xg-right-grid, .douyin-player-controls-right, xg-controls, .douyin-player-controls";
-  var findFiberPropWithOwner = (startFiber, propName) => {
+  var PLAYER_RIGHT_GRID_SELECTOR = "xg-right-grid, .douyin-player-controls-right";
+  var PLAYER_CONTROLS_SELECTOR = `${PLAYER_RIGHT_GRID_SELECTOR}, xg-controls, .douyin-player-controls`;
+  var outsidePlayerFiber = (live) => {
+    const outer = live?.parentElement?.closest(PLAYER_ROOT_SELECTOR);
+    return outer && utils.getReactInstance(outer)?.reactFiber;
+  };
+  var findFiberPropWithOwner = (startFiber, propName, outside) => {
     let cursor = startFiber;
     let depth = 0;
     const visited = new Set();
     while (cursor && typeof cursor === "object" && !visited.has(cursor)) {
+      if (outside && (cursor === outside || cursor === outside.alternate)) break;
       visited.add(cursor);
       if (typeof cursor.memoizedProps === "object" && cursor.memoizedProps != null) {
         const value = cursor.memoizedProps[propName];
@@ -31255,7 +32005,7 @@
             chainDepth: depth,
           };
       }
-      cursor = typeof cursor.return === "object" && cursor.return != null ? cursor.return : null;
+      cursor = committedParent(cursor);
       depth++;
     }
     return null;
@@ -31263,16 +32013,17 @@
   var extractAwemeInfoWithMeta = ($element) => {
     if (!$element) return null;
     const $basePlayerContainer = $element.closest(".basePlayerContainer");
+    const live = $element.closest('[data-e2e="feed-live"]');
     const candidateSources = [];
     const seenFibers = new Set();
     const addCandidate = (el) => {
-      if (!el) return;
+      if (!el || (live && el !== live && !live.contains(el))) return;
       const fiber = utils.getReactInstance(el)?.reactFiber;
       if (fiber && !seenFibers.has(fiber)) {
         seenFibers.add(fiber);
         candidateSources.push({
           element: el,
-          fiber,
+          fiber: committedFiber(fiber),
         });
       }
     };
@@ -31280,28 +32031,18 @@
     addCandidate($element.parentElement);
     addCandidate($basePlayerContainer);
     if (!candidateSources.length) return null;
-    for (let index = 0; index < candidateSources.length; index++) {
-      const source = candidateSources[index];
-      const found = findFiberPropWithOwner(source.fiber, "awemeInfo");
-      if (found)
-        return {
-          ...found,
-          propName: "awemeInfo",
-          sourceElement: source.element,
-          sourceFiber: source.fiber,
-        };
-    }
-    for (let index = 0; index < candidateSources.length; index++) {
-      const source = candidateSources[index];
-      const found = findFiberPropWithOwner(source.fiber, "originData");
-      if (found)
-        return {
-          ...found,
-          propName: "originData",
-          sourceElement: source.element,
-          sourceFiber: source.fiber,
-        };
-    }
+    const outside = outsidePlayerFiber(live);
+    for (const propName of ["awemeInfo", "originData"])
+      for (const source of candidateSources) {
+        const found = findFiberPropWithOwner(source.fiber, propName, outside);
+        if (found)
+          return {
+            ...found,
+            propName,
+            sourceElement: source.element,
+            sourceFiber: source.fiber,
+          };
+      }
     return null;
   };
   var extractAwemeInfoFromElement = ($element) => {
@@ -31310,14 +32051,46 @@
   var resolvePlayerRootFromElement = ($el) => {
     if (!$el) return null;
     const $base = $el.closest(".basePlayerContainer");
-    if ($base) return $base;
+    if ($base) {
+      const live = $el.closest('[data-e2e="feed-live"]');
+      if (live && live !== $base && $base.contains(live)) {
+        const inner = $el.closest(".xgplayer, .douyin-player");
+        if (inner && live.contains(inner)) return inner;
+      }
+      return $base;
+    }
     const $player = $el.closest(".xgplayer, .douyin-player");
     if ($player) return $player;
-    if ($el instanceof HTMLElement && $el.matches(PLAYER_ROOT_SELECTOR)) return $el;
+    if ($el instanceof HTMLElement && $el.matches("xg-right-grid, .douyin-player-controls-right")) return null;
     return $el.querySelector(PLAYER_ROOT_SELECTOR);
   };
+  var inLive = (live, element) => element.closest(`[data-e2e="feed-live"], ${PLAYER_RIGHT_GRID_SELECTOR}`) === live;
+  var livePlayers = (parent, live) =>
+    Array.from(parent.querySelectorAll(PLAYER_ROOT_SELECTOR)).filter((node) => inLive(live, node));
+  var singleChainLeaf = (players) => {
+    const leaf = players.at(-1);
+    return leaf && players.every((node) => node.contains(leaf)) ? leaf : null;
+  };
+  var playerSource = (root, live) => {
+    if (!live || !root.matches(".basePlayerContainer")) return root;
+    return (
+      singleChainLeaf(livePlayers(root, live).filter((node) => resolvePlayerRootFromElement(node) === root)) ?? root
+    );
+  };
+  var readPlayerChain = (start, live) => {
+    let node = start;
+    while (node) {
+      const info = extractAwemeInfoWithMeta(node);
+      if (info || !live) return info;
+      node = node.parentElement?.closest(".basePlayerContainer, .xgplayer, .douyin-player") ?? null;
+      if (node && !live.contains(node)) break;
+    }
+    return null;
+  };
+  var isPlayerPreview = (video) => !!video.closest(PLAYER_RIGHT_GRID_SELECTOR);
   var belongsToRoot = (root, element) => {
     if (!element || !element.isConnected) return false;
+    if (element.tagName === "VIDEO" && isPlayerPreview(element)) return false;
     if (typeof root.contains === "function" && !root.contains(element)) return false;
     const resolved = resolvePlayerRootFromElement(element);
     return resolved === null ? true : resolved === root;
@@ -31331,14 +32104,19 @@
     const single = root.querySelector(selector);
     return single && belongsToRoot(root, single) ? single : null;
   };
-  var createPlayerContextSnapshot = (record) => {
+  var resolveControls = (root, previous) =>
+    previous?.matches("xg-right-grid, .douyin-player-controls-right, xg-controls, .douyin-player-controls") &&
+    belongsToRoot(root, previous)
+      ? previous
+      : queryOwnedElement(root, PLAYER_CONTROLS_SELECTOR);
+  var createPlayerContextSnapshot = (record, controls) => {
     const signal = record.abortController.signal;
     return Object.freeze({
       generation: record.generation,
       identityKey: record.identityKey,
       root: record.root,
       video: record.video,
-      controls: record.controls,
+      controls,
       awemeId: record.awemeId,
       signal,
       abortController: Object.freeze({ signal }),
@@ -31346,36 +32124,9 @@
   };
   var compareDomOrder = (a, b) => {
     if (a === b) return 0;
-    if (typeof a.compareDocumentPosition === "function") {
-      const pos = a.compareDocumentPosition(b);
-      if (pos & 4) return -1;
-      if (pos & 2) return 1;
-    }
-    const ancestorsA = [];
-    let cursor = a;
-    while (cursor) {
-      ancestorsA.push(cursor);
-      cursor = cursor.parentElement;
-    }
-    const ancestorSetA = new Set(ancestorsA);
-    const ancestorsB = [];
-    cursor = b;
-    while (cursor && !ancestorSetA.has(cursor)) {
-      ancestorsB.push(cursor);
-      cursor = cursor.parentElement;
-    }
-    if (cursor && ancestorsB.length > 0) {
-      const idxInA = ancestorsA.indexOf(cursor);
-      if (idxInA > 0) {
-        const childA = ancestorsA[idxInA - 1];
-        const childB = ancestorsB[ancestorsB.length - 1];
-        const siblings = Array.from(cursor.children ?? []);
-        const posA = siblings.indexOf(childA);
-        const posB = siblings.indexOf(childB);
-        if (posA !== -1 && posB !== -1 && posA !== posB) return posA - posB;
-      }
-    }
-    return 0;
+    const pos = a.compareDocumentPosition(b);
+    if (pos & Node.DOCUMENT_POSITION_DISCONNECTED) return 0;
+    return pos & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
   };
   var computeGeometricDistance = (a, b) => {
     if (typeof a.getBoundingClientRect === "function" && typeof b.getBoundingClientRect === "function") {
@@ -31409,24 +32160,29 @@
     Reflect.set(event, "detail", detail);
     return event;
   };
-  var DouYinPlayerRuntime = class extends EventTarget {
+  var douYinPlayerRuntime = new (class DouYinPlayerRuntime extends EventTarget {
+    static nextId = 0;
+    removalTaskId = "player.runtime.removals." + ++DouYinPlayerRuntime.nextId;
     currentRecord = null;
-    instances = new WeakMap();
-    internalInstances = new WeakMap();
-    trackedRoots = new Set();
+    players = new Map();
+    instances = {
+      get: (root) => this.players.get(root)?.snapshot,
+      has: (root) => this.players.has(root),
+    };
     identityCache = new WeakMap();
     awemeStore;
-    recentPlayedVideo = null;
+    recentPlayback = null;
+    get recentPlayedVideo() {
+      const context = this.recentPlayback;
+      return context && belongsToRoot(context.root, context.video) ? context.video : null;
+    }
     previousActiveAwemeId = void 0;
-    lastDispatchedRoot = null;
-    lastDispatchedGeneration = -1;
-    lastDispatchedAwemeId = void 0;
-    lastDispatchedIdentityKey = void 0;
-    lastDispatchedVideo = null;
+    lastDispatch = null;
     visibleRatios = new Map();
     interObserver = null;
     stopMediaListeners = null;
-    activeRefCount = 0;
+    lifetime = 0;
+    leases = new Set();
     get current() {
       return this.currentRecord?.snapshot ?? null;
     }
@@ -31471,18 +32227,20 @@
     isCachedIdentityStillValid(root, cached, expectedGeneration) {
       if (expectedGeneration !== void 0 && cached.generation !== expectedGeneration) return false;
       if (cached.sourceParentElement !== root.parentElement) return false;
-      const currentSourceFiber = utils.getReactInstance(cached.sourceElement)?.reactFiber;
+      const source = utils.getReactInstance(cached.sourceElement)?.reactFiber;
+      const currentSourceFiber = source && committedFiber(source);
       if (!currentSourceFiber || currentSourceFiber !== cached.sourceFiber) return false;
+      const outside = outsidePlayerFiber(root.closest('[data-e2e="feed-live"]'));
       let cursor = currentSourceFiber;
+      if (outside && (cursor === outside || cursor === outside.alternate)) return false;
       for (let step = 0; step < cached.chainDepth; step++) {
-        cursor = cursor && typeof cursor.return === "object" ? cursor.return : null;
-        if (!cursor) return false;
+        const nearer = cursor.memoizedProps?.awemeInfo;
+        if (nearer && typeof nearer === "object") return false;
+        cursor = committedParent(cursor);
+        if (!cursor || (outside && (cursor === outside || cursor === outside.alternate))) return false;
       }
       if (cursor !== cached.ownerFiber) return false;
       if (cached.ownerFiber.memoizedProps?.awemeInfo !== cached.awemeInfo) return false;
-      const alternateAweme = cached.ownerFiber.alternate?.memoizedProps?.awemeInfo;
-      if (typeof alternateAweme === "object" && alternateAweme != null && alternateAweme !== cached.awemeInfo)
-        return false;
       return (
         (typeof cached.awemeInfo.awemeId === "string" && cached.awemeInfo.awemeId !== ""
           ? cached.awemeInfo.awemeId
@@ -31490,13 +32248,15 @@
       );
     }
     readRootAwemeIdentity(root, expectedGeneration) {
+      const live = root.closest('[data-e2e="feed-live"]');
+      const source = playerSource(root, live);
       const cached = this.identityCache.get(root);
-      if (cached && this.isCachedIdentityStillValid(root, cached, expectedGeneration))
+      if (source === root && cached && this.isCachedIdentityStillValid(root, cached, expectedGeneration))
         return {
           awemeInfo: cached.awemeInfo,
           awemeId: cached.awemeId,
         };
-      const extracted = extractAwemeInfoWithMeta(root);
+      const extracted = readPlayerChain(source, live);
       if (!extracted) {
         this.identityCache.delete(root);
         return {
@@ -31508,7 +32268,7 @@
         typeof extracted.awemeInfo.awemeId === "string" && extracted.awemeInfo.awemeId !== ""
           ? extracted.awemeInfo.awemeId
           : void 0;
-      if (expectedGeneration !== void 0 && extracted.propName === "awemeInfo")
+      if (expectedGeneration !== void 0 && extracted.sourceElement === root && extracted.propName === "awemeInfo")
         this.identityCache.set(root, {
           generation: expectedGeneration,
           sourceElement: extracted.sourceElement,
@@ -31519,103 +32279,129 @@
           awemeInfo: extracted.awemeInfo,
           awemeId,
         });
-      else if (extracted.propName !== "awemeInfo") this.identityCache.delete(root);
+      else this.identityCache.delete(root);
       return {
         awemeInfo: extracted.awemeInfo,
         awemeId,
       };
     }
-    syncPinnedAwemes() {
-      if (!this.awemeStore) return;
-      const pinned = [];
-      const currentId = this.currentRecord?.awemeId;
-      if (currentId) pinned.push(currentId);
-      const currentRoot = this.currentRecord?.root;
-      if (currentRoot && currentRoot.isConnected) {
-        const candidates = [];
-        for (const root of this.trackedRoots) {
-          if (root === currentRoot || !root.isConnected) continue;
-          const siblingRecord = this.internalInstances.get(root);
-          if (!siblingRecord?.awemeId || siblingRecord.awemeId === currentId) continue;
-          candidates.push({
-            root,
-            awemeId: siblingRecord.awemeId,
-            distance: computeGeometricDistance(currentRoot, root),
+    resolvePinnedAwemes = () => {
+      const current = this.currentRecord;
+      const pinned = new Set();
+      if (!current?.root.isConnected) return pinned;
+      if (current.awemeId) pinned.add(current.awemeId);
+      let previous;
+      let next;
+      const unordered = [];
+      let previousStillTracked = false;
+      for (const [root, candidate] of this.players) {
+        if (root === current.root || !root.isConnected) continue;
+        if (!candidate?.awemeId || candidate.awemeId === current.awemeId) continue;
+        if (candidate.awemeId === this.previousActiveAwemeId) previousStillTracked = true;
+        const order = compareDomOrder(current.root, root);
+        if (order > 0) {
+          if (!previous || compareDomOrder(previous.root, root) < 0) previous = candidate;
+        } else if (order < 0) {
+          if (!next || compareDomOrder(next.root, root) > 0) next = candidate;
+        } else unordered.push(candidate);
+      }
+      if (previous?.awemeId) pinned.add(previous.awemeId);
+      if (next?.awemeId) pinned.add(next.awemeId);
+      if (pinned.size < 3 && unordered.length) {
+        const ranked = unordered
+          .map(({ root, awemeId }) => ({
+            awemeId,
+            distance: computeGeometricDistance(current.root, root),
             ratio: this.visibleRatios.get(root) ?? 0,
-            domRel: compareDomOrder(currentRoot, root),
-          });
-        }
-        if (candidates.length > 0) {
-          const preceding = candidates.filter((item) => item.domRel > 0);
-          if (preceding.length > 0) {
-            preceding.sort((a, b) => compareDomOrder(b.root, a.root) || a.distance - b.distance || b.ratio - a.ratio);
-            if (!pinned.includes(preceding[0].awemeId)) pinned.push(preceding[0].awemeId);
-          }
-          const following = candidates.filter((item) => item.domRel < 0);
-          if (following.length > 0) {
-            following.sort((a, b) => compareDomOrder(a.root, b.root) || a.distance - b.distance || b.ratio - a.ratio);
-            if (!pinned.includes(following[0].awemeId)) pinned.push(following[0].awemeId);
-          }
-          if (pinned.length < 3) {
-            const unordered = candidates
-              .filter((item) => item.domRel === 0 && !pinned.includes(item.awemeId))
-              .sort((a, b) => a.distance - b.distance || b.ratio - a.ratio);
-            for (let index = 0; index < unordered.length && pinned.length < 3; index++)
-              pinned.push(unordered[index].awemeId);
-          }
+          }))
+          .sort((a, b) => a.distance - b.distance || b.ratio - a.ratio);
+        for (const { awemeId } of ranked) {
+          if (awemeId) pinned.add(awemeId);
+          if (pinned.size === 3) break;
         }
       }
-      if (pinned.length < 3 && this.previousActiveAwemeId && !pinned.includes(this.previousActiveAwemeId))
-        pinned.push(this.previousActiveAwemeId);
-      this.awemeStore.setPinnedIds(pinned);
-    }
+      if (pinned.size < 3 && previousStillTracked && this.previousActiveAwemeId) pinned.add(this.previousActiveAwemeId);
+      return pinned;
+    };
     acquire() {
       return this.start();
     }
     start() {
-      this.activeRefCount++;
-      if (this.activeRefCount === 1) this.attachRuntimeListeners();
-      let cleaned = false;
+      const lease = Symbol();
+      this.leases.add(lease);
+      if (this.leases.size === 1) this.attachRuntimeListeners();
       return () => {
-        if (cleaned) return;
-        cleaned = true;
-        this.activeRefCount = Math.max(0, this.activeRefCount - 1);
-        if (this.activeRefCount === 0) this.detachRuntimeListeners();
+        if (this.leases.delete(lease) && this.leases.size === 0) this.detachRuntimeListeners();
       };
     }
     attachRuntimeListeners() {
       if (typeof document === "undefined") return;
+      const lifetime = this.lifetime;
       const onVideoPlay = (event) => {
         const video = this.extractVideoTarget(event);
-        if (video) this.setActiveFromVideo(video);
+        if (video && lifetime === this.lifetime) this.setActiveFromVideo(video);
       };
       const onVideoLoadedMetadata = (event) => {
         const video = this.extractVideoTarget(event);
-        if (!video || !video.isConnected) return;
-        if (this.isVideoActivelyPlaying(video)) {
-          this.setActiveFromVideo(video);
-          return;
-        }
+        if (lifetime !== this.lifetime || !video || !video.isConnected || isPlayerPreview(video)) return;
         if (this.isVideoActivelyPlaying(this.recentPlayedVideo)) return;
         const root = resolvePlayerRootFromElement(video) ?? video.parentElement;
-        if (root && (video.closest(ACTIVE_FEED_VIDEO_SELECTOR) != null || this.isElementVisible(root)))
-          this.setActiveFromVideo(video);
+        if (!root) return;
+        if (video.closest(ACTIVE_FEED_VIDEO_SELECTOR)) this.promoteCurrent(this.getOrCreateContext(root, video));
+        else if (this.isElementVisible(root)) {
+          const candidate = this.getOrCreateContext(root, video);
+          if (lifetime === this.lifetime && !this.resolveCurrent()) this.promoteCurrent(candidate);
+        }
       };
       document.addEventListener("play", onVideoPlay, true);
       document.addEventListener("loadedmetadata", onVideoLoadedMetadata, true);
+      const stopRemovals = DouYinMutationScheduler.register({
+        id: this.removalTaskId,
+        scope: "player",
+        target: document,
+        config: {
+          childList: true,
+          subtree: true,
+        },
+        priority: "idle",
+        removalSelector: (node) => {
+          if (!this.players.size || node.isConnected) return false;
+          if (node instanceof HTMLElement && this.players.has(node)) return true;
+          if (!node.firstElementChild) return false;
+          for (const child of node.querySelectorAll("*")) if (this.players.has(child)) return true;
+          return false;
+        },
+        run: (batch) => {
+          if (!this.players.size || lifetime !== this.lifetime) return;
+          if (batch.isFullScan || batch.mayHaveRemoval) {
+            this.pruneDisconnectedContexts(true);
+            return;
+          }
+          for (const { target, removedNodes } of batch.records) {
+            if (!removedNodes?.length || !(target instanceof Element)) continue;
+            const player = target.closest(PLAYER_ROOT_SELECTOR);
+            const root = player && resolvePlayerRootFromElement(player);
+            if (root) this.refreshControls(this.players.get(root));
+          }
+        },
+      });
       this.stopMediaListeners = () => {
+        stopRemovals();
         document.removeEventListener("play", onVideoPlay, true);
         document.removeEventListener("loadedmetadata", onVideoLoadedMetadata, true);
       };
       if (typeof IntersectionObserver !== "undefined") {
-        this.interObserver = new IntersectionObserver(
+        const observer = new IntersectionObserver(
           (entries) => {
+            if (this.interObserver !== observer) return;
             let changed = false;
             for (let index = 0; index < entries.length; index++) {
               const entry = entries[index];
               const target = entry.target;
+              if (!this.players.has(target)) continue;
               if (!target.isConnected) {
                 this.disposeContext(target);
+                if (this.interObserver !== observer) return;
                 changed = true;
               } else if (!entry.isIntersecting) {
                 if (this.visibleRatios.delete(target)) changed = true;
@@ -31637,167 +32423,183 @@
             threshold: [0.25, 0.6, 0.85],
           }
         );
-        this.trackedRoots.forEach((root) => {
+        this.interObserver = observer;
+        this.players.forEach((_, root) => {
           if (root.isConnected) this.interObserver?.observe(root);
         });
       }
     }
     detachRuntimeListeners() {
+      this.lifetime++;
       this.stopMediaListeners?.();
       this.stopMediaListeners = null;
       this.interObserver?.disconnect();
       this.interObserver = null;
       this.visibleRatios.clear();
-      this.recentPlayedVideo = null;
+      this.recentPlayback = null;
       this.previousActiveAwemeId = void 0;
-      this.lastDispatchedRoot = null;
-      this.lastDispatchedGeneration = -1;
-      this.lastDispatchedAwemeId = void 0;
-      this.lastDispatchedIdentityKey = void 0;
-      this.lastDispatchedVideo = null;
-      const roots = Array.from(this.trackedRoots);
-      for (let index = 0; index < roots.length; index++) this.disposeContext(roots[index]);
-      if (this.currentRecord) {
-        if (!this.currentRecord.abortController.signal.aborted) this.currentRecord.abortController.abort();
-        this.currentRecord = null;
+      this.lastDispatch = null;
+      const detached = [];
+      for (const root of this.players.keys()) {
+        const record = this.unlinkRecord(root);
+        if (record) detached.push(record);
       }
+      this.currentRecord = null;
       this.awemeStore?.setPinnedIds([]);
+      for (const record of detached) this.finishDisposal(record);
     }
     observeRoot(root) {
       if (!root || !this.interObserver) return;
       this.interObserver.observe(root);
     }
     disposeContext(root) {
-      const record = this.internalInstances.get(root);
-      this.trackedRoots.delete(root);
+      if (!this.disposeRecord(root)) return false;
+      if (!this.currentRecord) this.awemeStore?.setPinnedIds([]);
+      return true;
+    }
+    disposeRecord(root) {
+      const record = this.unlinkRecord(root);
+      if (!record) return false;
+      this.finishDisposal(record);
+      return true;
+    }
+    unlinkRecord(root) {
+      const record = this.players.get(root);
       this.visibleRatios.delete(root);
       this.identityCache.delete(root);
       this.interObserver?.unobserve(root);
-      if (!record) return false;
-      this.internalInstances.delete(root);
-      this.instances.delete(root);
-      const previousAwemeId = record.awemeId;
-      const previousIdentityKey = record.identityKey;
-      const previousGeneration = record.generation;
+      if (!record) return;
+      if (this.recentPlayback?.signal === record.abortController.signal) this.recentPlayback = null;
+      this.players.delete(root);
+      if (this.currentRecord === record) this.currentRecord = null;
+      if (this.lastDispatch?.root === root) this.lastDispatch = null;
+      return record;
+    }
+    finishDisposal(record) {
       if (!record.abortController.signal.aborted) record.abortController.abort();
-      if (this.currentRecord === record) {
-        this.currentRecord = null;
-        this.lastDispatchedRoot = null;
-        this.lastDispatchedGeneration = -1;
-        this.lastDispatchedAwemeId = void 0;
-        this.lastDispatchedIdentityKey = void 0;
-        this.lastDispatchedVideo = null;
-      }
       this.emitRuntimeEvent("player:disposed", {
         context: record.snapshot,
-        previousAwemeId,
-        previousIdentityKey,
-        previousGeneration,
+        previousAwemeId: record.awemeId,
+        previousIdentityKey: record.identityKey,
+        previousGeneration: record.generation,
       });
-      this.syncPinnedAwemes();
-      return true;
     }
-    pruneDisconnectedContexts() {
-      if (this.trackedRoots.size === 0) return 0;
+    refreshControls(record) {
+      const previous = record?.snapshot.controls;
+      if (!record || !previous) return;
+      const controls = resolveControls(record.root, previous);
+      if (controls !== previous) record.snapshot = createPlayerContextSnapshot(record, controls);
+    }
+    pruneDisconnectedContexts(refreshControls = false) {
+      if (this.players.size === 0) return 0;
       let disposedCount = 0;
-      const roots = Array.from(this.trackedRoots);
+      const lifetime = this.lifetime;
+      const roots = Array.from(this.players.keys());
       for (let index = 0; index < roots.length; index++) {
         const root = roots[index];
         if (!root.isConnected) {
-          if (this.disposeContext(root)) disposedCount++;
-        }
+          if (this.disposeRecord(root)) {
+            disposedCount++;
+            if (this.lifetime !== lifetime) return disposedCount;
+          }
+        } else if (refreshControls) this.refreshControls(this.players.get(root));
       }
+      if (disposedCount && !this.currentRecord) this.awemeStore?.setPinnedIds([]);
       return disposedCount;
     }
     getTrackedRootCount() {
-      return this.trackedRoots.size;
+      return this.players.size;
     }
     getTrackedContexts() {
       this.pruneDisconnectedContexts();
       const contexts = [];
-      this.trackedRoots.forEach((root) => {
-        const record = this.internalInstances.get(root);
-        if (record && !record.abortController.signal.aborted) contexts.push(record.snapshot);
+      this.players.forEach((record) => {
+        if (!record.abortController.signal.aborted) contexts.push(record.snapshot);
       });
       return contexts;
     }
+    forgetMigratedPlayback(root, video) {
+      if (video && this.recentPlayback?.video === video && this.recentPlayback.root !== root)
+        this.recentPlayback = null;
+    }
     getOrCreateContext(root, videoHint) {
-      let record = this.internalInstances.get(root);
+      let record = this.players.get(root);
       if (!record || record.abortController.signal.aborted) {
         const video = videoHint && belongsToRoot(root, videoHint) ? videoHint : queryOwnedElement(root, "video");
-        const controls = queryOwnedElement(root, PLAYER_CONTROLS_SELECTOR);
+        this.forgetMigratedPlayback(root, video);
         const { awemeId } = this.readRootAwemeIdentity(root);
         const baseRecord = {
           generation: 1,
           identityKey: computeIdentityKey(awemeId, video, root),
           root,
           video,
-          controls,
           awemeId,
           abortController: new AbortController(),
         };
         record = {
           ...baseRecord,
-          snapshot: createPlayerContextSnapshot(baseRecord),
+          snapshot: createPlayerContextSnapshot(baseRecord, resolveControls(root)),
         };
-        this.internalInstances.set(root, record);
-        this.instances.set(root, record.snapshot);
-        this.trackedRoots.add(root);
+        this.players.set(root, record);
         this.readRootAwemeIdentity(root, record.generation);
         this.observeRoot(root);
         this.emitRuntimeEvent("player:mounted", { context: record.snapshot });
         return record.snapshot;
       }
       const previousVideo = record.video;
-      const previousControls = record.controls;
+      const previousControls = record.snapshot.controls;
       const previousAwemeId = record.awemeId;
       const previousIdentityKey = record.identityKey;
       const previousGeneration = record.generation;
       const previousVideoLostOwnership = previousVideo != null && !belongsToRoot(root, previousVideo);
       if (videoHint && belongsToRoot(root, videoHint)) record.video = videoHint;
       else if (!belongsToRoot(root, record.video)) record.video = queryOwnedElement(root, "video");
-      if (!belongsToRoot(root, record.controls)) record.controls = queryOwnedElement(root, PLAYER_CONTROLS_SELECTOR);
+      this.forgetMigratedPlayback(root, record.video);
+      const controls = resolveControls(root, previousControls);
       const { awemeId: nextAwemeId } = this.readRootAwemeIdentity(root, record.generation);
       const nextIdentityKey = computeIdentityKey(nextAwemeId, record.video, root);
       const videoRebound = previousVideoLostOwnership || (previousVideo != null && record.video !== previousVideo);
-      if (
-        nextAwemeId !== previousAwemeId ||
-        nextIdentityKey !== previousIdentityKey ||
-        (previousAwemeId !== void 0 && nextAwemeId === void 0) ||
-        videoRebound
-      ) {
-        if (!record.abortController.signal.aborted) record.abortController.abort();
+      if (nextAwemeId !== previousAwemeId || nextIdentityKey !== previousIdentityKey || videoRebound) {
+        const previousController = record.abortController;
+        const previousSignal = previousController.signal;
         record.generation++;
         record.abortController = new AbortController();
+        if (this.recentPlayback?.signal === previousSignal)
+          this.recentPlayback =
+            !videoRebound && this.isVideoActivelyPlaying(record.video)
+              ? {
+                  root,
+                  video: record.video,
+                  signal: record.abortController.signal,
+                }
+              : null;
         record.awemeId = nextAwemeId;
         record.identityKey = nextIdentityKey;
-        record.snapshot = createPlayerContextSnapshot(record);
-        this.instances.set(root, record.snapshot);
+        record.snapshot = createPlayerContextSnapshot(record, controls);
         this.identityCache.delete(root);
         this.readRootAwemeIdentity(root, record.generation);
+        const nextSignal = record.abortController.signal;
+        previousController.abort();
+        if (nextSignal.aborted) return record.snapshot;
         this.emitRuntimeEvent("player:identitychange", {
           context: record.snapshot,
           previousAwemeId,
           previousIdentityKey,
           previousGeneration,
         });
-        if (this.currentRecord === record) {
-          if (previousAwemeId && previousAwemeId !== nextAwemeId) this.previousActiveAwemeId = previousAwemeId;
-          this.syncPinnedAwemes();
-        }
-      } else if (record.video !== previousVideo || record.controls !== previousControls) {
-        record.snapshot = createPlayerContextSnapshot(record);
-        this.instances.set(root, record.snapshot);
-      }
+      } else if (record.video !== previousVideo || controls !== previousControls)
+        record.snapshot = createPlayerContextSnapshot(record, controls);
       return record.snapshot;
     }
     getContextForElement($el) {
+      const lifetime = this.lifetime;
       this.pruneDisconnectedContexts();
+      if (lifetime !== this.lifetime) return null;
       const root = resolvePlayerRootFromElement($el);
       if (!root) return null;
-      return this.getOrCreateContext(root);
+      return this.getOrCreateContext(root, $el?.tagName === "VIDEO" ? $el : null);
     }
-    resolveAwemeIdentity($el) {
+    resolveAwemeIdentity($el, registration = "create") {
       if (!$el)
         return {
           context: null,
@@ -31805,8 +32607,9 @@
           awemeId: void 0,
         };
       const root = resolvePlayerRootFromElement($el);
-      if (!root) {
-        const awemeInfo = extractAwemeInfoFromElement($el);
+      if (!root || (registration === "existing" && !this.players.has(root))) {
+        const awemeInfo =
+          root && root === $el ? this.readRootAwemeIdentity(root).awemeInfo : extractAwemeInfoFromElement($el);
         return {
           context: null,
           awemeInfo,
@@ -31828,61 +32631,120 @@
         awemeId: fallback?.awemeId ?? context.awemeId,
       };
     }
-    promoteCurrent(nextContext) {
-      if (!nextContext) return null;
-      const nextRecord = this.internalInstances.get(nextContext.root) ?? null;
+    resolveLiveControl(live, controls) {
+      const root = resolvePlayerRootFromElement(controls);
+      const current = root && this.resolveAwemeIdentity(root);
+      let context = current?.context ?? null;
+      const direct = !root || (root !== live && root.contains(live));
+      const singleVideo = (parent) => {
+        const videos = Array.from(parent.querySelectorAll("video")).filter((video) => inLive(live, video));
+        return videos.length === 1 ? videos[0] : null;
+      };
+      if (!direct) {
+        if (root !== live && !context?.video) {
+          const video = singleVideo(root);
+          if (video) context = this.getContextForElement(video);
+        }
+        const nearest = controls.closest(PLAYER_ROOT_SELECTOR);
+        const awemeInfo = nearest && nearest !== root ? readPlayerChain(nearest, live)?.awemeInfo : current?.awemeInfo;
+        if (awemeInfo)
+          return {
+            context,
+            awemeInfo,
+            awemeId: awemeInfo.awemeId,
+          };
+      }
+      const players = livePlayers(live, live);
+      if (!direct && players.some((node) => !root.contains(node) && !node.contains(root)))
+        return {
+          context,
+          awemeInfo: null,
+        };
+      let awemeInfo = extractAwemeInfoFromElement(live);
+      if (direct && !awemeInfo) {
+        const leaf = singleChainLeaf(players);
+        if (leaf) {
+          context = this.getContextForElement(singleVideo(players[0]) ?? leaf);
+          awemeInfo = readPlayerChain(leaf, live)?.awemeInfo ?? null;
+        }
+      }
+      return {
+        context,
+        awemeInfo,
+        awemeId: awemeInfo?.awemeId,
+      };
+    }
+    promoteCurrent(nextContext, played = false) {
+      const nextRecord = this.players.get(nextContext.root);
+      if (!nextRecord || nextContext.signal.aborted || nextRecord.snapshot !== nextContext) return null;
+      if (played)
+        this.recentPlayback = {
+          root: nextContext.root,
+          video: nextContext.video,
+          signal: nextContext.signal,
+        };
+      const previous = this.lastDispatch;
+      const { root, generation, awemeId, video, identityKey } = nextContext;
       const unchanged =
         this.currentRecord != null &&
-        this.lastDispatchedRoot === nextContext.root &&
-        this.lastDispatchedGeneration === nextContext.generation &&
-        this.lastDispatchedAwemeId === nextContext.awemeId &&
-        this.lastDispatchedVideo === nextContext.video;
-      const previousAwemeId = this.lastDispatchedAwemeId;
-      const previousIdentityKey = this.lastDispatchedIdentityKey;
-      const previousGeneration = this.lastDispatchedGeneration;
+        previous?.root === root &&
+        previous.generation === generation &&
+        previous.awemeId === awemeId &&
+        previous.video === video;
       this.currentRecord = nextRecord;
-      if (unchanged) return nextContext;
-      if (previousAwemeId && previousAwemeId !== nextContext.awemeId) this.previousActiveAwemeId = previousAwemeId;
-      this.lastDispatchedRoot = nextContext.root;
-      this.lastDispatchedGeneration = nextContext.generation;
-      this.lastDispatchedAwemeId = nextContext.awemeId;
-      this.lastDispatchedIdentityKey = nextContext.identityKey;
-      this.lastDispatchedVideo = nextContext.video;
-      this.syncPinnedAwemes();
+      if (unchanged) {
+        this.awemeStore?.resumePlayerPins(this.resolvePinnedAwemes);
+        return nextContext;
+      }
+      if (previous?.awemeId && previous.awemeId !== awemeId) this.previousActiveAwemeId = previous.awemeId;
+      this.lastDispatch = {
+        root,
+        generation,
+        awemeId,
+        video,
+        identityKey,
+      };
+      if (nextContext.awemeId) this.awemeStore?.touch(nextContext.awemeId);
+      this.awemeStore?.setPinnedIds(this.resolvePinnedAwemes);
       const detail = {
         context: nextContext,
-        previousAwemeId,
-        previousIdentityKey,
-        previousGeneration: previousGeneration >= 0 ? previousGeneration : void 0,
+        previousAwemeId: previous?.awemeId,
+        previousIdentityKey: previous?.identityKey,
+        previousGeneration: previous?.generation,
       };
       this.emitRuntimeEvent("player:activechange", detail);
+      if (this.currentRecord !== nextRecord || nextContext.signal.aborted) return null;
       this.emitRuntimeEvent("activechange", detail);
       return nextContext;
     }
     setActiveFromVideo(video) {
+      const lifetime = this.lifetime;
       this.pruneDisconnectedContexts();
-      if (!video || !video.isConnected) return null;
-      this.recentPlayedVideo = video;
+      if (lifetime !== this.lifetime || !video || !video.isConnected || isPlayerPreview(video)) return null;
       const root = resolvePlayerRootFromElement(video) ?? video.parentElement;
       if (!root) return null;
-      return this.promoteCurrent(this.getOrCreateContext(root, video));
+      const context = this.getOrCreateContext(root, video);
+      return this.promoteCurrent(context, true);
     }
     resolveCurrent() {
+      const lifetime = this.lifetime;
       this.pruneDisconnectedContexts();
+      if (lifetime !== this.lifetime) return this.current;
+      const recentVideo = this.recentPlayedVideo;
       const recentVideoRoot =
-        this.recentPlayedVideo && this.recentPlayedVideo.isConnected
-          ? (resolvePlayerRootFromElement(this.recentPlayedVideo) ?? this.recentPlayedVideo.parentElement)
+        recentVideo && recentVideo.isConnected
+          ? (resolvePlayerRootFromElement(recentVideo) ?? recentVideo.parentElement)
           : null;
       const isRecentPlayingAndVisible =
-        recentVideoRoot != null &&
-        this.isVideoActivelyPlaying(this.recentPlayedVideo) &&
-        this.isElementVisible(recentVideoRoot);
+        recentVideoRoot != null && this.isVideoActivelyPlaying(recentVideo) && this.isElementVisible(recentVideoRoot);
       if (typeof document !== "undefined") {
         const matches = Array.from(document.querySelectorAll(ACTIVE_FEED_VIDEO_SELECTOR)).filter(
           ($el) => $el && $el.isConnected
         );
         if (!matches.length) {
-          const single = document.querySelector(ACTIVE_FEED_VIDEO_SELECTOR);
+          const single =
+            document.querySelector(ACTIVE_FEED_VIDEO_SELECTOR) ??
+            this.currentRecord?.video?.closest(ACTIVE_FEED_VIDEO_SELECTOR);
           if (single && single.isConnected) matches.push(single);
         }
         if (matches.length > 0) {
@@ -31891,7 +32753,16 @@
           for (let index = 0; index < matches.length; index++) {
             const $match = matches[index];
             const $root = resolvePlayerRootFromElement($match) ?? $match;
-            const $video = $root.querySelector("video");
+            const $video = queryOwnedElement($root, "video");
+            if (
+              !$video &&
+              recentVideo?.paused &&
+              this.currentRecord?.video === recentVideo &&
+              $root.contains(recentVideo) &&
+              !DouYinUtils.isVideoEmptySrc(recentVideo) &&
+              this.isElementVisible(recentVideoRoot)
+            )
+              continue;
             const score =
               (this.isVideoActivelyPlaying($video) ? 4 : 0) +
               (this.isElementVisible($root) ? 2 : 0) +
@@ -31903,23 +32774,27 @@
           }
           if (bestRoot) {
             if (isRecentPlayingAndVisible && recentVideoRoot !== bestRoot && bestScore < 4)
-              return this.promoteCurrent(this.getOrCreateContext(recentVideoRoot, this.recentPlayedVideo));
+              return this.promoteCurrent(this.getOrCreateContext(recentVideoRoot, recentVideo));
             return this.promoteCurrent(this.getOrCreateContext(bestRoot));
           }
         }
       }
       if (
         recentVideoRoot &&
-        this.recentPlayedVideo &&
-        !DouYinUtils.isVideoEmptySrc(this.recentPlayedVideo) &&
-        (this.isVideoActivelyPlaying(this.recentPlayedVideo) || this.isElementVisible(recentVideoRoot))
-      )
-        return this.promoteCurrent(this.getOrCreateContext(recentVideoRoot, this.recentPlayedVideo));
+        recentVideo &&
+        !DouYinUtils.isVideoEmptySrc(recentVideo) &&
+        (this.isVideoActivelyPlaying(recentVideo) || this.isElementVisible(recentVideoRoot))
+      ) {
+        const context = this.getOrCreateContext(recentVideoRoot, recentVideo);
+        if (lifetime !== this.lifetime) return this.current;
+        if (this.recentPlayback?.signal === context.signal) return this.promoteCurrent(context);
+      }
       let bestRoot = null;
       let bestRatio = 0;
       for (const [root, ratio] of this.visibleRatios.entries()) {
         if (!root.isConnected) {
           this.disposeContext(root);
+          if (lifetime !== this.lifetime) return this.current;
           continue;
         }
         if (ratio > bestRatio) {
@@ -31931,15 +32806,14 @@
       if (this.currentRecord && this.currentRecord.root.isConnected && this.isElementVisible(this.currentRecord.root))
         return this.promoteCurrent(this.getOrCreateContext(this.currentRecord.root));
       this.currentRecord = null;
-      this.syncPinnedAwemes();
+      this.awemeStore?.setPinnedIds([]);
       return null;
     }
     reset() {
-      this.activeRefCount = 0;
+      this.leases.clear();
       this.detachRuntimeListeners();
     }
-  };
-  var douYinPlayerRuntime = new DouYinPlayerRuntime();
+  })();
   var GestureBack = class {
     isBacking = false;
     config;
@@ -31983,7 +32857,7 @@
       log.success("退出手势模式");
       if (typeof this.config.beforeHistoryBackCallBack === "function")
         this.config.beforeHistoryBackCallBack(isUrlChange);
-      let maxDate = Date.now() + 1e3 * 5;
+      let maxDate = Date.now() + 5e3;
       while (true) {
         if (Date.now() > maxDate) {
           log.error("未知情况，history.back()失败，无法退出手势模式");
@@ -32760,6 +33634,16 @@
       ).off,
     ];
   }
+  var serializeRule = (rule) =>
+    JSON.stringify(rule, (_key, value) => {
+      if (value instanceof RegExp) return [value.source, value.flags];
+      if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+      return Object.fromEntries(
+        Object.keys(value)
+          .sort()
+          .map((key) => [key, value[key]])
+      );
+    });
   var stringifyError = (error) => {
     if (error instanceof Error) return `${error.name}: ${error.message}`;
     if (typeof error === "string") return error;
@@ -32770,9 +33654,21 @@
     }
   };
   var FilterDiagnosticsStore = class {
+    generation = 0;
+    get revision() {
+      return this.generation;
+    }
     ruleDiagnostics = new Map();
+    versionedRows = new WeakMap();
+    bindVersionedRule(rule) {
+      this.versionedRows.set(rule, serializeRule(rule));
+    }
+    key(rule) {
+      return this.versionedRows.get(rule) ?? serializeRule(rule);
+    }
     ensureRuleDiagnostic(rule) {
-      const existed = this.ruleDiagnostics.get(rule.uuid);
+      const key = this.key(rule);
+      const existed = this.ruleDiagnostics.get(key);
       if (existed) {
         existed.name = rule.name;
         return existed;
@@ -32782,7 +33678,7 @@
         name: rule.name,
         hitCount: 0,
       };
-      this.ruleDiagnostics.set(rule.uuid, diagnostic);
+      this.ruleDiagnostics.set(key, diagnostic);
       return diagnostic;
     }
     recordMatch(rule, context) {
@@ -32810,8 +33706,8 @@
       diagnostic.consecutiveTimeoutCount = (diagnostic.consecutiveTimeoutCount ?? 0) + 1;
       return diagnostic.consecutiveTimeoutCount;
     }
-    resetConsecutiveTimeouts(ruleUuid) {
-      const diagnostic = this.ruleDiagnostics.get(ruleUuid);
+    resetConsecutiveTimeouts(rule) {
+      const diagnostic = this.getRuleDiagnostic(rule);
       if (diagnostic) diagnostic.consecutiveTimeoutCount = 0;
     }
     recordAborted(rule, context) {
@@ -32824,16 +33720,24 @@
       const diagnostic = this.ensureRuleDiagnostic(rule);
       diagnostic.disabledReason = reason;
     }
-    getRuleDiagnostic(ruleUuid) {
-      return this.ruleDiagnostics.get(ruleUuid);
+    getRuleDiagnostic(target) {
+      if (typeof target !== "string") return this.ruleDiagnostics.get(this.key(target));
+      const rows = this.getAll().filter((row) => row.uuid === target);
+      return rows.length === 1 ? rows[0] : void 0;
     }
     getAll() {
       return Array.from(this.ruleDiagnostics.values());
     }
     clearRule(ruleUuid) {
-      this.ruleDiagnostics.delete(ruleUuid);
+      this.clearChanged([ruleUuid]);
+    }
+    clearChanged(ids, retained) {
+      const changed = new Set(ids);
+      for (const [key, row] of this.ruleDiagnostics)
+        if (changed.has(row.uuid) && !retained?.has(key)) this.ruleDiagnostics.delete(key);
     }
     clearAll() {
+      this.generation++;
       this.ruleDiagnostics.clear();
     }
   };
@@ -32851,14 +33755,14 @@
         if (item.isFunctionHandler) parts.push(`dyn[${index}]:${String(item.ruleValue ?? "")}`);
       }
     const source = parts.join("\n---\n");
-    let h1 = 2166136261;
-    let h2 = 2654435769;
+    let h1 = 0x811c9dc5;
+    let h2 = 0x9e3779b9;
     for (let index = 0; index < source.length; index++) {
       const code = source.charCodeAt(index);
       h1 ^= code;
       h1 = Math.imul(h1, 16777619);
       h2 ^= code + index;
-      h2 = Math.imul(h2, 2246822507);
+      h2 = Math.imul(h2, 0x85ebca6b);
     }
     return `fnv1a:${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
   };
@@ -33061,7 +33965,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       return null;
     }
   };
-  var executeInWorker = (worker, code, payload, timeoutMs, signal) => {
+  var executeInWorker = (worker, code, payload, dispatchTimeout, signal) => {
     return new Promise((resolve) => {
       let settled = false;
       let timerId;
@@ -33139,6 +34043,11 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           true
         );
       };
+      const timeoutMs = dispatchTimeout();
+      if (timeoutMs === void 0) {
+        finish({ status: "skipped" }, true);
+        return;
+      }
       if (Number.isFinite(timeoutMs) && timeoutMs > 0)
         timerId = setTimeout(() => {
           const timeoutErr = new Error(`视频过滤器规则: 沙箱函数执行超时 (${timeoutMs}ms)`);
@@ -33191,32 +34100,30 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     );
   };
   var runSandboxedRuleInWorkerIfAvailable = async (options) => {
-    const { code, payload, timeoutMs, signal, workerFactory, disableBrowserWorker } = options;
+    const { code, payload, dispatchTimeout, signal, workerFactory, disableBrowserWorker } = options;
     let worker = null;
     if (workerFactory) worker = workerFactory(WORKER_BOOTSTRAP_SOURCE);
     else if (!disableBrowserWorker) worker = createBrowserSandboxWorker(WORKER_BOOTSTRAP_SOURCE);
     if (!worker) return null;
-    return executeInWorker(worker, code, payload, timeoutMs, signal);
+    return executeInWorker(worker, code, payload, dispatchTimeout, signal);
   };
   var invokeStrictInProcessSandboxFunction = (fn, data) => {
-    return Promise.resolve().then(() =>
-      fn.call(
-        SANDBOX_THIS,
-        data,
-        void 0,
-        void 0,
-        void 0,
-        void 0,
-        void 0,
-        void 0,
-        void 0,
-        void 0,
-        void 0,
-        void 0,
-        void 0,
-        void 0,
-        void 0
-      )
+    return fn.call(
+      SANDBOX_THIS,
+      data,
+      void 0,
+      void 0,
+      void 0,
+      void 0,
+      void 0,
+      void 0,
+      void 0,
+      void 0,
+      void 0,
+      void 0,
+      void 0,
+      void 0,
+      void 0
     );
   };
   var createFilterBatchPerfMetrics = (scopeName, ruleCount, awemeCount) => ({
@@ -33241,6 +34148,18 @@ if (typeof self !== "undefined" && "onmessage" in self) {
   var DEFAULT_MAX_CONSECUTIVE_TIMEOUTS = 3;
   var MAX_PREPARED_RULE_PLAN_CACHE = 32;
   var MAX_REGEX_INPUT_LENGTH = 8192;
+  function budgetExpired(options) {
+    if (options?.budget?.expired) return true;
+    if (options?.deadlineMs === void 0 || performance.now() < options.deadlineMs) return false;
+    if (options.budget) options.budget.expired = true;
+    return true;
+  }
+  function projectParsedFields(info, fields) {
+    const projectedFields = new Set(fields).add("awemeId");
+    const projection = { projectedFields };
+    for (const field of projectedFields) Reflect.set(projection, field, info[field]);
+    return projection;
+  }
   var computeCpuPerAttemptMs = (ruleCpuMs, ruleAttemptCount) => {
     if (ruleAttemptCount <= 0) return 0;
     return Number((ruleCpuMs / ruleAttemptCount).toFixed(4));
@@ -33257,6 +34176,24 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       this.name = "CustomFunctionTimeoutError";
     }
   };
+  function observeLateAbort(promise, acknowledge) {
+    const state = {};
+    promise.catch((error) => {
+      if (
+        (state.error && error instanceof Error && error === state.error.deref()) ||
+        (state.error && isAbortError(error))
+      )
+        acknowledge?.();
+    });
+    return state;
+  }
+  function abortRule(controller, reason) {
+    try {
+      if (reason instanceof Error || (typeof DOMException !== "undefined" && reason instanceof DOMException))
+        reason.stack;
+    } catch {}
+    controller.abort(reason);
+  }
   var runWithAbortableTimeout = async (
     promise,
     timeoutMs,
@@ -33266,11 +34203,8 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     externalSignal
   ) => {
     if (externalSignal?.aborted) {
-      if (!controller.signal.aborted) controller.abort(externalSignal.reason);
-      promise.then(
-        () => {},
-        () => {}
-      );
+      promise.catch(() => {});
+      if (!controller.signal.aborted) abortRule(controller, externalSignal.reason);
       return { status: "aborted" };
     }
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
@@ -33281,30 +34215,23 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         };
     }
     let timerId;
-    let timedOut = false;
-    let externallyAborted = false;
-    let timeoutError;
+    const cancellation = observeLateAbort(promise, onLateAbortAcknowledged);
     let abortSentinel;
+    const timeoutSentinel = Symbol("timeout");
+    let timeoutError;
     let onExternalAbort;
-    promise.then(
-      () => {},
-      (lateError) => {
-        if ((timedOut || externallyAborted) && (lateError === timeoutError || isAbortError(lateError)))
-          onLateAbortAcknowledged?.();
-      }
-    );
     try {
       const racers = [promise];
       if (Number.isFinite(timeoutMs) && timeoutMs > 0)
         racers.push(
           new Promise((_, reject) => {
             timerId = setTimeout(() => {
-              timedOut = true;
               timeoutError = new CustomFunctionTimeoutError(errorMessage);
+              cancellation.error = new WeakRef(timeoutError);
+              reject(timeoutSentinel);
               try {
-                controller.abort(timeoutError);
+                abortRule(controller, timeoutError);
               } catch {}
-              reject(timeoutError);
             }, timeoutMs);
           })
         );
@@ -33313,9 +34240,10 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         racers.push(
           new Promise((_, reject) => {
             onExternalAbort = () => {
-              externallyAborted = true;
+              if (cancellation.error) return;
+              cancellation.aborted = true;
               try {
-                if (!controller.signal.aborted) controller.abort(externalSignal.reason);
+                if (!controller.signal.aborted) abortRule(controller, externalSignal.reason);
               } catch {}
               reject(abortSentinel);
             };
@@ -33328,8 +34256,8 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         value: await Promise.race(racers),
       };
     } catch (error) {
-      if (externallyAborted && abortSentinel && error === abortSentinel) return { status: "aborted" };
-      if (timedOut && timeoutError && error === timeoutError)
+      if (cancellation.aborted && abortSentinel && error === abortSentinel) return { status: "aborted" };
+      if (timeoutError && error === timeoutSentinel)
         return {
           status: "timeout",
           error: timeoutError,
@@ -33610,14 +34538,20 @@ if (typeof self !== "undefined" && "onmessage" in self) {
   };
   var prepareFilterRuleOption = (option) => {
     const isFunctionHandler = Boolean(option.isFunctionHandler) && typeof option.ruleValue === "string";
-    const ruleValue = option.ruleValue;
+    const fields = [...normalizeRuleNameList(option.ruleName)];
+    const value = option.ruleValue;
+    const ruleValue = value instanceof RegExp ? new RegExp(value.source, value.flags) : value;
     const declaredRequiredFields =
       isFunctionHandler && Array.isArray(option.requiredFields) && option.requiredFields.length > 0
-        ? option.requiredFields
+        ? [...option.requiredFields]
         : void 0;
     return {
-      option,
-      fields: normalizeRuleNameList(option.ruleName),
+      option: {
+        ...option,
+        ruleName: fields,
+        requiredFields: declaredRequiredFields,
+      },
+      fields,
       isFunctionHandler,
       declaredRequiredFields,
       rawRuleValue: ruleValue,
@@ -33676,7 +34610,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     preparedRulePlanByFingerprint = new Map();
     preparedRulePlanByKey = new Map();
     reportedInvalidRegexKeys = new Set();
-    circuitBrokenRuleUuids = new Set();
+    ruleRevision = 0;
     planCompileCount = 0;
     planFingerprintCount = 0;
     constructor(transformer = new AwemeInfoTransformer(), diagnosticsStore = filterDiagnosticsStore, options = {}) {
@@ -33689,33 +34623,40 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       this.sandboxWorkerFactory = options.sandboxWorkerFactory;
       this.disableBrowserWorker = options.disableBrowserWorker ?? false;
     }
+    get diagnosticRevision() {
+      return this.diagnosticsStore.revision;
+    }
+    lateAbortObserver(diagnosticRevision, rule, context) {
+      const owner = new WeakRef(this);
+      const revision = this.ruleRevision;
+      return () => {
+        const engine = owner.deref();
+        if (engine?.ruleRevision === revision && engine.diagnosticRevision === diagnosticRevision)
+          engine.diagnosticsStore.recordAborted(rule, context);
+      };
+    }
     invalidateRule(ruleUuid) {
       if (!ruleUuid) {
         this.invalidateAll();
         return;
       }
+      this.invalidatePlans([ruleUuid]);
+    }
+    invalidatePlans(changedIds, retained) {
+      this.ruleRevision++;
       this.preparedRulePlanByFingerprint.clear();
       this.preparedRulePlanByKey.clear();
-      this.circuitBrokenRuleUuids.delete(ruleUuid);
-      const keyPrefix = ruleUuid + ":";
-      Array.from(this.privilegedHandlerFunctionMap.keys()).forEach((key) => {
-        if (key.startsWith(keyPrefix)) this.privilegedHandlerFunctionMap.delete(key);
-      });
-      Array.from(this.sandboxedHandlerFunctionMap.keys()).forEach((key) => {
-        if (key.startsWith(keyPrefix)) this.sandboxedHandlerFunctionMap.delete(key);
-      });
-      Array.from(this.reportedInvalidRegexKeys).forEach((key) => {
-        if (key.startsWith(keyPrefix)) this.reportedInvalidRegexKeys.delete(key);
-      });
-      this.diagnosticsStore.clearRule(ruleUuid);
-    }
-    invalidateAll() {
+      if (!changedIds.length) return;
       this.privilegedHandlerFunctionMap.clear();
       this.sandboxedHandlerFunctionMap.clear();
-      this.preparedRulePlanByFingerprint.clear();
-      this.preparedRulePlanByKey.clear();
       this.reportedInvalidRegexKeys.clear();
-      this.circuitBrokenRuleUuids.clear();
+      this.diagnosticsStore.clearChanged(changedIds, retained);
+    }
+    invalidateAll() {
+      this.invalidatePlans([]);
+      this.privilegedHandlerFunctionMap.clear();
+      this.sandboxedHandlerFunctionMap.clear();
+      this.reportedInvalidRegexKeys.clear();
       this.diagnosticsStore.clearAll();
     }
     getPlanCompileCount() {
@@ -33727,10 +34668,11 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     clearDiagnostics() {
       this.diagnosticsStore.clearAll();
       this.reportedInvalidRegexKeys.clear();
-      this.circuitBrokenRuleUuids.clear();
     }
-    isRuleDisabled(ruleUuid) {
-      return this.circuitBrokenRuleUuids.has(ruleUuid);
+    isRuleDisabled(rule) {
+      if (typeof rule === "string")
+        return this.diagnosticsStore.getAll().some((row) => row.uuid === rule && !!row.disabledReason);
+      return !!this.diagnosticsStore.getRuleDiagnostic(rule)?.disabledReason;
     }
     buildRulePlan(rules, fingerprint, cacheKey) {
       this.planCompileCount++;
@@ -33748,6 +34690,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         fingerprint,
         cacheKey,
         rules: rules.map((rule) => {
+          if (cacheKey) this.diagnosticsStore.bindVersionedRule(rule);
           const mainOption = prepareFilterRuleOption(rule.data);
           const dynamicOptions = Array.isArray(rule.dynamicData)
             ? rule.dynamicData.map((option) => prepareFilterRuleOption(option))
@@ -33780,39 +34723,27 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       };
     }
     compileRulePlan(rules, cacheKey) {
-      if (cacheKey) {
-        const cachedByKey = this.preparedRulePlanByKey.get(cacheKey);
-        if (cachedByKey) {
-          this.preparedRulePlanByKey.delete(cacheKey);
-          this.preparedRulePlanByKey.set(cacheKey, cachedByKey);
-          return cachedByKey;
-        }
-        const plan = this.buildRulePlan(rules, cacheKey, cacheKey);
-        this.preparedRulePlanByKey.set(cacheKey, plan);
-        while (this.preparedRulePlanByKey.size > MAX_PREPARED_RULE_PLAN_CACHE) {
-          const oldestKey = this.preparedRulePlanByKey.keys().next();
-          if (oldestKey.done) break;
-          this.preparedRulePlanByKey.delete(oldestKey.value);
-        }
-        return plan;
-      }
-      return this.prepareRulePlan(rules);
+      if (cacheKey) return this.cachedPlan(this.preparedRulePlanByKey, rules, cacheKey, cacheKey);
+      return this.prepareRulePlan(structuredClone(rules));
     }
     prepareRulePlan(rules) {
       this.planFingerprintCount++;
-      const fingerprint = computeRulePlanFingerprint(rules);
-      const cachedPlan = this.preparedRulePlanByFingerprint.get(fingerprint);
-      if (cachedPlan) {
-        this.preparedRulePlanByFingerprint.delete(fingerprint);
-        this.preparedRulePlanByFingerprint.set(fingerprint, cachedPlan);
-        return cachedPlan;
-      }
-      const plan = this.buildRulePlan(rules, fingerprint);
-      this.preparedRulePlanByFingerprint.set(fingerprint, plan);
-      while (this.preparedRulePlanByFingerprint.size > MAX_PREPARED_RULE_PLAN_CACHE) {
-        const oldestKey = this.preparedRulePlanByFingerprint.keys().next();
-        if (oldestKey.done) break;
-        this.preparedRulePlanByFingerprint.delete(oldestKey.value);
+      const plan = this.cachedPlan(this.preparedRulePlanByFingerprint, rules, computeRulePlanFingerprint(rules));
+      return plan.sourceRules === rules
+        ? plan
+        : {
+            ...plan,
+            sourceRules: rules,
+          };
+    }
+    cachedPlan(cache, rules, key, versionKey) {
+      const hit = cache.get(key);
+      if (hit) cache.delete(key);
+      const plan = hit ?? this.buildRulePlan(rules, key, versionKey);
+      cache.set(key, plan);
+      if (cache.size > MAX_PREPARED_RULE_PLAN_CACHE) {
+        const oldest = cache.keys().next();
+        if (!oldest.done) cache.delete(oldest.value);
       }
       return plan;
     }
@@ -33927,15 +34858,13 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         if (prepared.numberComparator) return compareNumberValue(videoInfoValue, prepared.numberComparator);
         if (typeof rawRuleValue === "string") {
           const ruleValue = rawRuleValue.trim();
-          if (
-            !(
-              ruleValue.startsWith(">=") ||
-              ruleValue.startsWith(">") ||
-              ruleValue.startsWith("<=") ||
-              ruleValue.startsWith("<") ||
-              ruleValue.startsWith("=")
-            )
-          ) {
+          if (!(
+            ruleValue.startsWith(">=") ||
+            ruleValue.startsWith(">") ||
+            ruleValue.startsWith("<=") ||
+            ruleValue.startsWith("<") ||
+            ruleValue.startsWith("=")
+          )) {
             log.warn(
               "视频过滤器-未经允许的比较符号: ",
               createLazyConfig?.() ?? {
@@ -33966,17 +34895,28 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       return false;
     }
     async checkFunctionRule(config, ruleDynamicOption, metrics, execOptions) {
-      if (this.circuitBrokenRuleUuids.has(config.rule.uuid)) return false;
+      const revision = this.ruleRevision;
+      const diagnosticRevision = execOptions?.diagnosticRevision ?? this.diagnosticRevision;
+      const mayRecord = () => this.diagnosticRevision === diagnosticRevision;
+      if (this.isRuleDisabled(config.rule)) return false;
       if (execOptions?.signal?.aborted) return false;
       if (config.videoInfoValue == null || config.ruleValue == null) return false;
       const baseTimeoutMs =
-        config.scopeName === "dom" ? this.domCustomFunctionTimeoutMs : this.networkCustomFunctionTimeoutMs;
+        execOptions?.inputSource === "dom" ? this.domCustomFunctionTimeoutMs : this.networkCustomFunctionTimeoutMs;
       let effectiveTimeoutMs = baseTimeoutMs;
-      if (execOptions?.deadlineMs !== void 0) {
+      let limitedByBudget = false;
+      const dispatchTimeout = () => {
+        if (revision !== this.ruleRevision || execOptions?.budget?.expired) return;
+        if (execOptions?.deadlineMs === void 0) return baseTimeoutMs;
         const remainingMs = execOptions.deadlineMs - performance.now();
-        if (remainingMs <= 0) return false;
-        effectiveTimeoutMs = Math.min(baseTimeoutMs, remainingMs);
-      }
+        if (remainingMs <= 0) {
+          if (execOptions.budget) execOptions.budget.expired = true;
+          return;
+        }
+        limitedByBudget = !(baseTimeoutMs > 0) || remainingMs <= baseTimeoutMs;
+        effectiveTimeoutMs = limitedByBudget ? remainingMs : baseTimeoutMs;
+        return effectiveTimeoutMs;
+      };
       if (metrics) {
         metrics.customFunctionAttemptCount++;
         metrics.customFunctionAwaitCount++;
@@ -33998,6 +34938,11 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         awemeId: config.transformAwemeInfo?.awemeId,
       };
       const handleTimeout = (timeoutError) => {
+        if (limitedByBudget) {
+          if (execOptions?.budget) execOptions.budget.expired = true;
+          return;
+        }
+        if (!mayRecord()) return;
         const consecutive = this.diagnosticsStore.recordTimeout(config.rule, diagnosticContext, timeoutError);
         log.error("视频过滤器规则: 自定义函数执行超时", {
           ruleUuid: config.rule.uuid,
@@ -34010,7 +34955,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         });
         if (consecutive >= this.maxConsecutiveTimeouts) {
           const reason = `连续超时 ${consecutive} 次，已在当前会话暂停执行`;
-          this.circuitBrokenRuleUuids.add(config.rule.uuid);
           this.diagnosticsStore.recordDisabled(config.rule, reason);
           log.warn("视频过滤器规则: 连续超时已熔断禁用", {
             ruleUuid: config.rule.uuid,
@@ -34019,6 +34963,16 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           });
         }
       };
+      const skipped = Symbol("skipped");
+      const schedule = (invoke) =>
+        Promise.resolve().then(() =>
+          revision !== this.ruleRevision ||
+          controller.signal.aborted ||
+          execOptions?.signal?.aborted ||
+          budgetExpired(execOptions)
+            ? skipped
+            : invoke()
+        );
       let handlerResult;
       try {
         if (trustLevel === "sandboxed-function") {
@@ -34032,7 +34986,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                   transformAwemeInfo: frozenTransform,
                   awemeInfo: frozenAweme,
                 },
-                timeoutMs: effectiveTimeoutMs,
+                dispatchTimeout,
                 signal: execOptions?.signal,
                 workerFactory: this.sandboxWorkerFactory,
                 disableBrowserWorker: this.disableBrowserWorker,
@@ -34045,9 +34999,11 @@ if (typeof self !== "undefined" && "onmessage" in self) {
               trustLevel,
             }
           );
+          if (revision !== this.ruleRevision) return false;
           if (workerOutcome !== null) {
+            if (workerOutcome.status === "skipped") return false;
             if (workerOutcome.status === "aborted") {
-              this.diagnosticsStore.recordAborted(config.rule, diagnosticContext);
+              if (mayRecord()) this.diagnosticsStore.recordAborted(config.rule, diagnosticContext);
               return false;
             }
             if (workerOutcome.status === "timeout") {
@@ -34055,28 +35011,31 @@ if (typeof self !== "undefined" && "onmessage" in self) {
               return false;
             }
             if (workerOutcome.status === "error") {
-              this.recordFunctionRuleError(config, ruleDynamicOption, workerOutcome.error);
+              if (mayRecord()) this.recordFunctionRuleError(config, ruleDynamicOption, workerOutcome.error);
               return false;
             }
             handlerResult = workerOutcome.value;
-            this.diagnosticsStore.resetConsecutiveTimeouts(config.rule.uuid);
+            if (mayRecord()) this.diagnosticsStore.resetConsecutiveTimeouts(config.rule);
           } else {
+            if (execOptions?.signal?.aborted) {
+              if (mayRecord()) this.diagnosticsStore.recordAborted(config.rule, diagnosticContext);
+              return false;
+            }
             let sandboxedFn = this.sandboxedHandlerFunctionMap.get(functionCacheKey);
             if (!sandboxedFn) {
               sandboxedFn = compileStrictInProcessSandboxFunction(ruleDynamicOption.ruleValue);
               this.sandboxedHandlerFunctionMap.set(functionCacheKey, sandboxedFn);
             }
+            if (dispatchTimeout() === void 0) return false;
             const outcome = await DouYinPerformance.measure(
               "filter.rule.customFunction",
               () =>
                 runWithAbortableTimeout(
-                  invokeStrictInProcessSandboxFunction(sandboxedFn, data),
+                  schedule(() => invokeStrictInProcessSandboxFunction(sandboxedFn, data)),
                   effectiveTimeoutMs,
                   `视频过滤器规则: 沙箱函数执行超时 (${effectiveTimeoutMs}ms)`,
                   controller,
-                  () => {
-                    this.diagnosticsStore.recordAborted(config.rule, diagnosticContext);
-                  },
+                  this.lateAbortObserver(diagnosticRevision, config.rule, diagnosticContext),
                   execOptions?.signal
                 ),
               {
@@ -34087,16 +35046,18 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                 trustLevel,
               }
             );
+            if (revision !== this.ruleRevision) return false;
             if (outcome.status === "aborted") {
-              this.diagnosticsStore.recordAborted(config.rule, diagnosticContext);
+              if (mayRecord()) this.diagnosticsStore.recordAborted(config.rule, diagnosticContext);
               return false;
             }
             if (outcome.status === "timeout") {
               handleTimeout(outcome.error);
               return false;
             }
+            if (outcome.value === skipped) return false;
             handlerResult = outcome.value;
-            this.diagnosticsStore.resetConsecutiveTimeouts(config.rule.uuid);
+            if (mayRecord()) this.diagnosticsStore.resetConsecutiveTimeouts(config.rule);
           }
         } else {
           let handlerFunction = this.privilegedHandlerFunctionMap.get(functionCacheKey);
@@ -34113,17 +35074,16 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             });
             this.privilegedHandlerFunctionMap.set(functionCacheKey, handlerFunction);
           }
+          if (dispatchTimeout() === void 0) return false;
           const outcome = await DouYinPerformance.measure(
             "filter.rule.customFunction",
             () =>
               runWithAbortableTimeout(
-                Promise.resolve().then(() => handlerFunction(data)),
+                schedule(() => handlerFunction(data)),
                 effectiveTimeoutMs,
                 `视频过滤器规则: 自定义函数执行超时 (${effectiveTimeoutMs}ms)`,
                 controller,
-                () => {
-                  this.diagnosticsStore.recordAborted(config.rule, diagnosticContext);
-                },
+                this.lateAbortObserver(diagnosticRevision, config.rule, diagnosticContext),
                 execOptions?.signal
               ),
             {
@@ -34134,26 +35094,30 @@ if (typeof self !== "undefined" && "onmessage" in self) {
               trustLevel,
             }
           );
+          if (revision !== this.ruleRevision) return false;
           if (outcome.status === "aborted") {
-            this.diagnosticsStore.recordAborted(config.rule, diagnosticContext);
+            if (mayRecord()) this.diagnosticsStore.recordAborted(config.rule, diagnosticContext);
             return false;
           }
           if (outcome.status === "timeout") {
             handleTimeout(outcome.error);
             return false;
           }
+          if (outcome.value === skipped) return false;
           handlerResult = outcome.value;
-          this.diagnosticsStore.resetConsecutiveTimeouts(config.rule.uuid);
+          if (mayRecord()) this.diagnosticsStore.resetConsecutiveTimeouts(config.rule);
         }
       } catch (error) {
-        if (controller.signal.aborted || execOptions?.signal?.aborted || isAbortError(error))
-          this.diagnosticsStore.recordAborted(config.rule, diagnosticContext);
-        this.recordFunctionRuleError(config, ruleDynamicOption, error);
+        if (revision !== this.ruleRevision) return false;
+        if (controller.signal.aborted || execOptions?.signal?.aborted || isAbortError(error)) {
+          if (mayRecord()) this.diagnosticsStore.recordAborted(config.rule, diagnosticContext);
+        }
+        if (mayRecord()) this.recordFunctionRuleError(config, ruleDynamicOption, error);
         return false;
       }
       if (typeof handlerResult !== "boolean") {
         const error = new TypeError("视频过滤器规则: 函数返回值类型必须为boolean类型");
-        this.recordFunctionRuleError(config, ruleDynamicOption, error, { handlerResult });
+        if (mayRecord()) this.recordFunctionRuleError(config, ruleDynamicOption, error, { handlerResult });
         return false;
       }
       return handlerResult;
@@ -34163,7 +35127,15 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       try {
         if (config.videoInfoValue == null || config.ruleValue == null) return false;
         if (ruleDynamicOption.isFunctionHandler && typeof ruleDynamicOption.ruleValue === "string")
-          return await this.checkFunctionRule(config, ruleDynamicOption);
+          return await this.checkFunctionRule(
+            {
+              ...config,
+              rule: structuredClone(config.rule),
+            },
+            { ...ruleDynamicOption },
+            void 0,
+            { inputSource: config.scopeName === "dom" ? "dom" : "network" }
+          );
         const preparedOption = {
           option: ruleDynamicOption,
           fields: normalizeRuleNameList(ruleDynamicOption.ruleName),
@@ -34257,11 +35229,14 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       transformAwemeInfo,
       scopeName,
       isDynamic,
-      metrics
+      metrics,
+      reads,
+      diagnosticRevision = this.diagnosticRevision
     ) {
       const fields = preparedOption.fields;
       for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex++) {
         const field = fields[fieldIndex];
+        reads?.add(field);
         if (!Reflect.has(transformAwemeInfo, field)) continue;
         const fieldValue = transformAwemeInfo[field];
         if (metrics) {
@@ -34283,6 +35258,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                 scopeName
               ),
             (error) =>
+              diagnosticRevision === this.diagnosticRevision &&
               this.recordDeclarativeRuleError(
                 filterRule,
                 scopeName,
@@ -34312,14 +35288,14 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       metrics,
       execOptions
     ) {
-      if (this.circuitBrokenRuleUuids.has(filterRule.uuid) || execOptions?.signal?.aborted) return { matched: false };
-      if (execOptions?.deadlineMs !== void 0 && performance.now() >= execOptions.deadlineMs) return { matched: false };
+      if (this.isRuleDisabled(filterRule) || execOptions?.signal?.aborted) return { matched: false };
+      if (budgetExpired(execOptions)) return { matched: false };
       const transformAwemeInfo = getProjectionForOption(preparedOption);
+      const revision = this.ruleRevision;
       const fields = preparedOption.fields;
       for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex++) {
-        if (this.circuitBrokenRuleUuids.has(filterRule.uuid) || execOptions?.signal?.aborted) return { matched: false };
-        if (execOptions?.deadlineMs !== void 0 && performance.now() >= execOptions.deadlineMs)
-          return { matched: false };
+        if (this.isRuleDisabled(filterRule) || execOptions?.signal?.aborted) return { matched: false };
+        if (budgetExpired(execOptions)) return { matched: false };
         const field = fields[fieldIndex];
         if (!Reflect.has(transformAwemeInfo, field)) continue;
         const fieldValue = transformAwemeInfo[field];
@@ -34337,8 +35313,10 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           scopeName
         );
         flushSyncSlice();
+        execOptions?.reads?.add("*");
         const matched = await this.checkFunctionRule(config, preparedOption.option, metrics, execOptions);
         resumeSyncSlice();
+        if (revision !== this.ruleRevision) return { matched: false };
         if (matched)
           return {
             matched: true,
@@ -34348,7 +35326,16 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       }
       return { matched: false };
     }
-    evaluateSyncRule(preparedRule, filterRule, awemeInfo, transformAwemeInfo, scopeName, metrics) {
+    evaluateSyncRule(
+      preparedRule,
+      filterRule,
+      awemeInfo,
+      transformAwemeInfo,
+      scopeName,
+      metrics,
+      reads,
+      diagnosticRevision = this.diagnosticRevision
+    ) {
       const mainOption = preparedRule.mainOption;
       const dynamicOptions = preparedRule.dynamicOptions;
       const mainMatch = this.evaluateDeclarativeOptionSync(
@@ -34358,7 +35345,9 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         transformAwemeInfo,
         scopeName,
         false,
-        metrics
+        metrics,
+        reads,
+        diagnosticRevision
       );
       let ruleMatched = mainMatch.matched;
       const matchedDynamicDetails = [];
@@ -34372,7 +35361,9 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             transformAwemeInfo,
             scopeName,
             true,
-            metrics
+            metrics,
+            reads,
+            diagnosticRevision
           );
           if (!dynamicMatch.matched) {
             ruleMatched = false;
@@ -34390,21 +35381,49 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         matchedDynamicDetails,
       };
     }
-    checkAwemeWithPlanSync(plan, rules, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, metrics) {
-      const transformAwemeInfo = DouYinPerformance.measure(
-        `filter.transform.${from}`,
-        () => this.transformer.parseFilterProjection(awemeInfo, from, plan.requiredFields, false),
-        {
-          scopeName,
-          projectedFieldCount: plan.requiredFields.size,
-          fullProjection: false,
-        }
-      );
+    recordMatchedRule(
+      rule,
+      main,
+      option,
+      details,
+      aweme,
+      projection,
+      scope,
+      startedAt,
+      revision = this.diagnosticRevision
+    ) {
+      this.logMatchedRule(rule, main.matchedField, main.matchedValue, option, details, aweme, projection, scope);
+      if (revision === this.diagnosticRevision)
+        this.diagnosticsStore.recordMatch(rule, {
+          scope,
+          awemeId: projection.awemeId,
+          durationMs: startedAt != null ? performance.now() - startedAt : void 0,
+        });
+    }
+    checkAwemeWithPlanSync(
+      plan,
+      awemeInfo,
+      from,
+      isQueryAllMatchedFilterRules,
+      scopeName,
+      metrics,
+      parseProjection,
+      reads
+    ) {
+      const transformAwemeInfo =
+        parseProjection ??
+        DouYinPerformance.measure(
+          `filter.transform.${from}`,
+          () => this.transformer.parseFilterProjection(awemeInfo, from, plan.requiredFields, false),
+          {
+            scopeName,
+            projectedFieldCount: plan.requiredFields.size,
+            fullProjection: false,
+          }
+        );
       let matchedFilterOption = null;
       const matchedFilterOptionList = [];
       const notMatchedFilterRule = [];
-      const matchedRuleUuids = isQueryAllMatchedFilterRules ? new Set() : void 0;
-      const notMatchedRuleUuids = isQueryAllMatchedFilterRules ? new Set() : void 0;
       const preparedRules = plan.rules;
       let sliceStartedAt;
       if (metrics) {
@@ -34414,43 +35433,29 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       try {
         for (let index = 0; index < preparedRules.length; index++) {
           const preparedRule = preparedRules[index];
-          const filterRule = rules[index] ?? preparedRule.rule;
+          const filterRule = plan.sourceRules[index] ?? preparedRule.rule;
           const {
             matched: ruleMatched,
             mainMatch,
             matchedDynamicDetails,
-          } = this.evaluateSyncRule(preparedRule, filterRule, awemeInfo, transformAwemeInfo, scopeName, metrics);
+          } = this.evaluateSyncRule(preparedRule, filterRule, awemeInfo, transformAwemeInfo, scopeName, metrics, reads);
           if (ruleMatched) {
-            this.logMatchedRule(
+            this.recordMatchedRule(
               filterRule,
-              mainMatch.matchedField,
-              mainMatch.matchedValue,
+              mainMatch,
               preparedRule.mainOption,
               matchedDynamicDetails,
               awemeInfo,
               transformAwemeInfo,
-              scopeName
+              scopeName,
+              sliceStartedAt
             );
-            this.diagnosticsStore.recordMatch(filterRule, {
-              scope: scopeName,
-              awemeId: transformAwemeInfo.awemeId,
-              durationMs: sliceStartedAt != null ? performance.now() - sliceStartedAt : void 0,
-            });
-            if (isQueryAllMatchedFilterRules) {
-              if (!matchedRuleUuids.has(filterRule.uuid)) {
-                matchedRuleUuids.add(filterRule.uuid);
-                matchedFilterOptionList.push(filterRule);
-              }
-            } else {
+            if (isQueryAllMatchedFilterRules) matchedFilterOptionList.push(filterRule);
+            else {
               matchedFilterOption = filterRule;
               break;
             }
-          } else if (isQueryAllMatchedFilterRules) {
-            if (!matchedRuleUuids.has(filterRule.uuid) && !notMatchedRuleUuids.has(filterRule.uuid)) {
-              notMatchedRuleUuids.add(filterRule.uuid);
-              notMatchedFilterRule.push(filterRule);
-            }
-          }
+          } else if (isQueryAllMatchedFilterRules) notMatchedFilterRule.push(filterRule);
         }
       } finally {
         if (metrics && sliceStartedAt != null) recordRuleCpuSlice(metrics, sliceStartedAt);
@@ -34466,7 +35471,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     }
     async checkAwemeWithPlanAsync(
       plan,
-      rules,
       awemeInfo,
       from,
       isQueryAllMatchedFilterRules,
@@ -34474,27 +35478,38 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       metrics,
       execOptions
     ) {
-      const sparseProjection = DouYinPerformance.measure(
-        `filter.transform.${from}`,
-        () => this.transformer.parseFilterProjection(awemeInfo, from, plan.requiredFields, false),
-        {
-          scopeName,
-          projectedFieldCount: plan.requiredFields.size,
-          fullProjection: false,
-        }
-      );
+      const revision = this.ruleRevision;
+      const diagnosticRevision = execOptions?.diagnosticRevision ?? this.diagnosticRevision;
+      execOptions = {
+        ...execOptions,
+        inputSource: from,
+        diagnosticRevision,
+      };
+      const sparseProjection = execOptions?.parseProjection
+        ? projectParsedFields(execOptions.parseProjection, plan.requiredFields)
+        : DouYinPerformance.measure(
+            `filter.transform.${from}`,
+            () => this.transformer.parseFilterProjection(awemeInfo, from, plan.requiredFields, false),
+            {
+              scopeName,
+              projectedFieldCount: plan.requiredFields.size,
+              fullProjection: false,
+            }
+          );
       let fullProjection;
       const getFullProjection = () => {
         if (!fullProjection)
-          fullProjection = DouYinPerformance.measure(
-            `filter.transform.${from}`,
-            () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false),
-            {
-              scopeName,
-              projectedFieldCount: 0,
-              fullProjection: true,
-            }
-          );
+          fullProjection =
+            execOptions?.parseProjection ??
+            DouYinPerformance.measure(
+              `filter.transform.${from}`,
+              () => this.transformer.parseAwemeInfoDictData(awemeInfo, from, false),
+              {
+                scopeName,
+                projectedFieldCount: 0,
+                fullProjection: true,
+              }
+            );
         return fullProjection;
       };
       const getProjectionForFunctionOption = (option) => {
@@ -34504,8 +35519,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       let matchedFilterOption = null;
       const matchedFilterOptionList = [];
       const notMatchedFilterRule = [];
-      const matchedRuleUuids = isQueryAllMatchedFilterRules ? new Set() : void 0;
-      const notMatchedRuleUuids = isQueryAllMatchedFilterRules ? new Set() : void 0;
       const preparedRules = plan.rules;
       let sliceStartedAt;
       if (metrics) {
@@ -34523,10 +35536,10 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       };
       try {
         for (let index = 0; index < preparedRules.length; index++) {
-          if (execOptions?.signal?.aborted) break;
-          if (execOptions?.deadlineMs !== void 0 && performance.now() >= execOptions.deadlineMs) break;
+          if (revision !== this.ruleRevision || execOptions?.signal?.aborted) break;
+          if (budgetExpired(execOptions)) break;
           const preparedRule = preparedRules[index];
-          const filterRule = rules[index] ?? preparedRule.rule;
+          const filterRule = plan.sourceRules[index] ?? preparedRule.rule;
           let ruleMatched;
           let mainMatch;
           let matchedDynamicDetails;
@@ -34537,12 +35550,14 @@ if (typeof self !== "undefined" && "onmessage" in self) {
               awemeInfo,
               fullProjection ?? sparseProjection,
               scopeName,
-              metrics
+              metrics,
+              execOptions?.reads,
+              diagnosticRevision
             );
             ruleMatched = syncEval.matched;
             mainMatch = syncEval.mainMatch;
             matchedDynamicDetails = syncEval.matchedDynamicDetails;
-          } else if (this.circuitBrokenRuleUuids.has(filterRule.uuid)) {
+          } else if (this.isRuleDisabled(filterRule)) {
             ruleMatched = false;
             mainMatch = { matched: false };
             matchedDynamicDetails = [];
@@ -34569,13 +35584,15 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                   fullProjection ?? sparseProjection,
                   scopeName,
                   false,
-                  metrics
+                  metrics,
+                  execOptions?.reads,
+                  diagnosticRevision
                 );
             ruleMatched = mainMatch.matched;
             matchedDynamicDetails = [];
             if (ruleMatched && dynamicOptions.length > 0)
               for (let dynamicIndex = 0; dynamicIndex < dynamicOptions.length; dynamicIndex++) {
-                if (execOptions?.signal?.aborted) {
+                if (revision !== this.ruleRevision || execOptions?.signal?.aborted) {
                   ruleMatched = false;
                   break;
                 }
@@ -34600,7 +35617,9 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                       fullProjection ?? sparseProjection,
                       scopeName,
                       true,
-                      metrics
+                      metrics,
+                      execOptions?.reads,
+                      diagnosticRevision
                     );
                 if (!dynamicMatch.matched) {
                   ruleMatched = false;
@@ -34613,38 +35632,25 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                 });
               }
           }
+          if (revision !== this.ruleRevision) break;
           if (ruleMatched) {
-            const effectiveTransform = fullProjection ?? sparseProjection;
-            this.logMatchedRule(
+            this.recordMatchedRule(
               filterRule,
-              mainMatch.matchedField,
-              mainMatch.matchedValue,
+              mainMatch,
               preparedRule.mainOption,
               matchedDynamicDetails,
               awemeInfo,
-              effectiveTransform,
-              scopeName
+              fullProjection ?? sparseProjection,
+              scopeName,
+              sliceStartedAt,
+              diagnosticRevision
             );
-            this.diagnosticsStore.recordMatch(filterRule, {
-              scope: scopeName,
-              awemeId: effectiveTransform.awemeId,
-              durationMs: sliceStartedAt != null ? performance.now() - sliceStartedAt : void 0,
-            });
-            if (isQueryAllMatchedFilterRules) {
-              if (!matchedRuleUuids.has(filterRule.uuid)) {
-                matchedRuleUuids.add(filterRule.uuid);
-                matchedFilterOptionList.push(filterRule);
-              }
-            } else {
+            if (isQueryAllMatchedFilterRules) matchedFilterOptionList.push(filterRule);
+            else {
               matchedFilterOption = filterRule;
               break;
             }
-          } else if (isQueryAllMatchedFilterRules) {
-            if (!matchedRuleUuids.has(filterRule.uuid) && !notMatchedRuleUuids.has(filterRule.uuid)) {
-              notMatchedRuleUuids.add(filterRule.uuid);
-              notMatchedFilterRule.push(filterRule);
-            }
-          }
+          } else if (isQueryAllMatchedFilterRules) notMatchedFilterRule.push(filterRule);
         }
       } finally {
         flushSyncSlice();
@@ -34658,7 +35664,15 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         awemeInfo,
       };
     }
-    evaluateAwemeWithPlanSync(plan, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName = from, batchMetrics) {
+    evaluateAwemeWithPlanSync(
+      plan,
+      awemeInfo,
+      from,
+      isQueryAllMatchedFilterRules,
+      scopeName = from,
+      batchMetrics,
+      reads
+    ) {
       if (plan.hasAsyncHandler)
         throw new Error("evaluateAwemeWithPlanSync cannot run rule plans containing async function handlers");
       const localMetrics =
@@ -34666,12 +35680,13 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         (DouYinPerformance.isEnabled() ? createFilterBatchPerfMetrics(scopeName, plan.rules.length, 1) : void 0);
       const result = this.checkAwemeWithPlanSync(
         plan,
-        plan.sourceRules,
         awemeInfo,
         from,
         isQueryAllMatchedFilterRules,
         scopeName,
-        localMetrics
+        localMetrics,
+        void 0,
+        reads
       );
       if (!batchMetrics && localMetrics) commitRuleMatchAggregate(localMetrics);
       return result;
@@ -34691,7 +35706,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       const result = plan.hasAsyncHandler
         ? await this.checkAwemeWithPlanAsync(
             plan,
-            plan.sourceRules,
             awemeInfo,
             from,
             isQueryAllMatchedFilterRules,
@@ -34701,12 +35715,13 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           )
         : this.checkAwemeWithPlanSync(
             plan,
-            plan.sourceRules,
             awemeInfo,
             from,
             isQueryAllMatchedFilterRules,
             scopeName,
-            localMetrics
+            localMetrics,
+            execOptions?.parseProjection,
+            execOptions?.reads
           );
       if (!batchMetrics && localMetrics) commitRuleMatchAggregate(localMetrics);
       return result;
@@ -34731,7 +35746,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       batchMetrics,
       execOptions
     ) {
-      const plan = this.prepareRulePlan(rules);
+      const plan = this.compileRulePlan(rules);
       return this.evaluateAwemeWithPlan(
         plan,
         awemeInfo,
@@ -34746,7 +35761,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
   var DouYinVideoFilterBase = class DouYinVideoFilterBase {
     static transformer = new AwemeInfoTransformer();
     static ruleEngine = new FilterRuleEngine(DouYinVideoFilterBase.transformer);
-    $data = { dislike_request_queue: [] };
     get transformer() {
       return DouYinVideoFilterBase.transformer;
     }
@@ -34759,12 +35773,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     parseAwemeInfoDictData(awemeInfo, from, showLog = false) {
       return this.transformer.parseAwemeInfoDictData(awemeInfo, from, showLog);
     }
-    async checkFilterWithRule(config, ruleDynamicOption) {
-      return this.ruleEngine.checkFilterWithRule(config, ruleDynamicOption);
-    }
-    hasAsyncHandler(rules) {
-      return this.ruleEngine.hasAsyncHandler(rules);
-    }
     compileRulePlan(rules, cacheKey) {
       return this.ruleEngine.compileRulePlan(rules, cacheKey);
     }
@@ -34774,14 +35782,15 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     getPlanFingerprintCount() {
       return this.ruleEngine.getPlanFingerprintCount();
     }
-    evaluateAwemeWithPlanSync(plan, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, batchMetrics) {
+    evaluateAwemeWithPlanSync(plan, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, batchMetrics, reads) {
       return this.ruleEngine.evaluateAwemeWithPlanSync(
         plan,
         awemeInfo,
         from,
         isQueryAllMatchedFilterRules,
         scopeName,
-        batchMetrics
+        batchMetrics,
+        reads
       );
     }
     async evaluateAwemeWithPlan(
@@ -34803,16 +35812,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         execOptions
       );
     }
-    checkAwemeInfoIsFilterSync(rules, awemeInfo, from, isQueryAllMatchedFilterRules, scopeName, batchMetrics) {
-      return this.ruleEngine.checkAwemeInfoIsFilterSync(
-        rules,
-        awemeInfo,
-        from,
-        isQueryAllMatchedFilterRules,
-        scopeName,
-        batchMetrics
-      );
-    }
     async checkAwemeInfoIsFilter(
       rules,
       awemeInfo,
@@ -34832,11 +35831,11 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         execOptions
       );
     }
-    invalidateRule(ruleUuid) {
-      this.ruleEngine.invalidateRule(ruleUuid);
+    invalidatePlans(changedIds, retained) {
+      this.ruleEngine.invalidatePlans(changedIds, retained);
     }
-    invalidateAllRules() {
-      this.ruleEngine.invalidateAll();
+    get diagnosticRevision() {
+      return this.ruleEngine.diagnosticRevision;
     }
     clearRuleDiagnostics() {
       this.ruleEngine.clearDiagnostics();
@@ -34846,20 +35845,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       return this.ruleEngine.getDiagnostics();
     }
     sendDislikeVideo(_rule, _awemeInfo) {}
-    removeAweme(...args) {
-      if (args.length === 1) {
-        const $video = args[0];
-        if ($video != null && $video instanceof HTMLElement) domUtils$2.remove($video);
-      } else if (args.length === 2) {
-        const videoList = args[0];
-        const deleteIndex = args[1];
-        if (typeof deleteIndex === "number") {
-          const item = videoList[deleteIndex];
-          if (item != null && item instanceof Element) domUtils$2.remove(item);
-          videoList.splice(deleteIndex, 1);
-        }
-      }
-    }
   };
   var owner = "video-filter";
   var DouYinVideoFilterSettingRegistry = {
@@ -35323,38 +36308,128 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       skippedRules,
     };
   };
+  var uniqueRuleIndex = (rules, uuid) => {
+    const index = rules.findIndex((item) => item.uuid === uuid);
+    return index >= 0 && rules.some((item, i) => i !== index && item.uuid === uuid) ? -1 : index;
+  };
   var FilterRuleRepository = class {
     storage = new RuleStorage({ STORAGE_API_KEY: "dy-video-filter-rule" });
     option;
     constructor(option = {}) {
       this.option = option;
     }
+    observed = [];
+    invalidConfiguration = false;
+    reconcileRules() {
+      if (!this.option.onRulesChanged) return;
+      const stored = this.readStoredRules();
+      if (!stored) {
+        if (!this.invalidConfiguration) {
+          this.invalidConfiguration = true;
+          this.option.onRulesChanged([]);
+        }
+        return;
+      }
+      const restored = this.invalidConfiguration;
+      this.invalidConfiguration = false;
+      const next = stored.map((rule) => ({
+        uuid: rule.uuid,
+        value: serializeRule(rule),
+      }));
+      const previous = this.observed;
+      if (!restored && next.length === previous.length && next.every((rule, i) => rule.value === previous[i].value))
+        return;
+      const versions = (list) => {
+        const byId = new Map();
+        for (const { uuid, value } of list) byId.set(uuid, (byId.get(uuid) ?? "") + value);
+        return byId;
+      };
+      const before = versions(previous),
+        after = versions(next);
+      const ids = new Set([...before.keys(), ...after.keys()]);
+      this.observed = next;
+      this.option.onRulesChanged(
+        [...ids].filter((id) => before.get(id) !== after.get(id)),
+        new Set(next.map((row) => row.value))
+      );
+    }
+    listenForChanges() {
+      const id = _GM_addValueChangeListener(this.storage.option.STORAGE_API_KEY, () => this.reconcileRules());
+      try {
+        this.reconcileRules();
+      } catch (error) {
+        _GM_removeValueChangeListener(id);
+        throw error;
+      }
+      return () => _GM_removeValueChangeListener(id);
+    }
+    readStoredRules() {
+      const rules = this.storage.getAllRule();
+      if (Array.isArray(rules) && rules.every(validateImportRule)) return rules;
+      log.warn("视频过滤规则存储格式异常，已暂停过滤并保留原配置，请检查后重新导入配置");
+    }
     getAllRule() {
-      return this.storage.getAllRule();
+      return this.readStoredRules() ?? [];
     }
     setAllRule(rules) {
       this.storage.setAllRule(rules);
-      this.option.onRulesChanged?.();
+      this.reconcileRules();
     }
-    setRule(rule) {
-      const flag = this.storage.setRule(rule);
-      if (flag) this.option.onRulesChanged?.(rule.uuid);
-      return flag;
+    setEnabled(uuid, enable) {
+      const rules = this.getAllRule();
+      const index = uniqueRuleIndex(rules, uuid);
+      if (index < 0) return false;
+      if (rules[index].enable !== enable) {
+        rules[index] = {
+          ...rules[index],
+          enable,
+        };
+        this.setAllRule(rules);
+      }
+      return true;
+    }
+    setRule(rule, expected) {
+      const rules = this.getAllRule();
+      const index = uniqueRuleIndex(rules, rule.uuid);
+      if (index < 0 || (expected && serializeRule(rules[index]) !== serializeRule(expected))) return false;
+      rules[index] = rule;
+      this.setAllRule(rules);
+      return true;
     }
     addRule(rule) {
-      const flag = this.storage.addRule(rule);
-      if (flag) this.option.onRulesChanged?.(rule.uuid);
-      return flag;
+      const rules = this.readStoredRules();
+      if (!rules || rules.some((item) => item.uuid === rule.uuid)) return false;
+      this.setAllRule([...rules, rule]);
+      return true;
     }
     deleteRule(rule) {
-      const ruleUuid = typeof rule === "string" ? rule : rule.uuid;
-      const flag = this.storage.deleteRule(rule);
-      if (flag) this.option.onRulesChanged?.(ruleUuid);
-      return flag;
+      const uuid = typeof rule === "string" ? rule : rule.uuid;
+      const rules = this.getAllRule();
+      const index = uniqueRuleIndex(rules, uuid);
+      if (index < 0 || (typeof rule !== "string" && serializeRule(rules[index]) !== serializeRule(rule))) return false;
+      rules.splice(index, 1);
+      this.setAllRule(rules);
+      return true;
     }
-    clearAllRule() {
-      this.storage.clearAllRule();
-      this.option.onRulesChanged?.();
+    selectEvaluatedRules(targets) {
+      const selected = new Set(targets.map(serializeRule));
+      const remaining = new Set(selected);
+      for (const rule of this.getAllRule()) {
+        const key = serializeRule(rule);
+        if (selected.has(key) && !remaining.delete(key)) return;
+      }
+      if (remaining.size) return;
+      return (rule) => selected.has(serializeRule(rule));
+    }
+    matchesStoredRules(displayed) {
+      const rules = this.readStoredRules();
+      return !!rules && serializeRule(rules) === serializeRule(displayed);
+    }
+    clearAllRule(expected) {
+      const rules = this.readStoredRules();
+      if (!rules || (expected && serializeRule(rules) !== serializeRule(expected))) return false;
+      if (rules.length) this.setAllRule([]);
+      return true;
     }
     importRules(importEndCallBack) {
       const $alert = __pops__.alert({
@@ -35491,76 +36566,100 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             return false;
           }
           rulesToImport = applyImportedFunctionRulePolicy(validRules, functionRuleDecision, importMeta);
-          if (functionRuleDecision === "disable") disabledFunctionRuleCount = enabledFunctionRules.length;
         } else rulesToImport = applyImportedFunctionRulePolicy(validRules, "enable", importMeta);
-        let allData = this.getAllRule();
-        const addNewData = [];
-        const repeatData = [];
-        let isRepeat = false;
-        for (let index = 0; index < rulesToImport.length; index++) {
-          const dataItem = rulesToImport[index];
-          const findIndex = allData.findIndex((it) => it.uuid === dataItem.uuid);
-          if (findIndex !== -1)
-            repeatData.push({
-              index: findIndex,
-              data: dataItem,
-            });
-          else addNewData.push(dataItem);
+        const original = new Map();
+        for (const rule of this.getAllRule())
+          original.set(rule.uuid, original.has(rule.uuid) ? null : serializeRule(rule));
+        const duplicateCount = rulesToImport.filter((item) => original.has(item.uuid)).length;
+        let confirmRepeat = false;
+        if (duplicateCount)
+          confirmRepeat = await new Promise((resolve) => {
+            let settled = false;
+            const finish = (value) => {
+              if (settled) return;
+              settled = true;
+              resolve(value);
+            };
+            __pops__
+              .alert({
+                title: {
+                  text: "覆盖规则",
+                  position: "center",
+                },
+                content: {
+                  text: `存在相同的uuid的规则 ${duplicateCount}条，是否进行覆盖？`,
+                  html: true,
+                },
+                btn: {
+                  close: {
+                    callback(details) {
+                      finish(false);
+                      details.close();
+                    },
+                  },
+                  ok: {
+                    text: "覆盖",
+                    callback(details) {
+                      finish(true);
+                      details.close();
+                    },
+                  },
+                },
+                width: PanelUISize.info.width,
+                height: PanelUISize.info.height,
+                mask: {
+                  enable: true,
+                  clickEvent: { toClose: false },
+                },
+                drag: true,
+              })
+              ?.emitter?.on("pops:before-destory", () => {
+                finish(false);
+              });
+          });
+        const stored = this.readStoredRules();
+        if (!stored) {
+          qmsg.warning("现有规则格式异常，请先恢复配置，再导入规则");
+          return false;
         }
-        if (repeatData.length) {
-          if (
-            await new Promise((resolve) => {
-              let settled = false;
-              const finish = (value) => {
-                if (settled) return;
-                settled = true;
-                resolve(value);
-              };
-              __pops__
-                .alert({
-                  title: {
-                    text: "覆盖规则",
-                    position: "center",
-                  },
-                  content: {
-                    text: `存在相同的uuid的规则 ${repeatData.length}条，是否进行覆盖？`,
-                    html: true,
-                  },
-                  btn: {
-                    close: {
-                      callback(details) {
-                        details.close();
-                        finish(false);
-                      },
-                    },
-                    ok: {
-                      text: "覆盖",
-                      callback(details) {
-                        details.close();
-                        finish(true);
-                      },
-                    },
-                  },
-                  width: PanelUISize.info.width,
-                  height: PanelUISize.info.height,
-                  mask: {
-                    enable: true,
-                    clickEvent: { toClose: false },
-                  },
-                  drag: true,
-                })
-                ?.emitter?.on("pops:before-destory", () => {
-                  finish(false);
-                });
-            })
-          ) {
-            for (const repeatDataItem of repeatData) allData[repeatDataItem.index] = repeatDataItem.data;
-            isRepeat = true;
+        const latest = [...stored];
+        const positions = new Map();
+        latest.forEach(({ uuid }, index) => positions.set(uuid, positions.has(uuid) ? -1 : index));
+        let added = 0;
+        let replaced = 0;
+        let conflicts = 0;
+        for (let i = 0; i < rulesToImport.length; i++) {
+          const item = rulesToImport[i];
+          const before = original.get(item.uuid);
+          if (before !== void 0 && !confirmRepeat) continue;
+          const index = positions.get(item.uuid);
+          if (index === void 0 && before === void 0) {
+            latest.push(item);
+            added++;
+          } else if (index === void 0 || index < 0 || before !== serializeRule(latest[index])) {
+            conflicts++;
+            continue;
+          } else {
+            const { provenance, trustLevel, ...current } = latest[index];
+            const { provenance: incoming, trustLevel: incomingTrust, ...candidate } = item;
+            if (
+              serializeRule(current) === serializeRule(candidate) &&
+              (!isFunctionHandlerRule(item) ||
+                (trustLevel === incomingTrust &&
+                  provenance?.source === incoming?.source &&
+                  provenance?.sourceUrl === incoming?.sourceUrl &&
+                  provenance?.contentHash === incoming?.contentHash))
+            )
+              continue;
+            latest[index] = item;
+            replaced++;
           }
+          if (validRules[i].enable && !item.enable) disabledFunctionRuleCount++;
         }
-        if (addNewData.length) allData = allData.concat(addNewData);
-        this.setAllRule(allData);
-        const disabledTip = disabledFunctionRuleCount > 0 ? `，已默认禁用 ${disabledFunctionRuleCount} 条脚本规则` : "";
+        if (added || replaced) this.setAllRule(latest);
+        if (conflicts) qmsg.warning(`确认期间有 ${conflicts} 条规则已变化，已保留最新状态，请重新核对`);
+        const disabledTip =
+          disabledFunctionRuleCount > 0 ? `，选择禁用导入的脚本规则 ${disabledFunctionRuleCount} 条` : "";
         const skippedSummary = skippedRules.length
           ? `，跳过 ${skippedRules.length} 条：${skippedRules
               .slice(0, 3)
@@ -35568,28 +36667,30 @@ if (typeof self !== "undefined" && "onmessage" in self) {
               .join("；")}`
           : "";
         qmsg.success(
-          `共 ${data.length} 条规则，合法 ${validRules.length} 条，新增 ${addNewData.length} 条，覆盖 ${isRepeat ? repeatData.length : 0} 条${disabledTip}${skippedSummary}`
+          `共 ${data.length} 条规则，合法 ${validRules.length} 条，新增 ${added} 条，覆盖 ${replaced} 条，冲突 ${conflicts} 条${disabledTip}${skippedSummary}`
         );
         if (skippedRules.length) log.warn("视频过滤器规则导入跳过项", skippedRules);
-        importEndCallBack?.();
+        if (added || replaced) importEndCallBack?.();
         return true;
       };
-      const importFile = (subscribeText, importMeta) => {
-        return new Promise(async (resolve) => {
+      const importFile = async (subscribeText, importMeta) => {
+        try {
           const data = utils.toJSON(subscribeText);
           if (!Array.isArray(data)) {
             log.error(data);
             qmsg.error("导入失败，格式不符合（不是数组）", { consoleLogContent: true });
-            resolve(false);
-            return;
+            return false;
           }
           if (!data.length) {
             qmsg.error("导入失败，解析出的数据为空", { consoleLogContent: true });
-            resolve(false);
-            return;
+            return false;
           }
-          resolve(await updateRuleToStorage(data, importMeta));
-        });
+          return await updateRuleToStorage(data, importMeta);
+        } catch (error) {
+          log.error("导入过滤规则失败", error);
+          qmsg.error("导入过滤规则失败，请检查存储和规则数据");
+          return false;
+        }
       };
       domUtils.on($local, "click", (event) => {
         domUtils.preventEvent(event);
@@ -35703,25 +36804,82 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     }
   };
   var DOUYIN_VIDEO_FILTER_ENABLE_KEY = DouYinVideoFilterSettingRegistry.networkEnable.key;
+  var SnapshotRuleMatches = class {
+    prefixes = new WeakMap();
+    remember(snapshot, miss, fields) {
+      this.prefixes.set(snapshot, {
+        miss,
+        fields,
+      });
+    }
+    prefix(snapshot) {
+      return this.prefixes.get(snapshot);
+    }
+    entries = new Map();
+    set(id, rules, store) {
+      this.entries.set(id, {
+        rules,
+        store,
+        snapshot: store?.getHotSnapshot(id),
+      });
+    }
+    get(id) {
+      const entry = this.entries.get(id);
+      if (entry?.store && (!entry.snapshot || entry.store.getHotSnapshot(id) !== entry.snapshot)) {
+        this.entries.delete(id);
+        return;
+      }
+      return entry?.rules;
+    }
+    has(id) {
+      return this.get(id) != null;
+    }
+    keys() {
+      return Array.from(this.entries.keys()).filter((id) => this.has(id));
+    }
+    size() {
+      return this.keys().length;
+    }
+    delete(id) {
+      return this.entries.delete(id);
+    }
+    clear() {
+      this.entries.clear();
+      this.prefixes = new WeakMap();
+    }
+  };
+  var workController = new AbortController();
+  function abortPendingWork() {
+    const previous = workController;
+    workController = new AbortController();
+    previous.abort();
+  }
   var DouYinVideoFilterState = {
+    get resetSignal() {
+      return workController.signal;
+    },
     enable: void 0,
     onlyShowFilteredVideo: void 0,
-    isFilterAwemeInfoListWithOnlyShowFilteredVideo: new utils$1.Dictionary(),
+    isFilterAwemeInfoListWithOnlyShowFilteredVideo: new SnapshotRuleMatches(),
     networkAwemeInfoMap: createAwemeStoreLegacyAdapter(douYinAwemeStore),
-    addParseButton: void 0,
     __videoFilterRuleStorage: null,
     __filterBase: null,
     __filterRuleVersion: 0,
+    __stopRuleListener: void 0,
+    get ruleVersion() {
+      return this.__filterRuleVersion;
+    },
+    invalidateRules(changedIds = [], retained) {
+      this.__filterRuleVersion++;
+      this.__filterRuleCache = null;
+      this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.clear();
+      this.__filterBase?.invalidatePlans(changedIds, retained);
+    },
     __filterRuleCache: null,
     get videoFilterRuleStorage() {
       if (this.__videoFilterRuleStorage == null)
         this.__videoFilterRuleStorage = new FilterRuleRepository({
-          onRulesChanged: (ruleUuid) => {
-            this.__filterRuleVersion++;
-            this.__filterRuleCache = null;
-            if (ruleUuid) this.filterBase.invalidateRule(ruleUuid);
-            else this.filterBase.invalidateAllRules();
-          },
+          onRulesChanged: (ids, retained) => this.invalidateRules(ids, retained),
         });
       return this.__videoFilterRuleStorage;
     },
@@ -35729,18 +36887,17 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       if (this.__filterBase == null) this.__filterBase = new DouYinVideoFilterBase();
       return this.__filterBase;
     },
-    videoFilterRules: [],
     ensureDynamicValues() {
-      if (this.addParseButton == null)
-        this.addParseButton = Panel.getDynamicValue(DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key);
+      this.__stopRuleListener ??= this.videoFilterRuleStorage.listenForChanges();
       if (this.enable == null) this.enable = Panel.getDynamicValue(DOUYIN_VIDEO_FILTER_ENABLE_KEY);
       if (this.onlyShowFilteredVideo == null)
         this.onlyShowFilteredVideo = Panel.getDynamicValue(DouYinVideoFilterSettingRegistry.onlyShowFilteredVideo.key);
     },
     destroyDynamicValues() {
-      if (this.addParseButton != null) {
-        this.addParseButton.destory();
-        this.addParseButton = void 0;
+      if (this.__stopRuleListener) {
+        this.__stopRuleListener();
+        this.__stopRuleListener = void 0;
+        this.invalidateRules();
       }
       if (this.enable != null) {
         this.enable.destory();
@@ -35754,14 +36911,20 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     setNetworkAwemeInfo(awemeId, info) {
       douYinAwemeStore.recordNetworkAweme(info.awemeInfo, { awemeId });
     },
-    recordOnlyShowFilteredRule(awemeId, rule, maxLength = 64) {
+    recordOnlyShowFilteredRule(awemeId, rule, maxLength = 64, store, fields) {
+      const snapshot = store?.getHotSnapshot(awemeId);
+      if (snapshot) this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.remember(snapshot, !rule, fields);
+      if (!rule) {
+        this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.delete(awemeId);
+        return;
+      }
       const existing = this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.get(awemeId);
       const nextList = existing ? [...existing] : [];
       const existingIndex = nextList.findIndex((item) => item.uuid === rule.uuid);
       if (existingIndex === -1) nextList.push(rule);
       else nextList[existingIndex] = rule;
       if (existing) this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.delete(awemeId);
-      this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.set(awemeId, nextList);
+      this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.set(awemeId, nextList, store);
       this.trimOnlyShowFilteredMap(maxLength);
     },
     trimOnlyShowFilteredMap(maxLength) {
@@ -35778,26 +36941,21 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       return douYinAwemeStore.trim(maxLength, 64).hotRemoved;
     },
     resetDiagnosticsAndCaches(options) {
-      this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.clear();
-      if (options?.clearSharedStore) douYinAwemeStore.clear();
+      this.invalidateRules();
       this.__filterBase?.clearRuleDiagnostics();
+      if (options?.clearSharedStore) {
+        douYinAwemeStore.clearAll();
+        abortPendingWork();
+      }
     },
     getCompiledPlan(scopeName, useEnableRule = true) {
       const rules = this.getFilterRules(scopeName, useEnableRule);
       if (!rules.length) return null;
-      const ruleCacheKey = `${useEnableRule ? "enabled" : "all"}:${scopeName ?? "all"}`;
-      const ruleCache = this.__filterRuleCache;
-      if (ruleCache && ruleCache.version === this.__filterRuleVersion) {
-        const cachedPlan = ruleCache.compiledPlanByCacheKey.get(ruleCacheKey);
-        if (cachedPlan) return cachedPlan;
-        const plan = this.filterBase.compileRulePlan(rules, `v${this.__filterRuleVersion}:${ruleCacheKey}`);
-        ruleCache.compiledPlanByCacheKey.set(ruleCacheKey, plan);
-        return plan;
-      }
+      const ruleCacheKey = `${useEnableRule ? "enabled" : "all"}:${scopeName ?? "*"}`;
       return this.filterBase.compileRulePlan(rules, `v${this.__filterRuleVersion}:${ruleCacheKey}`);
     },
     getFilterRules(scopeName, useEnableRule = true) {
-      const scopeKey = scopeName ?? "all";
+      const scopeKey = scopeName ?? "*";
       const rules = DouYinPerformance.measure(`filter.rules.${scopeKey}`, () => {
         if (!this.enable?.value) return [];
         let ruleCache = this.__filterRuleCache;
@@ -35809,7 +36967,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             version: this.__filterRuleVersion,
             sortedRules,
             filteredRulesByCacheKey: new Map(),
-            compiledPlanByCacheKey: new Map(),
           };
           this.__filterRuleCache = ruleCache;
         }
@@ -35817,29 +36974,11 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         const ruleCacheKey = `${useEnableRule ? "enabled" : "all"}:${scopeKey}`;
         const cachedRules = ruleCache.filteredRulesByCacheKey.get(ruleCacheKey);
         if (cachedRules) return cachedRules;
-        if (!videoFilterRules.length) {
-          const emptyRules = [];
-          ruleCache.filteredRulesByCacheKey.set(ruleCacheKey, emptyRules);
-          return emptyRules;
-        }
-        let filteredRules;
-        if (typeof scopeName === "string") {
-          const scopeNameList = Array.isArray(scopeName) ? scopeName : [scopeName];
-          filteredRules = videoFilterRules.filter((it) => {
-            if (typeof useEnableRule === "boolean" && useEnableRule) {
-              if (!it.enable) return false;
-            }
-            return (
-              it.data.scope.includes("all") || scopeNameList.findIndex((item) => it.data.scope.includes(item)) !== -1
-            );
-          });
-        } else
-          filteredRules = videoFilterRules.filter((it) => {
-            if (typeof useEnableRule === "boolean" && useEnableRule) {
-              if (!it.enable) return false;
-            }
-            return true;
-          });
+        const filteredRules = videoFilterRules.filter(
+          (rule) =>
+            (!useEnableRule || rule.enable) &&
+            (scopeName === void 0 || rule.data.scope.includes("all") || rule.data.scope.includes(scopeName))
+        );
         ruleCache.filteredRulesByCacheKey.set(ruleCacheKey, filteredRules);
         return filteredRules;
       });
@@ -35851,11 +36990,9 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     },
   };
   DouYinPerformance.registerBenchmarkReset("videoFilterState", () => {
-    DouYinVideoFilterState.resetDiagnosticsAndCaches({ clearSharedStore: true });
+    DouYinVideoFilterState.resetDiagnosticsAndCaches();
+    abortPendingWork();
   });
-  var isThenable = (value) => {
-    return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
-  };
   var isObjectRecord = (value) => {
     return typeof value === "object" && value != null && !Array.isArray(value);
   };
@@ -36011,15 +37148,98 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       },
     },
   ];
+  var NetworkAwemeConsumers = class {
+    registrations = new Set();
+    active;
+    epoch;
+    get filter() {
+      return this.epoch;
+    }
+    get size() {
+      return this.registrations.size;
+    }
+    get hasCollector() {
+      for (const record of this.registrations) if (!record.filterState) return true;
+      return false;
+    }
+    get recordMode() {
+      for (const record of this.registrations) if (record.recordMode === "hot") return "hot";
+      return "cold";
+    }
+    register(id, options) {
+      const needs = options?.needs;
+      const hot = needs?.length ? needs.includes("raw") || needs.includes("resources") : id !== "counts";
+      const record = {
+        filterState: options?.filterState,
+        responseBudgetMs: options?.responseBudgetMs,
+        recordMode: hot ? "hot" : "cold",
+      };
+      this.registrations.add(record);
+      if (record.filterState) this.activate(record)?.abort();
+      return (onEmpty) => {
+        if (!this.registrations.delete(record)) return;
+        let outgoing;
+        if (record === this.active) {
+          let latest;
+          for (const other of this.registrations) if (other.filterState) latest = other;
+          outgoing = this.activate(latest);
+        }
+        try {
+          if (!this.registrations.size) onEmpty();
+        } finally {
+          outgoing?.abort();
+        }
+      };
+    }
+    activate(next) {
+      const previous = this.epoch;
+      this.active = next;
+      this.epoch = next?.filterState
+        ? {
+            state: next.filterState,
+            controller: new AbortController(),
+            responseBudgetMs: next.responseBudgetMs ?? 250,
+          }
+        : void 0;
+      return previous?.controller;
+    }
+  };
+  var isThenable = (value) => {
+    return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
+  };
   var pipelineHostsByHooker = new WeakMap();
   var getNetworkAwemeInfoMaxLength = () => (window.innerWidth > 768 ? 500 : 250);
+  function* iterateAwemes(specs) {
+    for (const spec of specs) {
+      if (spec.kind === "aweme") yield spec.aweme;
+      if (spec.kind === "mix") {
+        for (const item of spec.mixItems) if (isObjectRecord(item)) yield item;
+      }
+    }
+  }
+  function compactEntries(entries, specs, mutate, remove) {
+    let write = 0;
+    for (const [index, spec] of specs.entries()) {
+      let drop = false;
+      if (spec.kind === "aweme") drop = remove(spec.aweme);
+      if (spec.kind === "mix") {
+        const items = spec.mixItems;
+        let kept = 0;
+        for (const item of items) {
+          if (isObjectRecord(item) && remove(item)) continue;
+          if (mutate) items[kept++] = item;
+        }
+        if (mutate) {
+          drop = items.length > 0 && kept === 0;
+          items.length = kept;
+        }
+      }
+      if (mutate && !drop) entries[write++] = entries[index];
+    }
+    if (mutate) entries.length = write;
+  }
   var createPipelineRunner = (host) => {
     const createNetworkAwemeInfoBatch = () => ({ recordedCount: 0 });
-    const hasRawConsumer = () => {
-      for (const record of host.consumers.values())
-        if (record.needs.has("raw") || record.needs.has("resources")) return true;
-      return false;
-    };
     const flushNetworkAwemeInfoBatch = (batch) => {
       if (batch.recordedCount === 0) return;
       const maxLength = getNetworkAwemeInfoMaxLength();
@@ -36029,28 +37249,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         hotSize: host.awemeStore.hotSize,
         recordedCount: batch.recordedCount,
       });
-    };
-    const checkFilterCallBack = (filterState, rawAweme, awemeFilterInfoResult, batch) => {
-      if (Boolean(filterState.onlyShowFilteredVideo?.value)) {
-        awemeFilterInfoResult.isFilter = !awemeFilterInfoResult.isFilter;
-        if (
-          typeof awemeFilterInfoResult.transformAwemeInfo.awemeId === "string" &&
-          awemeFilterInfoResult.matchedFilterRule
-        )
-          filterState.recordOnlyShowFilteredRule(
-            awemeFilterInfoResult.transformAwemeInfo.awemeId,
-            awemeFilterInfoResult.matchedFilterRule
-          );
-      }
-      const awemeId = awemeFilterInfoResult.transformAwemeInfo.awemeId ?? rawAweme?.aweme_id;
-      if (typeof awemeId === "string" && awemeId) {
-        host.awemeStore.recordNetworkAweme(rawAweme, {
-          awemeId,
-          fullConversion: awemeFilterInfoResult.isFullProjection ? awemeFilterInfoResult.transformAwemeInfo : void 0,
-          recordMode: hasRawConsumer() ? "hot" : "cold",
-        });
-        batch.recordedCount++;
-      }
     };
     const parseResponseData = (scopeName, response) => {
       return DouYinPerformance.measure(
@@ -36106,32 +37304,19 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       recordFilterResponseResult(scopeName, filterInfo);
       if (shouldWriteResponse) writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
     };
-    const collectEntriesToAwemeStore = (adapter, scopeName, entries) => {
+    const collect = (specs, transaction, scope) => {
       const batch = createNetworkAwemeInfoBatch();
-      const recordMode = hasRawConsumer() ? "hot" : "cold";
-      for (let index = 0; index < entries.length; index++) {
-        const spec = adapter.inspectEntry(entries[index], scopeName);
-        if (spec.kind === "aweme") {
-          if (host.awemeStore.recordNetworkAweme(spec.aweme, { recordMode })) batch.recordedCount++;
-        } else if (spec.kind === "mix")
-          for (let mixIndex = 0; mixIndex < spec.mixItems.length; mixIndex++) {
-            const mixItem = spec.mixItems[mixIndex];
-            if (isObjectRecord(mixItem) && host.awemeStore.recordNetworkAweme(mixItem, { recordMode }))
-              batch.recordedCount++;
-          }
-      }
+      const recordMode = host.consumers.recordMode;
+      for (const aweme of iterateAwemes(specs))
+        if (
+          host.awemeStore.recordNetworkAweme(aweme, {
+            recordMode,
+            response: transaction,
+            scope,
+          })
+        )
+          batch.recordedCount++;
       flushNetworkAwemeInfoBatch(batch);
-    };
-    const getActiveFilterEpoch = () => {
-      if (!host.filterState || !host.filterAbortController || host.filterAbortController.signal.aborted) return null;
-      return {
-        generation: host.filterGeneration,
-        signal: host.filterAbortController.signal,
-        responseBudgetMs: host.responseBudgetMs,
-      };
-    };
-    const isFilterEpochStale = (epoch) => {
-      return epoch.signal.aborted || epoch.generation !== host.filterGeneration || host.filterState == null;
     };
     const processAdapterResponse = (
       filterState,
@@ -36140,280 +37325,213 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       response,
       data,
       entries,
-      filterRules,
       compiledPlan,
-      epoch
+      epoch,
+      transaction,
+      startedAt
     ) => {
       const filterBase = filterState.filterBase;
-      const batch = createNetworkAwemeInfoBatch();
-      const filterInfo = {
-        filter: 0,
-        count: 0,
+      const onlyMatched = Boolean(filterState.onlyShowFilteredVideo?.value);
+      const version = filterState.ruleVersion;
+      const diagnosticRevision = filterBase.diagnosticRevision;
+      const budgetMs = epoch.responseBudgetMs;
+      const deadlineMs =
+        compiledPlan.hasAsyncHandler && Number.isFinite(budgetMs) && budgetMs > 0 ? startedAt + budgetMs : void 0;
+      const budget = deadlineMs === void 0 ? void 0 : { expired: false };
+      const expired = () => budget?.expired || (deadlineMs !== void 0 && performance.now() >= deadlineMs);
+      const specs = [];
+      const inspectRemaining = (forCollection) => {
+        while (specs.length < entries.length && (forCollection || !expired()))
+          specs.push(adapter.inspectEntry(entries[specs.length], scopeName));
       };
+      inspectRemaining(false);
+      const results = [];
+      const prefixReads = onlyMatched ? new Array() : void 0;
       const batchPerfMetrics = DouYinPerformance.isEnabled()
-        ? createFilterBatchPerfMetrics(scopeName, filterRules.length, entries.length)
+        ? createFilterBatchPerfMetrics(scopeName, compiledPlan.sourceRules.length, entries.length)
         : void 0;
-      const hasAsyncRules = compiledPlan.hasAsyncHandler;
-      const logPrefix = adapter.mutateResponse ? adapter.id : void 0;
-      if (!hasAsyncRules) {
-        DouYinPerformance.measure(
-          `filter.response.${scopeName}.awemeLoop`,
-          () => {
-            let write = 0;
-            for (let read = 0; read < entries.length; read++) {
-              const entry = entries[read];
-              const spec = adapter.inspectEntry(entry, scopeName);
-              let removeEntry = false;
-              if (spec.kind === "aweme") {
-                filterInfo.count++;
-                const filterResult = filterBase.evaluateAwemeWithPlanSync(
-                  compiledPlan,
-                  spec.aweme,
-                  "network",
-                  false,
-                  scopeName,
-                  batchPerfMetrics
+      const commit = () => {
+        const batch = createNetworkAwemeInfoBatch();
+        const recordMode = host.consumers.recordMode;
+        let cursor = 0;
+        let filtered = 0;
+        compactEntries(entries, specs, adapter.mutateResponse, (aweme) => {
+          const result = results[cursor++];
+          const { matchedFilterRule, transformAwemeInfo } = result;
+          const awemeId = transformAwemeInfo.awemeId ?? aweme.aweme_id;
+          if (typeof awemeId === "string" && awemeId) {
+            if (
+              host.awemeStore.recordNetworkAweme(aweme, {
+                response: transaction,
+                scope: scopeName,
+                awemeId,
+                recordMode,
+                fullConversion: result.isFullProjection ? transformAwemeInfo : void 0,
+              })
+            ) {
+              batch.recordedCount++;
+              if (onlyMatched)
+                filterState.recordOnlyShowFilteredRule(
+                  awemeId,
+                  matchedFilterRule,
+                  64,
+                  host.awemeStore,
+                  prefixReads?.[cursor - 1]
                 );
-                checkFilterCallBack(filterState, spec.aweme, filterResult, batch);
-                if (filterResult.isFilter) {
-                  filterInfo.filter++;
-                  filterBase.sendDislikeVideo(filterResult.matchedFilterRule, spec.aweme);
-                  removeEntry = adapter.mutateResponse;
-                }
-              } else if (spec.kind === "mix") {
-                const mixItems = spec.mixItems;
-                let mixWrite = 0;
-                let mixFilteredCount = 0;
-                for (let mixRead = 0; mixRead < mixItems.length; mixRead++) {
-                  const mixItem = mixItems[mixRead];
-                  if (!isObjectRecord(mixItem)) {
-                    mixItems[mixWrite++] = mixItem;
-                    continue;
-                  }
-                  filterInfo.count++;
-                  const filterResult = filterBase.evaluateAwemeWithPlanSync(
-                    compiledPlan,
-                    mixItem,
-                    "network",
-                    false,
-                    scopeName,
-                    batchPerfMetrics
-                  );
-                  checkFilterCallBack(filterState, mixItem, filterResult, batch);
-                  if (filterResult.isFilter) {
-                    mixFilteredCount++;
-                    filterInfo.filter++;
-                    filterBase.sendDislikeVideo(filterResult.matchedFilterRule, mixItem);
-                  } else mixItems[mixWrite++] = mixItem;
-                }
-                if (adapter.mutateResponse) {
-                  mixItems.length = mixWrite;
-                  if (mixFilteredCount > 0 && mixItems.length === 0) removeEntry = true;
-                }
-              }
-              if (!removeEntry) entries[write++] = entry;
             }
-            if (adapter.mutateResponse) entries.length = write;
-          },
-          () => ({ count: filterInfo.count })
-        );
+          }
+          const remove = onlyMatched ? !result.isFilter : result.isFilter;
+          if (remove) {
+            filtered++;
+            if (matchedFilterRule) filterBase.sendDislikeVideo(matchedFilterRule, aweme);
+          }
+          return remove;
+        });
         finalizeResponseBatch(
           scopeName,
           response,
           data,
           batch,
-          filterInfo,
+          {
+            count: results.length,
+            filter: filtered,
+          },
           batchPerfMetrics,
-          logPrefix,
+          adapter.mutateResponse ? adapter.id : void 0,
           adapter.mutateResponse
         );
-        return;
+      };
+      const metric = `filter.response.${scopeName}.awemeLoop`;
+      const info = () => ({ count: results.length });
+      const discard = (collectCurrent = false) => {
+        flushFilterBatchPerfMetrics(batchPerfMetrics);
+        if (host.awemeStore.isResponseActive(transaction) && (collectCurrent || host.consumers.hasCollector)) {
+          inspectRemaining(true);
+          collect(specs, transaction, scopeName);
+        }
+      };
+      const signal =
+        compiledPlan.hasAsyncHandler && filterState.resetSignal
+          ? AbortSignal.any([epoch.controller.signal, filterState.resetSignal])
+          : epoch.controller.signal;
+      const stale = () =>
+        !host.awemeStore.isResponseActive(transaction) ||
+        transaction.changedStats.size > 0 ||
+        signal.aborted ||
+        filterState.ruleVersion !== version;
+      if (!compiledPlan.hasAsyncHandler) {
+        try {
+          DouYinPerformance.measure(
+            metric,
+            () => {
+              for (const aweme of iterateAwemes(specs)) {
+                const reads = prefixReads ? new Set() : void 0;
+                prefixReads?.push(reads);
+                results.push(
+                  filterBase.evaluateAwemeWithPlanSync(
+                    compiledPlan,
+                    host.awemeStore.getRuleInput(aweme, transaction),
+                    "network",
+                    false,
+                    scopeName,
+                    batchPerfMetrics,
+                    reads
+                  )
+                );
+              }
+            },
+            info
+          );
+        } catch (error) {
+          discard();
+          throw error;
+        }
+        if (stale()) return discard();
+        return commit();
+      }
+      if (specs.length === entries.length) {
+        const relevantIds = new Set();
+        for (const item of iterateAwemes(specs)) if (item.aweme_id) relevantIds.add(item.aweme_id);
+        transaction.relevantIds = relevantIds;
+        for (const id of transaction.superseded.keys()) if (!relevantIds.has(id)) transaction.superseded.delete(id);
       }
       return (async () => {
-        const budgetMs = epoch.responseBudgetMs;
-        const deadlineMs = Number.isFinite(budgetMs) && budgetMs > 0 ? performance.now() + budgetMs : void 0;
-        const isBudgetExceeded = () => deadlineMs !== void 0 && performance.now() >= deadlineMs;
-        let aborted = false;
-        let budgetExceeded = false;
-        const keptEntries = [];
-        const pendingMixCompactions = [];
-        await DouYinPerformance.measure(
-          `filter.response.${scopeName}.awemeLoop`,
-          async () => {
-            for (let read = 0; read < entries.length; read++) {
-              if (isFilterEpochStale(epoch)) {
-                aborted = true;
-                return;
-              }
-              if (isBudgetExceeded()) {
-                budgetExceeded = true;
-                return;
-              }
-              const entry = entries[read];
-              const spec = adapter.inspectEntry(entry, scopeName);
-              let removeEntry = false;
-              if (spec.kind === "aweme") {
-                filterInfo.count++;
+        let completed;
+        try {
+          completed = await DouYinPerformance.measure(
+            metric,
+            async () => {
+              for (const aweme of iterateAwemes(specs)) {
+                if (stale() || expired()) return false;
                 if (batchPerfMetrics) {
                   batchPerfMetrics.itemAwaitCount++;
                   batchPerfMetrics.awaitCount++;
                 }
-                const filterResult = await filterBase.evaluateAwemeWithPlan(
+                const reads = new Set();
+                const result = await filterBase.evaluateAwemeWithPlan(
                   compiledPlan,
-                  spec.aweme,
+                  host.awemeStore.getRuleInput(aweme, transaction),
                   "network",
                   false,
                   scopeName,
                   batchPerfMetrics,
                   {
-                    signal: epoch.signal,
+                    signal,
                     deadlineMs,
+                    budget,
+                    reads,
+                    diagnosticRevision,
                   }
                 );
-                if (isFilterEpochStale(epoch)) {
-                  aborted = true;
-                  return;
-                }
-                if (isBudgetExceeded()) {
-                  budgetExceeded = true;
-                  return;
-                }
-                checkFilterCallBack(filterState, spec.aweme, filterResult, batch);
-                if (filterResult.isFilter) {
-                  filterInfo.filter++;
-                  filterBase.sendDislikeVideo(filterResult.matchedFilterRule, spec.aweme);
-                  removeEntry = adapter.mutateResponse;
-                }
-              } else if (spec.kind === "mix") {
-                const mixItems = spec.mixItems;
-                const keptMixItems = [];
-                let mixFilteredCount = 0;
-                for (let mixRead = 0; mixRead < mixItems.length; mixRead++) {
-                  if (isFilterEpochStale(epoch)) {
-                    aborted = true;
-                    return;
-                  }
-                  if (isBudgetExceeded()) {
-                    budgetExceeded = true;
-                    return;
-                  }
-                  const mixItem = mixItems[mixRead];
-                  if (!isObjectRecord(mixItem)) {
-                    keptMixItems.push(mixItem);
-                    continue;
-                  }
-                  filterInfo.count++;
-                  if (batchPerfMetrics) {
-                    batchPerfMetrics.itemAwaitCount++;
-                    batchPerfMetrics.awaitCount++;
-                  }
-                  const filterResult = await filterBase.evaluateAwemeWithPlan(
-                    compiledPlan,
-                    mixItem,
-                    "network",
-                    false,
-                    scopeName,
-                    batchPerfMetrics,
-                    {
-                      signal: epoch.signal,
-                      deadlineMs,
-                    }
-                  );
-                  if (isFilterEpochStale(epoch)) {
-                    aborted = true;
-                    return;
-                  }
-                  if (isBudgetExceeded()) {
-                    budgetExceeded = true;
-                    return;
-                  }
-                  checkFilterCallBack(filterState, mixItem, filterResult, batch);
-                  if (filterResult.isFilter) {
-                    mixFilteredCount++;
-                    filterInfo.filter++;
-                    filterBase.sendDislikeVideo(filterResult.matchedFilterRule, mixItem);
-                  } else keptMixItems.push(mixItem);
-                }
-                if (adapter.mutateResponse) {
-                  pendingMixCompactions.push({
-                    mixItems,
-                    kept: keptMixItems,
-                  });
-                  if (mixFilteredCount > 0 && keptMixItems.length === 0) removeEntry = true;
-                }
+                results.push(result);
+                prefixReads?.push(
+                  result.isFullProjection ? void 0 : reads.has("*") ? compiledPlan.requiredFields : reads
+                );
+                host.awemeStore.recordRuleReads(transaction, aweme.aweme_id, reads);
               }
-              if (!removeEntry) keptEntries.push(entry);
-            }
-          },
-          () => ({ count: filterInfo.count })
-        );
-        if (aborted || isFilterEpochStale(epoch)) {
-          DouYinPerformance.increment(`filter.response.${scopeName}.aborted`, 1, {
-            processedCount: filterInfo.count,
-            totalEntries: entries.length,
-          });
-          return;
+              return true;
+            },
+            info
+          );
+        } catch (error) {
+          discard();
+          throw error;
         }
-        if (budgetExceeded) {
-          flushFilterBatchPerfMetrics(batchPerfMetrics);
-          flushNetworkAwemeInfoBatch(batch);
-          DouYinPerformance.increment(`filter.response.${scopeName}.budgetExceeded`, 1, {
+        if (!completed || stale() || expired()) {
+          const reason = expired() ? "budgetExceeded" : "aborted";
+          const meta = {
             budgetMs,
-            processedCount: filterInfo.count,
+            processedCount: results.length,
             totalEntries: entries.length,
-          });
-          log.warn(`视频过滤器 ${scopeName}: 响应级过滤预算(${budgetMs}ms)已耗尽，fail-open 保留原始响应`, {
-            processedCount: filterInfo.count,
-            totalEntries: entries.length,
-          });
-          return;
+          };
+          DouYinPerformance.increment(`filter.response.${scopeName}.${reason}`, 1, meta);
+          if (reason === "budgetExceeded")
+            log.warn(`视频过滤器 ${scopeName}: 响应级过滤预算(${budgetMs}ms)已耗尽，保留原始响应`, meta);
+          return discard(
+            transaction.changedStats.size > 0 && !expired() && !signal.aborted && filterState.ruleVersion === version
+          );
         }
-        if (adapter.mutateResponse) {
-          for (let index = 0; index < pendingMixCompactions.length; index++) {
-            const item = pendingMixCompactions[index];
-            item.mixItems.length = 0;
-            for (let keepIndex = 0; keepIndex < item.kept.length; keepIndex++) item.mixItems.push(item.kept[keepIndex]);
-          }
-          entries.length = 0;
-          for (let index = 0; index < keptEntries.length; index++) entries.push(keptEntries[index]);
-        }
-        finalizeResponseBatch(
-          scopeName,
-          response,
-          data,
-          batch,
-          filterInfo,
-          batchPerfMetrics,
-          logPrefix,
-          adapter.mutateResponse
-        );
+        commit();
       })();
-    };
-    const hasNonFilterConsumers = () => {
-      for (const { consumerId } of host.consumers.values()) if (consumerId !== "filter") return true;
-      return false;
     };
     return (adapter, scopeName, request) => {
       const originResponse = request.response;
-      request.response = (response) => {
-        const processResponse = () =>
-          DouYinPerformance.measure(
-            `filter.response.${scopeName}.total`,
-            () => {
-              const filterState = host.filterState;
-              const filterEpoch = getActiveFilterEpoch();
-              const filterRules = filterState && filterEpoch ? filterState.getFilterRules(scopeName) : [];
-              const shouldCollectOnly = filterRules.length === 0 && hasNonFilterConsumers();
-              if (!filterRules.length && !shouldCollectOnly) return;
-              const data = parseResponseData(scopeName, response);
-              const entries = adapter.getEntries(data);
-              if (!entries) return;
-              if (filterState && filterEpoch && filterRules.length > 0) {
-                const compiledPlan =
-                  typeof filterState.getCompiledPlan === "function"
-                    ? filterState.getCompiledPlan(scopeName)
-                    : filterState.filterBase.compileRulePlan(filterRules);
-                if (compiledPlan)
+      request.response = (response) =>
+        host.awemeStore.processResponse((transaction) => {
+          const processResponse = () =>
+            DouYinPerformance.measure(
+              `filter.response.${scopeName}.total`,
+              () => {
+                if (!host.awemeStore.isResponseActive(transaction)) return;
+                const startedAt = performance.now();
+                const filterEpoch = host.consumers.filter;
+                const filterState = filterEpoch?.state;
+                const compiledPlan = filterState?.getCompiledPlan(scopeName);
+                if (!compiledPlan && !host.consumers.hasCollector) return;
+                const data = parseResponseData(scopeName, response);
+                const entries = adapter.getEntries(data);
+                if (!entries) return;
+                if (filterState && filterEpoch && compiledPlan)
                   return processAdapterResponse(
                     filterState,
                     adapter,
@@ -36421,39 +37539,40 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                     response,
                     data,
                     entries,
-                    filterRules,
                     compiledPlan,
-                    filterEpoch
+                    filterEpoch,
+                    transaction,
+                    startedAt
                   );
-              }
-              collectEntriesToAwemeStore(adapter, scopeName, entries);
-            },
-            () => getSafeResponseMeta(scopeName, response.finalUrl)
-          );
-        if (typeof originResponse === "function") {
-          const originResult = originResponse(response);
-          if (isThenable(originResult)) return originResult.then(() => processResponse());
-        }
-        return processResponse();
-      };
+                collect(
+                  entries.map((entry) => adapter.inspectEntry(entry, scopeName)),
+                  transaction,
+                  scopeName
+                );
+              },
+              () => getSafeResponseMeta(scopeName, response.finalUrl)
+            );
+          if (typeof originResponse === "function") {
+            const originResult = originResponse(response);
+            if (isThenable(originResult))
+              return host.awemeStore.waitForUpstream(
+                transaction,
+                originResult,
+                getNetworkAwemeInfoMaxLength(),
+                processResponse
+              );
+          }
+          return processResponse();
+        }, host.lifetime.signal);
     };
-  };
-  var resolveDefaultConsumerNeeds = (consumerId, explicitNeeds) => {
-    if (explicitNeeds && explicitNeeds.length > 0) return new Set(explicitNeeds);
-    if (consumerId === "counts") return new Set(["stats"]);
-    if (consumerId === "downloader" || consumerId === "parseButton") return new Set(["raw", "resources"]);
-    return new Set(["raw"]);
   };
   function registerNetworkAwemeConsumer(consumerId, options) {
     const ajaxHooker = options?.ajaxHooker ?? DouYinNetWorkHook.ajaxHooker;
     let host = pipelineHostsByHooker.get(ajaxHooker);
     if (!host) {
       host = {
-        consumers: new Map(),
-        filterState: null,
-        filterGeneration: 0,
-        filterAbortController: null,
-        responseBudgetMs: options?.responseBudgetMs ?? 250,
+        consumers: new NetworkAwemeConsumers(),
+        lifetime: new AbortController(),
         awemeStore: options?.awemeStore ?? douYinAwemeStore,
         hookResult: null,
       };
@@ -36475,55 +37594,14 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       pipelineHostsByHooker.set(ajaxHooker, host);
     } else if (options?.awemeStore && options.awemeStore !== host.awemeStore)
       throw new Error(`NetworkAwemePipelineHost already bound to a different AwemeStore (consumer: ${consumerId})`);
-    const consumerController = new AbortController();
-    const token = Symbol(consumerId);
-    const nextGeneration = ++host.filterGeneration;
-    if (options?.filterState) {
-      if (host.filterAbortController && !host.filterAbortController.signal.aborted) host.filterAbortController.abort();
-      host.filterState = options.filterState;
-      host.filterAbortController = consumerController;
-      if (options.responseBudgetMs !== void 0) host.responseBudgetMs = options.responseBudgetMs;
-    }
-    host.consumers.set(token, {
-      token,
-      consumerId,
-      generation: nextGeneration,
-      controller: consumerController,
-      filterState: options?.filterState,
-      responseBudgetMs: options?.responseBudgetMs,
-      needs: resolveDefaultConsumerNeeds(consumerId, options?.needs),
-    });
-    let cleaned = false;
-    return () => {
-      if (cleaned) return;
-      cleaned = true;
-      const removedRecord = host.consumers.get(token);
-      host.consumers.delete(token);
-      if (!consumerController.signal.aborted) consumerController.abort();
-      if (consumerId === "filter" || removedRecord?.filterState) {
-        host.filterGeneration++;
-        if (host.filterAbortController && !host.filterAbortController.signal.aborted)
-          host.filterAbortController.abort();
-        let nextFilterRecord = null;
-        host.consumers.forEach((record) => {
-          if ((record.consumerId === "filter" || record.filterState) && record.filterState) nextFilterRecord = record;
-        });
-        if (nextFilterRecord) {
-          host.filterState = nextFilterRecord.filterState;
-          host.filterAbortController = nextFilterRecord.controller;
-          host.responseBudgetMs = nextFilterRecord.responseBudgetMs ?? 250;
-        } else {
-          host.filterState = null;
-          host.filterAbortController = null;
-          host.responseBudgetMs = 250;
-        }
-      }
-      if (host.consumers.size === 0) {
-        host.hookResult?.remove();
-        host.hookResult = null;
+    const release = host.consumers.register(consumerId, options);
+    return () =>
+      release(() => {
+        if (pipelineHostsByHooker.get(ajaxHooker) !== host) return;
         pipelineHostsByHooker.delete(ajaxHooker);
-      }
-    };
+        host.lifetime.abort();
+        host.hookResult?.remove();
+      });
   }
   function registerVideoFilterNetworkHook(
     state = DouYinVideoFilterState,
@@ -36605,21 +37683,17 @@ if (typeof self !== "undefined" && "onmessage" in self) {
               if (appliedVideoDetailCounts) return;
               if (hasPrimaryDetailContainer && !$basePlayerContainer.closest('[data-e2e="video-detail"]')) return;
             }
-            const { awemeInfo } = douYinPlayerRuntime.resolveAwemeIdentity($basePlayerContainer);
+            const { awemeInfo } = douYinPlayerRuntime.resolveAwemeIdentity($basePlayerContainer, "existing");
             if (!awemeInfo) return;
             if (isVideoDetail) appliedVideoDetailCounts = true;
-            let counts;
             const domAwemeId = awemeInfo.awemeId;
-            const networkStats =
-              typeof domAwemeId === "string" ? douYinAwemeStore.getStatsProjection(domAwemeId) : void 0;
-            if (networkStats) counts = networkStats;
-            else
-              counts = {
-                diggCount: awemeInfo.stats?.diggCount ?? 0,
-                commentCount: awemeInfo.stats?.commentCount ?? 0,
-                collectCount: awemeInfo.stats?.collectCount ?? 0,
-                shareCount: awemeInfo.stats?.shareCount ?? 0,
-              };
+            const networkStats = typeof domAwemeId === "string" ? douYinAwemeStore.getStats(domAwemeId) : void 0;
+            const counts = {
+              diggCount: networkStats?.diggCount ?? awemeInfo.stats?.diggCount,
+              commentCount: networkStats?.commentCount ?? awemeInfo.stats?.commentCount,
+              collectCount: networkStats?.collectCount ?? awemeInfo.stats?.collectCount,
+              shareCount: networkStats?.shareCount ?? awemeInfo.stats?.shareCount,
+            };
             let $digg, $comment, $collect, $share;
             if (isVideoDetail) {
               $digg = $detailDigg;
@@ -36676,11 +37750,24 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     return () => {
       stopNetworkCollector();
       stopObserver();
+      douYinPlayerRuntime.pruneDisconnectedContexts();
       $$(".basePlayerContainer[data-show-full-count]").forEach(($el) => {
         $el.removeAttribute("data-show-full-count");
       });
     };
   }
+  var transformDownloadFileName = (data, fileNameTemplate = Panel.getValue("dy-video-parseVideo-downloadFileName")) => {
+    fileNameTemplate = fileNameTemplate.replace(/\{([\w-]+)\}/g, (token, key) => {
+      if (!Object.hasOwn(data, key)) return token;
+      const value = Reflect.get(data, key);
+      return value == null ? token : String(value);
+    });
+    fileNameTemplate = fileNameTemplate.replaceAll(
+      /[:?"*<>|~/\\\u{1}-\u{1f}\u{7f}\u{80}-\u{9f}\p{Cf}\p{Cn}]|^[.\u{0}\p{Zl}\p{Zp}\p{Zs}]|[.\u{0}\p{Zl}\p{Zp}\p{Zs}]$|^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?=\.|$)/giu,
+      "_"
+    );
+    return fileNameTemplate;
+  };
   var ShortCut = class ShortCut {
     static #waitPressCount = 0;
     KEY = "short-cut";
@@ -36989,22 +38076,24 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     '[data-e2e="feed-live"] xg-right-grid',
     '[data-e2e="feed-live"] .douyin-player-controls-right',
   ];
-  var CONTROL_WAKE_SELECTORS = [
-    ".basePlayerContainer xg-right-grid",
-    '[data-e2e="feed-live"] xg-right-grid',
-    ".douyin-player-controls-right",
-  ];
   var PLAYER_EXTENSION_SLOT_ATTR = "data-dy-extension-slot";
+  var removeOrphanButton = (controlsRoot, className) => {
+    controlsRoot
+      .querySelector(`:scope > .${className}, :scope > [${PLAYER_EXTENSION_SLOT_ATTR}="true"] > .${className}`)
+      ?.remove();
+  };
+  var CONTROL_WAKE_SELECTORS = [PLAYER_CONTROLS_SELECTOR, PLAYER_ROOT_SELECTOR, '[data-dy-extension-slot="true"]'];
   var extensions = new Map();
   var mountedByControlsRoot = new Map();
-  var slotByControlsRoot = new Map();
+  var mountingRoots = new WeakMap();
   var pendingHiddenLiveGrids = new Set();
   var sortedExtensionsCache = [];
-  var hasLiveExtensionCache = false;
+  var hasLiveExtensions = () => sortedExtensionsCache.some(({ extension }) => extension.targetKinds?.includes("live"));
   var stopObserver = null;
   var stopRuntimeListeners = null;
   var releasePlayerRuntime = null;
   var liveVisibilityObserver = null;
+  var controlClassObserver;
   var createExtensionSlotElement = (controlsRoot) => {
     const doc = controlsRoot.ownerDocument ?? (typeof document !== "undefined" ? document : null);
     const $slot = doc ? doc.createElement("div") : null;
@@ -37014,52 +38103,44 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     return $slot;
   };
   var ensureExtensionSlot = (controlsRoot) => {
-    const existing = slotByControlsRoot.get(controlsRoot);
-    if (existing && existing.isConnected && existing.parentElement === controlsRoot) return existing;
-    const queried =
-      typeof controlsRoot.querySelector === "function"
-        ? controlsRoot.querySelector(`[${PLAYER_EXTENSION_SLOT_ATTR}="true"]`)
-        : null;
-    if (queried && queried.parentElement === controlsRoot) {
-      slotByControlsRoot.set(controlsRoot, queried);
-      return queried;
-    }
+    for (const child of controlsRoot.children)
+      if (child.getAttribute("data-dy-extension-slot") === "true") return child;
     const $slot = createExtensionSlotElement(controlsRoot);
     if ($slot !== controlsRoot) {
       if (typeof controlsRoot.prepend === "function") controlsRoot.prepend($slot);
       else if (typeof controlsRoot.insertBefore === "function")
         controlsRoot.insertBefore($slot, controlsRoot.firstElementChild ?? null);
       else controlsRoot.appendChild($slot);
-      slotByControlsRoot.set(controlsRoot, $slot);
     }
     return $slot;
   };
-  var removeExtensionSlotIfEmpty = (controlsRoot) => {
-    const $slot = slotByControlsRoot.get(controlsRoot);
-    if (!$slot) return;
-    const records = mountedByControlsRoot.get(controlsRoot);
-    if (records && records.size > 0) return;
-    slotByControlsRoot.delete(controlsRoot);
-    if ($slot !== controlsRoot && $slot.parentElement === controlsRoot)
-      try {
-        $slot.remove();
-      } catch {}
+  var removeExtensionSlotIfEmpty = (controlsRoot, $slot) => {
+    if (!$slot || $slot === controlsRoot || $slot.children.length) return;
+    const owner = $slot.parentElement;
+    if (!owner || mountingRoots.get(owner)?.ownsRoot($slot)) return;
+    const records = mountedByControlsRoot.get(owner);
+    if (records) {
+      for (const record of records.values()) if (record.slotElement === $slot) return;
+    }
+    $slot.remove();
   };
   var orderElementsInContainer = (container, elements) => {
     let previous = null;
     for (let index = 0; index < elements.length; index++) {
       const $el = elements[index];
       if (previous == null) {
-        if (container.firstElementChild !== $el)
+        if (container.firstElementChild !== $el) {
           if (typeof container.prepend === "function") container.prepend($el);
           else if (typeof container.insertBefore === "function")
             container.insertBefore($el, container.firstElementChild ?? null);
           else container.appendChild($el);
-      } else if (previous.nextElementSibling !== $el)
+        }
+      } else if (previous.nextElementSibling !== $el) {
         if (typeof previous.after === "function") previous.after($el);
         else if (typeof container.insertBefore === "function")
           container.insertBefore($el, previous.nextElementSibling ?? null);
         else container.appendChild($el);
+      }
       previous = $el;
     }
   };
@@ -37076,69 +38157,74 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     try {
       record.cleanup?.();
     } catch (error) {
-      log.error(`[PlayerControlExtensionRegistry] extension "${record.extension.id}" instance cleanup failed`, error);
-    } finally {
-      if (record.element.parentElement === record.slotElement || record.element.parentElement === record.controlsRoot)
-        try {
-          record.element.remove();
-        } catch (error) {
-          log.error(
-            `[PlayerControlExtensionRegistry] extension "${record.extension.id}" element removal failed`,
-            error
-          );
-        }
+      log.error(
+        `[PlayerControlExtensionRegistry] extension "${record.registration.extension.id}" instance cleanup failed`,
+        error
+      );
+    }
+    if (record.element.parentElement === record.slotElement || record.element.parentElement === record.controlsRoot) {
+      const owner =
+        record.element.parentElement === record.controlsRoot ? record.controlsRoot : record.slotElement.parentElement;
+      const records = owner && mountedByControlsRoot.get(owner);
+      if (records) {
+        for (const current of records.values()) if (current.element === record.element) return;
+      }
+      try {
+        record.element.remove();
+      } catch (error) {
+        log.error(
+          `[PlayerControlExtensionRegistry] extension "${record.registration.extension.id}" element removal failed`,
+          error
+        );
+      }
     }
   };
   var cleanupMountedRoot = (controlsRoot) => {
     const records = mountedByControlsRoot.get(controlsRoot);
-    if (!records) {
-      removeExtensionSlotIfEmpty(controlsRoot);
-      return;
-    }
+    if (!records) return;
     mountedByControlsRoot.delete(controlsRoot);
-    records.forEach((record) => {
-      cleanupMountedRecord(record);
-    });
-    removeExtensionSlotIfEmpty(controlsRoot);
+    const detached = Array.from(records.values());
+    records.clear();
+    for (const record of detached) cleanupMountedRecord(record);
+    removeExtensionSlotIfEmpty(controlsRoot, detached[0]?.slotElement);
   };
-  var cleanupMountedInstancesForExtension = (extensionId) => {
-    mountedByControlsRoot.forEach((records, controlsRoot) => {
-      const record = records.get(extensionId);
-      if (!record) return;
-      records.delete(extensionId);
+  var cleanupInstances = (matches) => {
+    const detached = [];
+    for (const [root, records] of mountedByControlsRoot) {
+      for (const [id, record] of records) {
+        if (!matches(record)) continue;
+        records.delete(id);
+        detached.push(record);
+      }
+      if (!records.size && !mountingRoots.get(root)?.ownsRoot()) mountedByControlsRoot.delete(root);
+    }
+    for (const record of detached) {
       cleanupMountedRecord(record);
-      if (records.size === 0) {
-        mountedByControlsRoot.delete(controlsRoot);
-        removeExtensionSlotIfEmpty(controlsRoot);
-      }
-    });
+      removeExtensionSlotIfEmpty(record.controlsRoot, record.slotElement);
+    }
   };
-  var pruneDisconnectedMountedRoots = () => {
-    if (mountedByControlsRoot.size === 0) return;
-    mountedByControlsRoot.forEach((records, controlsRoot) => {
-      if (!controlsRoot.isConnected) {
-        mountedByControlsRoot.delete(controlsRoot);
-        records.forEach((record) => {
-          cleanupMountedRecord(record);
-        });
-        removeExtensionSlotIfEmpty(controlsRoot);
-        return;
-      }
-      records.forEach((record, extensionId) => {
-        const inExpectedContainer =
-          record.element.parentElement === record.slotElement || record.element.parentElement === controlsRoot;
-        if (!record.element.isConnected || !inExpectedContainer) {
-          records.delete(extensionId);
-          cleanupMountedRecord(record);
-        }
-      });
-      if (records.size === 0) {
-        mountedByControlsRoot.delete(controlsRoot);
-        removeExtensionSlotIfEmpty(controlsRoot);
-      }
+  var controlKind = (root) => {
+    if (!root.matches("xg-right-grid, .douyin-player-controls-right")) return;
+    if (root.closest('[data-e2e="feed-live"]')) return "live";
+    if (root.closest(".basePlayerContainer")) return "video";
+  };
+  var pruneInvalidMountedRoots = () => {
+    douYinPlayerRuntime.pruneDisconnectedContexts(true);
+    cleanupInstances((record) => {
+      const { controlsRoot, element, slotElement, targetKind } = record;
+      if (mountingRoots.get(controlsRoot)?.ownsRoot()) return false;
+      return (
+        !controlsRoot.isConnected ||
+        !element.isConnected ||
+        (slotElement !== controlsRoot && slotElement.parentElement !== controlsRoot) ||
+        (element.parentElement !== slotElement && element.parentElement !== controlsRoot) ||
+        controlKind(controlsRoot) !== targetKind
+      );
     });
   };
   var matchesPlayerRoot = (controlsRoot, playerRoot, targetRoot) => {
+    const owner = resolvePlayerRootFromElement(controlsRoot);
+    if (owner) return owner === targetRoot;
     if (playerRoot === targetRoot) return true;
     if (typeof targetRoot.contains === "function" && targetRoot.contains(controlsRoot)) return true;
     if (playerRoot && typeof targetRoot.contains === "function" && targetRoot.contains(playerRoot)) return true;
@@ -37154,34 +38240,39 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       let needsRemount = false;
       let remountKind = "video";
       records.forEach((record, extensionId) => {
+        if (context.signal.aborted) return;
         if (!matchesPlayerRoot(controlsRoot, record.playerRoot, context.root)) return;
-        if (record.generation === context.generation) return;
+        if (record.playerSignal === context.signal) return;
         if (record.onIdentityChange) {
           try {
+            record.playerSignal = context.signal;
             record.onIdentityChange(context);
-            record.generation = context.generation;
           } catch (error) {
             log.error(
-              `[PlayerControlExtensionRegistry] extension "${record.extension.id}" onIdentityChange failed; remounting`,
+              `[PlayerControlExtensionRegistry] extension "${record.registration.extension.id}" onIdentityChange failed; remounting`,
               error
             );
+            if (records.get(extensionId) !== record || context.signal.aborted) return;
             records.delete(extensionId);
             cleanupMountedRecord(record);
+            removeExtensionSlotIfEmpty(controlsRoot, record.slotElement);
             needsRemount = true;
             remountKind = record.targetKind;
           }
           return;
         }
-        if (record.extension.remountOnIdentityChange) {
+        if (record.registration.extension.remountOnIdentityChange) {
           records.delete(extensionId);
           cleanupMountedRecord(record);
+          removeExtensionSlotIfEmpty(controlsRoot, record.slotElement);
           needsRemount = true;
           remountKind = record.targetKind;
           return;
         }
-        record.generation = context.generation;
+        record.playerSignal = context.signal;
       });
-      if (records.size === 0) mountedByControlsRoot.delete(controlsRoot);
+      if (records.size === 0 && mountedByControlsRoot.get(controlsRoot) === records)
+        mountedByControlsRoot.delete(controlsRoot);
       if (needsRemount)
         rootsToRemount.push({
           controlsRoot,
@@ -37194,19 +38285,12 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     }
   };
   var handlePlayerDisposed = (context) => {
-    const rootsToCleanup = [];
-    mountedByControlsRoot.forEach((records, controlsRoot) => {
-      if (!controlsRoot.isConnected) {
-        rootsToCleanup.push(controlsRoot);
-        return;
-      }
-      for (const record of records.values())
-        if (matchesPlayerRoot(controlsRoot, record.playerRoot, context.root)) {
-          rootsToCleanup.push(controlsRoot);
-          break;
-        }
-    });
-    for (let index = 0; index < rootsToCleanup.length; index++) cleanupMountedRoot(rootsToCleanup[index]);
+    const replacement = douYinPlayerRuntime.instances.get(context.root);
+    if (replacement) return handlePlayerIdentityChange(replacement);
+    cleanupInstances(
+      (record) =>
+        !record.controlsRoot.isConnected || matchesPlayerRoot(record.controlsRoot, record.playerRoot, context.root)
+    );
   };
   var ensureRuntimeListenersActive = () => {
     if (!releasePlayerRuntime) releasePlayerRuntime = douYinPlayerRuntime.acquire();
@@ -37229,60 +38313,61 @@ if (typeof self !== "undefined" && "onmessage" in self) {
   var stopAllRuntimeListeners = () => {
     stopRuntimeListeners?.();
     stopRuntimeListeners = null;
-    releasePlayerRuntime?.();
+    const release = releasePlayerRuntime;
     releasePlayerRuntime = null;
+    release?.();
   };
   var clearPendingHiddenLiveGrids = () => {
     pendingHiddenLiveGrids.clear();
     liveVisibilityObserver?.disconnect();
     liveVisibilityObserver = null;
   };
-  var pruneDisconnectedHiddenLiveGrids = () => {
-    if (pendingHiddenLiveGrids.size === 0) return;
-    pendingHiddenLiveGrids.forEach(($grid) => {
-      if (!$grid.isConnected) {
-        pendingHiddenLiveGrids.delete($grid);
-        liveVisibilityObserver?.unobserve($grid);
-      }
+  var forgetHiddenGrid = (grid) => {
+    if (!pendingHiddenLiveGrids.delete(grid)) return;
+    liveVisibilityObserver?.unobserve(grid);
+    if (!pendingHiddenLiveGrids.size) clearPendingHiddenLiveGrids();
+  };
+  var pruneHiddenLiveGrids = () => {
+    pendingHiddenLiveGrids.forEach((grid) => {
+      if (!grid.isConnected || controlKind(grid) !== "live") forgetHiddenGrid(grid);
     });
-    if (pendingHiddenLiveGrids.size === 0 && liveVisibilityObserver) {
-      liveVisibilityObserver.disconnect();
-      liveVisibilityObserver = null;
-    }
   };
   var ensureLiveVisibilityObserver = () => {
     if (liveVisibilityObserver || typeof IntersectionObserver === "undefined") return liveVisibilityObserver;
-    liveVisibilityObserver = new IntersectionObserver((entries) => {
-      for (let index = 0; index < entries.length; index++) {
-        const entry = entries[index];
-        const $grid = entry.target;
-        if (!$grid.isConnected) {
-          pendingHiddenLiveGrids.delete($grid);
-          liveVisibilityObserver?.unobserve($grid);
-          continue;
-        }
-        if (entry.isIntersecting && !DouYinRouter.isLive() && hasLiveExtensionCache)
-          mountExtensionsOnRoot($grid, "live");
-      }
-      if (pendingHiddenLiveGrids.size === 0 && liveVisibilityObserver) {
-        liveVisibilityObserver.disconnect();
-        liveVisibilityObserver = null;
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (observer !== liveVisibilityObserver) return;
+        const grid = entry.target;
+        if (!pendingHiddenLiveGrids.has(grid)) continue;
+        if (!grid.isConnected || controlKind(grid) !== "live") forgetHiddenGrid(grid);
+        else if (entry.isIntersecting && !DouYinRouter.isLive() && hasLiveExtensions())
+          mountExtensionsOnRoot(grid, "live");
       }
     });
-    return liveVisibilityObserver;
+    liveVisibilityObserver = observer;
+    return observer;
   };
   var refreshExtensionCache = () => {
-    sortedExtensionsCache = Array.from(extensions.values()).sort((a, b) => a.order - b.order);
-    hasLiveExtensionCache = sortedExtensionsCache.some((ext) => (ext.targetKinds ?? ["video"]).includes("live"));
-    if (!hasLiveExtensionCache) clearPendingHiddenLiveGrids();
+    sortedExtensionsCache = Array.from(extensions.values()).sort((a, b) => a.extension.order - b.extension.order);
+    if (!hasLiveExtensions()) clearPendingHiddenLiveGrids();
   };
-  var mountExtensionsOnRoot = (controlsRoot, targetKind) => {
+  var mountExtensionsOnRoot = (controlsRoot, targetKind, retryOnMove = true) => {
     if (!controlsRoot.isConnected) {
-      pendingHiddenLiveGrids.delete(controlsRoot);
-      liveVisibilityObserver?.unobserve(controlsRoot);
+      forgetHiddenGrid(controlsRoot);
       cleanupMountedRoot(controlsRoot);
       return 0;
     }
+    const owner = releasePlayerRuntime;
+    if (!owner || (targetKind === "live" && !hasLiveExtensions()) || controlKind(controlsRoot) !== targetKind) return 0;
+    const isDyPlayer = controlsRoot.classList.contains("douyin-player-controls-right");
+    const currentRoot = () =>
+      controlsRoot.closest(targetKind === "live" ? '[data-e2e="feed-live"]' : ".basePlayerContainer");
+    const playerRoot = currentRoot();
+    if (isDyPlayer && playerRoot)
+      controlClassObserver?.observe(playerRoot, {
+        subtree: true,
+        attributeFilter: ["class"],
+      });
     if (targetKind === "live" && !utils.isVisible(controlsRoot, false)) {
       if (!pendingHiddenLiveGrids.has(controlsRoot)) {
         pendingHiddenLiveGrids.add(controlsRoot);
@@ -37290,16 +38375,18 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       }
       return 0;
     }
-    if (pendingHiddenLiveGrids.delete(controlsRoot)) liveVisibilityObserver?.unobserve(controlsRoot);
-    const isDyPlayer = controlsRoot.classList.contains("douyin-player-controls-right");
-    const playerRoot =
-      targetKind === "live"
-        ? controlsRoot.closest('[data-e2e="feed-live"]')
-        : controlsRoot.closest(".basePlayerContainer");
-    const playerContext =
-      douYinPlayerRuntime.getContextForElement(controlsRoot) ??
-      (playerRoot ? douYinPlayerRuntime.getContextForElement(playerRoot) : null);
-    const currentGeneration = playerContext?.generation ?? 0;
+    forgetHiddenGrid(controlsRoot);
+    const pending = mountingRoots.get(controlsRoot);
+    if (pending?.owner === owner) {
+      for (const entry of sortedExtensionsCache) pending.queue.add(entry);
+      return 0;
+    }
+    const playerContext = douYinPlayerRuntime.getContextForElement(controlsRoot);
+    if (owner !== releasePlayerRuntime || playerContext?.signal.aborted) return 0;
+    const playerSignal = playerContext?.signal;
+    const samePlayer = () =>
+      currentRoot() === playerRoot &&
+      (targetKind !== "live" || resolvePlayerRootFromElement(controlsRoot) === (playerContext?.root ?? null));
     const context = {
       controlsRoot,
       playerRoot,
@@ -37312,87 +38399,106 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       rootRecords = new Map();
       mountedByControlsRoot.set(controlsRoot, rootRecords);
     }
-    const slotElement = ensureExtensionSlot(controlsRoot);
-    const mountedElements = [];
-    for (let index = 0; index < sortedExtensionsCache.length; index++) {
-      const ext = sortedExtensionsCache[index];
-      if (!(ext.targetKinds ?? ["video"]).includes(targetKind)) continue;
-      const existingRecord = rootRecords.get(ext.id);
-      if (
-        existingRecord &&
-        existingRecord.extension === ext &&
-        existingRecord.targetKind === targetKind &&
-        existingRecord.element.isConnected &&
-        (existingRecord.element.parentElement === slotElement || existingRecord.element.parentElement === controlsRoot)
-      ) {
-        existingRecord.slotElement = slotElement;
-        if (playerContext && existingRecord.generation !== currentGeneration)
-          if (existingRecord.onIdentityChange)
-            try {
-              existingRecord.onIdentityChange(playerContext);
-              existingRecord.generation = currentGeneration;
-              mountedElements.push(existingRecord.element);
-              continue;
-            } catch (error) {
-              log.error(
-                `[PlayerControlExtensionRegistry] extension "${ext.id}" onIdentityChange failed; remounting`,
-                error
-              );
-              rootRecords.delete(ext.id);
-              cleanupMountedRecord(existingRecord);
-            }
-          else if (ext.remountOnIdentityChange) {
-            rootRecords.delete(ext.id);
-            cleanupMountedRecord(existingRecord);
-          } else {
-            existingRecord.generation = currentGeneration;
-            mountedElements.push(existingRecord.element);
+    let slotElement = rootRecords.values().next().value?.slotElement;
+    if (slotElement && slotElement.parentElement !== controlsRoot) slotElement = ensureExtensionSlot(controlsRoot);
+    const ownsRoot = (slot) =>
+      (!slot || slotElement === slot) &&
+      releasePlayerRuntime === owner &&
+      !playerSignal?.aborted &&
+      mountedByControlsRoot.get(controlsRoot) === rootRecords &&
+      controlsRoot.isConnected &&
+      controlKind(controlsRoot) === targetKind &&
+      samePlayer() &&
+      (!slotElement || slotElement === controlsRoot || slotElement.parentElement === controlsRoot);
+    const queue = new Set(sortedExtensionsCache);
+    mountingRoots.set(controlsRoot, {
+      owner,
+      ownsRoot,
+      queue,
+    });
+    try {
+      for (const registration of queue) {
+        if (!ownsRoot()) break;
+        const ext = registration.extension;
+        if (extensions.get(ext.id) !== registration || !(ext.targetKinds ?? ["video"]).includes(targetKind)) continue;
+        const record = rootRecords.get(ext.id);
+        if (record) {
+          if (
+            record.registration === registration &&
+            record.targetKind === targetKind &&
+            record.element.isConnected &&
+            (record.element.parentElement === slotElement || record.element.parentElement === controlsRoot)
+          ) {
+            slotElement ??= ensureExtensionSlot(controlsRoot);
+            record.slotElement = slotElement;
+            record.playerRoot = playerRoot;
+            if (!playerContext || record.playerSignal === playerSignal) continue;
+            if (record.onIdentityChange || !ext.remountOnIdentityChange)
+              try {
+                record.playerSignal = playerSignal;
+                record.onIdentityChange?.(playerContext);
+                continue;
+              } catch (error) {
+                log.error(
+                  `[PlayerControlExtensionRegistry] extension "${ext.id}" onIdentityChange failed; remounting`,
+                  error
+                );
+                if (rootRecords.get(ext.id) !== record || !ownsRoot()) continue;
+              }
+          }
+          rootRecords.delete(ext.id);
+          cleanupMountedRecord(record);
+          if (!ownsRoot() || extensions.get(ext.id) !== registration || rootRecords.has(ext.id)) continue;
+        }
+        try {
+          const mounted = ext.mount(context);
+          if (!mounted) continue;
+          const handle = isMountedHandle(mounted) ? mounted : { element: mounted };
+          const next = {
+            registration,
+            controlsRoot,
+            slotElement: slotElement ?? controlsRoot,
+            playerRoot,
+            targetKind,
+            playerSignal,
+            element: handle.element,
+            onIdentityChange: handle.onIdentityChange,
+            cleanup: handle.cleanup,
+          };
+          if (!ownsRoot() || extensions.get(ext.id) !== registration || rootRecords.has(ext.id)) {
+            cleanupMountedRecord(next);
             continue;
           }
-        else {
-          mountedElements.push(existingRecord.element);
-          continue;
+          slotElement ??= ensureExtensionSlot(controlsRoot);
+          next.slotElement = slotElement;
+          rootRecords.set(ext.id, next);
+        } catch (error) {
+          log.error(`[PlayerControlExtensionRegistry] extension "${ext.id}" mount failed`, error);
         }
-      } else if (existingRecord) {
-        rootRecords.delete(ext.id);
-        cleanupMountedRecord(existingRecord);
       }
-      try {
-        const mounted = ext.mount(context);
-        if (mounted)
-          if (isMountedHandle(mounted)) {
-            rootRecords.set(ext.id, {
-              extension: ext,
-              controlsRoot,
-              slotElement,
-              playerRoot,
-              targetKind,
-              element: mounted.element,
-              onIdentityChange: mounted.onIdentityChange,
-              cleanup: mounted.cleanup,
-              generation: currentGeneration,
-            });
-            mountedElements.push(mounted.element);
-          } else {
-            rootRecords.set(ext.id, {
-              extension: ext,
-              controlsRoot,
-              slotElement,
-              playerRoot,
-              targetKind,
-              element: mounted,
-              generation: currentGeneration,
-            });
-            mountedElements.push(mounted);
-          }
-      } catch (error) {
-        log.error(`[PlayerControlExtensionRegistry] extension "${ext.id}" mount failed`, error);
-      }
+    } finally {
+      mountingRoots.delete(controlsRoot);
     }
-    if (rootRecords.size === 0) {
-      mountedByControlsRoot.delete(controlsRoot);
-      removeExtensionSlotIfEmpty(controlsRoot);
+    if (!rootRecords.size || !slotElement || !ownsRoot()) {
+      if (!rootRecords.size && mountedByControlsRoot.get(controlsRoot) === rootRecords)
+        mountedByControlsRoot.delete(controlsRoot);
+      removeExtensionSlotIfEmpty(controlsRoot, slotElement);
+      const kind = controlKind(controlsRoot);
+      const replaced = playerContext && playerSignal?.aborted && douYinPlayerRuntime.instances.has(playerContext.root);
+      if (
+        retryOnMove &&
+        owner === releasePlayerRuntime &&
+        controlsRoot.isConnected &&
+        kind &&
+        (kind !== targetKind || !samePlayer() || replaced)
+      )
+        return mountExtensionsOnRoot(controlsRoot, kind, false);
       return 0;
+    }
+    const mountedElements = [];
+    for (const { extension } of sortedExtensionsCache) {
+      const record = rootRecords.get(extension.id);
+      if (record) mountedElements.push(record.element);
     }
     orderElementsInContainer(slotElement, mountedElements);
     return mountedElements.length;
@@ -37403,24 +38509,27 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     DouYinPerformance.measure(
       "player.controlExtensions.scan",
       () => {
-        pruneDisconnectedHiddenLiveGrids();
-        pruneDisconnectedMountedRoots();
-        if (DouYinRouter.isLive() || sortedExtensionsCache.length === 0) return;
         const videoRightGrids = DouYinMutationScheduler.collectElements(batch, VIDEO_CONTROL_SELECTORS);
+        const liveRightGrids = hasLiveExtensions()
+          ? DouYinMutationScheduler.collectElements(batch, LIVE_CONTROL_SELECTORS)
+          : [];
+        if (!batch.isFullScan && !videoRightGrids.length && !liveRightGrids.length && !batch.mayHaveRemoval) return;
+        pruneHiddenLiveGrids();
+        pruneInvalidMountedRoots();
+        if (DouYinRouter.isLive() || sortedExtensionsCache.length === 0) return;
         for (let index = 0; index < videoRightGrids.length; index++) {
           const $grid = videoRightGrids[index];
           if ($grid.closest('[data-e2e="feed-live"]')) continue;
           mountedCount += mountExtensionsOnRoot($grid, "video");
         }
         candidateCount += videoRightGrids.length;
-        if (hasLiveExtensionCache) {
+        if (hasLiveExtensions()) {
           const processedLiveGrids = new Set();
           if (pendingHiddenLiveGrids.size > 0)
             Array.from(pendingHiddenLiveGrids).forEach(($grid) => {
               processedLiveGrids.add($grid);
               mountedCount += mountExtensionsOnRoot($grid, "live");
             });
-          const liveRightGrids = DouYinMutationScheduler.collectElements(batch, LIVE_CONTROL_SELECTORS);
           for (let index = 0; index < liveRightGrids.length; index++) {
             const $grid = liveRightGrids[index];
             if (processedLiveGrids.has($grid)) continue;
@@ -37440,8 +38549,8 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     );
   };
   var reconcileMountedRootsNow = () => {
-    pruneDisconnectedHiddenLiveGrids();
-    pruneDisconnectedMountedRoots();
+    pruneHiddenLiveGrids();
+    pruneInvalidMountedRoots();
     if (typeof document === "undefined" || DouYinRouter.isLive() || sortedExtensionsCache.length === 0) return;
     const videoRoots = Array.from($$(VIDEO_CONTROL_SELECTORS.join(", ")));
     for (let index = 0; index < videoRoots.length; index++) {
@@ -37449,14 +38558,36 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       if ($grid.closest('[data-e2e="feed-live"]')) continue;
       mountExtensionsOnRoot($grid, "video");
     }
-    if (hasLiveExtensionCache) {
+    if (hasLiveExtensions()) {
       const liveRoots = Array.from($$(LIVE_CONTROL_SELECTORS.join(", ")));
       for (let index = 0; index < liveRoots.length; index++) mountExtensionsOnRoot(liveRoots[index], "live");
     }
   };
   var ensureObserverActive = () => {
     if (stopObserver || typeof document === "undefined") return;
-    stopObserver = DouYinMutationScheduler.register({
+    if (typeof MutationObserver !== "undefined") {
+      const observer = new MutationObserver((records) => {
+        if (observer !== controlClassObserver || DouYinRouter.isLive()) return;
+        const grids = new Set();
+        for (const { target } of records) {
+          const grid = target;
+          if (
+            grid.matches("xg-right-grid, .douyin-player-controls-right") !==
+            (mountedByControlsRoot.has(grid) || pendingHiddenLiveGrids.has(grid))
+          )
+            grids.add(grid);
+        }
+        if (!grids.size) return;
+        pruneHiddenLiveGrids();
+        pruneInvalidMountedRoots();
+        for (const grid of grids) {
+          const kind = controlKind(grid);
+          if (kind && observer === controlClassObserver) mountExtensionsOnRoot(grid, kind);
+        }
+      });
+      controlClassObserver = observer;
+    }
+    const stopScan = DouYinMutationScheduler.register({
       id: "player.controlExtensions",
       scope: "player",
       target: document,
@@ -37465,6 +38596,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         childList: true,
       },
       wakeSelectors: CONTROL_WAKE_SELECTORS,
+      removalSelector: CONTROL_WAKE_SELECTORS.join(", "),
       immediate: true,
       minIntervalMs: 100,
       priority: "idle",
@@ -37474,21 +38606,29 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         extensionCount: sortedExtensionsCache.length,
       }),
     });
+    stopObserver = () => {
+      controlClassObserver?.disconnect();
+      controlClassObserver = void 0;
+      stopScan();
+    };
   };
   var PlayerControlExtensionRegistry = {
     register(extension) {
-      const existing = extensions.get(extension.id);
-      if (existing) {
-        cleanupMountedInstancesForExtension(existing.id);
+      const previous = extensions.get(extension.id);
+      const registration = { extension };
+      const hadObserver = stopObserver != null;
+      extensions.set(extension.id, registration);
+      refreshExtensionCache();
+      if (previous) {
+        const existing = previous.extension;
+        cleanupInstances((record) => record.registration === previous);
         try {
           existing.unmount?.();
         } catch (error) {
           log.error(`[PlayerControlExtensionRegistry] extension "${existing.id}" unmount failed`, error);
         }
       }
-      const hadObserver = stopObserver != null;
-      extensions.set(extension.id, extension);
-      refreshExtensionCache();
+      if (extensions.get(extension.id) !== registration) return () => {};
       ensureRuntimeListenersActive();
       ensureObserverActive();
       if (hadObserver) reconcileMountedRootsNow();
@@ -37496,10 +38636,10 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       return () => {
         if (cleaned) return;
         cleaned = true;
-        if (extensions.get(extension.id) === extension) {
+        if (extensions.get(extension.id) === registration) {
           extensions.delete(extension.id);
           refreshExtensionCache();
-          cleanupMountedInstancesForExtension(extension.id);
+          cleanupInstances((record) => record.registration === registration);
           try {
             extension.unmount?.();
           } catch (error) {
@@ -37509,8 +38649,8 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         if (extensions.size === 0) {
           stopObserver?.();
           stopObserver = null;
-          stopAllRuntimeListeners();
           clearPendingHiddenLiveGrids();
+          stopAllRuntimeListeners();
         }
       };
     },
@@ -37518,7 +38658,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       reconcileMountedRootsNow();
     },
     getRegisteredIds() {
-      return sortedExtensionsCache.map((ext) => ext.id);
+      return sortedExtensionsCache.map(({ extension }) => extension.id);
     },
     getMountedInstanceCount(extensionId) {
       let count = 0;
@@ -37533,35 +38673,21 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       const list = Array.from(extensions.values());
       extensions.clear();
       refreshExtensionCache();
-      Array.from(mountedByControlsRoot.keys()).forEach((controlsRoot) => {
-        cleanupMountedRoot(controlsRoot);
-      });
-      list.forEach((ext) => {
+      cleanupInstances(() => true);
+      list.forEach(({ extension: ext }) => {
         try {
           ext.unmount?.();
         } catch (error) {
           log.error(`[PlayerControlExtensionRegistry] extension "${ext.id}" unmount failed`, error);
         }
       });
-      stopObserver?.();
-      stopObserver = null;
-      stopAllRuntimeListeners();
-      clearPendingHiddenLiveGrids();
+      if (extensions.size === 0) {
+        stopObserver?.();
+        stopObserver = null;
+        clearPendingHiddenLiveGrids();
+        stopAllRuntimeListeners();
+      }
     },
-  };
-  var transformDownloadFileName = (data, fileNameTemplate = Panel.getValue("dy-video-parseVideo-downloadFileName")) => {
-    for (const key in data) {
-      if (!Reflect.has(data, key)) continue;
-      const value = data[key];
-      if (value == null) continue;
-      const valueStr = value?.toString();
-      fileNameTemplate = fileNameTemplate.replaceAll(`{${key}}`, valueStr);
-    }
-    fileNameTemplate = fileNameTemplate.replaceAll(
-      /[:?"*<>|~/\\\u{1}-\u{1f}\u{7f}\u{80}-\u{9f}\p{Cf}\p{Cn}]|^[.\u{0}\p{Zl}\p{Zp}\p{Zs}]|[.\u{0}\p{Zl}\p{Zp}\p{Zs}]$|^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?=\.|$)/giu,
-      "_"
-    );
-    return fileNameTemplate;
   };
   var buildParseInfoDialogHTML = (data) => {
     const esc = DouYinUtils.escapeHtml;
@@ -37590,12 +38716,12 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         let videoQualityTransform = videoWidth.toString();
         const qualityMax = Math.max(videoWidth, videoHeight);
         const qualityMin = Math.min(videoWidth, videoHeight);
-        if (qualityMax > 1920 && qualityMin > 1080)
+        if (qualityMax > 1920 && qualityMin > 1080) {
           if (qualityMax > 7e3 && qualityMax < 9e3) videoQualityTransform = "8K";
           else if (qualityMax > 3500) videoQualityTransform = "4K";
           else if (qualityMax > 2e3) videoQualityTransform = "2K";
           else videoQualityTransform = `${qualityMin}P`;
-        else videoQualityTransform = `${qualityMin}P`;
+        } else videoQualityTransform = `${qualityMin}P`;
         let downloadFileName = data.videoDownloadInfo.fileName;
         downloadFileName = transformDownloadFileName(
           {
@@ -38029,7 +39155,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         order: 10,
         targetKinds: ["video"],
         mount({ controlsRoot, isDyPlayer }) {
-          controlsRoot.querySelector(".gm-video-download-btn")?.remove();
+          removeOrphanButton(controlsRoot, downloadButtonClassName);
           const $btn = createButton(isDyPlayer);
           const listener = domUtils.on($btn, "click", async (event) => {
             domUtils.preventEvent(event);
@@ -38042,9 +39168,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
               $btn.remove();
             },
           };
-        },
-        unmount() {
-          domUtils.remove(`.${downloadButtonClassName}`);
         },
       });
       return {
@@ -38066,38 +39189,24 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           return;
         }
         log.info("DOM上的的awemeInfo：", awemeInfo);
-        let transformAwemeInfo;
-        let isFromNetWork = false;
-        const domAwemeId = awemeInfo.awemeId;
-        const hotNetworkEntry = typeof domAwemeId === "string" ? douYinAwemeStore.getHotEntry(domAwemeId) : void 0;
-        if (hotNetworkEntry) {
-          isFromNetWork = true;
-          transformAwemeInfo = hotNetworkEntry.transformAwemeInfo;
-          log.info(`网络请求的awemeInfo: `, hotNetworkEntry.awemeInfo);
-          log.info(`网络请求解析出的transformAwemeInfo: `, hotNetworkEntry.transformAwemeInfo);
-        } else {
-          const transformAwemeInfoWithDOM = new DouYinVideoFilterBase().parseAwemeInfoDictData(awemeInfo, "dom", true);
-          log.info("DOM上解析出的transformAwemeInfo：", transformAwemeInfoWithDOM);
-          transformAwemeInfo = transformAwemeInfoWithDOM;
-        }
-        if (transformAwemeInfo.nickname == null) transformAwemeInfo.nickname = "未知作者";
-        if (transformAwemeInfo.desc == null) transformAwemeInfo.desc = "未知视频文案";
-        let videoDownloadUrlList = [];
-        let musicDownloadUrlList = [];
+        const resources =
+          typeof awemeInfo.awemeId === "string" ? douYinAwemeStore.getResources(awemeInfo.awemeId) : void 0;
+        const isFromNetWork = resources !== void 0;
+        const transformAwemeInfo =
+          resources ?? new AwemeInfoTransformer().parseAwemeInfoDictData(awemeInfo, "dom", true);
+        const nickname = transformAwemeInfo.nickname?.trim() ? transformAwemeInfo.nickname : "未知作者";
+        const desc = transformAwemeInfo.desc?.trim() ? transformAwemeInfo.desc : "未知视频文案";
+        const videoDownloadUrlList = [...transformAwemeInfo.videoBitRateList];
+        const musicDownloadUrlList = [];
         let pictureDownloadUrlList = [];
-        videoDownloadUrlList = videoDownloadUrlList.concat(
-          transformAwemeInfo.videoBitRateList.map((it) => {
-            return it;
-          })
-        );
         if (typeof transformAwemeInfo.musicUrl === "string" && utils.isNotNull(transformAwemeInfo.musicUrl))
           musicDownloadUrlList.push({
             url: transformAwemeInfo.musicUrl,
-            author: transformAwemeInfo.musicAuthor,
-            album: transformAwemeInfo.musicAlbum,
-            title: transformAwemeInfo.musicTitle,
-            duration: transformAwemeInfo.musicDuration,
-            backUrl: transformAwemeInfo.musicBackUrlList,
+            author: transformAwemeInfo.musicAuthor ?? "",
+            album: transformAwemeInfo.musicAlbum ?? "",
+            title: transformAwemeInfo.musicTitle ?? "",
+            duration: transformAwemeInfo.musicDuration ?? 0,
+            backUrl: [...transformAwemeInfo.musicBackUrlList],
           });
         if (Array.isArray(transformAwemeInfo?.pictureList) && transformAwemeInfo.pictureList.length)
           pictureDownloadUrlList = pictureDownloadUrlList.concat(
@@ -38118,8 +39227,8 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         const videoOrPictureTransformOption = {
           downloadTime,
           uid: transformAwemeInfo.uid,
-          nickname: transformAwemeInfo.nickname,
-          desc: transformAwemeInfo.desc,
+          nickname,
+          desc,
           awemeId: transformAwemeInfo.awemeId,
           originDesc: transformAwemeInfo.originDesc,
         };
@@ -38127,10 +39236,10 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         const pictureDownloadFileName = transformDownloadFileName(videoOrPictureTransformOption);
         const musicDownloadFileName = transformDownloadFileName(
           {
-            album: transformAwemeInfo.musicAlbum,
-            author: transformAwemeInfo.musicAuthor,
-            title: transformAwemeInfo.musicTitle,
-            duration: transformAwemeInfo.musicDuration,
+            album: transformAwemeInfo.musicAlbum ?? "",
+            author: transformAwemeInfo.musicAuthor ?? "",
+            title: transformAwemeInfo.musicTitle ?? "",
+            duration: transformAwemeInfo.musicDuration ?? 0,
             downloadTime,
           },
           Panel.getValue("dy-video-parseVideoMusic-downloadFileName")
@@ -38138,8 +39247,8 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         showParseInfoDialog({
           isFromNetWork,
           videoInfo: {
-            author: transformAwemeInfo.nickname,
-            desc: transformAwemeInfo.desc,
+            author: nickname,
+            desc,
           },
           videoDownloadInfo: {
             fileName: videoDownloadFileName,
@@ -38179,7 +39288,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       const unregisterDownloadButton = douYinFeatureRuntime.register(
         defineMenuFeature({
           id: "dy-video-downloader-add-button",
-          scope: "route",
+          scope: "route-family",
           keys: downloadBtnKeys,
           matchRoute: isDouYinNonLiveIndexRoute,
           trackValues: false,
@@ -38225,6 +39334,9 @@ if (typeof self !== "undefined" && "onmessage" in self) {
   };
   var DouYinVideoPlayerState = { isWaitEnterFullScreen: false };
   var PLAYER_INACTIVE_ATTR = "data-dy-player-inactive";
+  var POINTER_IDLE_ATTR = "data-dy-pointer-idle";
+  var PLAYER_SELECTOR = ".xgplayer, .douyin-player";
+  var getContainer = (player) => player.closest(".playerContainer") ?? player.closest('[data-e2e="player-container"]');
   var setAttributeIdempotent = (el, name, value) => {
     if (el.getAttribute(name) === value) return false;
     el.setAttribute(name, value);
@@ -38236,18 +39348,78 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     return true;
   };
   var syncPlayerInactiveAttribute = ($xgplayer, $container) => {
-    const $targetContainer = $container ?? $xgplayer.closest(".playerContainer");
+    const $targetContainer = $container ?? getContainer($xgplayer);
     if (!$targetContainer) return false;
     return setAttributeIdempotent(
       $targetContainer,
       PLAYER_INACTIVE_ATTR,
-      $xgplayer.classList.contains("xgplayer-inactive") ? "true" : "false"
+      String(
+        $xgplayer.classList.contains("xgplayer-inactive") || $xgplayer.classList.contains("douyin-player-inactive")
+      )
     );
+  };
+  var watchPointerIdle = (runtime) => {
+    let release;
+    let x, y;
+    const activate = () => {
+      release?.();
+      const context = runtime.current;
+      if (!context || context.signal.aborted || context.root.closest('[data-e2e="feed-live"]')) return;
+      const host = getContainer(context.root);
+      if (!host) return;
+      let timer;
+      const reset = () => {
+        clearTimeout(timer);
+        removeAttributeIdempotent(host, POINTER_IDLE_ATTR);
+      };
+      const arm = () => {
+        reset();
+        if (context.video?.paused) return;
+        timer = setTimeout(() => {
+          if (
+            !host.isConnected ||
+            context.video?.paused ||
+            host.querySelector(
+              "xg-controls:hover, .douyin-player-controls:hover, .positionBox:hover, #video-info-wrap:hover, input:focus, textarea:focus"
+            )
+          )
+            return;
+          setAttributeIdempotent(host, POINTER_IDLE_ATTR, "true");
+        }, 2e3);
+      };
+      const move = (event) => {
+        if (event.clientX === x && event.clientY === y) return;
+        x = event.clientX;
+        y = event.clientY;
+        arm();
+      };
+      const stop = () => {
+        reset();
+        context.video?.removeEventListener("pause", reset);
+        context.video?.removeEventListener("play", arm);
+        host.removeEventListener("mousemove", move, true);
+        context.signal.removeEventListener("abort", stop);
+        release = void 0;
+      };
+      release = stop;
+      context.video?.addEventListener("pause", reset);
+      context.video?.addEventListener("play", arm);
+      host.addEventListener("mousemove", move, true);
+      context.signal.addEventListener("abort", stop, { once: true });
+      arm();
+    };
+    runtime.addEventListener("activechange", activate);
+    activate();
+    return () => {
+      runtime.removeEventListener("activechange", activate);
+      release?.();
+    };
   };
   var startPlayerInactiveStateSync = (options = {}) => {
     const runtime = options.runtime ?? douYinPlayerRuntime;
     const scanRoot = options.root ?? (typeof document !== "undefined" ? document : void 0);
     const useMutationScheduler = options.useMutationScheduler ?? true;
+    const stopPointerIdle = watchPointerIdle(runtime);
     const observedPlayers = new Map();
     let stopped = false;
     const releasePlayerEntry = ($xgplayer, entry) => {
@@ -38267,7 +39439,8 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     };
     const trackXgPlayer = ($xgplayer) => {
       if (stopped || !$xgplayer || !$xgplayer.isConnected) return;
-      const $container = $xgplayer.closest(".playerContainer");
+      if ($xgplayer.closest('[data-e2e="feed-live"]')) return;
+      const $container = getContainer($xgplayer);
       if (!$container || !$container.isConnected) return;
       const existing = observedPlayers.get($xgplayer);
       if (existing) {
@@ -38301,11 +39474,11 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     };
     const trackFromRoot = ($root) => {
       if (stopped || !$root || !("isConnected" in $root) || !$root.isConnected) return;
-      if (typeof $root.matches === "function" && $root.matches(".xgplayer")) {
+      if (typeof $root.matches === "function" && $root.matches(PLAYER_SELECTOR)) {
         trackXgPlayer($root);
         return;
       }
-      const $nested = $root.querySelector(".xgplayer");
+      const $nested = $root.querySelector(PLAYER_SELECTOR);
       if ($nested) trackXgPlayer($nested);
     };
     const untrackFromRoot = ($root) => {
@@ -38323,7 +39496,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       const context = event.detail?.context;
       if (!context) return;
       if (event.type === "player:disposed") {
-        untrackFromRoot(context.root);
+        if (!runtime.instances.has(context.root)) untrackFromRoot(context.root);
         return;
       }
       trackFromRoot(context.root);
@@ -38331,7 +39504,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     const trackedContexts = runtime.getTrackedContexts();
     for (let index = 0; index < trackedContexts.length; index++) trackFromRoot(trackedContexts[index].root);
     if (scanRoot && typeof scanRoot.querySelectorAll === "function") {
-      const existingPlayers = scanRoot.querySelectorAll(".playerContainer .xgplayer");
+      const existingPlayers = scanRoot.querySelectorAll(PLAYER_SELECTOR);
       for (let index = 0; index < existingPlayers.length; index++) trackXgPlayer(existingPlayers[index]);
     }
     runtime.addEventListener("player:mounted", handleRuntimeEvent);
@@ -38347,14 +39520,14 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           subtree: true,
           childList: true,
         },
-        mutationSelectors: [".xgplayer", ".playerContainer"],
+        mutationSelectors: [".xgplayer", ".douyin-player", ".playerContainer", '[data-e2e="player-container"]'],
         immediate: false,
         minIntervalMs: 100,
         priority: "idle",
         run: (batch) => {
           if (stopped || DouYinRouter.isLive()) return;
           pruneDisconnectedPlayers();
-          const nodes = DouYinMutationScheduler.collectElements(batch, [".playerContainer .xgplayer"]);
+          const nodes = DouYinMutationScheduler.collectElements(batch, [".xgplayer", ".douyin-player"]);
           for (let index = 0; index < nodes.length; index++) trackXgPlayer(nodes[index]);
         },
         meta: () => ({ observedCount: observedPlayers.size }),
@@ -38362,6 +39535,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     return () => {
       if (stopped) return;
       stopped = true;
+      stopPointerIdle();
       runtime.removeEventListener("player:mounted", handleRuntimeEvent);
       runtime.removeEventListener("player:identitychange", handleRuntimeEvent);
       runtime.removeEventListener("player:disposed", handleRuntimeEvent);
@@ -38405,28 +39579,31 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       );
     } else if (mode === "mouseEnterShow") {
       const stopInactiveAttrSync = startPlayerInactiveStateSync();
+      const overlay =
+        ':is([id="video-info-wrap"], .player-position-box-bottom, xg-controls, .douyin-player-controls, .positionBox, .xgplayer-recommend-tag, .douyin-player-recommend-tag)';
       result.push(
         stopInactiveAttrSync,
         addStyle(`
+        [${PLAYER_INACTIVE_ATTR}] ${overlay} {
+          opacity: 0 !important;
+        }
+        [${PLAYER_INACTIVE_ATTR}="false"]:not([${POINTER_IDLE_ATTR}]):hover ${overlay} {
+          opacity: 1 !important;
+        }
+        [${POINTER_IDLE_ATTR}]:hover :is(video, xg-video-container, .xgplayer, .douyin-player) {
+          cursor: none !important;
+        }
         ${[
-          "#video-info-wrap",
-          ".basePlayerContainer .player-position-box-bottom",
           '[data-e2e="feed-live"] .douyin-player > div:has([aria-label*="直播"])',
-          `xg-controls.xgplayer-controls`,
           `[data-e2e="feed-live"] .douyin-player-controls`,
-          ".positionBox",
           '[data-e2e="feed-live"] .douyin-player > div:has(svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"])',
         ].join(",")}{
           opacity: 0 !important;
         }
         ${[
-          `.playerContainer:not([${PLAYER_INACTIVE_ATTR}="true"]):hover #video-info-wrap`,
-          `.playerContainer:not([${PLAYER_INACTIVE_ATTR}="true"]):hover .basePlayerContainer .player-position-box-bottom`,
           '[data-e2e="feed-live"]:hover [data-e2e="basicPlayer"] > div:has([aria-label*="直播"])',
           '[data-e2e="feed-live"]:hover .douyin-player > div:has([aria-label*="直播"])',
-          `.playerContainer:not([${PLAYER_INACTIVE_ATTR}="true"]):hover xg-controls.xgplayer-controls`,
           '[data-e2e="feed-live"]:hover .douyin-player-controls',
-          `.playerContainer:not([${PLAYER_INACTIVE_ATTR}="true"]):hover .positionBox`,
           '[data-e2e="feed-live"]:hover .douyin-player > div:has(svg path[d="M13.556 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM19.778 17.778a1.778 1.778 0 1 1-3.556 0 1.778 1.778 0 0 1 3.556 0zM24.222 19.556a1.778 1.778 0 1 0 0-3.556 1.778 1.778 0 0 0 0 3.556z"])',
         ].join(",")}{
           opacity: 1 !important;
@@ -38494,10 +39671,10 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       ReactUtils.waitReactPropsToSet(
         () => {
           if (controller.signal.aborted) return null;
-          if (isWebSiteFullScreen)
+          if (isWebSiteFullScreen) {
             if (DouYinRouter.isLive()) return $(DouYinElement.liveWebsiteFullScreen());
             else return $(DouYinElement.videoFullScreen()) || $(DouYinElement.searchPageActiveVideoFullScreen());
-          else if (DouYinRouter.isLive())
+          } else if (DouYinRouter.isLive())
             return $(DouYinElement.liveFullScreen()) || $(DouYinElement.liveQuitFullScreen());
           else return $(DouYinElement.activeVideoFullScreen());
         },
@@ -38555,7 +39732,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           qmsg.error("未找到video元素");
           return;
         }
-        if (options.isDouble)
+        if (options.isDouble) {
           if (pausedBeforeClick.get($video) ?? false) {
             log.info(`双击动作：${$video.paused ? "保持暂停" : "由播放恢复到双击前的暂停"}`);
             $video.pause();
@@ -38563,7 +39740,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             log.info(`双击动作：${$video.paused ? "由暂停恢复到双击前的播放" : "保持播放"}`);
             $video.play();
           }
-        else pausedBeforeClick.set($video, $video.paused);
+        } else pausedBeforeClick.set($video, $video.paused);
       },
       {
         eventType: "click",
@@ -38806,6 +39983,158 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     }
     _unsafeWindow.sessionStorage.setItem(QUALITY_SESSION_KEY, serialized);
   };
+  var INNER_PLAYER_ROOT_SELECTOR = ".xgplayer, .douyin-player";
+  var QUALITY_MENU = ".xgplayer-playclarity-setting, .douyin-player-playclarity-setting";
+  var QUALITY_LABELS = new Map([
+    ["高清", 1080],
+    ["清晰", 720],
+    ["流畅", 540],
+    ["极速", 360],
+    ["智能", 0],
+    ["自动", 0],
+  ]);
+  var qualityHeight = (label) => {
+    const pixels = /(\d{3,4})\s*p(?:hdr(?:10)?)?\b/i.exec(label);
+    if (pixels) return Number(pixels[1]);
+    const kilo = /\b([248])\s*k(?:hdr(?:10)?)?\b/i.exec(label);
+    if (kilo) return kilo[1] === "2" ? 1440 : kilo[1] === "4" ? 2160 : 4320;
+    return QUALITY_LABELS.get(label);
+  };
+  var isAvailableGear = (item) =>
+    !item.matches('[disabled], [aria-disabled="true"], .disabled') &&
+    !item.querySelector('.login, .loginV2, [aria-disabled="true"]') &&
+    !/登录|会员专享|付费/.test(item.textContent);
+  var bestAvailableGear = (menu, limit) => {
+    const list = menu.querySelector(".gear .virtual");
+    if (!list) return;
+    let best;
+    for (const item of list.children) {
+      if (!(item instanceof HTMLElement) || !item.matches(".item") || !isAvailableGear(item)) continue;
+      const label = item.textContent.trim();
+      const height = qualityHeight(label);
+      if (height === void 0 || height > limit) continue;
+      const hdr = /HDR/i.test(label);
+      if (!best || height > best.height || (height === best.height && best.hdr && !hdr))
+        best = {
+          item,
+          height,
+          hdr,
+        };
+    }
+    return best?.item;
+  };
+  var qualityMenuId = (menu) => /playclarity-setting-unique-(\d+)(?:-|\s|$)/.exec(menu.className)?.[1];
+  var currentQualityMenu = (context, player, previousId) => {
+    const { root, signal, video, awemeId } = context;
+    if (
+      !video ||
+      video.closest('[data-e2e="feed-live"]') ||
+      signal.aborted ||
+      douYinPlayerRuntime.current?.signal !== signal ||
+      !video.isConnected ||
+      !player.contains(video) ||
+      resolvePlayerRootFromElement(video) !== root ||
+      DouYinRouter.isLive()
+    )
+      return;
+    let fallback;
+    let ambiguous = false;
+    for (const menu of player.querySelectorAll(QUALITY_MENU)) {
+      if (resolvePlayerRootFromElement(menu) !== root || menu.closest('[data-e2e="feed-live"]')) continue;
+      const id = qualityMenuId(menu);
+      if (awemeId && id) {
+        if (id === awemeId) return menu;
+        continue;
+      }
+      if (context.generation > 1 && !previousId) continue;
+      if (fallback) ambiguous = true;
+      fallback = menu;
+    }
+    if (ambiguous || (previousId && fallback && qualityMenuId(fallback) !== previousId)) return;
+    return fallback;
+  };
+  var watchQualityMenu = (context, limit, preloadUntil, release) => {
+    const { root, signal, video } = context;
+    if (!video || video.closest('[data-e2e="feed-live"]')) return;
+    const player = video.closest(INNER_PLAYER_ROOT_SELECTOR) ?? root;
+    const track = video.closest('[data-e2e="feed-item"]')?.parentElement;
+    let stopped = false;
+    let preloadTimer;
+    let lastClick;
+    const apply = () => {
+      if (stopped || document.hidden || preloadTimer !== void 0) return;
+      const menu = currentQualityMenu(context, player);
+      if (!menu) return;
+      const item = bestAvailableGear(menu, limit);
+      if (!item || item.classList.contains("selected")) {
+        lastClick = void 0;
+        return;
+      }
+      if (lastClick?.item === item && lastClick.label === item.textContent) return;
+      if (
+        track
+          ?.getAnimations()
+          .some((a) => "transitionProperty" in a && a.transitionProperty === "transform" && a.playState === "running")
+      )
+        return;
+      const { percentage, nodeCenterX, nodeCenterY } = DouYinElementUtil.getPercentInWindowView(video);
+      if (percentage <= 0) return;
+      const slide = root.closest('[data-e2e="feed-active-video"], [data-e2e="video-detail"], .sliderVideo') ?? root;
+      const hit = document
+        .elementsFromPoint(nodeCenterX, nodeCenterY)
+        .find((el) => !el.matches(".pops-shadow-container"));
+      if (!hit || !slide.contains(hit)) return;
+      lastClick = {
+        item,
+        label: item.textContent,
+      };
+      item.click();
+    };
+    const onSlideSettled = (event) => {
+      if (event.target === track && event.propertyName === "transform") apply();
+    };
+    const onPlaying = (event) => {
+      if (event.target === video) apply();
+    };
+    const remaining = preloadUntil - performance.now();
+    if (track && remaining > 0)
+      preloadTimer = setTimeout(() => {
+        preloadTimer = void 0;
+        apply();
+      }, remaining);
+    const unwatch = DouYinMutationScheduler.register({
+      id: "player.quality.menu",
+      scope: "player",
+      target: player,
+      config: {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributeFilter: ["class", "disabled", "aria-disabled"],
+      },
+      wakeSelectors: [QUALITY_MENU],
+      run: apply,
+    });
+    const stop = () => {
+      stopped = true;
+      unwatch();
+      if (preloadTimer !== void 0) clearTimeout(preloadTimer);
+      track?.removeEventListener("transitionend", onSlideSettled);
+      track?.removeEventListener("transitioncancel", onSlideSettled);
+      document.removeEventListener("visibilitychange", apply);
+      document.removeEventListener("playing", onPlaying, true);
+      signal.removeEventListener("abort", release);
+    };
+    signal.addEventListener("abort", release, { once: true });
+    track?.addEventListener("transitionend", onSlideSettled);
+    track?.addEventListener("transitioncancel", onSlideSettled);
+    document.addEventListener("visibilitychange", apply);
+    document.addEventListener("playing", onPlaying, true);
+    return {
+      apply,
+      stop,
+    };
+  };
   function chooseQuality(mode = 0) {
     log.info("选择视频清晰度: " + mode);
     const entry = VIDEO_QUALITY_BY_GEAR_TYPE.get(mode);
@@ -38822,20 +40151,77 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       },
     });
     storageScope.patchStorage(_unsafeWindow.sessionStorage, QUALITY_SESSION_KEY, serialized);
-    const onActivePlayerChange = () => {
-      if (DouYinRouter.isLive()) return;
-      syncVideoQualityStorage(definition, serialized);
+    const limit = qualityHeight(definition.gearName);
+    let menu;
+    let manual;
+    let preloadUntil = 0;
+    const release = () => {
+      menu?.stop();
+      menu = void 0;
     };
+    const manualMenu = (context, video) => {
+      const previousId = !context.awemeId && manual?.video.deref() === video ? manual.awemeId : void 0;
+      return currentQualityMenu(context, video.closest(INNER_PLAYER_ROOT_SELECTOR) ?? context.root, previousId);
+    };
+    const onManual = (event) => {
+      if (!event.isTrusted || !(event.target instanceof Element)) return;
+      const item = event.target.closest(".item");
+      if (!item?.parentElement?.matches(".gear .virtual") || !isAvailableGear(item)) return;
+      const context = douYinPlayerRuntime.current;
+      const video = context?.video;
+      if (!context || !video) return;
+      const selectedMenu = manualMenu(context, video);
+      if (!selectedMenu?.contains(item)) return;
+      manual = {
+        awemeId: context.awemeId ?? qualityMenuId(selectedMenu),
+        video: new WeakRef(video),
+        source: getVideoMediaSrc(video),
+      };
+      preloadUntil = performance.now() + 1250;
+      release();
+    };
+    const onActivePlayerChange = () => {
+      release();
+      const context = douYinPlayerRuntime.current;
+      if (DouYinRouter.isLive()) return;
+      if (manual && context) {
+        const { awemeId, video } = context;
+        if (
+          manual.awemeId && awemeId
+            ? manual.awemeId === awemeId
+            : video &&
+              manual.video.deref() === video &&
+              ((!awemeId && manual.awemeId && manualMenu(context, video)) ||
+                (manual.source && manual.source === getVideoMediaSrc(video)))
+        ) {
+          if (awemeId) manual.awemeId = awemeId;
+          if (video) {
+            manual.video = new WeakRef(video);
+            manual.source = getVideoMediaSrc(video);
+          }
+          return;
+        }
+        manual = void 0;
+      }
+      if (!manual) syncVideoQualityStorage(definition, serialized);
+      if (!context) return;
+      menu = watchQualityMenu(context, limit, preloadUntil, release);
+      menu?.apply();
+    };
+    const active = douYinPlayerRuntime.resolveCurrent();
+    document.addEventListener("click", onManual, true);
     douYinPlayerRuntime.addEventListener("activechange", onActivePlayerChange);
+    if (active) onActivePlayerChange();
     log.success("设置当前视频的清晰度: " + definition.gearName);
     return () => {
+      document.removeEventListener("click", onManual, true);
       douYinPlayerRuntime.removeEventListener("activechange", onActivePlayerChange);
+      release();
       storageScope.restore();
     };
   }
   var PLAYBACK_RATE_SESSION_KEY = "player_playbackratio";
   var PLAYBACK_SETTING_SELECTORS = ["xg-icon.xgplayer-playback-setting", ".douyin-player-playback-setting"];
-  var INNER_PLAYER_ROOT_SELECTOR = ".xgplayer, .douyin-player";
   var OUTER_PLAYER_ROOT_SELECTOR = ".basePlayerContainer";
   var findPlayerVideoForElement = ($el) => {
     const $innerRoot = $el.closest(INNER_PLAYER_ROOT_SELECTOR);
@@ -38849,7 +40235,9 @@ if (typeof self !== "undefined" && "onmessage" in self) {
   };
   var applyRateToPlaybackSetting = ($playbackSetting, numericRate, ignoreLive = false) => {
     const $video = findPlayerVideoForElement($playbackSetting);
-    if ($video && (!ignoreLive || !$video.closest('[data-e2e="feed-live"]'))) $video.playbackRate = numericRate;
+    if (ignoreLive && ($video?.closest('[data-e2e="feed-live"]') || $playbackSetting.closest('[data-e2e="feed-live"]')))
+      return false;
+    if ($video && $video.playbackRate !== numericRate) $video.playbackRate = numericRate;
     const updatePlayBackRatio =
       utils.getReactInstance($playbackSetting).reactContainer?.memoizedState?.element?.props?.xgCase
         ?.updatePlayBackRatio;
@@ -38890,6 +40278,18 @@ if (typeof self !== "undefined" && "onmessage" in self) {
 		}
 		`);
   }
+  var applyRateToVideos = (videos, rate) => {
+    for (const video of videos)
+      if (video.playbackRate !== rate && !video.closest('[data-e2e="feed-live"]')) video.playbackRate = rate;
+  };
+  var applyRateToPage = (rate) => {
+    const applied = chooseVideoRate(rate, {
+      silent: true,
+      ignoreLive: true,
+    });
+    applyRateToVideos($$("video"), Number(rate));
+    return applied;
+  };
   function playbackrate(rate) {
     const numericRate = Number(rate);
     if (utils.isNull(rate) || Number.isNaN(numericRate)) return;
@@ -38902,17 +40302,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         () => {
           if (DouYinRouter.isLive()) return;
           if (batch.isFullScan) {
-            applied = Boolean(
-              chooseVideoRate(rateStr, {
-                silent: true,
-                ignoreLive: true,
-              })
-            );
-            if (!applied)
-              $$("video").forEach(($video) => {
-                if ($video.closest('[data-e2e="feed-live"]')) return;
-                $video.playbackRate = numericRate;
-              });
+            applied = applyRateToPage(rateStr);
             return;
           }
           const $playbackSettings = DouYinMutationScheduler.collectElements(batch, PLAYBACK_SETTING_SELECTORS);
@@ -38922,10 +40312,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           $playbackSettings.forEach(($playbackSetting) => {
             if (applyRateToPlaybackSetting($playbackSetting, numericRate, true)) applied = true;
           });
-          $videos.forEach(($video) => {
-            if ($video.closest('[data-e2e="feed-live"]')) return;
-            if ($video.playbackRate !== numericRate) $video.playbackRate = numericRate;
-          });
+          applyRateToVideos($videos, numericRate);
         },
         () => ({
           pathname: window.location.pathname,
@@ -38970,20 +40357,21 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         stopObserver();
       },
       () => {
-        if (
-          !chooseVideoRate("1", {
-            silent: true,
-            ignoreLive: true,
-          })
-        )
-          $$("video").forEach(($video) => {
-            if ($video.closest('[data-e2e="feed-live"]')) return;
-            $video.playbackRate = 1;
-          });
+        applyRateToPage("1");
       },
     ];
   }
   function registerVideoPlayerSettingBindings(target) {
+    const routeSwitch = (id, keys, mount, options) =>
+      defineMenuFeature({
+        id,
+        scope: "route",
+        keys,
+        matchRoute: isDouYinNonLiveIndexRoute,
+        trackValues: false,
+        mount,
+        ...options,
+      });
     return douYinFeatureRuntime.registerMany([
       {
         id: "dy-video-player-full-screen",
@@ -39004,26 +40392,20 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       },
       defineMenuFeature({
         id: "dy-video-player-parse-video",
-        scope: "route",
+        scope: "route-family",
         keys: DouYinVideoPlayerSettingRegistry.parseVideo.key,
         matchRoute: isDouYinNonLiveIndexRoute,
         trackValues: false,
         mount: () => target.supportVideoDownloader(),
       }),
-      defineMenuFeature({
-        id: "dy-video-player-hook-copy-link",
-        scope: "route",
-        keys: DouYinVideoPlayerSettingRegistry.hookCopyLinkButton.key,
-        matchRoute: isDouYinNonLiveIndexRoute,
-        trackValues: false,
-        mount: () => target.hookCopyLinkButton(),
-      }),
+      routeSwitch("dy-video-player-hook-copy-link", DouYinVideoPlayerSettingRegistry.hookCopyLinkButton.key, () =>
+        target.hookCopyLinkButton()
+      ),
       defineMenuFeature({
         id: "dy-video-player-auto-enter-fullscreen",
-        scope: "route",
+        scope: "route-instance",
         keys: VIDEO_PLAYER_AUTO_ENTER_FULLSCREEN_SETTING_KEYS,
         matchRoute: isDouYinNonLiveIndexRoute,
-        remountOnRouteChange: true,
         trackValues: false,
         isEnabled: ({ route, settings }) => {
           const [mainKey, childKey] = VIDEO_PLAYER_AUTO_ENTER_FULLSCREEN_SETTING_KEYS;
@@ -39060,28 +40442,19 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         matchRoute: isDouYinNonLiveIndexRoute,
         mount: ({ value }) => target.changeBackgroundColor(value[1]),
       }),
-      defineMenuFeature({
-        id: "dy-video-player-remove-style-bottom",
-        scope: "route",
-        keys: DouYinVideoPlayerSettingRegistry.removeStyleBottom.key,
-        matchRoute: isDouYinNonLiveIndexRoute,
-        trackValues: false,
-        mount: () => target.removeStyleBottom(),
-      }),
-      defineMenuFeature({
-        id: "dy-video-player-disable-right-toolbar-transform",
-        scope: "route",
-        keys: DouYinVideoPlayerSettingRegistry.disableRightToolbarTransform.key,
-        matchRoute: isDouYinNonLiveIndexRoute,
-        trackValues: false,
-        mount: () => target.disableRightToolbarTransform(),
-      }),
+      routeSwitch("dy-video-player-remove-style-bottom", DouYinVideoPlayerSettingRegistry.removeStyleBottom.key, () =>
+        target.removeStyleBottom()
+      ),
+      routeSwitch(
+        "dy-video-player-disable-right-toolbar-transform",
+        DouYinVideoPlayerSettingRegistry.disableRightToolbarTransform.key,
+        () => target.disableRightToolbarTransform()
+      ),
       {
         id: "dy-video-choose-quality",
-        scope: "route",
+        scope: "route-family",
         settings: [DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key],
         matchRoute: isDouYinNonLiveIndexRoute,
-        remountOnRouteChange: true,
         resolveStateKey: ({ settings }) => {
           const key = DouYinVideoPlayerSettingRegistry.chooseVideoDefinition.key;
           if (settings.isDisabled(key)) return null;
@@ -39105,7 +40478,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       }),
       defineMenuFeature({
         id: "dy-video-player-playback-rate",
-        scope: "route",
+        scope: "route-family",
         keys: VIDEO_PLAYER_PLAYBACK_RATE_SETTING_KEYS,
         matchRoute: isDouYinNonLiveIndexRoute,
         isEnabled: ({ settings }) => {
@@ -39120,31 +40493,20 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           return target.playbackrate(rate);
         },
       }),
-      defineMenuFeature({
-        id: "dy-video-player-allow-select-title",
-        scope: "route",
-        keys: DouYinVideoPlayerSettingRegistry.allowSelectTitleText.key,
-        matchRoute: isDouYinNonLiveIndexRoute,
-        trackValues: false,
-        mount: () => target.allowSelectTitleText(),
-      }),
-      defineMenuFeature({
-        id: "dy-video-player-collect-show-scroll",
-        scope: "route",
-        keys: DouYinVideoPlayerSettingRegistry.playerCollectShowScroll.key,
-        matchRoute: isDouYinNonLiveIndexRoute,
-        trackValues: false,
-        mount: () => target.playerCollectShowScroll(),
-      }),
-      defineMenuFeature({
-        id: "dy-video-player-wait-remove-pause-dialog",
-        scope: "route",
-        keys: DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key,
-        matchRoute: isDouYinNonLiveIndexRoute,
-        waitDomReady: true,
-        trackValues: false,
-        mount: () => target.waitToRemovePauseDialog(),
-      }),
+      routeSwitch("dy-video-player-allow-select-title", DouYinVideoPlayerSettingRegistry.allowSelectTitleText.key, () =>
+        target.allowSelectTitleText()
+      ),
+      routeSwitch(
+        "dy-video-player-collect-show-scroll",
+        DouYinVideoPlayerSettingRegistry.playerCollectShowScroll.key,
+        () => target.playerCollectShowScroll()
+      ),
+      routeSwitch(
+        "dy-video-player-wait-remove-pause-dialog",
+        DouYinVideoPlayerSettingRegistry.waitToRemovePauseDialog.key,
+        () => target.waitToRemovePauseDialog(),
+        { waitDomReady: true }
+      ),
       defineMenuFeature({
         id: "dy-video-player-auto-hide-bottom-controls",
         scope: "route",
@@ -39153,27 +40515,21 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         waitDomReady: true,
         mount: ({ value }) => target.autoHideBottomControls(value),
       }),
-      defineMenuFeature({
-        id: "dy-video-player-right-toolbar-auto-hide",
-        scope: "route",
-        keys: DouYinVideoPlayerSettingRegistry.rightToolBarAutoHide.key,
-        matchRoute: isDouYinNonLiveIndexRoute,
-        waitDomReady: true,
-        trackValues: false,
-        mount: () => target.rightToolBarAutoHide(),
-      }),
-      defineMenuFeature({
-        id: "dy-video-player-comment-time-jump",
-        scope: "route",
-        keys: DouYinVideoPlayerSettingRegistry.commentTimeJump.key,
-        matchRoute: isDouYinNonLiveIndexRoute,
-        waitDomReady: true,
-        trackValues: false,
-        mount: () => target.commentTimeJump(),
-      }),
+      routeSwitch(
+        "dy-video-player-right-toolbar-auto-hide",
+        DouYinVideoPlayerSettingRegistry.rightToolBarAutoHide.key,
+        () => target.rightToolBarAutoHide(),
+        { waitDomReady: true }
+      ),
+      routeSwitch(
+        "dy-video-player-comment-time-jump",
+        DouYinVideoPlayerSettingRegistry.commentTimeJump.key,
+        () => target.commentTimeJump(),
+        { waitDomReady: true }
+      ),
       defineMenuFeature({
         id: "dy-video-player-show-complete-counts",
-        scope: "route",
+        scope: "route-family",
         keys: DouYinVideoPlayerSettingRegistry.showLikeCommentCollectShareCount.key,
         matchRoute: isDouYinNonLiveIndexRoute,
         waitDomReady: true,
@@ -39233,7 +40589,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         return;
       }
       $$("video[src]").forEach(($video) => {
-        if (DouYinUtils.isVideoEmptySrc($video)) return;
+        if (isPlayerPreview($video) || DouYinUtils.isVideoEmptySrc($video)) return;
         const muted = !$video.muted;
         log.success(`切换video标签的静音状态为 ${muted}`);
         $video.muted = muted;
@@ -39386,7 +40742,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         douYinFeatureRuntime.registerMany([
           defineActionFeature({
             id: "dy-video-player-runtime",
-            scope: "route",
+            scope: "route-family",
             order: -30,
             matchRoute: isDouYinNonLiveIndexRoute,
             mount: () => douYinPlayerRuntime.start(),
@@ -39404,75 +40760,37 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         registerVideoPlayerSettingBindings(this);
       });
     },
-    fullScreen(mode) {
-      return fullScreen(mode);
-    },
-    autoEnterElementFullScreen(userKeyBoard = false, isWebSiteFullScreen = true, options) {
-      return autoEnterElementFullScreen(userKeyBoard, isWebSiteFullScreen, options);
-    },
-    doubleClickAction(action) {
-      return doubleClickAction(action);
-    },
+    fullScreen,
+    autoEnterElementFullScreen,
+    doubleClickAction,
     changeCommentToBottom() {
       return DouYinVideoMobileMode.changeCommentToBottom();
     },
-    chooseQuality(mode = 0) {
-      return chooseQuality(mode);
-    },
-    chooseVideoRate(rate = "1") {
-      return chooseVideoRate(rate);
-    },
-    supportVideoDownloader($parseNode) {
-      return supportVideoDownloader($parseNode);
-    },
-    hookCopyLinkButton() {
-      return hookCopyLinkButton();
-    },
+    chooseQuality,
+    chooseVideoRate,
+    supportVideoDownloader,
+    hookCopyLinkButton,
     mobileMode() {
       return DouYinVideoMobileMode.mobileMode();
     },
     repairVideoProgressBar() {
       return DouYinVideoMobileMode.repairVideoProgressBar();
     },
-    changeBackgroundColor(color) {
-      return changeBackgroundColor(color);
-    },
-    autoHideBottomControls(value) {
-      return autoHideBottomControls(value);
-    },
-    rightToolBarAutoHide() {
-      return rightToolBarAutoHide();
-    },
+    changeBackgroundColor,
+    autoHideBottomControls,
+    rightToolBarAutoHide,
     gestureBackCloseComment() {
       return DouYinVideoMobileMode.gestureBackCloseComment();
     },
-    waitToRemovePauseDialog() {
-      return waitToRemovePauseDialog();
-    },
-    removeStyleBottom() {
-      return removeStyleBottom();
-    },
-    disableRightToolbarTransform() {
-      return disableRightToolbarTransform();
-    },
-    objectFit(value) {
-      return objectFit(value);
-    },
-    playbackrate(rate) {
-      return playbackrate(rate);
-    },
-    allowSelectTitleText() {
-      return allowSelectTitleText();
-    },
-    playerCollectShowScroll() {
-      return playerCollectShowScroll();
-    },
-    commentTimeJump() {
-      return commentTimeJump();
-    },
-    showCompleteLikeCommentCollectShareCount() {
-      return showCompleteLikeCommentCollectShareCount();
-    },
+    waitToRemovePauseDialog,
+    removeStyleBottom,
+    disableRightToolbarTransform,
+    objectFit,
+    playbackrate,
+    allowSelectTitleText,
+    playerCollectShowScroll,
+    commentTimeJump,
+    showCompleteLikeCommentCollectShareCount,
   };
   var LIVE_CHAT_BADGE_ATTR = {
     level: "data-dy-chat-badge-level",
@@ -40290,7 +41608,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             matchRoute: isDouYinActiveLiveRoute,
             remountOnRouteChange: true,
             trackValues: false,
-            mount: () => this.disableVideoAutoPlay(),
+            mount: ({ signal }) => this.disableVideoAutoPlay(signal),
           }),
           defineMenuFeature({
             id: "dy-live-background-color",
@@ -40342,14 +41660,14 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           }),
           defineMenuFeature({
             id: "dy-live-click-actions",
-            scope: "route",
+            scope: "route-instance",
             keys: ["dy-live-doubleClickAction", "dy-live-oneClickAction"],
             mode: "or",
             matchRoute: isDouYinActiveLiveRoute,
-            mount: ({ value }) => {
+            mount: ({ value, signal, route }) => {
               const [doubleClickActionValue, oneClickActionValue] = value;
               if (doubleClickActionValue === "" && oneClickActionValue === "") return;
-              return this.oneClickOrDoubleClickAction(doubleClickActionValue, oneClickActionValue);
+              return this.oneClickOrDoubleClickAction(doubleClickActionValue, oneClickActionValue, signal, route.href);
             },
           }),
           defineMenuFeature({
@@ -40378,7 +41696,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             remountOnRouteChange: true,
             waitDomReady: true,
             trackValues: false,
-            mount: () => this.showRoomUserCount(),
+            mount: ({ signal }) => this.showRoomUserCount(signal),
           }),
           defineMenuFeature({
             id: "dy-live-choose-quality",
@@ -40663,13 +41981,19 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         },
       ];
     },
-    disableVideoAutoPlay() {
-      log.info(`禁止自动播放视频`);
-      const selector = ['.basicPlayer[data-e2e="basicPlayer"] video', "#PlayerLayout .douyin-player video"];
-      let cleaned = false;
+    disableVideoAutoPlay(signal) {
+      log.info("禁止自动播放视频");
       let cleanupRegisteredListeners;
-      domUtils.waitAnyNode(selector, 1e4).then(($video) => {
-        if (cleaned || !$video || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+      waitNodeWithSignal(
+        () =>
+          document.querySelector('.basicPlayer[data-e2e="basicPlayer"] video') ??
+          document.querySelector("#PlayerLayout .douyin-player video"),
+        {
+          signal,
+          attributeFilter: ["class", "data-e2e", "id"],
+        }
+      ).then(($video) => {
+        if (signal.aborted || !$video || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
         $video.autoplay = false;
         $video.pause();
         const timeout = 3e3;
@@ -40724,7 +42048,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           clickListener.off();
           keyboardListener.off();
           log.info(`已移除监听自动播放`);
-          if (!enableReloadWorkaround || cleaned) return;
+          if (!enableReloadWorkaround || signal.aborted) return;
           pauseReloadListener = domUtils.on(
             $video,
             "pause",
@@ -40778,10 +42102,9 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           stopInitialListeners(false);
           removeReloadWorkaround();
         };
-        if (cleaned) cleanupRegisteredListeners();
+        if (signal.aborted) cleanupRegisteredListeners();
       });
       return () => {
-        cleaned = true;
         cleanupRegisteredListeners?.();
       };
     },
@@ -40843,57 +42166,77 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         storageScope.restore();
       };
     },
-    oneClickOrDoubleClickAction(doubleClickAction, oneClickAction) {
-      const isWebSiteFullScreen = doubleClickAction === "website-fullscreen";
+    oneClickOrDoubleClickAction(doubleClickAction, oneClickAction, signal, roomUrl) {
       log.info(`直播点击动作：double=${doubleClickAction || "none"}, single=${oneClickAction || "none"}`);
-      const listener = domUtils.onOneOrDouble(
+      let pending;
+      const cancel = () => {
+        if (pending) clearTimeout(pending.timer);
+        pending = void 0;
+      };
+      const listener = domUtils.on(
         document,
+        "click",
         '[id^="living_player_container"] .douyin-player',
-        (evt, $selector, options) => {
-          if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-          const $click = evt.target;
-          if ($click instanceof Element) {
-            if ($click.closest(".douyin-player-controls")) return;
-            if ($click.closest("#ShortTouchLayout")) return;
-            if ($click.closest("#short_touch_land_lottery_land_userMain")) return;
-            if (!$selector.contains($click)) return;
-          }
-          if (options.isDouble) {
-            if (!doubleClickAction) return;
-            domUtils.preventEvent(evt);
-            DouYinVideoPlayer.autoEnterElementFullScreen(true, isWebSiteFullScreen);
-          } else if (oneClickAction == "switch-video-play-state") {
-            const $video = $selector.querySelector("video");
-            if (!$video) {
-              qmsg.error("未找到video元素");
-              return;
+        (evt, player) => {
+          const target = evt.target;
+          const double = pending?.player === player;
+          cancel();
+          if (signal.aborted || location.href !== roomUrl || !(target instanceof Element)) return;
+          const canHandle = () =>
+            player.isConnected &&
+            player.contains(target) &&
+            !target.closest(".douyin-player-controls, #ShortTouchLayout, #short_touch_land_lottery_land_userMain");
+          if (double) {
+            if (doubleClickAction && canHandle()) {
+              domUtils.preventEvent(evt);
+              DouYinVideoPlayer.autoEnterElementFullScreen(true, doubleClickAction === "website-fullscreen");
             }
-            if ($video.paused) DouYinLivePlayer.reloadVideo();
-            else {
-              $video.pause();
-              log.info(`暂停视频`);
-            }
+            return;
           }
+          const video = player.querySelector("video");
+          pending = {
+            player,
+            timer: setTimeout(() => {
+              pending = void 0;
+              if (
+                !oneClickAction ||
+                signal.aborted ||
+                location.href !== roomUrl ||
+                !canHandle() ||
+                player.querySelector("video") !== video
+              )
+                return;
+              if (!video) {
+                qmsg.error("未找到video元素");
+                return;
+              }
+              if (video.paused) DouYinLivePlayer.reloadVideo();
+              else {
+                video.pause();
+                log.info("暂停视频");
+              }
+            }, 300),
+          };
         },
         {
           capture: true,
-          eventType: "click",
-          checkClickTime: 300,
           overrideTarget: false,
         }
       );
-      return [
-        () => {
-          listener.off();
-        },
-      ];
+      return () => {
+        cancel();
+        listener.off();
+      };
     },
-    showRoomUserCount() {
-      log.info(`显示直播间具体人数`);
-      let cleaned = false;
+    showRoomUserCount(signal) {
+      log.info("显示直播间具体人数");
       let stopObserver;
-      domUtils.waitNode('[data-e2e="live-room-audience"]', 1e4).then(($audience) => {
-        if (cleaned || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+      const audienceSelector = '[data-e2e="live-room-audience"]';
+      waitNodeWithSignal(audienceSelector, {
+        signal,
+        attributeFilter: ["data-e2e"],
+      }).then(($audience) => {
+        if (signal.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
         if (!$audience) {
           log.error("未找到观众人数元素");
           return;
@@ -40911,12 +42254,10 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         let currentAudience = $audience;
         let currentReact = react;
         const updateRoomUserCount = (batch) => {
-          if (cleaned || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
+          if (signal.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
           if (!currentAudience?.isConnected) {
             const nextAudience =
-              DouYinMutationScheduler.collectElements(batch, '[data-e2e="live-room-audience"]', {
-                root: observerTarget,
-              })[0] ?? null;
+              DouYinMutationScheduler.collectElements(batch, audienceSelector, { root: observerTarget })[0] ?? null;
             if (!nextAudience || !nextAudience.closest('[data-e2e="living-container"]')) return;
             currentAudience = nextAudience;
             currentReact = utils.getReactInstance(nextAudience)?.reactFiber;
@@ -40968,7 +42309,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       });
       return [
         () => {
-          cleaned = true;
           stopObserver?.();
           stopObserver = void 0;
         },
@@ -41241,11 +42581,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           log.error("禁用视频满意评价 Storage 还原失败", error);
         },
       });
-      storageScope.patchStorage(
-        _unsafeWindow.localStorage,
-        "questionV1",
-        String(Date.now() + 1e3 * 60 * 60 * 24 * 365)
-      );
+      storageScope.patchStorage(_unsafeWindow.localStorage, "questionV1", String(Date.now() + 31536e6));
       return () => {
         storageScope.restore();
       };
@@ -41449,7 +42785,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             keys: "mobileMode",
             matchRoute: (route) => route.isSearch,
             trackValues: false,
-            mount: () => this.mobileMode(),
+            mount: ({ signal }) => this.mobileMode(signal),
           }),
           defineMenuFeature({
             id: "dy-search-disable-click-fullscreen",
@@ -41479,7 +42815,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       };
       if (!(value in typeSelectors)) throw new Error(`搜索结果类型错误：${value}`);
       let cleaned = false;
-      domUtils.waitNode(typeSelectors[value], 1e4).then(($el) => {
+      waitNodeWithSignal(typeSelectors[value], { signal }).then(($el) => {
         if (cleaned || signal?.aborted || !$el || !DouYinRouter.isSearch()) return;
         $el.click();
       });
@@ -41487,7 +42823,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         cleaned = true;
       };
     },
-    mobileMode() {
+    mobileMode(signal) {
       log.info("搜索-手机模式");
       let cleaned = false;
       const styleElements = [];
@@ -41545,7 +42881,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
 			}
 		`)
       );
-      domUtils.waitNode("#relatedVideoCard", 1e4).then(($relatedVideoCard) => {
+      waitNodeWithSignal("#relatedVideoCard", { signal }).then(($relatedVideoCard) => {
         if (cleaned || !$relatedVideoCard) return;
         log.info("评论区展开的className：" + $relatedVideoCard.className);
         const escapedClassName = $relatedVideoCard.className
@@ -41581,7 +42917,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           if (!DouYinRouter.isSearch()) return;
           domUtils.preventEvent(event);
           const $video = selectorTarget.parentElement?.parentElement?.querySelector("video");
-          if ($video)
+          if ($video) {
             if ($video.paused) {
               $video.play();
               log.info(".focusPanel：播放视频");
@@ -41589,7 +42925,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
               $video.pause();
               log.info(".focusPanel：暂停视频");
             }
-          else qmsg.error(".focusPanel未找到 video标签", { isHTML: false });
+          } else qmsg.error(".focusPanel未找到 video标签", { isHTML: false });
         },
         {
           capture: true,
@@ -41668,6 +43004,315 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       ];
     },
   };
+  var CARD = ".collect-music-player";
+  var BUTTON = "gm-user-music-download";
+  var isMusicCollection = ({ isUser, isSearch, isLive, url }) =>
+    isUser &&
+    !isSearch &&
+    !isLive &&
+    url.searchParams.get("showTab") === "favorite_collection" &&
+    url.searchParams.get("showSubTab") === "music";
+  var stringValue = (v) => (typeof v === "string" ? v.trim() : "");
+  var getMusicUrl = (raw) => {
+    const href = DouYinUtils.sanitizeHttpUrl(raw);
+    if (!href) return;
+    const u = new URL(href);
+    if (
+      u.protocol !== "https:" ||
+      u.username ||
+      u.password ||
+      u.port ||
+      !/(^|\.)(douyinvod\.com|douyin\.com|douyinstatic\.com|bytecdn\.cn|byteimg\.com)$/.test(u.hostname)
+    )
+      return;
+    return u.href;
+  };
+  var readMusic = (card) => {
+    const fiber = utils.getReactInstance(card)?.reactFiber;
+    if (!fiber) return;
+    const node = committedFiber(fiber);
+    if (node.stateNode !== card) return;
+    const props = node.memoizedProps ?? {};
+    const fromParent = !Object.hasOwn(props, "musicInfo") && !Object.hasOwn(props, "itemInfo");
+    let info = props.musicInfo ?? props.itemInfo;
+    if (fromParent) {
+      const owner = committedParent(node);
+      if (!owner || owner.stateNode || owner.child !== node || node.sibling) return;
+      info = owner.memoizedProps?.musicInfo ?? owner.memoizedProps?.itemInfo;
+    }
+    if (!info || typeof info !== "object") return;
+    const title = stringValue(info.title) || stringValue(info.musicName);
+    const author = stringValue(info.author) || stringValue(info.ownerNickname);
+    if (fromParent) {
+      if (!title || !author) return;
+      const fields = [];
+      for (const span of card.querySelectorAll("span")) {
+        if (span.childElementCount || span.closest(CARD) !== card) continue;
+        const value = stringValue(span.textContent);
+        if (value) fields.push(value);
+        if (fields.length === 2) break;
+      }
+      if (fields[0] !== title || fields[1] !== author) return;
+    }
+    const id = stringValue(info.idStr) || stringValue(info.mid) || String(info.id ?? "");
+    const urls = info.playUrl?.urlList ?? info.playUrl?.url_list;
+    return {
+      id,
+      url: Array.isArray(urls) ? urls.map(getMusicUrl).find(Boolean) : void 0,
+      restricted: Boolean(info.canNotPlay || info.preventDownload || info.allowDownload === false),
+      title: title || "未知音乐",
+      author: author || "未知作者",
+      album: stringValue(info.album),
+      duration: Number.isFinite(info.duration) ? info.duration : 0,
+    };
+  };
+  var extensionFromHeaders = (headers) => {
+    const type = /^content-type:\s*([^;\s]+)/im.exec(headers)?.[1].toLowerCase();
+    const formats = {
+      "audio/mp4": "m4a",
+      "audio/x-m4a": "m4a",
+      "audio/mpeg": "mp3",
+      "audio/mp3": "mp3",
+      "audio/wav": "wav",
+      "audio/x-wav": "wav",
+      "audio/ogg": "ogg",
+      "audio/flac": "flac",
+      "audio/aac": "aac",
+    };
+    return type && Object.hasOwn(formats, type) ? formats[type] : void 0;
+  };
+  var musicFileName = (music, ext) => {
+    const { author, title, album, duration } = music;
+    const template = Panel.getValue("dy-video-parseVideoMusic-downloadFileName");
+    let base = transformDownloadFileName(
+      {
+        author,
+        title,
+        album,
+        duration,
+        downloadTime: utils.formatTime(void 0, "yyyy-MM-dd_HH:mm:ss"),
+      },
+      template
+    );
+    if (Panel.getValue("dy-video-popupDownloadRenameFileName")) {
+      const name = window.prompt("请确认下载的文件名", base + "." + ext);
+      if (!name?.trim()) return;
+      base = transformDownloadFileName({}, name.trim().replace(new RegExp("\\." + ext + "$", "i"), ""));
+    }
+    return (
+      Array.from(base || "音乐")
+        .slice(0, 60)
+        .join("") +
+      "." +
+      ext
+    );
+  };
+  var sameMusic = (a, b) =>
+    a?.id === b?.id &&
+    a?.url === b?.url &&
+    a?.restricted === b?.restricted &&
+    a?.title === b?.title &&
+    a?.author === b?.author &&
+    a?.album === b?.album &&
+    a?.duration === b?.duration;
+  function bindCard(card, music, signal, refresh, download, requestHead) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = BUTTON;
+    button.textContent = "下载";
+    button.title = "左键下载已授权音频，右键查看音乐详情";
+    let abort;
+    let dialog;
+    const current = () => {
+      if (signal.aborted || button.parentElement !== card) return false;
+      if (!isMusicCollection(DouYinRouter.getSnapshot())) return false;
+      if (card.isConnected && card.matches(CARD) && sameMusic(music, readMusic(card))) return true;
+      refresh(card);
+      return false;
+    };
+    const handle = async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.isTrusted || button.disabled) return;
+      if (!current()) {
+        qmsg.error("音乐卡片已变化，请重新选择");
+        return;
+      }
+      if (music?.restricted) {
+        qmsg.error("此音乐受限，无法下载");
+        return;
+      }
+      if (!music?.url) {
+        qmsg.error("未找到可用的音乐地址");
+        return;
+      }
+      if (event.type === "contextmenu") {
+        dialog = __pops__.alert({
+          title: { text: "收藏音乐详情" },
+          content: {
+            html: false,
+            text: [
+              music.title,
+              "作者 " + music.author,
+              "专辑 " + (music.album || "未知"),
+              "时长 " + music.duration + " 秒",
+              "来源 " + new URL(music.url).hostname,
+            ].join("\n"),
+          },
+          width: "min(420px, 90vw)",
+          height: "300px",
+          only: true,
+          mask: {
+            enable: true,
+            clickEvent: { toClose: true },
+          },
+        });
+        return;
+      }
+      if (typeof download !== "function") {
+        qmsg.error("脚本管理器未提供 GM_download，请启用下载权限");
+        return;
+      }
+      button.disabled = true;
+      button.textContent = "下载中";
+      let done = false;
+      const finish = (error) => {
+        if (done) return;
+        done = true;
+        abort = void 0;
+        if (!current()) return;
+        button.disabled = false;
+        button.textContent = "下载";
+        if (error) qmsg.error(error);
+        else if (error === void 0) qmsg.success("音乐下载完成");
+      };
+      try {
+        let ext = new URL(music.url).pathname.match(/\.(mp3|m4a|wav|ogg|flac|aac)$/i)?.[1].toLowerCase();
+        if (!ext) {
+          const url = music.url;
+          const response = await new Promise((resolve) => {
+            const fail = () => resolve({ error: "音频格式请求失败，请重试" });
+            const request = requestHead({
+              method: "HEAD",
+              url,
+              anonymous: true,
+              timeout: 8e3,
+              onload: ({ status, responseHeaders }) => {
+                if (status && status >= 200 && status < 300) resolve({ headers: responseHeaders });
+                else fail();
+              },
+              onerror: fail,
+              ontimeout: () => resolve({ error: "音频格式请求超时，请重试" }),
+              onabort: () => resolve({ error: "音频格式请求已取消，请重试" }),
+            });
+            abort = () => {
+              resolve({});
+              request.abort();
+            };
+          });
+          abort = void 0;
+          if (!current()) return;
+          if (response.error) {
+            finish(response.error);
+            return;
+          }
+          ext = extensionFromHeaders(response.headers ?? "");
+        }
+        if (!ext) {
+          finish("无法确认音频格式，请检查来源后重试");
+          return;
+        }
+        const name = musicFileName(music, ext);
+        if (!name) {
+          finish("");
+          return;
+        }
+        if (!current()) return;
+        const request = download({
+          url: music.url,
+          name,
+          anonymous: true,
+          onload: () => finish(),
+          ontimeout: () => finish("下载超时，请重试"),
+          onerror: (e) =>
+            finish(
+              e?.error === "not_permitted" || e?.error === "not_enabled" || e?.error === "not_whitelisted"
+                ? "脚本管理器未允许下载此文件，请检查权限和扩展名"
+                : "音乐下载失败或已取消，请重试"
+            ),
+        });
+        if (!done && typeof request?.abort === "function") abort = () => request.abort();
+      } catch {
+        finish("音乐下载失败，请检查下载权限或稍后重试");
+      }
+    };
+    button.addEventListener("click", handle);
+    button.addEventListener("contextmenu", handle);
+    card.appendChild(button);
+    return {
+      button,
+      music,
+      dispose() {
+        button.removeEventListener("click", handle);
+        button.removeEventListener("contextmenu", handle);
+        button.remove();
+        dialog?.close();
+        abort?.();
+      },
+    };
+  }
+  function mountCollectedMusic(
+    signal,
+    download = typeof _GM_download === "function" ? _GM_download : void 0,
+    requestHead = _GM_xmlhttpRequest
+  ) {
+    const entries = new Map();
+    const style = addStyle(`
+    ${CARD}:has(> .${BUTTON}) {position:relative}
+    .${BUTTON}{position:absolute;right:12px;bottom:10px;z-index:2;cursor:pointer;border:0;border-radius:6px;padding:5px 10px;color:white;background:#e63958;font-size:12px;line-height:18px}
+    .${BUTTON}:disabled{cursor:wait;opacity:.75}
+  `);
+    const refresh = (card) => {
+      const existing = entries.get(card);
+      if (!card.isConnected || !card.matches(CARD)) {
+        entries.delete(card);
+        existing?.dispose();
+        return;
+      }
+      const music = readMusic(card);
+      if (existing && existing.button.parentElement === card && sameMusic(existing.music, music)) return;
+      existing?.dispose();
+      entries.set(card, bindCard(card, music, signal, refresh, download, requestHead));
+    };
+    const stop = DouYinMutationScheduler.register({
+      id: "account.collectedMusic",
+      scope: "account",
+      target: document,
+      immediate: true,
+      config: {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      },
+      wakeSelectors: [CARD],
+      removalSelector: CARD,
+      run(batch) {
+        if (signal.aborted) return;
+        if (batch.isFullScan || batch.mayHaveRemoval) {
+          for (const card of entries.keys()) if (!card.isConnected || !card.matches(CARD)) refresh(card);
+        }
+        for (const card of DouYinMutationScheduler.collectElements(batch, [CARD])) refresh(card);
+      },
+    });
+    return [
+      style,
+      () => {
+        stop();
+        for (const entry of entries.values()) entry.dispose();
+        entries.clear();
+      },
+    ];
+  }
   var block_default$6 =
     '/* 资料右边的 下载桌面客户端，桌面快捷访问 */\ndiv[data-e2e="user-detail"] div:has(> div > a[href*="douyin-pc"]) {\n  display: none !important;\n}\n';
   var DouYinUserBlockInfo = {
@@ -41798,6 +43443,14 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       douYinFeatureRuntime.batch(() => {
         DouYinUserBlock.init();
         douYinFeatureRuntime.registerMany([
+          defineMenuFeature({
+            id: "dy-user-music-download",
+            scope: "route-instance",
+            keys: "dy-user-music-download",
+            matchRoute: isMusicCollection,
+            waitDomReady: true,
+            mount: ({ signal }) => mountCollectedMusic(signal),
+          }),
           defineActionFeature({
             id: "dy-user-block-css",
             scope: "route",
@@ -41876,11 +43529,61 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       );
     },
   };
+  function observedFields(dom, summary, snapshot) {
+    const result = {};
+    const counts = summary.statsProjection;
+    result.commentCount = counts.commentCount ?? dom.commentCount;
+    result.diggCount = counts.diggCount ?? dom.diggCount;
+    result.collectCount = counts.collectCount ?? dom.collectCount;
+    result.shareCount = counts.shareCount ?? dom.shareCount;
+    result.desc = summary.desc ?? dom.desc;
+    result.originDesc = summary.desc == null ? dom.originDesc : originalCaption(summary.desc);
+    result.nickname = summary.nickname ?? dom.nickname;
+    for (const field of summaryFlags)
+      result[field] = snapshot.observedFlags.includes(field) ? summary[field] : dom[field];
+    return result;
+  }
+  function pageInput(awemeInfo, summary, snapshot) {
+    if (!summary || !snapshot) return awemeInfo;
+    const page = { ...awemeInfo };
+    for (const field of ["desc", "author", "statistics", "aweme_type"]) Reflect.deleteProperty(page, field);
+    return {
+      ...page,
+      ...coldNetworkFields(summary, snapshot),
+      authorInfo:
+        summary.nickname == null
+          ? awemeInfo.authorInfo
+          : {
+              ...awemeInfo.authorInfo,
+              nickname: summary.nickname,
+            },
+      stats: {
+        ...awemeInfo.stats,
+        ...Object.fromEntries(Object.entries(summary.statsProjection).filter(([, value]) => value != null)),
+      },
+    };
+  }
+  function rawPageEvidence(input) {
+    const references = new Map();
+    return JSON.stringify(input, (_key, value) => {
+      if (value === void 0) return { missing: true };
+      if (value === null || typeof value !== "object") return value;
+      if (references.has(value)) return { reference: references.get(value) };
+      references.set(value, references.size);
+      return value;
+    });
+  }
   function addVideoFilterParseButton(options) {
     const { state, getFilterRules, getRuleViewInstance, getTemplateData, showView } = options;
     const filterBase = state.filterBase;
-    const onClick = async ($container) => {
-      const { awemeInfo } = douYinPlayerRuntime.resolveAwemeIdentity($container);
+    let active;
+    const onClick = async ($container, click, ownsControl, liveControls) => {
+      const { signal } = click;
+      const readIdentity = () =>
+        liveControls
+          ? douYinPlayerRuntime.resolveLiveControl($container, liveControls)
+          : douYinPlayerRuntime.resolveAwemeIdentity($container);
+      const { awemeInfo, context } = readIdentity();
       if (awemeInfo == null) {
         qmsg.error("未获取到awemeInfo信息");
         return;
@@ -41889,69 +43592,132 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         qmsg.error("获取到的awemeInfo信息不是对象");
         return;
       }
-      let transformAwemeInfo;
-      let sourceAwemeInfo = awemeInfo;
-      let isFromNetWork = false;
-      log.info("DOM上的的awemeInfo: ", awemeInfo);
-      const transformAwemeInfoWithDOM = filterBase.parseAwemeInfoDictData(awemeInfo, "dom", false);
-      log.info("DOM上解析出的transformAwemeInfo: ", transformAwemeInfoWithDOM);
-      const domAwemeId = transformAwemeInfoWithDOM.awemeId;
-      const hotNetworkEntry = typeof domAwemeId === "string" ? douYinAwemeStore.getHotEntry(domAwemeId) : void 0;
-      if (hotNetworkEntry) {
-        isFromNetWork = true;
-        transformAwemeInfo = hotNetworkEntry.transformAwemeInfo;
-        sourceAwemeInfo = hotNetworkEntry.awemeInfo;
-        log.info(`网络请求的awemeInfo: `, hotNetworkEntry.awemeInfo);
-        log.info(`网络请求解析出的transformAwemeInfo: `, hotNetworkEntry.transformAwemeInfo);
-      } else if (typeof domAwemeId === "string" && state.networkAwemeInfoMap.has(domAwemeId)) {
-        isFromNetWork = true;
-        const awemeInfoMapData = state.networkAwemeInfoMap.get(domAwemeId);
-        if (awemeInfoMapData) {
-          transformAwemeInfo = awemeInfoMapData.transformAwemeInfo;
-          sourceAwemeInfo = awemeInfoMapData.awemeInfo;
-          log.info(`网络请求的awemeInfo: `, awemeInfoMapData.awemeInfo);
-          log.info(`网络请求解析出的transformAwemeInfo: `, transformAwemeInfo);
-        } else {
-          transformAwemeInfo = transformAwemeInfoWithDOM;
-          isFromNetWork = false;
+      if (context?.signal.aborted || signal.aborted) return;
+      context?.signal.addEventListener("abort", () => click.abort(), {
+        once: true,
+        signal,
+      });
+      const playerRoot = context?.root ?? $container;
+      douYinPlayerRuntime.addEventListener(
+        "player:activechange",
+        (event) => {
+          if (event.detail.context.root !== playerRoot) click.abort();
+        },
+        { signal }
+      );
+      const domInfo = filterBase.parseAwemeInfoDictData(awemeInfo, "dom", false);
+      const id = domInfo.awemeId;
+      const hot = typeof id === "string" ? douYinAwemeStore.getHotEntry(id) : void 0;
+      const snapshot = typeof id === "string" ? douYinAwemeStore.getSnapshot(id) : void 0;
+      const summary = typeof id === "string" ? douYinAwemeStore.getSummary(id) : void 0;
+      const isFromNetWork = !!hot;
+      const fromPage = (dom) => {
+        const fields = summary && snapshot ? observedFields(dom, summary, snapshot) : {};
+        return isFromNetWork
+          ? fields
+          : {
+              ...dom,
+              ...fields,
+            };
+      };
+      const pageValues = fromPage(domInfo);
+      const pageEvidence = JSON.stringify(pageValues);
+      const transformAwemeInfo = {
+        ...(hot?.transformAwemeInfo ?? domInfo),
+        ...pageValues,
+      };
+      const displayText = JSON.stringify(transformAwemeInfo, null, 4);
+      const enabled = state.enable?.value;
+      const filterRules = enabled ? getFilterRules(snapshot?.scope) : [];
+      const usesPageInput = !hot && filterRules.some(isFunctionHandlerRule);
+      const rawInput =
+        hot?.awemeInfo ?? (usesPageInput ? cloneAndFreezeSnapshot(pageInput(awemeInfo, summary, snapshot)) : awemeInfo);
+      let rawEvidence;
+      const ruleVersion = state.ruleVersion;
+      const onlyMatched = state.onlyShowFilteredVideo?.value;
+      const isCurrent = () => {
+        if (signal.aborted || context?.signal.aborted || !$container.isConnected || !ownsControl()) return false;
+        if (
+          ruleVersion !== state.ruleVersion ||
+          enabled !== state.enable?.value ||
+          onlyMatched !== state.onlyShowFilteredVideo?.value
+        ) {
+          qmsg.info("规则已变化，请重新解析视频");
+          return false;
         }
-      } else transformAwemeInfo = transformAwemeInfoWithDOM;
-      let targetFilterOption = [];
+        if (
+          typeof id === "string" &&
+          (douYinAwemeStore.getSnapshot(id) !== snapshot || isFromNetWork !== douYinAwemeStore.hasHot(id))
+        )
+          return false;
+        const current = readIdentity();
+        return (
+          !signal.aborted &&
+          current.context?.root === context?.root &&
+          current.context?.generation === context?.generation &&
+          current.context?.signal === context?.signal &&
+          (current.awemeId ?? current.awemeInfo?.awemeId) === id &&
+          !!current.awemeInfo &&
+          (rawEvidence === void 0 ||
+            rawPageEvidence(cloneAndFreezeSnapshot(pageInput(current.awemeInfo, summary, snapshot))) === rawEvidence) &&
+          JSON.stringify(fromPage(filterBase.parseAwemeInfoDictData(current.awemeInfo, "dom", false))) === pageEvidence
+        );
+      };
       let isHasMatchedRules = false;
-      if (
-        Boolean(state.onlyShowFilteredVideo?.value) &&
-        state.isFilterAwemeInfoListWithOnlyShowFilteredVideo.has(transformAwemeInfo.awemeId)
-      ) {
-        isHasMatchedRules = true;
-        const matchedFilterOption = state.isFilterAwemeInfoListWithOnlyShowFilteredVideo.get(
-          transformAwemeInfo.awemeId
-        );
-        targetFilterOption = targetFilterOption.concat(matchedFilterOption);
-      } else {
-        const filterRules = getFilterRules();
-        const sourceType = isFromNetWork ? "network" : "dom";
-        const filterResult = await filterBase.checkAwemeInfoIsFilter(
-          filterRules,
-          sourceAwemeInfo,
-          sourceType,
-          true,
-          sourceType
-        );
-        if (filterResult.matchedFilterRule.length) {
-          isHasMatchedRules = true;
-          targetFilterOption = targetFilterOption.concat(filterResult.matchedFilterRule);
-        } else {
-          isHasMatchedRules = false;
-          targetFilterOption = targetFilterOption.concat(filterResult.notMatchedFilterRule);
+      let targetFilterOption = [];
+      let limited = false;
+      if (enabled) {
+        const matches = state.isFilterAwemeInfoListWithOnlyShowFilteredVideo;
+        let remaining = filterRules;
+        if (usesPageInput) {
+          limited = !!snapshot?.incompleteRaw;
+          rawEvidence = rawPageEvidence(rawInput);
         }
+        if (onlyMatched && hot && snapshot && id) {
+          const first = matches.get(id)?.[0];
+          const index = first ? filterRules.indexOf(first) : -1;
+          const evaluated = matches.prefix(snapshot);
+          const prefix = index >= 0 ? index + 1 : evaluated?.miss ? filterRules.length : 0;
+          if (prefix) {
+            const fields = evaluated?.fields;
+            if (
+              !Object.entries(pageValues).some(
+                ([field, value]) =>
+                  (!fields || fields.has(field)) && Reflect.get(hot.transformAwemeInfo, field) !== value
+              )
+            ) {
+              if (index >= 0) targetFilterOption = [filterRules[index]];
+              remaining = filterRules.slice(prefix);
+            }
+          }
+        }
+        if (remaining.length) {
+          const sourceType = isFromNetWork ? "network" : "dom";
+          const result = await filterBase.checkAwemeInfoIsFilter(
+            remaining,
+            rawInput,
+            sourceType,
+            true,
+            snapshot?.scope ?? sourceType,
+            void 0,
+            {
+              signal,
+              parseProjection: transformAwemeInfo,
+            }
+          );
+          targetFilterOption.push(...result.matchedFilterRule);
+        }
+        isHasMatchedRules = targetFilterOption.length > 0;
+        if (!isHasMatchedRules) targetFilterOption = filterRules;
       }
+      if (!isCurrent()) return;
       __pops__.confirm({
         title: {
-          text: `视频awemeInfo（${isFromNetWork ? "NetWork" : "DOM"}）`,
+          text: `视频awemeInfo（${hot ? "NetWork" : summary ? "网络摘要 + DOM" : "DOM"}${limited ? "，函数评估受限" : ""}）`,
           position: "center",
         },
         content: {
-          text: JSON.stringify(transformAwemeInfo, null, 4).trim(),
+          text: displayText,
           html: false,
         },
         drag: true,
@@ -41974,15 +43740,16 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           },
           other: {
             enable: Boolean(targetFilterOption.length),
-            text: `${isHasMatchedRules ? "" : "非"}命中的规则(${targetFilterOption.length})`,
+            text: `${isHasMatchedRules ? "命中" : limited ? "待核实" : "非命中"}的规则(${targetFilterOption.length})`,
             type: isHasMatchedRules ? "xiaomi-primary" : "violet",
             callback: () => {
-              getRuleViewInstance().showView((data) => {
-                const find = targetFilterOption.find((it) => {
-                  return data.uuid === it.uuid;
-                });
-                return Boolean(find);
-              });
+              if (!isCurrent()) return;
+              const select = state.videoFilterRuleStorage.selectEvaluatedRules(targetFilterOption);
+              if (!select) {
+                qmsg.warning("规则已变化或存在完全重复的记录，无法确定对应规则");
+                return;
+              }
+              getRuleViewInstance().showView(select);
             },
           },
         },
@@ -42045,19 +43812,46 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       order: 20,
       targetKinds: ["video", "live"],
       mount({ controlsRoot, isDyPlayer, targetKind }) {
-        controlsRoot.querySelector(".gm-video-filter-parse-btn")?.remove();
+        removeOrphanButton(controlsRoot, "gm-video-filter-parse-btn");
         const $btn = createButton(targetKind === "live" ? false : isDyPlayer);
+        let owned;
         const listener = domUtils.on($btn, "click", async (event) => {
           domUtils.preventEvent(event);
+          if (controlKind(controlsRoot) !== targetKind) return;
           const containerSelector = targetKind === "live" ? '[data-e2e="feed-live"]' : ".basePlayerContainer";
           const $targetContainer = controlsRoot.closest(containerSelector);
           if (!$targetContainer) {
             qmsg.error(`未找到${containerSelector}`);
             return;
           }
+          const previous = active;
+          const click = new AbortController();
+          owned = active = click;
+          state.resetSignal.addEventListener("abort", () => click.abort(), {
+            once: true,
+            signal: click.signal,
+          });
+          previous?.abort();
+          if (click.signal.aborted || active !== click) return;
           try {
-            await onClick($targetContainer);
+            await onClick(
+              $targetContainer,
+              click,
+              () => {
+                const parent = $btn.parentElement;
+                return (
+                  $btn.isConnected &&
+                  controlKind(controlsRoot) === targetKind &&
+                  controlsRoot.closest(containerSelector) === $targetContainer &&
+                  (parent === controlsRoot ||
+                    (parent?.parentElement === controlsRoot &&
+                      parent.getAttribute("data-dy-extension-slot") === "true"))
+                );
+              },
+              targetKind === "live" ? controlsRoot : void 0
+            );
           } catch (error) {
+            if (click.signal.aborted) return;
             log.error("视频过滤器解析信息失败", error);
             qmsg.error(`解析视频信息失败：${error instanceof Error ? error.message : String(error)}`);
           }
@@ -42066,12 +43860,10 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           element: $btn,
           cleanup() {
             listener.off();
+            owned?.abort();
             $btn.remove();
           },
         };
-      },
-      unmount() {
-        domUtils.remove(".gm-video-filter-parse-btn");
       },
     });
     return [
@@ -42093,6 +43885,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
 				transform: translateY(-6px) !important;
 			}`),
       () => {
+        active?.abort();
         stopNetworkCollector();
         unregisterExtension();
       },
@@ -42711,11 +44504,15 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     }
   };
   var RuleView = class {
+    refreshByRoot = new WeakMap();
     option;
     constructor(option) {
       this.option = option;
     }
     async showView(filterCallBack) {
+      const clear = this.option.bottomControls?.clear;
+      let displayed;
+      let refreshFiltered;
       const $popsConfirm = __pops__.confirm({
         title: {
           text: this.option.title,
@@ -42820,6 +44617,11 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             type: "xiaomi-primary",
             text: `清空所有(${(await this.option.data()).length})`,
             callback: () => {
+              const expected = displayed;
+              if (clear?.isCurrent) {
+                if (!expected) return;
+                if (!clear.isCurrent(expected)) return refreshFiltered?.();
+              }
               const $askDialog = __pops__.confirm({
                 title: {
                   text: "提示",
@@ -42833,15 +44635,23 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                   ok: {
                     enable: true,
                     callback: async () => {
-                      log.success("清空所有");
-                      if (typeof this.option?.bottomControls?.clear?.callback === "function")
-                        this.option.bottomControls.clear.callback();
+                      const viewChanged = clear?.isCurrent && expected !== displayed;
+                      if (viewChanged) qmsg.warning("列表已刷新，请核对后重新确认");
+                      if (viewChanged || clear?.callback?.(expected) === false) {
+                        $askDialog.close();
+                        if (refreshFiltered) await refreshFiltered();
+                        else await this.updateRuleContaienrElement($popsConfirm.$shadowRoot);
+                        return;
+                      }
                       if ((await this.option.data()).length) {
                         qmsg.error("清理失败");
                         return;
                       } else qmsg.success("清理成功");
-                      await this.updateDeleteAllBtnText($popsConfirm.$shadowRoot);
-                      this.clearContent($popsConfirm.$shadowRoot);
+                      if (clear?.isCurrent && refreshFiltered) await refreshFiltered();
+                      else {
+                        await this.updateDeleteAllBtnText($popsConfirm.$shadowRoot);
+                        this.clearContent($popsConfirm.$shadowRoot);
+                      }
                       $askDialog.close();
                     },
                   },
@@ -42911,10 +44721,14 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           const $ruleValueSelected = $ruleValueSelect[$ruleValueSelect.selectedIndex];
           ruleValueSelectInfo = Reflect.get($ruleValueSelected, "data-value");
         };
+        let renderVersion = 0;
         const execFilter = async (isUpdateSelectData) => {
+          const version = ++renderVersion;
+          displayed = void 0;
           this.clearContent($popsConfirm.$shadowRoot);
           if (isUpdateSelectData) updateSelectData();
           const allData = await this.option.data();
+          const snapshot = clear?.isCurrent ? structuredClone(allData) : void 0;
           const filteredData = [];
           const searchText = domUtils.val($searchInput);
           for (let index = 0; index < allData.length; index++) {
@@ -42936,8 +44750,15 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             }
             filteredData.push(item);
           }
-          await this.appendRuleItemElement($popsConfirm.$shadowRoot, filteredData);
+          if (version !== renderVersion) return;
+          await this.appendRuleItemElement($popsConfirm.$shadowRoot, filteredData, () => version === renderVersion);
+          if (snapshot && version === renderVersion) {
+            displayed = snapshot;
+            this.setDeleteBtnText($popsConfirm.$shadowRoot, `清空所有(${snapshot.length})`);
+          }
         };
+        refreshFiltered = () => execFilter(true);
+        if (clear?.isCurrent) this.refreshByRoot.set($popsConfirm.$shadowRoot, refreshFiltered);
         if (typeof filterCallBack === "object" && filterCallBack != null) {
           let externalIndex;
           if (typeof filterCallBack.external === "number") externalIndex = filterCallBack.external;
@@ -42963,7 +44784,9 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           if (typeof submitCallBack === "function") submitCallBack(await this.option.getData(editData));
         } else {
           if (!isEdit) await this.option.deleteData(editData);
-          if (typeof updateDataCallBack === "function") updateDataCallBack(await this.option.getData(editData));
+          if (isEdit && this.option.reloadItem && $editRuleItemElement && $parentShadowRoot)
+            await this.reloadRuleItem(editData, $editRuleItemElement, $parentShadowRoot);
+          else if (typeof updateDataCallBack === "function") updateDataCallBack(await this.option.getData(editData));
         }
       };
       new RuleEditView({
@@ -43000,7 +44823,11 @@ if (typeof self !== "undefined" && "onmessage" in self) {
               qmsg.success("修改成功");
               if ($parentShadowRoot)
                 await this.updateRuleItemElement(result.data, $editRuleItemElement, $parentShadowRoot);
-            } else if ($parentShadowRoot) await this.appendRuleItemElement($parentShadowRoot, result.data);
+            } else if ($parentShadowRoot) {
+              const refresh = this.refreshByRoot.get($parentShadowRoot);
+              if (refresh) await refresh();
+              else await this.appendRuleItemElement($parentShadowRoot, result.data);
+            }
           } else if (isEdit) log.error("修改失败");
           return result;
         },
@@ -43075,6 +44902,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           }
           $enableSwitchInput.checked = isChecked;
           await this.option.itemControls.enable.callback(data, isChecked);
+          if (this.option.reloadItem) await this.reloadRuleItem(data, $ruleItem, $shadowRoot);
         });
         if (await this.option.itemControls.enable.getEnable(data)) $enableSwitch.classList.add(switchCheckedClassName);
       } else $enable.remove();
@@ -43106,9 +44934,16 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                   log.success("删除数据");
                   if (await this.option.itemControls.delete.deleteCallBack(data)) {
                     qmsg.success("成功删除该数据");
-                    $ruleItem.remove();
-                    await this.updateDeleteAllBtnText($shadowRoot);
+                    const refresh = this.refreshByRoot.get($shadowRoot);
+                    if (refresh) await refresh();
+                    else {
+                      $ruleItem.remove();
+                      await this.updateDeleteAllBtnText($shadowRoot);
+                    }
                     $askDialog.close();
+                  } else if (this.option.reloadItem) {
+                    $askDialog.close();
+                    await this.reloadRuleItem(data, $ruleItem, $shadowRoot);
                   } else qmsg.error("删除该数据失败");
                 },
               },
@@ -43125,7 +44960,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       else $delete.remove();
       return $ruleItem;
     }
-    async appendRuleItemElement($shadowRoot, data) {
+    async appendRuleItemElement($shadowRoot, data, isCurrent) {
       const { $container } = this.parseViewElement($shadowRoot);
       const $ruleItem = [];
       const iteratorData = Array.isArray(data) ? data : [data];
@@ -43134,17 +44969,32 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         const $item = await this.createRuleItemElement(item, $shadowRoot);
         $ruleItem.push($item);
       }
+      if (isCurrent && !isCurrent()) return [];
       domUtils.append($container, $ruleItem);
-      await this.updateDeleteAllBtnText($shadowRoot);
+      if (!this.refreshByRoot.has($shadowRoot)) await this.updateDeleteAllBtnText($shadowRoot);
       return $ruleItem;
     }
     async updateRuleContaienrElement($shadowRoot) {
+      const refresh = this.refreshByRoot.get($shadowRoot);
+      if (refresh) return refresh();
       this.clearContent($shadowRoot);
       const data = await this.option.data();
       await this.appendRuleItemElement($shadowRoot, data);
       await this.updateDeleteAllBtnText($shadowRoot);
     }
+    async reloadRuleItem(data, item, root) {
+      const refresh = this.refreshByRoot.get(root);
+      if (refresh) return refresh();
+      const current = await this.option.reloadItem(data);
+      if (current) await this.updateRuleItemElement(current, item, root);
+      else {
+        item.remove();
+        await this.updateDeleteAllBtnText(root);
+      }
+    }
     async updateRuleItemElement(data, $oldRuleItem, $shadowRoot) {
+      const refresh = this.refreshByRoot.get($shadowRoot);
+      if (refresh) return refresh();
       const $newRuleItem = await this.createRuleItemElement(data, $shadowRoot);
       $oldRuleItem.after($newRuleItem);
       $oldRuleItem.remove();
@@ -43185,16 +45035,28 @@ if (typeof self !== "undefined" && "onmessage" in self) {
   ) {
     const panelHandlerComponents = __pops__.fn.PanelHandlerComponents();
     const dynamicOptionSourceMap = new WeakMap();
+    const conflict = () => qmsg.warning("规则已变化、已删除或 UUID 重复，请重新核对");
+    const ambiguousRows = new WeakSet();
     const ruleViewOption = {
       title: "视频过滤器",
       data: () => {
-        return state.videoFilterRuleStorage.getAllRule();
+        const rows = state.videoFilterRuleStorage.getAllRule();
+        const seen = new Map();
+        return rows.map((rule) => {
+          const row = { ...rule };
+          const first = seen.get(row.uuid);
+          if (first) {
+            ambiguousRows.add(first);
+            ambiguousRows.add(row);
+          } else seen.set(row.uuid, row);
+          return row;
+        });
       },
       getAddData: () => {
         return getTemplateData();
       },
       getDataItemName: (data) => {
-        const diagnostic = state.filterBase.getRuleDiagnostics(data.uuid);
+        const diagnostic = state.filterBase.getRuleDiagnostics(data);
         if (!diagnostic) return data.name;
         return `${data.name}（命中${diagnostic.hitCount}次${diagnostic.lastError ? "，最近错误" : ""}）`;
       },
@@ -43202,7 +45064,11 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         return state.videoFilterRuleStorage.setRule(data);
       },
       deleteData: (data) => {
-        return state.videoFilterRuleStorage.deleteRule(data);
+        return !ambiguousRows.has(data) && state.videoFilterRuleStorage.deleteRule(data);
+      },
+      reloadItem: (data) => {
+        const matches = state.videoFilterRuleStorage.getAllRule().filter((item) => item.uuid === data.uuid);
+        return matches.length > 1 ? data : matches[0];
       },
       getData: (data) => {
         return state.videoFilterRuleStorage.getAllRule().find((item) => item.uuid === data.uuid) ?? data;
@@ -43214,15 +45080,14 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             return data.enable;
           },
           callback: (data, enable) => {
-            data.enable = enable;
-            ruleViewOption.updateData(data);
+            if (ambiguousRows.has(data) || !state.videoFilterRuleStorage.setEnabled(data.uuid, enable)) conflict();
           },
         },
         edit: {
           enable: true,
           getView: (data, isEdit) => {
             const $fragment = document.createDocumentFragment();
-            if (!isEdit) data = getTemplateData();
+            data = isEdit ? structuredClone(data) : getTemplateData();
             const enable_template = UISwitch("启用", "enable", true);
             Reflect.set(enable_template.props, PROPS_STORAGE_API, generateStorageApi(data));
             const { $el: $enable } = panelHandlerComponents.createSectionContainerItem_switch(enable_template);
@@ -43275,8 +45140,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                   ...it,
                   value: it.value,
                 };
-                if (result.value !== "all") {
-                }
+                result.value;
                 return result;
               }),
               void 0,
@@ -43400,10 +45264,8 @@ if (typeof self !== "undefined" && "onmessage" in self) {
               addDynamicElementItem();
             });
             if (Array.isArray(data.dynamicData))
-              for (let index = 0; index < data.dynamicData.length; index++) {
-                const moreDataItem = data.dynamicData[index];
-                addDynamicElementItem(moreDataItem);
-              }
+              for (let index = 0; index < data.dynamicData.length; index++)
+                addDynamicElementItem(data.dynamicData[index]);
             $fragment.append($enable, $name, $scope, ...createDynamicItemNode(data.data), $dynamicContainer);
             return $fragment;
           },
@@ -43512,8 +45374,11 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                 }
               }
             let successFlag = false;
-            if (isEdit) successFlag = Boolean(await ruleViewOption.updateData(data));
-            else successFlag = state.videoFilterRuleStorage.addRule(data);
+            if (isEdit) {
+              successFlag =
+                !!editData && !ambiguousRows.has(editData) && state.videoFilterRuleStorage.setRule(data, editData);
+              if (!successFlag) conflict();
+            } else successFlag = state.videoFilterRuleStorage.addRule(data);
             return {
               success: successFlag,
               data,
@@ -43575,7 +45440,9 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         delete: {
           enable: true,
           deleteCallBack: async (data) => {
-            return await ruleViewOption.deleteData(data);
+            const deleted = await ruleViewOption.deleteData(data);
+            if (!deleted) conflict();
+            return Boolean(deleted);
           },
         },
       },
@@ -43664,8 +45531,15 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         },
         clear: {
           enable: true,
-          callback: () => {
-            state.videoFilterRuleStorage.clearAllRule();
+          isCurrent: (displayed) => {
+            if (state.videoFilterRuleStorage.matchesStoredRules(displayed)) return true;
+            qmsg.warning("规则已变化或格式异常，未清空。请核对最新规则后再确认");
+            return false;
+          },
+          callback: (expected) => {
+            if (state.videoFilterRuleStorage.clearAllRule(expected)) return true;
+            qmsg.warning("规则已变化或格式异常，未清空。请核对最新规则后再确认");
+            return false;
           },
         },
       },
@@ -43693,6 +45567,18 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       dynamicData: [],
     };
   }
+  var networkFeature = defineMenuFeature({
+    id: "dy-video-filter-network-hook",
+    scope: "route-family",
+    order: -10,
+    keys: DOUYIN_VIDEO_FILTER_ENABLE_KEY,
+    matchRoute: isDouYinNonLiveIndexRoute,
+    trackValues: false,
+    mount: () => {
+      log.info(`执行视频过滤器`);
+      return registerVideoFilterNetworkHook(DouYinVideoFilterState);
+    },
+  });
   var DouYinVideoFilter = {
     $key: { ENABLE_KEY: DOUYIN_VIDEO_FILTER_ENABLE_KEY },
     $data: DouYinVideoFilterState,
@@ -43700,7 +45586,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       douYinFeatureRuntime.registerMany([
         defineActionFeature({
           id: "dy-video-filter-dynamic-values",
-          scope: "route",
+          scope: "route-family",
           order: -20,
           matchRoute: isDouYinNonLiveIndexRoute,
           mount: () => {
@@ -43710,21 +45596,10 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             };
           },
         }),
-        defineMenuFeature({
-          id: "dy-video-filter-network-hook",
-          scope: "route",
-          order: -10,
-          keys: this.$key.ENABLE_KEY,
-          matchRoute: isDouYinNonLiveIndexRoute,
-          trackValues: false,
-          mount: () => {
-            log.info(`执行视频过滤器`);
-            return registerVideoFilterNetworkHook(this.$data);
-          },
-        }),
+        networkFeature,
         defineMenuFeature({
           id: "dy-video-filter-parse-button",
-          scope: "route",
+          scope: "route-family",
           keys: DouYinVideoFilterSettingRegistry.addParseVideoInfoButton.key,
           matchRoute: isDouYinNonLiveIndexRoute,
           waitDomReady: true,
@@ -43749,25 +45624,12 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       return this.$data.getFilterRules(scopeName, useEnableRule);
     },
     execFilter() {
-      douYinFeatureRuntime.register(
-        defineMenuFeature({
-          id: "dy-video-filter-network-hook",
-          scope: "route",
-          order: -10,
-          keys: this.$key.ENABLE_KEY,
-          matchRoute: isDouYinNonLiveIndexRoute,
-          trackValues: false,
-          mount: () => {
-            log.info(`执行视频过滤器`);
-            return registerVideoFilterNetworkHook(this.$data);
-          },
-        })
-      );
+      douYinFeatureRuntime.register(networkFeature);
     },
     addParseButton() {
       return addVideoFilterParseButton({
         state: this.$data,
-        getFilterRules: () => this.getFilterRules(),
+        getFilterRules: (scope) => this.getFilterRules(scope),
         getRuleViewInstance: () => this.getRuleViewInstance(),
         getTemplateData: () => this.getTemplateData(),
         showView: () => this.showView(),
@@ -43899,7 +45761,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     });
   };
   var DyChat = {
-    init() {},
     async autoKeepTheSparkAlive(signal) {
       if (!CommonUtil.isTopWindow() || signal?.aborted) return;
       const execTimeKey = "dy-chat-autoKeepTheSparkAlive-latestRunTimeStamp";
@@ -44140,6 +46001,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
   };
   var DouYin = {
     __featuresRegistered: false,
+    __routePending: false,
     init() {
       if (!(DouYinRouter.isIndex() || DouYinRouter.isLive()) || DouYinRouter.isLiveUCenter()) {
         if (!CommonUtil.isTopWindow()) {
@@ -44153,6 +46015,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       const beforeUrl = DouYinRouterChangeData.beforeURL ?? null;
       if (!this.__featuresRegistered) {
         this.__featuresRegistered = true;
+        DouYinRouterChangeData.currentURL = route.href;
         DouYinPerformance.measure("douyin.global.init", () => {
           douYinFeatureRuntime.batch(() => {
             douYinFeatureRuntime.start({
@@ -44266,11 +46129,9 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       this.initRouteModule("search", () => DouYinSearch.init());
       this.initRouteModule("user", () => DouYinUser.init());
       this.initRouteModule("video", () => DouYinVideo.init());
-      this.initRouteModule("channel", () => DouYinChannel.init());
       this.initRouteModule("note", () => DouYinNote.init());
       this.initRouteModule("follow", () => DouYinFollow.init());
       this.initRouteModule("hot", () => DouYinHot.init());
-      this.initRouteModule("chat", () => DyChat.init());
     },
     initRouteScope() {
       if (!this.__featuresRegistered) this.registerRouteFeatures();
@@ -44416,6 +46277,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           });
         },
         initRoute: ({ beforeUrl, url: currentUrl }) => {
+          this.__routePending = false;
           const nextRoute = DouYinRouter.getSnapshot(currentUrl);
           if (!(nextRoute.isIndex || nextRoute.isLive) || nextRoute.isLiveUCenter) return;
           if (!this.__featuresRegistered) {
@@ -44441,9 +46303,8 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           });
         },
       });
-      const callback = () => {
-        const beforeUrl = url;
-        const currentUrl = window.location.href;
+      const transition = (beforeUrl, currentUrl) => {
+        this.__routePending = true;
         url = currentUrl;
         DouYinRouterChangeData.beforeURL = beforeUrl;
         DouYinRouterChangeData.currentURL = currentUrl;
@@ -44452,11 +46313,27 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         log.success(`Router Change Now: ` + currentUrl);
         coordinator.transition(beforeUrl, currentUrl);
       };
-      const listener = domUtils.on(window, "wb_url_change", callback);
+      const onLocationChange = () => {
+        const href = window.location.href;
+        if (url !== href) transition(url, href);
+      };
+      const onLiveHistoryChange = () => {
+        const href = window.location.href;
+        if (url !== href && (DouYinRouter.isLive(url) || DouYinRouter.isLive(href))) onLocationChange();
+      };
+      const listener = domUtils.on(window, "wb_url_change", onLocationChange);
+      const historyListener = domUtils.on(window, "popstate", onLiveHistoryChange);
+      const navigation = window.navigation;
+      navigation?.addEventListener("currententrychange", onLiveHistoryChange);
+      const { beforeURL, currentURL } = DouYinRouterChangeData;
+      if (this.__routePending || currentURL !== url)
+        transition(currentURL === url ? (beforeURL ?? currentURL) : currentURL, url);
       return [
         () => {
           coordinator.dispose();
           listener.off();
+          historyListener.off();
+          navigation?.removeEventListener("currententrychange", onLiveHistoryChange);
         },
       ];
     },
@@ -45395,6 +47272,13 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                     void 0,
                     "当地址栏改变时，功能重载，建议开启"
                   ),
+                  UISwitch(
+                    "收缩左侧导航栏",
+                    "dy-left-navigator-collapse",
+                    false,
+                    void 0,
+                    "宽屏下竖排显示图标和文字。屏蔽导航栏时优先隐藏。"
+                  ),
                   UISwitch("[beta] 禁止上报观看记录", "dy-video-disableReportPlayRecord"),
                   UISwitch("移除某些Cookie", "dy-cookie-remove__ac__", false, void 0, "阻止触发验证弹窗（maybe）"),
                   UISwitch(
@@ -45708,7 +47592,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                       },
                     ],
                     void 0,
-                    "自行选择清晰度"
+                    "优先选择指定画质，不可用时依次降档至智能。手动选档仅覆盖当前作品。选择「无」停止自动选档。"
                   ),
                   UISwitch(
                     DouYinVideoPlayerSettingRegistry.hookHigherQuality.label,
@@ -47223,6 +49107,13 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                 text: "功能",
                 type: "container",
                 views: [
+                  UISwitch(
+                    "收藏音乐下载",
+                    "dy-user-music-download",
+                    false,
+                    void 0,
+                    "在我的收藏 → 音乐中左键下载，右键查看详情。仅限自有或已获下载授权的音频。"
+                  ),
                   UISwitch("显示UID", "dy-user-addShowUserUID", true, void 0, "在用户信息区域下方显示当前用户的uid"),
                 ],
               },

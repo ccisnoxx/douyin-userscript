@@ -9,6 +9,7 @@ import {
   douYinFeatureRuntime,
   isDouYinActiveLiveRoute,
   onDomReady,
+  waitNodeWithSignal,
 } from "@/runtime/FeatureRuntime";
 import { DouYinUtils } from "@/utils/DouYinUtils";
 import { PatchScope } from "@/utils/PatchScope";
@@ -103,7 +104,7 @@ export const DouYinLive = {
           matchRoute: isDouYinActiveLiveRoute,
           remountOnRouteChange: true,
           trackValues: false,
-          mount: () => this.disableVideoAutoPlay(),
+          mount: ({ signal }) => this.disableVideoAutoPlay(signal),
         }),
         defineMenuFeature({
           id: "dy-live-background-color",
@@ -160,16 +161,16 @@ export const DouYinLive = {
         }),
         defineMenuFeature<["website-fullscreen" | "fullscreen" | "", "switch-video-play-state" | ""]>({
           id: "dy-live-click-actions",
-          scope: "route",
+          scope: "route-instance",
           keys: ["dy-live-doubleClickAction", "dy-live-oneClickAction"],
           mode: "or",
           matchRoute: isDouYinActiveLiveRoute,
-          mount: ({ value }) => {
+          mount: ({ value, signal, route }) => {
             const [doubleClickActionValue, oneClickActionValue] = value;
             if (doubleClickActionValue === "" && oneClickActionValue === "") {
               return;
             }
-            return this.oneClickOrDoubleClickAction(doubleClickActionValue, oneClickActionValue);
+            return this.oneClickOrDoubleClickAction(doubleClickActionValue, oneClickActionValue, signal, route.href);
           },
         }),
         defineMenuFeature({
@@ -198,7 +199,7 @@ export const DouYinLive = {
           remountOnRouteChange: true,
           waitDomReady: true,
           trackValues: false,
-          mount: () => this.showRoomUserCount(),
+          mount: ({ signal }) => this.showRoomUserCount(signal),
         }),
         defineMenuFeature<string>({
           id: "dy-live-choose-quality",
@@ -544,17 +545,17 @@ export const DouYinLive = {
   /**
    * 禁止自动播放视频
    */
-  disableVideoAutoPlay() {
-    log.info(`禁止自动播放视频`);
-    const selector = ['.basicPlayer[data-e2e="basicPlayer"] video', "#PlayerLayout .douyin-player video"];
-    // The target video appears asynchronously; returned cleanup must still cancel later listener registration.
-    let cleaned = false;
+  disableVideoAutoPlay(signal: AbortSignal) {
+    log.info("禁止自动播放视频");
     let cleanupRegisteredListeners: (() => void) | undefined;
-
-    DOMUtils.waitAnyNode<HTMLVideoElement>(selector, 10000).then(($video) => {
-      if (cleaned || !$video || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
-        return;
-      }
+    // 两种播放器共享一次等待，保留旧版同时命中时的选择顺序。
+    waitNodeWithSignal(
+      () =>
+        document.querySelector<HTMLVideoElement>('.basicPlayer[data-e2e="basicPlayer"] video') ??
+        document.querySelector<HTMLVideoElement>("#PlayerLayout .douyin-player video"),
+      { signal, attributeFilter: ["class", "data-e2e", "id"] }
+    ).then(($video) => {
+      if (signal.aborted || !$video || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
 
       $video.autoplay = false;
       $video.pause();
@@ -650,7 +651,7 @@ export const DouYinLive = {
         clickListener.off();
         keyboardListener.off();
         log.info(`已移除监听自动播放`);
-        if (!enableReloadWorkaround || cleaned) {
+        if (!enableReloadWorkaround || signal.aborted) {
           return;
         }
         pauseReloadListener = DOMUtils.on(
@@ -727,13 +728,12 @@ export const DouYinLive = {
         stopInitialListeners(false);
         removeReloadWorkaround();
       };
-      if (cleaned) {
+      if (signal.aborted) {
         cleanupRegisteredListeners();
       }
     });
 
     return () => {
-      cleaned = true;
       cleanupRegisteredListeners?.();
     };
   },
@@ -820,82 +820,78 @@ export const DouYinLive = {
    */
   oneClickOrDoubleClickAction(
     doubleClickAction: "website-fullscreen" | "fullscreen" | "",
-    oneClickAction: "switch-video-play-state" | ""
+    oneClickAction: "switch-video-play-state" | "",
+    signal: AbortSignal,
+    roomUrl: string
   ) {
-    const isWebSiteFullScreen = doubleClickAction === "website-fullscreen";
     log.info(`直播点击动作：double=${doubleClickAction || "none"}, single=${oneClickAction || "none"}`);
-    const listener = DOMUtils.onOneOrDouble(
+    // DOMUtils.onOneOrDouble 的 off 不取消待执行的单击。由当前房间持有计时器。
+    let pending: { player: Element; timer: ReturnType<typeof setTimeout> } | undefined;
+    const cancel = () => {
+      if (pending) clearTimeout(pending.timer);
+      pending = undefined;
+    };
+    const listener = DOMUtils.on<MouseEvent>(
       document,
+      "click",
       '[id^="living_player_container"] .douyin-player',
-      (evt, $selector, options) => {
-        if (!DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+      (evt, player) => {
+        const target = evt.target;
+        const double = pending?.player === player;
+        cancel();
+        if (signal.aborted || location.href !== roomUrl || !(target instanceof Element)) return;
+        // 保持原来的判定顺序，双击只检查第二次点击是否落在操作区。
+        const canHandle = () =>
+          player.isConnected &&
+          player.contains(target) &&
+          !target.closest(".douyin-player-controls, #ShortTouchLayout, #short_touch_land_lottery_land_userMain");
+        if (double) {
+          if (doubleClickAction && canHandle()) {
+            DOMUtils.preventEvent(evt);
+            DouYinVideoPlayer.autoEnterElementFullScreen(true, doubleClickAction === "website-fullscreen");
+          }
           return;
         }
-        const $click = evt.target;
-        if ($click instanceof Element) {
-          if ($click.closest(".douyin-player-controls")) {
+        const video = player.querySelector("video");
+        const timer = setTimeout(() => {
+          pending = undefined;
+          if (
+            !oneClickAction ||
+            signal.aborted ||
+            location.href !== roomUrl ||
+            !canHandle() ||
+            player.querySelector("video") !== video
+          )
+            return;
+          if (!video) {
+            Qmsg.error("未找到video元素");
             return;
           }
-          if ($click.closest("#ShortTouchLayout")) {
-            // 红包、福袋之类的
-            return;
+          if (video.paused) {
+            DouYinLivePlayer.reloadVideo();
+          } else {
+            video.pause();
+            log.info("暂停视频");
           }
-          if ($click.closest("#short_touch_land_lottery_land_userMain")) {
-            // 福袋弹窗
-            return;
-          }
-          if (!$selector.contains($click)) {
-            // 不在页面中了
-            return;
-          }
-        }
-        if (options.isDouble) {
-          if (!doubleClickAction) {
-            return;
-          }
-          DOMUtils.preventEvent(evt);
-          DouYinVideoPlayer.autoEnterElementFullScreen(true, isWebSiteFullScreen);
-        } else {
-          if (oneClickAction == "switch-video-play-state") {
-            const $video = $selector.querySelector("video");
-            if (!$video) {
-              Qmsg.error("未找到video元素");
-              return;
-            }
-            const paused = $video.paused;
-            if (paused) {
-              DouYinLivePlayer.reloadVideo();
-            } else {
-              $video.pause();
-              log.info(`暂停视频`);
-            }
-          }
-        }
+        }, 300);
+        pending = { player, timer };
       },
-      {
-        capture: true,
-        eventType: "click",
-        checkClickTime: 300,
-        overrideTarget: false,
-      }
+      { capture: true, overrideTarget: false }
     );
-    return [
-      () => {
-        listener.off();
-      },
-    ];
+    return () => {
+      cancel();
+      listener.off();
+    };
   },
   /**
    * 显示直播间具体人数
    */
-  showRoomUserCount() {
-    log.info(`显示直播间具体人数`);
-    let cleaned = false;
+  showRoomUserCount(signal: AbortSignal) {
+    log.info("显示直播间具体人数");
     let stopObserver: (() => void) | undefined;
-    DOMUtils.waitNode('[data-e2e="live-room-audience"]', 1e4).then(($audience) => {
-      if (cleaned || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
-        return;
-      }
+    const audienceSelector = '[data-e2e="live-room-audience"]';
+    waitNodeWithSignal(audienceSelector, { signal, attributeFilter: ["data-e2e"] }).then(($audience) => {
+      if (signal.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
       if (!$audience) {
         log.error("未找到观众人数元素");
         return;
@@ -914,12 +910,12 @@ export const DouYinLive = {
       let currentAudience: HTMLElement | null = $audience;
       let currentReact: typeof react | undefined = react;
       const updateRoomUserCount = (batch: DouYinMutationBatch) => {
-        if (cleaned || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
+        if (signal.aborted || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) {
           return;
         }
         if (!currentAudience?.isConnected) {
           const nextAudience =
-            DouYinMutationScheduler.collectElements<HTMLElement>(batch, '[data-e2e="live-room-audience"]', {
+            DouYinMutationScheduler.collectElements<HTMLElement>(batch, audienceSelector, {
               root: observerTarget,
             })[0] ?? null;
           if (!nextAudience || !nextAudience.closest('[data-e2e="living-container"]')) {
@@ -985,7 +981,6 @@ export const DouYinLive = {
     });
     return [
       () => {
-        cleaned = true;
         stopObserver?.();
         stopObserver = undefined;
       },
