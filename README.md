@@ -79,7 +79,7 @@
 
 ## 本地开发与校验
 
-环境要求：Node.js `>= 22.19.0`、pnpm `12.31.0`（已通过 `packageManager` 声明，可配合 Corepack 使用）。
+本地开发需要 Node.js `>=24.0.0` 和 pnpm `12.31.0`。项目通过 `packageManager` 指定 pnpm 版本，可配合 Corepack 使用。
 
 项目使用 TypeScript 7。由于 `vue-tsc` 仍需 `typescript/lib/tsc`，脚本包单独使用 `@typescript/typescript6` 兼容包运行 Vue 类型检查。
 
@@ -103,12 +103,12 @@ pnpm --filter douyin run build
 
 ### CI 质量门禁
 
-[.github/workflows/douyin-check.yml](.github/workflows/douyin-check.yml) 在每次推送或 PR 时并行执行四项独立门禁，并由汇总任务 `check` 把关：
+推送或 PR 涉及工作流指定的路径时，[DouYin Check](.github/workflows/douyin-check.yml) 使用 Node.js 24 并行执行以下四项检查，由 `check` 汇总结果。
 
-- `format`：`scripts-vite/抖音优化` 与整个 `script-components/components` 的 `oxfmt` 格式校验
-- `typecheck`：用 `tsc` 和 `vue-tsc` 检查业务源码，再用 `tsc --noEmit -p tsconfig.node.json` 检查脚本及共享 Vite 配置和 `vite.utils.ts`。Node 配置跳过声明文件内部检查，避免未使用的构建工具类型阻塞 CI。
-- `test`：`node --test tests/*.test.mjs` 全量回归测试与架构守卫
-- `build`：Vite 生产构建校验
+- `format` 使用 `oxfmt` 检查 `scripts-vite/抖音优化`（排除 `dist`）和整个 `script-components/components` 的格式。
+- `typecheck` 使用 `tsc` 和 `vue-tsc` 检查业务源码，再用 `tsc --noEmit -p tsconfig.node.json` 检查脚本及共享 Vite 配置和 `vite.utils.ts`。Node 配置跳过声明文件内部检查，避免未使用的构建工具类型阻塞 CI。
+- `test` 运行 `node --test tests/*.test.mjs`，执行全量回归测试与架构守卫检查。
+- `build` 使用 Vite 默认配置加载器和原生配置加载器（`--configLoader native`）分别执行生产构建，两次构建都必须通过。
 
 ## 作者与许可证
 
