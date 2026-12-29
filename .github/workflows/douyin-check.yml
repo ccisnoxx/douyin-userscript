@@ -115,6 +115,11 @@ jobs:
           npm_config_argv: '{"remain":[],"cooked":["run","build"],"original":["run","build"]}'
         run: pnpm --filter douyin exec vite build --outDir "${RUNNER_TEMP}/douyin-build"
 
+      - name: Vite native config loader build check
+        env:
+          npm_config_argv: '{"remain":[],"cooked":["run","build"],"original":["run","build"]}'
+        run: pnpm --filter douyin exec vite build --configLoader native --outDir "${RUNNER_TEMP}/douyin-build-native"
+
   check:
     name: check
     runs-on: ubuntu-latest
