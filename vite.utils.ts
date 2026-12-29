@@ -2,7 +2,7 @@ import path from "path";
 import fs from "fs";
 import { execSync } from "child_process";
 
-const originDirName = __dirname;
+const originDirName = import.meta.dirname;
 const DEFAULT_GITHUB_REPO = "ccisnoxx/douyin-userscript";
 const DEFAULT_GITHUB_BRANCH = "main";
 

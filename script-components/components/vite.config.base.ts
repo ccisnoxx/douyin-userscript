@@ -10,7 +10,7 @@ import Components from "unplugin-vue-components/vite";
 import { type Plugin, type UserConfig } from "vite";
 import mkcert from "vite-plugin-mkcert";
 import monkey, { npmCdn, type MonkeyOptions } from "vite-plugin-monkey";
-import { currentGitHubRepoInfo, ViteUtils, viteUtils } from "../../vite.utils";
+import { currentGitHubRepoInfo, ViteUtils, viteUtils } from "../../vite.utils.ts";
 import { simpleGit } from "simple-git";
 import { getCommandArgv } from "vite-plugin-env-command";
 
@@ -202,7 +202,7 @@ const UserScriptUtils = {
   },
 };
 
-const baseUtils = new ViteUtils(__dirname);
+const baseUtils = new ViteUtils(import.meta.dirname);
 /**
  * 生成用户配置
  * @param option 配置项
@@ -882,7 +882,7 @@ const GenerateUserConfig = async (option: {
         // 本地meta文件名
         localMetaFileName = `${localMetaFileName}.meta.local.user.js`;
         // meta文件内容
-        const metaLocalContentSplitList = (<string[]>[]).concat(splitContent);
+        const metaLocalContentSplitList = [...splitContent];
         for (let index = 0; index < metaLocalContentSplitList.length; index++) {
           const metaItem = metaLocalContentSplitList[index];
           const metaItemInfo = UserScriptUtils.parseMetaItem(metaItem);

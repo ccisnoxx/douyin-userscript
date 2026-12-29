@@ -1,11 +1,11 @@
 import { defineConfig } from "vite";
-import { GenerateUserConfig } from "./../../script-components/components/vite.config.base";
-import { currentGitHubRepoInfo } from "./../../vite.utils";
+import { GenerateUserConfig } from "../../script-components/components/vite.config.base.ts";
+import { currentGitHubRepoInfo } from "../../vite.utils.ts";
 
 const rawDistBaseUrl = `https://raw.githubusercontent.com/${currentGitHubRepoInfo.repoPath}/${currentGitHubRepoInfo.defaultBranch}/scripts-vite/${encodeURIComponent("抖音优化")}/dist`;
 
 const userConfig = await GenerateUserConfig({
-  __dirname: __dirname,
+  __dirname: import.meta.dirname,
   gitProjectPath: "scripts-vite/抖音优化",
   monkeyOption: {
     // 直接将依赖内联到构建产物中，避免依赖第三方 @require CDN。

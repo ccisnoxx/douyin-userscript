@@ -2,6 +2,7 @@
   "name": "douyin-opt",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "抖音优化油猴脚本",
   "keywords": [],
   "license": "MIT",

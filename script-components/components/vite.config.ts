@@ -1,12 +1,12 @@
 import { defineConfig } from "vite";
-import { ViteUtils } from "./../../vite.utils";
-import { GenerateUserConfig } from "./vite.config.base";
+import { ViteUtils } from "../../vite.utils.ts";
+import { GenerateUserConfig } from "./vite.config.base.ts";
 
-const Utils = new ViteUtils(__dirname);
+const Utils = new ViteUtils(import.meta.dirname);
 const pkg = Utils.getPackageJSON();
 
 const userConfig = await GenerateUserConfig({
-  __dirname: __dirname,
+  __dirname: import.meta.dirname,
   monkeyOption: {
     userscript: {
       name: "",

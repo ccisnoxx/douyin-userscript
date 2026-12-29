@@ -5,6 +5,8 @@
     "module": "ESNext",
     "target": "ESNext",
     "moduleResolution": "bundler",
+    "rewriteRelativeImportExtensions": true,
+    "erasableSyntaxOnly": true,
     "skipLibCheck": true,
     "allowSyntheticDefaultImports": true,
     "rootDir": "./../../"
