@@ -31,32 +31,28 @@ export const DouYinLiveShortCut = {
       "live-shieldTopToolBarInfo": {
         callback(key) {
           log.info("快捷键 ==> 【屏蔽】顶栏信息");
-          const enable = Panel.getValue<boolean>(key);
-          Panel.setValue(key, !enable);
+          void Panel.toggleValue(key);
         },
       },
       "dy-live-block-chatroom": {
         callback() {
           log.info("快捷键 ==> 【屏蔽】聊天室");
           const KEY = "live-shieldChatRoom";
-          const enable = Panel.getValue<boolean>(KEY);
-          Panel.setValue(KEY, !enable);
+          void Panel.toggleValue(KEY);
         },
       },
       "dy-live-shieldGiftEffects": {
         callback: () => {
           log.info("快捷键 ==> 【屏蔽】礼物特效");
           const KEY = "live-shieldGiftEffects";
-          const enable = Panel.getValue<boolean>(KEY);
-          Panel.setValue(KEY, !enable);
+          void Panel.toggleValue(KEY);
         },
       },
       "dy-live-shortcut-shieldGiftColumn": {
         callback() {
           log.info(`触发快捷键  ==> 【屏蔽】底部的礼物栏`);
           const KEY = "live-shieldGiftColumn";
-          const enable = Panel.getValue<boolean>(KEY);
-          Panel.setValue(KEY, !enable);
+          void Panel.toggleValue(KEY);
         },
       },
       "dy-live-shortcut-changeVideoMuted": {
@@ -92,8 +88,7 @@ export const DouYinLiveShortCut = {
         callback() {
           log.info(`触发快捷键 ==> 【屏蔽】小黄车`);
           const KEY = "live-shielYellowCar";
-          const enable = Panel.getValue<boolean>(KEY);
-          Panel.setValue(KEY, !enable);
+          void Panel.toggleValue(KEY);
         },
       },
     };

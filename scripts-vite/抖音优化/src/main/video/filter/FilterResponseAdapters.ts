@@ -153,6 +153,8 @@ type FilterResponseRoute = {
   adapter: FilterResponseAdapter;
 };
 
+export const USER_POST_PATH = "/aweme/v1/web/aweme/post/";
+
 export const RESPONSE_ROUTE_LIST: FilterResponseRoute[] = [
   {
     scopeName: "xhr-tab",
@@ -161,7 +163,7 @@ export const RESPONSE_ROUTE_LIST: FilterResponseRoute[] = [
   },
   {
     scopeName: "xhr-userHome",
-    pathPrefixes: ["/aweme/v1/web/aweme/post/"],
+    pathPrefixes: [USER_POST_PATH],
     adapter: awemeListAdapter,
   },
   {

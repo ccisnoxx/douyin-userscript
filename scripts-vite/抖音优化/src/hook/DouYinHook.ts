@@ -426,14 +426,10 @@ export const DouYinHook = {
         return async function (this: unknown, ...args2: [Uint8Array, string]) {
           const [, method] = args2;
           const payload = await Reflect.apply(originalDecode, this, args2);
+          // 解码期间可能已关闭过滤或离开直播页，旧调用不能使用新一轮的规则。
+          if (cleaned) return payload;
           try {
-            const flag = await DouYinLiveMessage.execFilter(
-              {
-                payload: payload,
-              },
-              method
-            );
-            if (typeof flag === "boolean" && flag) {
+            if (DouYinLiveMessage.execFilter({ payload }, method)) {
               if (import.meta.env.DEV) {
                 log.success(`过滤：`, payload);
               }
@@ -484,8 +480,11 @@ export const DouYinHook = {
           return;
         }
         cleaned = true;
-        runInnerCleanups();
-        cleanupFilter();
+        try {
+          runInnerCleanups();
+        } finally {
+          cleanupFilter();
+        }
       },
     ];
   },

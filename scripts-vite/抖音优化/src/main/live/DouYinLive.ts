@@ -11,7 +11,7 @@ import {
   onDomReady,
   waitNodeWithSignal,
 } from "@/runtime/FeatureRuntime";
-import { DouYinUtils } from "@/utils/DouYinUtils";
+import { preventVideoAutoplay } from "../video/VideoAutoplay";
 import { PatchScope } from "@/utils/PatchScope";
 import { Panel } from "@components/setting/panel";
 import { ReactUtils } from "@components/utils/ReactUtils";
@@ -547,195 +547,14 @@ export const DouYinLive = {
    */
   disableVideoAutoPlay(signal: AbortSignal) {
     log.info("禁止自动播放视频");
-    let cleanupRegisteredListeners: (() => void) | undefined;
-    // 两种播放器共享一次等待，保留旧版同时命中时的选择顺序。
-    waitNodeWithSignal(
-      () =>
+    return preventVideoAutoplay({
+      signal,
+      matchesRoute: () => DouYinRouter.isLive() && !DouYinRouter.isLiveUCenter(),
+      findVideo: () =>
         document.querySelector<HTMLVideoElement>('.basicPlayer[data-e2e="basicPlayer"] video') ??
         document.querySelector<HTMLVideoElement>("#PlayerLayout .douyin-player video"),
-      { signal, attributeFilter: ["class", "data-e2e", "id"] }
-    ).then(($video) => {
-      if (signal.aborted || !$video || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-
-      $video.autoplay = false;
-      $video.pause();
-      const timeout = 3000;
-      // 移除旧的监听
-      DOMUtils.off(
-        $video,
-        "play",
-        void 0,
-        {
-          capture: true,
-        },
-        (value) => {
-          return value.callback.toString().includes("disable autoplay listener remove tag");
-        }
-      );
-      DOMUtils.off(
-        $video,
-        "pause",
-        void 0,
-        {
-          capture: true,
-        },
-        (value) => {
-          return value.callback.toString().includes("disable autoplay listener remove tag");
-        }
-      );
-      DOMUtils.off($video.parentElement, "click", void 0, {}, (value) => {
-        return value.callback.toString().includes("disable autoplay listener remove tag");
-      });
-      DOMUtils.off(
-        window,
-        "keydown",
-        void 0,
-        {
-          capture: true,
-        },
-        (value) => {
-          return value.callback.toString().includes("disable autoplay listener remove tag");
-        }
-      );
-
-      let timeId: ReturnType<typeof setTimeout> | undefined;
-      let initialListenersStopped = false;
-      let pauseReloadListener: { off: () => void } | undefined;
-      let playReloadListener: { off: () => void } | undefined;
-      const removeReloadWorkaround = () => {
-        pauseReloadListener?.off();
-        pauseReloadListener = undefined;
-        playReloadListener?.off();
-        playReloadListener = undefined;
-      };
-      const listenPlayVideo = () => {
-        playReloadListener?.off();
-        DOMUtils.off(
-          $video,
-          "play",
-          void 0,
-          {
-            capture: true,
-          },
-          (value) => {
-            return value.callback.toString().includes("disable autoplay listener remove tag");
-          }
-        );
-        playReloadListener = DOMUtils.on(
-          $video,
-          "play",
-          () => {
-            // disable autoplay listener remove tag
-            // 如果长时间暂停会导致点击播放时不加载直播
-            // 此bug仅在firefox上复现
-            // 临时解决方法：监听play事件重载视频
-            log.info(`播放-视频重载`);
-            DouYinLivePlayer.reloadVideo();
-          },
-          {
-            once: true,
-            capture: true,
-          }
-        );
-      };
-      const stopInitialListeners = (enableReloadWorkaround: boolean) => {
-        if (initialListenersStopped) {
-          return;
-        }
-        initialListenersStopped = true;
-        if (timeId != null) {
-          clearTimeout(timeId);
-          timeId = undefined;
-        }
-        playListener.off();
-        clickListener.off();
-        keyboardListener.off();
-        log.info(`已移除监听自动播放`);
-        if (!enableReloadWorkaround || signal.aborted) {
-          return;
-        }
-        pauseReloadListener = DOMUtils.on(
-          $video,
-          "pause",
-          () => {
-            // disable autoplay listener remove tag
-            // 第2、3、4...次暂停一段时间后再播放依旧卡屏（不加载，依旧firefox）
-            // 监听暂停，监听播放
-            listenPlayVideo();
-          },
-          {
-            capture: true,
-          }
-        );
-        listenPlayVideo();
-      };
-      // 在firefox中video会重载，如果只触发一次，它依旧会自动播放
-      const playCallback = (evt: Event) => {
-        // disable autoplay listener remove tag
-        DOMUtils.preventEvent(evt);
-        $video.autoplay = false;
-        $video.pause();
-        log.success("成功禁止自动播放视频(直播)");
-      };
-      const playListener = DOMUtils.on($video, "play", playCallback, {
-        capture: true,
-      });
-      const clickListener = DOMUtils.on(
-        $video.parentElement,
-        "click",
-        (evt) => {
-          // disable autoplay listener remove tag
-          DOMUtils.preventEvent(evt);
-          stopInitialListeners(true);
-          if ($video.paused) {
-            $video.play();
-          } else {
-            $video.pause();
-          }
-        },
-        {
-          capture: true,
-          once: true,
-          overrideTarget: false,
-        }
-      );
-      const keyboardListener = DOMUtils.on(
-        window,
-        "keydown",
-        (evt) => {
-          // disable autoplay listener remove tag
-          if (DouYinUtils.isIgnoreKeyboardTarget()) {
-            return;
-          }
-          if (evt.code === "Space" && !evt.ctrlKey && !evt.altKey && !evt.shiftKey && !evt.metaKey) {
-            DOMUtils.preventEvent(evt);
-            stopInitialListeners(true);
-            if ($video.paused) {
-              $video.play();
-            } else {
-              $video.pause();
-            }
-          }
-        },
-        {
-          capture: true,
-        }
-      );
-      timeId = setTimeout(() => {
-        stopInitialListeners(true);
-      }, timeout);
-      cleanupRegisteredListeners = () => {
-        stopInitialListeners(false);
-        removeReloadWorkaround();
-      };
-      if (signal.aborted) {
-        cleanupRegisteredListeners();
-      }
+      reloadOnResume: () => DouYinLivePlayer.reloadVideo(),
     });
-
-    return () => {
-      cleanupRegisteredListeners?.();
-    };
   },
   /**
    * 修改视频背景颜色

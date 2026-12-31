@@ -78,7 +78,7 @@ class SnapshotRuleMatches {
   }
 }
 
-// 清空诊断只隔离旧统计。完整重置才撤销在途的响应求值与点击。
+// 规则替换和完整重置会撤销旧求值。单独清空诊断只隔离旧统计。
 let workController = new AbortController();
 
 function abortPendingWork() {
@@ -86,6 +86,9 @@ function abortPendingWork() {
   workController = new AbortController();
   previous.abort();
 }
+
+const selectionKey = (scope: DouYinVideoFilterRuleOptionScope | undefined, enabledOnly: boolean) =>
+  `${enabledOnly ? "enabled" : "all"}:${scope ?? "*"}`;
 
 export const DouYinVideoFilterState = {
   get resetSignal() {
@@ -128,7 +131,11 @@ export const DouYinVideoFilterState = {
   get videoFilterRuleStorage() {
     if (this.__videoFilterRuleStorage == null) {
       this.__videoFilterRuleStorage = new FilterRuleRepository({
-        onRulesChanged: (ids, retained) => this.invalidateRules(ids, retained),
+        onRulesChanged: (ids, retained) => {
+          this.invalidateRules(ids, retained);
+          // 先发布新版本与计划失效，再通知旧规则，中止回调可能马上开始下一批求值。
+          abortPendingWork();
+        },
       });
     }
     return this.__videoFilterRuleStorage;
@@ -198,7 +205,7 @@ export const DouYinVideoFilterState = {
   },
   trimOnlyShowFilteredMap(maxLength: number): number {
     const normalizedLimit = Math.max(0, Math.floor(maxLength));
-    const keys = Array.from(this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.keys());
+    const keys = this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.keys();
     const overflow = keys.length - normalizedLimit;
     if (overflow <= 0) {
       return 0;
@@ -231,8 +238,7 @@ export const DouYinVideoFilterState = {
     if (!rules.length) {
       return null;
     }
-    const scopeKey = scopeName ?? "*";
-    const ruleCacheKey = `${useEnableRule ? "enabled" : "all"}:${scopeKey}`;
+    const ruleCacheKey = selectionKey(scopeName, useEnableRule);
     return this.filterBase.compileRulePlan(rules, `v${this.__filterRuleVersion}:${ruleCacheKey}`);
   },
   /**
@@ -260,7 +266,7 @@ export const DouYinVideoFilterState = {
         this.__filterRuleCache = ruleCache;
       }
       const videoFilterRules = ruleCache.sortedRules;
-      const ruleCacheKey = `${useEnableRule ? "enabled" : "all"}:${scopeKey}`;
+      const ruleCacheKey = selectionKey(scopeName, useEnableRule);
       const cachedRules = ruleCache.filteredRulesByCacheKey.get(ruleCacheKey);
       if (cachedRules) {
         return cachedRules;

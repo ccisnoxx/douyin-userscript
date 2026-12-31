@@ -7,6 +7,7 @@ import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { DouYinElementUtil } from "@/utils/DouYinElementUtil";
 import { PatchScope } from "@/utils/PatchScope";
+import { feedTrack, findPlaybackVideo, isFeedTrackMoving, isPlayerPreview } from "@/utils/PlayerMedia";
 import Qmsg from "qmsg";
 import { unsafeWindow } from "ViteGM";
 import {
@@ -132,13 +133,9 @@ const VIDEO_QUALITY_DEFINITIONS: readonly VideoQualityDefinition[] = Object.free
   },
 ]);
 
-const VIDEO_QUALITY_BY_GEAR_TYPE = new Map<
-  number,
-  {
-    definition: VideoQualityDefinition;
-    serialized: string;
-  }
->(
+type QualityPreference = { definition: VideoQualityDefinition; serialized: string };
+
+const VIDEO_QUALITY_BY_GEAR_TYPE = new Map<number, QualityPreference>(
   VIDEO_QUALITY_DEFINITIONS.map((definition) => [
     definition.gearType,
     {
@@ -148,14 +145,21 @@ const VIDEO_QUALITY_BY_GEAR_TYPE = new Map<
   ])
 );
 
-const syncVideoQualityStorage = (definition: VideoQualityDefinition, serialized: string) => {
+const syncVideoQualityStorage = ({ definition, serialized }: QualityPreference, clickedHeight?: number) => {
   const localQualityStr = unsafeWindow.sessionStorage.getItem(QUALITY_SESSION_KEY);
   if (localQualityStr) {
     const localQualityConfig = utils.toJSON(localQualityStr);
     if (localQualityConfig?.["gearName"] === definition.gearName) {
       return;
     }
+    // 仅撤回本站在自动点击中同步写入的单片降档，不覆盖其他选档。
+    if (
+      clickedHeight !== undefined &&
+      (typeof localQualityConfig?.gearName !== "string" || qualityHeight(localQualityConfig.gearName) !== clickedHeight)
+    )
+      return;
   }
+  if (!localQualityStr && clickedHeight !== undefined) return;
   unsafeWindow.sessionStorage.setItem(QUALITY_SESSION_KEY, serialized);
 };
 
@@ -183,21 +187,64 @@ const isAvailableGear = (item: Element) =>
   !item.querySelector('.login, .loginV2, [aria-disabled="true"]') &&
   !/登录|会员专享|付费/.test(item.textContent);
 
-const bestAvailableGear = (menu: Element, limit: number) => {
+// 推荐菜单可能合并多种编码的档位，实际播放器只加载其中一种。用站点的档位编号，
+// 不按短边推算分辨率（例如 3840 × 2088 仍是 4K）。
+// 未提供清单时沿用菜单。明确处于换源或归属冲突时返回 null，暂缓点击。
+const readDecodedGears = (menu: HTMLElement, { video, awemeId }: PlayerContext, limit: number) => {
+  const container = utils.getReactInstance(menu)?.reactContainer;
+  const props = container?.stateNode?.current?.memoizedState?.element?.props;
+  const player = props?.player;
+  if (!player || !video) return;
+  if (
+    (player.video && player.video !== video) ||
+    (awemeId && props.awemeInfo?.awemeId && props.awemeInfo.awemeId !== awemeId)
+  )
+    return null;
+  const streams = player.config?.definition?.list;
+  if (limit === 0 || !Array.isArray(streams)) return;
+  const current = player.curDefinition;
+  if (!player.video || !video.videoWidth || !video.videoHeight || current?.definition == null) return null;
+  if (!awemeId || !props.awemeInfo?.awemeId) return null;
+
+  const heights = new Set<number>();
+  let decodedHeight: number | undefined;
+  for (const stream of streams) {
+    const id = stream?.definition;
+    if (id === "自动" || id === 0 || id === "0") continue;
+    if (typeof id !== "number" && typeof id !== "string") return null;
+    const gear = VIDEO_QUALITY_BY_GEAR_TYPE.get(Number(id))?.definition;
+    if (!gear || gear.done !== 1) return null;
+    const height = qualityHeight(gear.gearName);
+    if (height === undefined) return null;
+    heights.add(height);
+    // 同档不同码率可能采用不同尺寸，只有当前档的流能匹配输出帧时才确认切换完成。
+    if (
+      String(gear.gearType) === String(current.definition) &&
+      stream.width === video.videoWidth &&
+      stream.height === video.videoHeight
+    )
+      decodedHeight = height;
+  }
+  return decodedHeight === undefined ? null : { heights, decodedHeight };
+};
+
+const bestAvailableGear = (menu: HTMLElement, limit: number, context: PlayerContext) => {
   const list = menu.querySelector(".gear .virtual");
   if (!list) return;
+  const decoded = readDecodedGears(menu, context, limit);
+  if (decoded === null) return;
   let best: { item: HTMLElement; height: number; hdr: boolean } | undefined;
   for (const item of list.children) {
     if (!(item instanceof HTMLElement) || !item.matches(".item") || !isAvailableGear(item)) continue;
     const label = item.textContent.trim();
     const height = qualityHeight(label);
-    if (height === undefined || height > limit) continue;
+    if (height === undefined || height > limit || (height > 0 && decoded && !decoded.heights.has(height))) continue;
     const hdr = /HDR/i.test(label);
     if (!best || height > best.height || (height === best.height && best.hdr && !hdr)) {
       best = { item, height, hdr };
     }
   }
-  return best?.item;
+  return best && { ...best, belowTarget: decoded && decoded.decodedHeight < best.height };
 };
 
 const qualityMenuId = (menu: HTMLElement) => /playclarity-setting-unique-(\d+)(?:-|\s|$)/.exec(menu.className)?.[1];
@@ -234,11 +281,18 @@ const currentQualityMenu = (context: PlayerContext, player: Element, previousId?
 };
 
 // 仅观察本代播放器的菜单。虚拟列表换片时，旧菜单有可能晚于视频节点被替换。
-const watchQualityMenu = (context: PlayerContext, limit: number, preloadUntil: number, release: () => void) => {
+const watchQualityMenu = (
+  context: PlayerContext,
+  preference: QualityPreference,
+  preloadUntil: number,
+  claimCorrection: (id: string) => boolean,
+  release: () => void
+) => {
   const { root, signal, video } = context;
   if (!video || video.closest('[data-e2e="feed-live"]')) return;
   const player = video.closest(INNER_PLAYER_ROOT_SELECTOR) ?? root;
-  const track = video.closest('[data-e2e="feed-item"]')?.parentElement;
+  const track = feedTrack(video);
+  const limit = qualityHeight(preference.definition.gearName)!;
   let stopped = false;
   let preloadTimer: ReturnType<typeof setTimeout> | undefined;
   let lastClick: { item: HTMLElement; label: string } | undefined;
@@ -246,19 +300,17 @@ const watchQualityMenu = (context: PlayerContext, limit: number, preloadUntil: n
     if (stopped || document.hidden || preloadTimer !== undefined) return;
     const menu = currentQualityMenu(context, player);
     if (!menu) return;
-    const item = bestAvailableGear(menu, limit);
-    if (!item || item.classList.contains("selected")) {
+    const best = bestAvailableGear(menu, limit, context);
+    if (!best) return;
+    const { item, height, belowTarget } = best;
+    const selected = item.classList.contains("selected");
+    if (selected && !belowTarget) {
       lastClick = undefined;
       return;
     }
-    if (lastClick?.item === item && lastClick.label === item.textContent) return;
-    // 换片的 playing 可能早于轨道归位。此时点击会被站点随后恢复的上一条画质覆盖。
-    if (
-      track
-        ?.getAnimations()
-        .some((a) => "transitionProperty" in a && a.transitionProperty === "transform" && a.playState === "running")
-    )
-      return;
+    if (selected && (video.paused || video.readyState < 2)) return;
+    if (!selected && lastClick?.item === item && lastClick.label === item.textContent) return;
+    if (isFeedTrackMoving(track)) return;
     const { percentage, nodeCenterX, nodeCenterY } = DouYinElementUtil.getPercentInWindowView(video);
     if (percentage <= 0) return;
     const slide = root.closest('[data-e2e="feed-active-video"], [data-e2e="video-detail"], .sliderVideo') ?? root;
@@ -267,13 +319,17 @@ const watchQualityMenu = (context: PlayerContext, limit: number, preloadUntil: n
       .elementsFromPoint(nodeCenterX, nodeCenterY)
       .find((el) => !el.matches(".pops-shadow-container"));
     if (!hit || !slide.contains(hit)) return;
+    // 点选后菜单可能已更新，但播放器和输出帧仍在低档。重选与首次点击分别去重。
+    if (selected && (!context.awemeId || !claimCorrection(context.awemeId))) return;
     lastClick = { item, label: item.textContent };
     item.click();
+    if (!stopped && douYinPlayerRuntime.current?.signal === signal && height < limit)
+      syncVideoQualityStorage(preference, height);
   };
   const onSlideSettled = (event: TransitionEvent) => {
     if (event.target === track && event.propertyName === "transform") apply();
   };
-  const onPlaying = (event: Event) => {
+  const onMediaChange = (event: Event) => {
     if (event.target === video) apply();
   };
   const remaining = preloadUntil - performance.now();
@@ -303,14 +359,16 @@ const watchQualityMenu = (context: PlayerContext, limit: number, preloadUntil: n
     track?.removeEventListener("transitionend", onSlideSettled);
     track?.removeEventListener("transitioncancel", onSlideSettled);
     document.removeEventListener("visibilitychange", apply);
-    document.removeEventListener("playing", onPlaying, true);
+    document.removeEventListener("playing", onMediaChange, true);
+    document.removeEventListener("resize", onMediaChange, true);
     signal.removeEventListener("abort", release);
   };
   signal.addEventListener("abort", release, { once: true });
   track?.addEventListener("transitionend", onSlideSettled);
   track?.addEventListener("transitioncancel", onSlideSettled);
   document.addEventListener("visibilitychange", apply);
-  document.addEventListener("playing", onPlaying, true);
+  document.addEventListener("playing", onMediaChange, true);
+  document.addEventListener("resize", onMediaChange, true);
   return { apply, stop };
 };
 
@@ -341,10 +399,16 @@ export function chooseQuality(mode = 0) {
     },
   });
   storageScope.patchStorage(unsafeWindow.sessionStorage, QUALITY_SESSION_KEY, serialized);
-  const limit = qualityHeight(definition.gearName)!;
   let menu: ReturnType<typeof watchQualityMenu>;
   let manual: { awemeId?: string; video: WeakRef<HTMLVideoElement>; source?: string } | undefined;
   let preloadUntil = 0;
+  // 点击会同步换源，重选次数跟随作品，不能随播放器重新挂载而重置。
+  let correctedId: string | undefined;
+  const claimCorrection = (id: string) => {
+    if (correctedId === id) return false;
+    correctedId = id;
+    return true;
+  };
   const release = () => {
     menu?.stop();
     menu = undefined;
@@ -397,9 +461,10 @@ export function chooseQuality(mode = 0) {
       }
       manual = undefined;
     }
-    if (!manual) syncVideoQualityStorage(definition, serialized);
+    if (!manual) syncVideoQualityStorage(entry);
     if (!context) return;
-    menu = watchQualityMenu(context, limit, preloadUntil, release);
+    if (context.awemeId && correctedId !== context.awemeId) correctedId = undefined;
+    menu = watchQualityMenu(context, entry, preloadUntil, claimCorrection, release);
     // 点击可同步触发换片，先交接清理句柄，再操作菜单。
     menu?.apply();
   };
@@ -423,75 +488,66 @@ const OUTER_PLAYER_ROOT_SELECTOR = ".basePlayerContainer";
 export const findPlayerVideoForElement = ($el: Element): HTMLVideoElement | null => {
   const $innerRoot = $el.closest(INNER_PLAYER_ROOT_SELECTOR);
   if ($innerRoot) {
-    const $innerVideo = $innerRoot.querySelector<HTMLVideoElement>("video");
+    const $innerVideo = findPlaybackVideo($innerRoot);
     if ($innerVideo) {
       return $innerVideo;
     }
   }
   const $outerRoot = $el.closest(OUTER_PLAYER_ROOT_SELECTOR);
   if ($outerRoot) {
-    return $outerRoot.querySelector<HTMLVideoElement>("video");
+    return findPlaybackVideo($outerRoot);
   }
   return null;
 };
 
 const applyRateToPlaybackSetting = ($playbackSetting: Element, numericRate: number, ignoreLive: boolean = false) => {
+  if (ignoreLive && $playbackSetting.closest('[data-e2e="feed-live"]')) return false;
   const $video = findPlayerVideoForElement($playbackSetting);
-  if (ignoreLive && ($video?.closest('[data-e2e="feed-live"]') || $playbackSetting.closest('[data-e2e="feed-live"]')))
-    return false;
+  if (ignoreLive && $video?.closest('[data-e2e="feed-live"]')) return false;
   if ($video && $video.playbackRate !== numericRate) {
     $video.playbackRate = numericRate;
   }
   const $container = utils.getReactInstance($playbackSetting).reactContainer;
-  const updatePlayBackRatio = $container?.memoizedState?.element?.props?.xgCase?.updatePlayBackRatio;
-  if (typeof updatePlayBackRatio === "function") {
-    updatePlayBackRatio();
-    return true;
-  }
-  return false;
+  const player = $container?.memoizedState?.element?.props?.xgCase;
+  if (typeof player?.updatePlayBackRatio !== "function") return false;
+  player.updatePlayBackRatio();
+  return true;
 };
 
-/**
- * 选择视频倍速
- * @param [rate="1"] 倍速
- */
+const pagePlaybackSettings = () =>
+  PLAYBACK_SETTING_SELECTORS.flatMap((selector) => Array.from($$<HTMLElement>(selector)));
+
+// 站点的更新函数可能同步切换设置或卸载当前功能。每次返回后重新确认本次扫描仍然有效。
+function applyPlaybackRate(
+  rate: VideoPlayerRate,
+  settings: Element[],
+  videos: Iterable<HTMLVideoElement>,
+  ignoreLive: boolean,
+  isCurrent?: () => boolean
+) {
+  unsafeWindow.sessionStorage.setItem(PLAYBACK_RATE_SESSION_KEY, rate);
+  const numericRate = Number(rate);
+  let applied = false;
+  for (const setting of settings) {
+    if (applyRateToPlaybackSetting(setting, numericRate, ignoreLive)) applied = true;
+    if (isCurrent && !isCurrent()) return applied;
+  }
+  // 控件回调只能说明对应的播放器已更新，页面上可能还有无控件视频。
+  for (const video of videos) {
+    if (video.playbackRate !== numericRate && !isPlayerPreview(video) && !video.closest('[data-e2e="feed-live"]'))
+      video.playbackRate = numericRate;
+  }
+  return applied;
+}
+
+/** 选择视频倍速 */
 export function chooseVideoRate(rate: VideoPlayerRate = "1", options?: { silent?: boolean; ignoreLive?: boolean }) {
-  /**
-   * 设置播放倍速
-   *
-   * 先设置session的值，再调用更新函数
-   * @param value
-   */
-  const setRate = function (value: VideoPlayerRate = "1") {
-    unsafeWindow.sessionStorage.setItem(PLAYBACK_RATE_SESSION_KEY, String(value));
-    let isSuccess = false;
-    const $$playbackSetting = [
-      ...$$<HTMLLIElement>("xg-icon.xgplayer-playback-setting"),
-      ...$$<HTMLElement>(".douyin-player-playback-setting"),
-    ];
-    if (!$$playbackSetting.length) {
-      if (!options?.silent) {
-        Qmsg.error("未找到倍速按钮元素");
-      }
-      return false;
-    }
-    const numericRate = Number(value);
-    const ignoreLive = Boolean(options?.ignoreLive);
-    $$playbackSetting.forEach(($playbackSetting) => {
-      if (applyRateToPlaybackSetting($playbackSetting, numericRate, ignoreLive)) {
-        isSuccess = true;
-      }
-    });
-    if (!isSuccess) {
-      if (!options?.silent) {
-        Qmsg.error("设置倍速失败，原因：未找到更新播放倍速的函数");
-      }
-    } else {
-      log.success("调用函数设置倍速成功");
-    }
-    return isSuccess;
-  };
-  return setRate(rate);
+  const settings = pagePlaybackSettings();
+  const applied = applyPlaybackRate(rate, settings, [], Boolean(options?.ignoreLive));
+  if (applied) log.success("调用函数设置倍速成功");
+  else if (!options?.silent)
+    Qmsg.error(settings.length ? "设置倍速失败，原因：未找到更新播放倍速的函数" : "未找到倍速按钮元素");
+  return applied;
 }
 
 /**
@@ -510,18 +566,6 @@ export function objectFit(value: string) {
 		`);
 }
 
-// 控件回调只能说明对应的播放器已更新，页面上可能还有无控件视频。
-const applyRateToVideos = (videos: Iterable<HTMLVideoElement>, rate: number) => {
-  for (const video of videos) {
-    if (video.playbackRate !== rate && !video.closest('[data-e2e="feed-live"]')) video.playbackRate = rate;
-  }
-};
-const applyRateToPage = (rate: VideoPlayerRate) => {
-  const applied = chooseVideoRate(rate, { silent: true, ignoreLive: true });
-  applyRateToVideos($$<HTMLVideoElement>("video"), Number(rate));
-  return applied;
-};
-
 /**
  * 固定倍速
  * @param rate 速度
@@ -531,31 +575,22 @@ export function playbackrate(rate: number | string) {
   if (utils.isNull(rate) || Number.isNaN(numericRate)) return;
   log.info(`自定义播放倍速：${rate}`);
   const rateStr = String(rate) as VideoPlayerRate;
+  let stopped = false;
+  const isCurrent = () => !stopped;
   const scanPlaybackRate = (batch: DouYinMutationBatch) => {
     let applied = false;
     DouYinPerformance.measure(
       "player.playbackRate.scan",
       () => {
-        if (DouYinRouter.isLive()) return;
-        if (batch.isFullScan) {
-          applied = applyRateToPage(rateStr);
-          return;
-        }
-        const $playbackSettings = DouYinMutationScheduler.collectElements<HTMLElement>(
-          batch,
-          PLAYBACK_SETTING_SELECTORS
-        );
-        const $videos = DouYinMutationScheduler.collectElements<HTMLVideoElement>(batch, "video");
-        if (!$playbackSettings.length && !$videos.length) {
-          return;
-        }
-        unsafeWindow.sessionStorage.setItem(PLAYBACK_RATE_SESSION_KEY, rateStr);
-        $playbackSettings.forEach(($playbackSetting) => {
-          if (applyRateToPlaybackSetting($playbackSetting, numericRate, true)) {
-            applied = true;
-          }
-        });
-        applyRateToVideos($videos, numericRate);
+        if (stopped || DouYinRouter.isLive()) return;
+        const settings = batch.isFullScan
+          ? pagePlaybackSettings()
+          : DouYinMutationScheduler.collectElements<HTMLElement>(batch, PLAYBACK_SETTING_SELECTORS);
+        const videos = batch.isFullScan
+          ? $$<HTMLVideoElement>("video")
+          : DouYinMutationScheduler.collectElements<HTMLVideoElement>(batch, "video");
+        if (!batch.isFullScan && !settings.length && !videos.length) return;
+        applied = applyPlaybackRate(rateStr, settings, videos, true, isCurrent);
       },
       () => ({
         pathname: window.location.pathname,
@@ -568,19 +603,18 @@ export function playbackrate(rate: number | string) {
   // Handle reused <video> elements (e.g. #slideMode collections or recycled feed slides)
   // whose src changes without triggering childList mutations.
   const applyRateOnMediaEvent = (event: Event) => {
-    if (DouYinRouter.isLive()) return;
     const target = event.target;
-    if (!(target instanceof HTMLVideoElement)) return;
-    if (target.closest('[data-e2e="feed-live"]')) return;
-    if (target.playbackRate !== numericRate) {
-      target.playbackRate = numericRate;
-    }
-    unsafeWindow.sessionStorage.setItem(PLAYBACK_RATE_SESSION_KEY, rateStr);
-    const $container = target.closest(".basePlayerContainer, .xgplayer, .douyin-player");
-    const $playbackSetting = $container?.querySelector(PLAYBACK_SETTING_SELECTORS.join(", "));
-    if ($playbackSetting) {
-      applyRateToPlaybackSetting($playbackSetting, numericRate, true);
-    }
+    if (
+      stopped ||
+      DouYinRouter.isLive() ||
+      !(target instanceof HTMLVideoElement) ||
+      isPlayerPreview(target) ||
+      target.closest('[data-e2e="feed-live"]')
+    )
+      return;
+    const container = target.closest(".basePlayerContainer, .xgplayer, .douyin-player");
+    const setting = container?.querySelector(PLAYBACK_SETTING_SELECTORS.join(", "));
+    applyPlaybackRate(rateStr, setting ? [setting] : [], [target], true, isCurrent);
   };
   document.addEventListener("loadedmetadata", applyRateOnMediaEvent, true);
   document.addEventListener("play", applyRateOnMediaEvent, true);
@@ -598,14 +632,12 @@ export function playbackrate(rate: number | string) {
     priority: "frame",
     run: scanPlaybackRate,
   });
-  return [
-    () => {
-      document.removeEventListener("loadedmetadata", applyRateOnMediaEvent, true);
-      document.removeEventListener("play", applyRateOnMediaEvent, true);
-      stopObserver();
-    },
-    () => {
-      applyRateToPage("1");
-    },
-  ];
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    document.removeEventListener("loadedmetadata", applyRateOnMediaEvent, true);
+    document.removeEventListener("play", applyRateOnMediaEvent, true);
+    stopObserver();
+    applyPlaybackRate("1", pagePlaybackSettings(), $$<HTMLVideoElement>("video"), true);
+  };
 }

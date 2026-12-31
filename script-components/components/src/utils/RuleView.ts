@@ -80,11 +80,6 @@ type RuleViewOption<T> = {
    * @param data
    */
   getDataItemName: (data: T) => IPromise<string>;
-  /**
-   * 更新单个规则
-   * @param data
-   */
-  updateData: (data: T) => IPromise<void | boolean>;
   /** 允许并行编辑的管理器在操作后重新读取该行。已删除的记录返回 undefined。 */
   reloadItem?: (data: T) => IPromise<T | undefined>;
   /**
@@ -147,7 +142,8 @@ type RuleViewOption<T> = {
        */ : (
         $form: HTMLFormElement,
         isEdit: boolean,
-        data?: T
+        data?: T,
+        signal?: AbortSignal
       ) => IPromise<{
         success: boolean;
         data: T;
@@ -172,7 +168,7 @@ type RuleViewOption<T> = {
       enable?: boolean;
       /** 需要并发保护时，点击和确认均使用本窗口最近完成展示的完整列表。 */
       isCurrent?: (displayed: T[]) => boolean;
-      callback?: (expected?: T[]) => void | boolean;
+      callback?: (expected?: T[], isCurrent?: () => boolean) => IPromise<void | boolean>;
     };
     add?: {
       /** @default true */
@@ -341,7 +337,7 @@ class RuleView<T> {
                   callback: async () => {
                     const viewChanged = clear?.isCurrent && expected !== displayed;
                     if (viewChanged) Qmsg.warning("列表已刷新，请核对后重新确认");
-                    if (viewChanged || clear?.callback?.(expected) === false) {
+                    if (viewChanged || (await clear?.callback?.(expected, () => expected === displayed)) === false) {
                       $askDialog.close();
                       if (refreshFiltered) await refreshFiltered();
                       else await this.updateRuleContaienrElement($popsConfirm.$shadowRoot);
@@ -556,6 +552,7 @@ class RuleView<T> {
     updateDataCallBack?: (data: T) => void,
     submitCallBack?: (data: T) => void
   ) {
+    const lifetime = new AbortController();
     let dialogCloseCallBack = async (isSubmit: boolean) => {
       if (isSubmit) {
         if (typeof submitCallBack === "function") {
@@ -563,10 +560,6 @@ class RuleView<T> {
           submitCallBack(newData);
         }
       } else {
-        if (!isEdit) {
-          // 添加规则，关闭时清理掉规则
-          await this.option.deleteData(editData!);
-        }
         if (isEdit && this.option.reloadItem && $editRuleItemElement && $parentShadowRoot) {
           await this.reloadRuleItem(editData, $editRuleItemElement, $parentShadowRoot);
         } else if (typeof updateDataCallBack === "function") {
@@ -591,19 +584,21 @@ class RuleView<T> {
         },
         cancel: {
           callback: async (detail) => {
+            lifetime.abort();
             detail.close();
             await dialogCloseCallBack(false);
           },
         },
         close: {
           callback: async (detail) => {
+            lifetime.abort();
             detail.close();
             await dialogCloseCallBack(false);
           },
         },
       },
       onsubmit: async ($form, data) => {
-        let result = await this.option.itemControls.edit.onsubmit($form, isEdit, data);
+        let result = await this.option.itemControls.edit.onsubmit($form, isEdit, data, lifetime.signal);
         if (result.success) {
           if (isEdit) {
             Qmsg.success("修改成功");
@@ -635,7 +630,7 @@ class RuleView<T> {
       width: this.option.itemControls.edit.width,
       height: this.option.itemControls.edit.height,
     });
-    editView.showView();
+    void editView.showView().then((dialog) => dialog.emitter?.on("pops:before-destory", () => lifetime.abort()));
   }
   /**
    * 解析弹窗内的各个元素

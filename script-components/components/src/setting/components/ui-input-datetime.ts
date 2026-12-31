@@ -1,5 +1,4 @@
 import type { PopsPanelInputConfig, PopsPanelInputDateType } from "../../types/compat";
-import { Panel } from "../panel";
 import { PanelComponents, type PanelComponentsStorageApiValue } from "../panel-components";
 import { ATTRIBUTE_DEFAULT_VALUE, ATTRIBUTE_KEY, PROPS_STORAGE_API } from "../panel-config";
 
@@ -70,23 +69,12 @@ export const UIInputDateTime = function (
       const storageApiValue = this.props![
         PROPS_STORAGE_API as keyof typeof this.props
       ] as PanelComponentsStorageApiValue;
-      storageApiValue.set(key, value);
-
-      if (typeof valueChangeCallback === "function") {
-        valueChangeCallback(event, value, valueAsDate!);
-      }
+      void PanelComponents.save(storageApiValue, key, value, () => valueChangeCallback?.(event, value, valueAsDate!));
     },
   };
   Reflect.set(result.attributes!, ATTRIBUTE_KEY, key);
   Reflect.set(result.attributes!, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
 
-  PanelComponents.initComponentsStorageApi("input", result as Required<PopsPanelInputConfig>, {
-    get<T>(key: string, defaultValue: T) {
-      return Panel.getValue(key, defaultValue);
-    },
-    set(key: string, value: any) {
-      Panel.setValue(key, value);
-    },
-  });
+  PanelComponents.initComponentsStorageApi("input", result as Required<PopsPanelInputConfig>);
   return result;
 };

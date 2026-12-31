@@ -1,3 +1,6 @@
+import { awemeBody, awemeResponseStages } from "./AwemeResponse";
+import { waitForRequest } from "@/utils/waitForRequest";
+import { isThenable } from "@/utils/isThenable";
 import { ApiConfig } from "@/api/ApiConfig";
 import { httpx, log, utils } from "@/env";
 import { DouYinVideoPlayerSettingRegistry } from "@/main/video/player/DouYinVideoPlayerSettingsRegistry";
@@ -127,6 +130,10 @@ export const DouYinNetWorkHook = {
       },
     });
     this.__videoQualityPatchScope = scope;
+    const cleanup = () => {
+      if (this.__videoQualityPatchScope === scope) this.__videoQualityPatchScope = null;
+      scope.restore();
+    };
 
     const patchMethodSafely = <TTarget extends object, TKey extends keyof TTarget>(
       label: string,
@@ -258,63 +265,36 @@ export const DouYinNetWorkHook = {
       }
 
       const { remove } = ajaxHooker.hook((request) => {
-        let urlInst: URL;
+        let url: URL;
         try {
-          urlInst = new URL(CommonUtil.fixUrl(request.url));
+          url = new URL(CommonUtil.fixUrl(request.url));
         } catch {
           return;
         }
-        if (urlInst.pathname.startsWith("/service/2/abtest_config/")) {
-          // 这个是 ab test的配置；链式调用已有 request.response 保持 Hook 可组合性
-          const originResponse = request.response;
-          request.response = (response) => {
-            const rewriteAbResponse = () => {
-              const data = utils.toJSON(response.responseText);
-              if (data && typeof data === "object" && data["data"] && typeof data["data"] === "object") {
-                // 2k
-                data["data"]["has_2k"] = {
-                  val: 1,
-                  vid: "",
-                };
-                // 4k 应该是
-                data["data"]["has_hdr"] = {
-                  val: 1,
-                  vid: "",
-                };
-                response.responseText = JSON.stringify(data);
-              }
-            };
-            if (typeof originResponse === "function") {
-              const originResult = originResponse(response) as unknown;
-              if (
-                typeof originResult === "object" &&
-                originResult != null &&
-                typeof Reflect.get(originResult, "then") === "function"
-              ) {
-                return (originResult as PromiseLike<void>).then(() => rewriteAbResponse()) as unknown as void;
-              }
-            }
-            rewriteAbResponse();
+        if (!url.pathname.startsWith("/service/2/abtest_config/")) return;
+        const upstream = request.response;
+        request.response = (response) => {
+          const rewrite = () => {
+            // 移除请求钩子不会撤销已装入请求的响应回调，等待上游时也可能切换模式。
+            if (scope.isRestored) return;
+            const data = utils.toJSON(response.responseText);
+            if (!data?.data || typeof data.data !== "object" || Array.isArray(data.data)) return;
+            data.data.has_2k = { val: 1, vid: "" };
+            data.data.has_hdr = { val: 1, vid: "" };
+            response.responseText = JSON.stringify(data);
           };
-        }
+          const result: unknown = upstream?.(response);
+          if (isThenable(result)) return Promise.resolve(result).then(rewrite);
+          rewrite();
+        };
       });
-      scope.addCleanup(() => {
-        remove();
-      });
+      scope.addCleanup(remove);
     } catch (error) {
-      scope.restore();
-      if (this.__videoQualityPatchScope === scope) {
-        this.__videoQualityPatchScope = null;
-      }
+      cleanup();
       throw error;
     }
 
-    return () => {
-      scope.restore();
-      if (this.__videoQualityPatchScope === scope) {
-        this.__videoQualityPatchScope = null;
-      }
-    };
+    return cleanup;
   },
   /**
    * 劫持拉取的推荐视频请求，让它不带用户画像来拉取数据
@@ -325,18 +305,20 @@ export const DouYinNetWorkHook = {
     let pendingTtwidPromise: Promise<string | undefined> | null = null;
     const refreshTtwidCount = 5;
     let currentRequestCount = 5;
+    const lifetime = new AbortController();
+    const { signal } = lifetime;
     const ensureTtwid = async (): Promise<string | undefined> => {
       if (currentRequestCount < refreshTtwidCount && ttwid) {
         return ttwid;
       }
       if (!pendingTtwidPromise) {
-        pendingTtwidPromise = Promise.resolve()
-          .then(() => ApiConfig.getTtwid())
+        // ajaxHooker 会等待所有请求回调。停用时也要放行仍在等待初始化的原请求。
+        const opening = Promise.resolve().then(() => (signal.aborted ? undefined : ApiConfig.getTtwid()));
+        pendingTtwidPromise = waitForRequest(opening, signal)
           .then((nextTtwid) => {
-            if (nextTtwid) {
+            if (!signal.aborted && nextTtwid) {
               ttwid = nextTtwid;
               currentRequestCount = 0;
-              log.success("new ttwid: " + ttwid);
             }
             return nextTtwid;
           })
@@ -351,6 +333,7 @@ export const DouYinNetWorkHook = {
       return pendingTtwidPromise;
     };
     const { remove } = this.ajaxHooker.hook(async (request) => {
+      if (signal.aborted) return;
       const url = CommonUtil.fixUrl(request.url);
       let urlInst: URL;
       try {
@@ -360,51 +343,47 @@ export const DouYinNetWorkHook = {
       }
       if (urlInst.pathname.startsWith("/aweme/v1/web/tab/feed")) {
         const activeTtwid = await ensureTtwid();
-        if (!activeTtwid) {
+        if (signal.aborted || !activeTtwid) {
           return;
         }
         currentRequestCount++;
 
-        const recommendResponsePromise = httpx
-          .get(url, {
-            anonymous: true,
-            headers: {
-              "User-Agent": utils.getRandomPCUA(),
-              Referer: "https://www.douyin.com/?recommend=1",
-              Accept: "*/*",
-              Cookie: "ttwid=" + activeTtwid,
-            },
-          })
-          .catch((error) => {
-            log.error("无画像推荐请求异常，回退原始响应", error);
-            return null;
-          });
-        const originResponse = request.response;
-        request.response = async (response) => {
+        const pending = httpx.get(url, {
+          anonymous: true,
+          headers: {
+            "User-Agent": utils.getRandomPCUA(),
+            Referer: "https://www.douyin.com/?recommend=1",
+            Accept: "*/*",
+            Cookie: "ttwid=" + activeTtwid,
+          },
+        });
+        const recommendResponsePromise = waitForRequest(pending, signal).catch((error) => {
+          if (!signal.aborted) log.error("无画像推荐请求异常，回退原始响应", error);
+          return null;
+        });
+        awemeResponseStages(request).replace = async (response) => {
           try {
             const recommendResponse = await recommendResponsePromise;
-            if (recommendResponse?.status && recommendResponse?.data) {
+            if (!signal.aborted && recommendResponse?.status && recommendResponse?.data) {
               const dataText = recommendResponse.data.responseText || "";
               if (utils.isNull(dataText)) {
                 log.error("ttwid 返回空 body（被风控）");
               } else {
                 const data = utils.toJSON(dataText);
-                if (data?.status_code === 0 && data?.aweme_list) {
-                  response.responseText = dataText;
+                if (data?.status_code === 0 && Array.isArray(data.aweme_list)) {
+                  awemeBody(response)?.replace(data, dataText);
                 }
               }
             }
           } catch (error) {
             log.error("无画像推荐响应解析异常，回退原始响应", error);
-          } finally {
-            if (typeof originResponse === "function") {
-              await originResponse(response);
-            }
           }
         };
       }
     });
     return () => {
+      if (signal.aborted) return;
+      lifetime.abort();
       remove();
     };
   },

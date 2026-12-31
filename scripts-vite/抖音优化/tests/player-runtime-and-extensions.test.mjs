@@ -556,7 +556,7 @@ describe("DouYinPlayerRuntime & acyclic player module architecture", () => {
     );
     assert.equal(fileName, "作者A-12345-作者A-12345-测试");
 
-    // Verify doubleClickAction tracks paused state per <video> via WeakMap rather than sharing one variable.
+    // 双击必须使用这对点击开始时的状态。
     const origAddEventListener = document.addEventListener;
     const origRemoveEventListener = document.removeEventListener;
     const clickHandlers = [];
@@ -579,7 +579,7 @@ describe("DouYinPlayerRuntime & acyclic player module architecture", () => {
 
     const videoB = makeMockDomElement("video");
     videoB.paused = false;
-    videoB.play = () => {
+    videoB.play = async () => {
       playCallsB++;
     };
     videoB.pause = () => {
@@ -604,21 +604,58 @@ describe("DouYinPlayerRuntime & acyclic player module architecture", () => {
         return evt;
       };
 
-      // 1. Single click on paused videoA settles after 288ms checkClickTime and records videoA -> paused=true.
       clickHandler(makeClickEvt(slideA));
-      await new Promise((resolve) => setTimeout(resolve, 320));
-
-      // 2. Double click on playing videoB (isDouble fires without single-click on videoB)
-      //    must NOT inherit videoA's paused=true state!
       clickHandler(makeClickEvt(slideB));
+      videoB.paused = true;
       clickHandler(makeClickEvt(slideB));
       assert.equal(pauseCallsB, 0);
       assert.equal(playCallsB, 1);
 
-      // 3. Double click on videoA itself still restores videoA's recorded paused=true state.
       clickHandler(makeClickEvt(slideA));
+      videoA.paused = false;
       clickHandler(makeClickEvt(slideA));
       assert.equal(pauseCallsA, 1);
+      // 即使更早的单击留下暂停状态，这对点击也应保持播放。
+      videoB.paused = false;
+      clickHandler(makeClickEvt(slideB));
+      videoB.paused = true;
+      clickHandler(makeClickEvt(slideB));
+      assert.equal(playCallsB, 2);
+      videoA.src = "old.mp4";
+      videoA.currentSrc = "old.mp4";
+      clickHandler(makeClickEvt(slideA));
+      videoA.src = "new.mp4";
+      videoA.paused = true;
+      const changed = makeClickEvt(slideA);
+      clickHandler(changed);
+      assert.equal(changed.defaultPrevented, false);
+      assert.equal(pauseCallsA, 1);
+      videoA.paused = false;
+      clickHandler(makeClickEvt(slideA));
+      assert.equal(pauseCallsA, 2);
+      clickHandler(makeClickEvt(slideA));
+      videoA.currentSrc = "new.mp4";
+      const decoded = makeClickEvt(slideA);
+      clickHandler(decoded);
+      assert.equal(decoded.defaultPrevented, false);
+      const preview = slideA.appendChild(makeMockDomElement("xg-right-grid")).appendChild(makeMockDomElement("video"));
+      for (let i = 0; i < 2; i++) {
+        const controlClick = makeClickEvt(preview);
+        controlClick.composedPath = () => [preview, preview.parentElement, slideA];
+        clickHandler(controlClick);
+        assert.equal(controlClick.defaultPrevented, false);
+      }
+      videoA.paused = true;
+      clickHandler(makeClickEvt(slideA));
+      videoA.paused = false;
+      document.body.dispatchEvent = () => {
+        videoA.src = "replaced-by-shortcut.mp4";
+        return true;
+      };
+      const replaced = makeClickEvt(slideA);
+      clickHandler(replaced);
+      assert.equal(replaced.defaultPrevented, true);
+      assert.equal(pauseCallsA, 2);
       stop();
     } finally {
       document.addEventListener = origAddEventListener;
@@ -1024,27 +1061,23 @@ describe("PlayerControlExtensionRegistry", () => {
 });
 
 describe("Quality setting cleanup & menu-only hook mode", () => {
-  it("chooses only available gears at or below the preference and keeps manual overrides per clip", (t) => {
+  function qualityFixture(t) {
     const root = makeMockDomElement("div", {}, ["basePlayerContainer"]);
-    let video = root.appendChild(makeMockDomElement("video"));
+    const video = root.appendChild(makeMockDomElement("video"));
     video.src = "https://cdn.example.com/clip";
     video.paused = false;
     video.getBoundingClientRect = () => ({ width: 640, height: 360, top: 0, left: 0, right: 640, bottom: 360 });
     const hitTest = document.elementsFromPoint;
-    let layers = [video];
-    document.elementsFromPoint = () => layers;
+    document.elementsFromPoint = () => [video];
+    t.after(() => {
+      if (hitTest) document.elementsFromPoint = hitTest;
+      else delete document.elementsFromPoint;
+    });
     const clicks = [];
     const handlers = new Map();
     t.mock.method(document, "addEventListener", (type, fn) => handlers.set(type, fn));
     t.mock.method(document, "removeEventListener", (type, fn) => {
       if (handlers.get(type) === fn) handlers.delete(type);
-    });
-    let task;
-    t.mock.method(DouYinMutationScheduler, "register", (next) => {
-      task = next;
-      return () => {
-        if (task === next) task = undefined;
-      };
     });
     const menu = (labels, modern = false) => {
       const icon = root.appendChild(
@@ -1062,6 +1095,142 @@ describe("Quality setting cleanup & menu-only hook mode", () => {
       });
       return { icon, items };
     };
+    return { root, video, handlers, clicks, menu };
+  }
+
+  it("按当前作品实际解码的码流清单选档，保留偏好并尊重手选", (t) => {
+    const { root, video, handlers, clicks, menu } = qualityFixture(t);
+    t.mock.method(DouYinMutationScheduler, "register", () => () => {});
+    const {
+      icon,
+      items: [high, low],
+    } = menu(["高清 1080P", "高清 720P", "标清 540P", "智能"]);
+    const selectLow = low.click;
+    low.click = () => {
+      selectLow();
+      sessionStorage.setItem("MANUAL_SWITCH", JSON.stringify({ gearName: "高清 720P", gearType: 2 }));
+    };
+    const current = { definition: 2, width: 1280, height: 720 };
+    const streams = [
+      { ...current, definition: "2" },
+      { definition: 3, width: 960, height: 540 },
+      { definition: "自动" },
+    ];
+    const player = { video, curDefinition: current, config: { definition: { list: streams } } };
+    const awemeInfo = { awemeId: "101" };
+    root.__reactFiber$root = { memoizedProps: { awemeInfo } };
+    const props = { awemeInfo: { awemeId: "old" }, player };
+    icon.__reactContainer$menu = { stateNode: { current: { memoizedState: { element: { props } } } } };
+    douYinPlayerRuntime.reset();
+    const stop = chooseQuality(-2);
+    try {
+      douYinPlayerRuntime.setActiveFromVideo(video);
+      const playing = () => handlers.get("playing")({ target: video });
+      video.videoWidth = 1280;
+      video.videoHeight = 720;
+      playing();
+      props.awemeInfo = awemeInfo;
+      player.video = makeMockDomElement("video");
+      playing();
+      player.video = video;
+      video.videoHeight = 1080;
+      playing();
+      assert.deepEqual(clicks, [], "忽略旧作品、其他视频和切换中的码流");
+      high.classList.add("selected");
+      video.videoHeight = 720;
+      const resize = () => handlers.get("resize")({ target: video });
+      resize();
+      assert.deepEqual(clicks, ["高清 720P"]);
+      assert.equal(JSON.parse(sessionStorage.getItem("MANUAL_SWITCH")).gearType, -2, "单片降档不能污染下一条预加载");
+      high.classList.remove("selected");
+      low.classList.add("selected");
+      playing();
+      video.videoHeight = 1080;
+      resize();
+      video.videoHeight = 720;
+      current.definition = "2";
+      props.awemeInfo = { awemeId: "old" };
+      resize();
+      props.awemeInfo = awemeInfo;
+      resize();
+      assert.deepEqual(clicks, ["高清 720P"], "换源中的不一致不能撤回已经确认的降档");
+      streams.push({ definition: 1, width: 1920, height: 1080 });
+      playing();
+      assert.deepEqual(clicks, ["高清 720P", "高清 1080P"]);
+      assert.equal(JSON.parse(sessionStorage.getItem("MANUAL_SWITCH")).gearType, -2);
+      low.classList.remove("selected");
+      high.classList.add("selected");
+      video.readyState = 4;
+      playing();
+      resize();
+      douYinPlayerRuntime.dispatchEvent(new Event("activechange"));
+      playing();
+      assert.deepEqual(clicks, ["高清 720P", "高清 1080P", "高清 1080P"], "初选只更新菜单时，同作品重挂载也仅补选一次");
+      handlers.get("click")({ target: low, isTrusted: true });
+      assert.equal(handlers.has("resize"), false);
+    } finally {
+      stop();
+      douYinPlayerRuntime.reset();
+    }
+  });
+
+  it("有高档码流但实际停在低档时只纠正一次，缓冲中的旧帧不触发重选", (t) => {
+    const { root, video, handlers, clicks, menu } = qualityFixture(t);
+    t.mock.method(DouYinMutationScheduler, "register", () => () => {});
+    const { icon, items } = menu(["高清 1080P", "高清 720P", "标清 540P", "智能"]);
+    items[0].classList.add("selected");
+    const awemeInfo = { awemeId: "102" };
+    root.__reactFiber$root = { memoizedProps: { awemeInfo } };
+    const high = { definition: 1, width: 1922, height: 1080 };
+    const low = { definition: 3, width: 1026, height: 576 };
+    const alternate = { definition: "3", width: 962, height: 540 };
+    const player = { video, curDefinition: high, config: { definition: { list: [high, low, alternate] } } };
+    const props = { awemeInfo, player };
+    icon.__reactContainer$menu = { stateNode: { current: { memoizedState: { element: { props } } } } };
+    video.videoWidth = alternate.width;
+    video.videoHeight = alternate.height;
+    video.readyState = 4;
+    const resize = () => handlers.get("resize")({ target: video });
+    douYinPlayerRuntime.reset();
+    const stop = chooseQuality(-2);
+    try {
+      douYinPlayerRuntime.setActiveFromVideo(video);
+      resize();
+      assert.deepEqual(clicks, [], "播放器已开始切至高档，等待旧帧播完");
+      player.curDefinition = low;
+      video.paused = true;
+      resize();
+      assert.deepEqual(clicks, []);
+      video.paused = false;
+      handlers.get("playing")({ target: video });
+      resize();
+      player.curDefinition = high;
+      video.videoWidth = high.width;
+      video.videoHeight = high.height;
+      resize();
+      video.videoWidth = low.width;
+      video.videoHeight = low.height;
+      player.curDefinition = low;
+      resize();
+      assert.deepEqual(clicks, ["高清 1080P"]);
+    } finally {
+      stop();
+      douYinPlayerRuntime.reset();
+    }
+  });
+
+  it("chooses only available gears at or below the preference and keeps manual overrides per clip", (t) => {
+    const { root, video: firstVideo, handlers, clicks, menu } = qualityFixture(t);
+    let video = firstVideo;
+    let layers = [video];
+    document.elementsFromPoint = () => layers;
+    let task;
+    t.mock.method(DouYinMutationScheduler, "register", (next) => {
+      task = next;
+      return () => {
+        if (task === next) task = undefined;
+      };
+    });
     const play = (id) => {
       root.__reactFiber$root = { memoizedProps: { awemeInfo: { awemeId: id } } };
       douYinPlayerRuntime.setActiveFromVideo(video);
@@ -1289,8 +1458,6 @@ describe("Quality setting cleanup & menu-only hook mode", () => {
       stop?.();
       douYinPlayerRuntime.reset();
       sessionStorage.clear();
-      if (hitTest) document.elementsFromPoint = hitTest;
-      else delete document.elementsFromPoint;
     }
   });
 
@@ -3348,6 +3515,49 @@ for (const own of ["none", "paused", "playing", "preview", "preview-paused"])
       own === "playing" ? [] : ["X"]
     );
   });
+
+it("冷启动时先出现的直播小窗不抢占尚未播放的正片根", (t) => {
+  const card = makeMockDomElement("div", { "data-e2e": "feed-active-video" });
+  const live = card.appendChild(makeMockDomElement("div", { "data-e2e": "feed-live" }, ["isSmallWindow"]));
+  const preview = live
+    .appendChild(makeMockDomElement("div", {}, ["douyin-player"]))
+    .appendChild(makeMockDomElement("video"));
+  preview.src = "preview.mp4";
+  preview.paused = false;
+  const root = card.appendChild(makeMockDomElement("div", {}, ["basePlayerContainer"]));
+  const main = root.appendChild(makeMockDomElement("video"));
+  main.src = "main.mp4";
+  main.paused = true;
+  t.mock.method(document, "querySelectorAll", (selector) => (selector.includes("feed-active-video") ? [card] : []));
+  const player = new DouYinPlayerRuntime({ awemeStore: null });
+  t.after(() => player.reset());
+  const current = player.resolveCurrent();
+  assert.equal(current?.root, root);
+  assert.equal(current?.video, main);
+});
+
+it("同一推荐卡里先挂载的直播小窗不会接管正片，独立直播仍能激活", async (t) => {
+  const { findPlaybackVideo } = await runtime.load("/src/utils/PlayerMedia.ts");
+  const slide = makeMockDomElement("div", { "data-e2e": "feed-active-video" }, ["basePlayerContainer"]);
+  const live = slide.appendChild(makeMockDomElement("div", { "data-e2e": "feed-live" }, ["isSmallWindow"]));
+  const preview = live
+    .appendChild(makeMockDomElement("div", {}, ["douyin-player"]))
+    .appendChild(makeMockDomElement("video"));
+  const main = slide.appendChild(makeMockDomElement("video"));
+  main.src = "main.mp4";
+  preview.src = "live.mp4";
+  main.paused = preview.paused = false;
+  t.mock.method(document, "querySelectorAll", (selector) => (selector.includes("feed-active-video") ? [slide] : []));
+  const player = new DouYinPlayerRuntime({ awemeStore: null });
+  t.after(() => player.reset());
+  player.setActiveFromVideo(main);
+  player.setActiveFromVideo(preview);
+  assert.equal(player.current?.video, main);
+  assert.equal(findPlaybackVideo(slide), main);
+  live.classList.remove("isSmallWindow");
+  player.setActiveFromVideo(preview);
+  assert.equal(player.current?.video, preview);
+});
 
 it("静音回退保留普通视频，跳过控件内的预览视频", async (t) => {
   const { DouYinVideoPlayerCommands: commands } = await runtime.load(

@@ -29,18 +29,9 @@ export const DouYinShortCut = {
         callback() {
           log.info("触发快捷键 ==> 【屏蔽】左侧导航栏");
           const KEY = "shieldLeftNavigator";
-          const enable = Panel.getValue(KEY);
-          Panel.setValue(KEY, !enable);
+          void Panel.toggleValue(KEY);
         },
       },
-      // "shortcut-shieldTopNavigator": {
-      //   callback() {
-      //     log.info("触发快捷键 ==> 【屏蔽】顶部导航栏");
-      //     const KEY = "shieldTopNavigator";
-      //     const enable = Panel.getValue(KEY);
-      //     Panel.setValue(KEY, !enable);
-      //   },
-      // },
     };
   },
 };

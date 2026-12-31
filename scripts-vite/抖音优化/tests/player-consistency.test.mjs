@@ -123,7 +123,10 @@ it("固定倍速同时更新有、无控件的视频，复用与卸载不触碰�
   });
   const a = new HTMLVideoElement(),
     b = new HTMLVideoElement(),
+    preview = new HTMLVideoElement(),
     live = new HTMLVideoElement();
+  preview.closest = (selector) => (selector.includes("xg-right-grid") ? {} : null);
+  preview.playbackRate = 0.75;
   live.closest = () => ({});
   live.playbackRate = 1.5;
   const control = (video) => ({
@@ -132,7 +135,7 @@ it("固定倍速同时更新有、无控件的视频，复用与卸载不触碰�
   const ctl = control(a),
     liveCtl = control(live);
   t.mock.method(document, "querySelectorAll", (q) =>
-    q === "video" ? [a, b, live] : q === ".douyin-player-playback-setting" ? [ctl, liveCtl] : []
+    q === "video" ? [a, b, live, preview] : q === ".douyin-player-playback-setting" ? [ctl, liveCtl] : []
   );
   let updates = 0;
   t.mock.method(utils, "getReactInstance", (el) => {
@@ -169,10 +172,13 @@ it("固定倍速同时更新有、无控件的视频，复用与卸载不触碰�
       b.playbackRate = 1;
       callbacks[name]({ target: b });
       callbacks[name]({ target: live });
+      callbacks[name]({ target: preview });
+      assert.equal(preview.playbackRate, 0.75);
       assert.deepEqual(rates(), [2, 2, 1.5]);
     }
     cleanup();
     assert.deepEqual(rates(), [1, 1, 1.5]);
+    assert.equal(preview.playbackRate, 0.75);
     assert.equal(updates, 2);
     assert.deepEqual(Object.keys(callbacks), []);
     assert.equal(scan, undefined);
@@ -769,4 +775,155 @@ it("AV P3-01 完整清空后同一播放器再次活动恢复固定且不重复�
     stop();
   }
   assert.deepEqual(store.getPinnedIds(), []);
+});
+
+it("更新控件时同步卸载固定倍速，剩余视频和迟到的回调不能恢复旧倍速", async (t) => {
+  const { playbackrate } = await runtime.load("/src/main/video/player/DouYinVideoPlayerPlayback.ts");
+  const { utils } = await runtime.load("/src/env.ts");
+  const { DouYinMutationScheduler: scheduler } = await runtime.load("/src/observer/DouYinMutationScheduler.ts");
+  const first = { playbackRate: 1, closest: () => null };
+  const second = { playbackRate: 1, closest: () => null };
+  const setting = { closest: (q) => (q.includes("feed-live") ? null : { querySelector: () => first }) };
+  t.mock.method(document, "querySelectorAll", (q) =>
+    q === "video" ? [first, second] : q === ".douyin-player-playback-setting" ? [setting] : []
+  );
+  const { createFeatureRuntime, defineActionFeature } = await runtime.load("/src/runtime/FeatureRuntime.ts");
+  const features = createFeatureRuntime();
+  t.after(() => features.dispose());
+  let scan, cleanup;
+  t.mock.method(scheduler, "register", (task) => {
+    scan = task.run;
+    return () => {};
+  });
+  const xgCase = {
+    updatePlayBackRatio() {
+      const release = cleanup;
+      cleanup = undefined;
+      release?.();
+    },
+  };
+  t.mock.method(utils, "getReactInstance", () => ({
+    reactContainer: { memoizedState: { element: { props: { xgCase } } } },
+  }));
+  cleanup = features.register(defineActionFeature({ id: "rate", mount: () => playbackrate("2") }));
+  scan({ isFullScan: true });
+  assert.deepEqual([first.playbackRate, second.playbackRate], [1, 1]);
+  scan({ isFullScan: true });
+  assert.deepEqual([first.playbackRate, second.playbackRate], [1, 1]);
+});
+
+it("并行下载独立取消，失败、超时与成功只结算一次，进度完成不等于下载成功", async (t) => {
+  const { startVideoDownload } = await runtime.load("/src/main/video/player/DouYinVideoPlayerDownloader.ts");
+  const { default: Qmsg } = await import("qmsg");
+  const messages = new Map();
+  t.mock.method(Qmsg, "loading", (text, options) => {
+    const key = JSON.stringify([text, options]);
+    if (!messages.has(key)) messages.set(key, { close: t.mock.fn(options.onClose), setText: t.mock.fn() });
+    return messages.get(key);
+  });
+  const success = t.mock.method(Qmsg, "success", () => {});
+  const errors = t.mock.method(Qmsg, "error", () => {});
+  const requests = [];
+  const download = (options) => {
+    const request = {
+      options,
+      aborted: 0,
+      abort() {
+        this.aborted++;
+        options.onerror({ error: "not_succeeded" });
+      },
+    };
+    requests.push(request);
+    return request;
+  };
+  const start = (fn = download) => startVideoDownload("https://cdn.example.com/a.mp4", "同名.mp4", fn);
+  for (let i = 0; i < 4; i++) start();
+  assert.equal(messages.size, 4);
+  const [cancel, failed, timedOut, complete] = Array.from(messages.values());
+  cancel.close();
+  requests[1].options.onerror(null);
+  requests[2].options.ontimeout();
+  requests[3].options.onprogress({ loaded: 2, total: 2 });
+  assert.equal(complete.setText.mock.calls[0].arguments[0], "下载中...100.00%");
+  assert.equal(success.mock.callCount(), 0);
+  requests[3].options.onload();
+  for (const { options } of requests) {
+    options.onload();
+    options.onerror({ error: "not_enabled" });
+    options.ontimeout();
+    options.onprogress({ loaded: 1, total: 2 });
+  }
+  assert.deepEqual(
+    requests.map((r) => r.aborted),
+    [1, 0, 0, 0]
+  );
+  assert.deepEqual(
+    [cancel, failed, timedOut, complete].map((m) => m.close.mock.callCount()),
+    [1, 1, 1, 1]
+  );
+  assert.deepEqual(
+    [cancel, failed, timedOut, complete].map((m) => m.setText.mock.callCount()),
+    [0, 0, 0, 1]
+  );
+  assert.equal(success.mock.callCount(), 1);
+  assert.equal(errors.mock.callCount(), 2);
+  start(() => {
+    throw new Error("manager unavailable");
+  });
+  assert.equal(Array.from(messages.values()).at(-1).close.mock.callCount(), 1);
+  assert.equal(errors.mock.callCount(), 3);
+  start((options) => {
+    Array.from(messages.values()).at(-1).close();
+    return download(options);
+  });
+  assert.equal(requests.at(-1).aborted, 1);
+  assert.equal(errors.mock.callCount(), 3);
+});
+
+it("手机进度条换片、取消触摸和卸载均保留页面高度并撤销拖动", async (t) => {
+  const { DouYinVideoMobileMode: mobile } = await runtime.load("/src/main/video/player/DouYinVideoMobileMode.ts");
+  const { DOMUtils } = await runtime.load("/src/env.ts");
+  const listeners = new Map();
+  t.mock.method(DOMUtils, "on", (target, type, selector, listener, options) => {
+    assert.equal(options.passive, true);
+    listeners.set(type, listener);
+    return { off: () => listeners.delete(type) };
+  });
+  function bar() {
+    const attrs = new Map();
+    const outer = { style: { height: "3px" } };
+    return {
+      attrs,
+      outer,
+      querySelector: () => outer,
+      setAttribute: (key, value) => attrs.set(key, value),
+      removeAttribute: (key) => attrs.delete(key),
+    };
+  }
+  const first = bar(),
+    next = bar();
+  const resources = mobile.repairVideoProgressBar();
+  try {
+    const touch = (type, el) => listeners.get(type)(new Event(type), el);
+    touch("touchstart", first);
+    assert.equal(first.attrs.size, 1);
+    touch("touchstart", next);
+    assert.equal(first.attrs.size, 0);
+    touch("touchcancel", first);
+    assert.equal(next.attrs.size, 1);
+    listeners.get("touchend")({ targetTouches: [{}] }, next);
+    assert.equal(next.attrs.size, 1);
+    touch("touchcancel", next);
+    assert.equal(next.attrs.size, 0);
+    touch("touchstart", next);
+    touch("touchend", next);
+    assert.equal(next.attrs.size, 0);
+    touch("touchstart", first);
+  } finally {
+    for (const resource of resources) typeof resource === "function" ? resource() : resource?.remove?.();
+  }
+  assert.equal(first.attrs.size, 0);
+  assert.equal(first.outer.style.height, "3px");
+  assert.equal(next.outer.style.height, "3px");
+  assert.equal(listeners.size, 0);
 });

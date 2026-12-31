@@ -2,6 +2,7 @@ import { log, utils } from "@/env";
 import { DouYinShortCut } from "@/main/DouYinShortCut";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { DouYinUtils } from "@/utils/DouYinUtils";
+import { writePanelValue } from "@components/setting/panel-storage";
 import { Panel } from "@components/setting/panel";
 import type { ShortCutOption } from "@components/utils/ShortCut";
 import Qmsg from "qmsg";
@@ -68,38 +69,14 @@ export const DouYinVideoPlayerShortCut = {
       },
       "dy-video-shortcut-immersionMode": {
         callback() {
-          let value = Panel.getValue(
-            DouYinVideoPlayerSettingRegistry.fullScreen.key,
-            DouYinVideoPlayerSettingRegistry.fullScreen.defaultValue
-          );
-          if (typeof value === "boolean") {
-            // 开 => 关
-            // 关 => 开
-            value = !value;
-          } else {
-            // 开
-            value = true;
-          }
-          log.info("触发快捷键 ==> 沉浸模式：" + value);
-          Panel.setValue(DouYinVideoPlayerSettingRegistry.fullScreen.key, value);
+          const { key, defaultValue } = DouYinVideoPlayerSettingRegistry.fullScreen;
+          void Panel.toggleValue(key, true, defaultValue);
         },
       },
       "dy-video-shortcut-immersionMode-bottomInfoWrap-rightToolBar": {
         callback() {
-          let value = Panel.getValue(
-            DouYinVideoPlayerSettingRegistry.fullScreen.key,
-            DouYinVideoPlayerSettingRegistry.fullScreen.defaultValue
-          );
-          const defaultValue = "bottomInfoWrap-rightToolBar";
-          if (value === defaultValue) {
-            // 开 => 关
-            value = false;
-          } else {
-            // 开
-            value = defaultValue;
-          }
-          log.info("触发快捷键 ==> 沉浸模式：" + value);
-          Panel.setValue(DouYinVideoPlayerSettingRegistry.fullScreen.key, value);
+          const { key, defaultValue } = DouYinVideoPlayerSettingRegistry.fullScreen;
+          void Panel.toggleValue(key, "bottomInfoWrap-rightToolBar", defaultValue);
         },
       },
       "dy-video-shortcut-changeVideoMuted": {
@@ -115,26 +92,25 @@ export const DouYinVideoPlayerShortCut = {
         },
       },
       "dy-video-shortcut-playbackRate": {
-        callback() {
+        async callback() {
           log.info("触发快捷键 ==> 倍速播放");
-          const enable = !Panel.getValue(
-            DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key,
-            DouYinVideoPlayerSettingRegistry.playbackRateEnabled.defaultValue
-          );
-          const rate = Panel.getValue(
-            DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
-            DouYinVideoPlayerSettingRegistry.playbackRateValue.defaultValue
-          );
-          if (enable) {
-            if (utils.isNull(rate)) {
-              Qmsg.error("请先选择固定倍速");
-              return;
-            }
-            Qmsg.success("开启倍速：" + rate);
-          } else {
-            Qmsg.info("关闭倍速");
-          }
-          Panel.setValue(DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key, enable);
+          const { playbackRateEnabled, playbackRateValue } = DouYinVideoPlayerSettingRegistry;
+          let enable = false;
+          let rate: unknown;
+          const saved = await writePanelValue(playbackRateEnabled.key, {
+            update(current, fields) {
+              enable = !(current ?? playbackRateEnabled.defaultValue);
+              rate = fields[playbackRateValue.key] ?? playbackRateValue.defaultValue;
+              if (enable && utils.isNull(rate)) {
+                Qmsg.error("请先选择固定倍速");
+                return;
+              }
+              return enable;
+            },
+          });
+          if (!saved) return;
+          if (enable) Qmsg.success("开启倍速：" + rate);
+          else Qmsg.info("关闭倍速");
         },
       },
       "dy-video-shortcut-nextChapter": {

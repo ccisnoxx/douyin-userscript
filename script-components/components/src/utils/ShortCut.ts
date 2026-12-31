@@ -1,4 +1,6 @@
-import { GM_getValue, GM_setValue } from "ViteGM";
+import { registerConfigKey } from "../setting/panel-config";
+import { withConfigWriteLock } from "../setting/config-write-lock";
+import { GM_getValue, GM_setValue, GM_addValueChangeListener, GM_removeValueChangeListener } from "ViteGM";
 import { DOMUtils, log, utils } from "../env.base";
 
 /** 本地存储快捷键的键配置 */
@@ -102,10 +104,7 @@ class ShortCut {
    * @param KEY 存储的键
    */
   constructor(KEY?: string) {
-    if (typeof KEY === "string") {
-      this.KEY = KEY;
-    }
-    this.initData();
+    this.KEY = registerConfigKey(KEY ?? this.KEY);
   }
   /**
    * 初始化配置默认值
@@ -113,18 +112,7 @@ class ShortCut {
    * @param option 配置
    */
   initConfig(key: string, option: ShortCutKeyboardOption) {
-    if (this.hasOption(key)) {
-      // 已存在该配置，跳过设置
-    } else {
-      this.setOption(key, option);
-    }
-  }
-  /**
-   * 初始化/重新加载数据
-   */
-  initData(localOptions?: ShortCutLocalStorageOption[]) {
-    this.#data.localOptions.length = 0;
-    this.#data.localOptions = localOptions ?? this.getLocalAllOptions();
+    if (!this.hasOption(key)) return this.saveOption(key, option, undefined);
   }
   /**
    * 判断当前是否正在等待键盘按下按键
@@ -160,21 +148,10 @@ class ShortCut {
    * @param key 键
    */
   hasOption(key: string): boolean {
-    const localOptions = this.getLocalAllOptions();
-    const findOption = localOptions.find((item) => item.key === key);
-    return !!findOption;
+    return !!this.getOption(key);
   }
-  /**
-   * 判断是否存在该配置的value值
-   * @param key 键
-   */
   hasOptionValue(key: string): boolean {
-    if (this.hasOption(key)) {
-      const option = this.getOption(key);
-      return !(option?.value == null);
-    } else {
-      return false;
-    }
+    return this.getOption(key)?.value != null;
   }
   /**
    * 获取配置
@@ -186,63 +163,43 @@ class ShortCut {
     const findOption = localOptions.find((item) => item.key === key);
     return findOption ?? defaultValue;
   }
-  /**
-   * 设置配置
-   *
-   * 存在就修改
-   *
-   * 不存在就添加
-   * @param key 键
-   * @param value 配置
-   */
-  setOption(key: string, value: ShortCutKeyboardOption) {
-    const localOptions = this.getLocalAllOptions();
-    const findIndex = localOptions.findIndex((item) => item.key === key);
-    if (findIndex == -1) {
-      // 不存在，添加新配置
-      localOptions.push({
-        key: key,
-        value: value,
-      });
-    } else {
-      // 存在，修改配置
-      Reflect.set(localOptions[findIndex], "value", value);
+  // 默认值只补缺。录入、清空和删除均核对目标，其他快捷键从锁内的最新数组合并。
+  private async saveOption(
+    key: string,
+    value: ShortCutKeyboardOption | null | undefined,
+    expected: ShortCutLocalStorageOption | undefined,
+    canSave?: () => boolean
+  ) {
+    try {
+      return (
+        (await withConfigWriteLock((assertActive) => {
+          const options = [...this.getLocalAllOptions()];
+          const index = options.findIndex((item) => item.key === key);
+          if (JSON.stringify(options[index]) !== JSON.stringify(expected) || canSave?.() === false) return false;
+          if (value === undefined || value === null) {
+            if (index < 0) return false;
+            if (value === undefined) options.splice(index, 1);
+            else options[index] = { ...options[index], value };
+          } else if (index < 0) options.push({ key, value });
+          else options[index] = { ...options[index], value };
+          assertActive();
+          GM_setValue(this.KEY, options);
+          this.#data.localOptions = this.getLocalAllOptions();
+          return JSON.stringify(options) === JSON.stringify(this.#data.localOptions);
+        }, "wait")) === true
+      );
+    } catch (error) {
+      log.error("快捷键保存失败", error);
+      return false;
     }
-    this.initData(localOptions);
-    GM_setValue(this.KEY, localOptions);
   }
-  /**
-   * 清空当前已有配置录入的值
-   * @param key
-   */
-  emptyOption(key: string): boolean {
-    let flag = false;
-    const localOptions = this.getLocalAllOptions();
-    const findIndex = localOptions.findIndex((item) => item.key === key);
-    if (findIndex !== -1) {
-      // 存在，设置value为null
-      localOptions[findIndex].value = null;
-      flag = true;
-    }
-    this.initData(localOptions);
-    GM_setValue(this.KEY, localOptions);
-    return flag;
+
+  emptyOption(key: string, expected = this.getOption(key)) {
+    return this.saveOption(key, null, expected);
   }
-  /**
-   * 删除配置
-   * @param key 键
-   */
-  deleteOption(key: string): boolean {
-    let flag = false;
-    const localOptions = this.getLocalAllOptions();
-    const findValueIndex = localOptions.findIndex((item) => item.key === key);
-    if (findValueIndex !== -1) {
-      localOptions.splice(findValueIndex, 1);
-      flag = true;
-    }
-    this.initData(localOptions);
-    GM_setValue(this.KEY, localOptions);
-    return flag;
+
+  deleteOption(key: string, expected = this.getOption(key)) {
+    return this.saveOption(key, undefined, expected);
   }
   /**
    * 把配置的快捷键转成文字
@@ -267,18 +224,8 @@ class ShortCut {
    * @param defaultShowText 默认显示的文字
    */
   getShowText(key: string, defaultShowText: string) {
-    if (this.hasOption(key)) {
-      // 存在配置，转为需要显示的文字
-      const localOption = this.getOption(key)!;
-      if (localOption.value == null) {
-        return defaultShowText;
-      } else {
-        return this.translateKeyboardValueToButtonText(localOption.value);
-      }
-    } else {
-      // 没有录入配置，显示为默认的文字
-      return defaultShowText;
-    }
+    const value = this.getOption(key)?.value;
+    return value == null ? defaultShowText : this.translateKeyboardValueToButtonText(value);
   }
   /**
    * 清理当前实例已注册的所有全局/元素键盘监听
@@ -340,6 +287,12 @@ class ShortCut {
     }
   ) {
     this.clearGlobalKeyboardListener();
+    const refresh = () => {
+      this.#data.localOptions = this.getLocalAllOptions();
+    };
+    const id = GM_addValueChangeListener(this.KEY, refresh);
+    this.#data.listenerOffList.push(() => GM_removeValueChangeListener(id));
+    refresh();
     if (!this.#data.localOptions.length) {
       log.info("快捷键配置为空，保持监听以便录入后立即生效");
     }
@@ -519,106 +472,47 @@ class ShortCut {
     localConflictOptions: ShortCutLocalStorageOption[];
   }> {
     this.cancelEnterShortcutKeys();
+    const expected = this.getOption(key);
     this.#flag.isWaitPress = true;
     ShortCut.#waitPressCount++;
     return new Promise((resolve) => {
       let settled = false;
-      const finishWaitPress = () => {
-        if (this.#flag.isWaitPress) {
-          this.#flag.isWaitPress = false;
-          ShortCut.#waitPressCount = Math.max(0, ShortCut.#waitPressCount - 1);
-        }
+      let submitting = false;
+      const finish = (result: Awaited<ReturnType<typeof this.enterShortcutKeys>>) => {
+        if (settled) return;
+        settled = true;
+        this.#flag.isWaitPress = false;
+        ShortCut.#waitPressCount--;
         keyboardListener.off();
         this.#data.currentWaitEnterPressInstanceHandler = null;
+        resolve(result);
       };
-      const keyboardListener = DOMUtils.onKeyboard(window, "keyup", (keyName, keyValue, ohterCodeList) => {
-        const currentOption: ShortCutKeyboardOption = {
-          keyName: keyName,
-          keyValue: keyValue,
-          ohterCodeList: ohterCodeList,
-        };
-        let result = {} as Awaited<ReturnType<typeof this.enterShortcutKeys>>;
-        try {
-          /**
-           * 当前录入的快捷键配置
-           */
-          const shortcutJSONString = JSON.stringify(currentOption);
-          let allOptions = this.getLocalAllOptions();
-          if (Array.isArray(this.#data.otherShortCutOptions)) {
-            allOptions = allOptions.concat(this.#data.otherShortCutOptions);
-          }
-          if (this.#data.otherShortCutInstances.length) {
-            this.#data.otherShortCutInstances.forEach((otherInstance) => {
-              allOptions = allOptions.concat(otherInstance.getLocalAllOptions());
-            });
-          }
-          // 检测重复配置
-          const localConflictOptions = allOptions.filter((localValue) => {
-            if (localValue.key === key) {
-              // 忽略同一配置
-              return false;
-            }
-            /**
-             * 本地的快捷键配置
-             */
-            const localShortCutJSONString = JSON.stringify(localValue.value);
-            if (localValue.value != null && shortcutJSONString === localShortCutJSONString) {
-              // .value不为null且json字符串相同
-              // 配置冲突
-              return true;
-            }
-            return false;
-          });
-          if (localConflictOptions.length) {
-            // 存在本地冲突的快捷键配置
-            result = {
-              status: false,
-              key: key,
-              option: currentOption,
-              localConflictOptions: localConflictOptions,
-            };
-            return result;
-          }
-          this.setOption(key, currentOption);
-          result = {
-            status: true,
-            key: key,
-            option: currentOption,
-            localConflictOptions: [],
-          };
-        } catch (error) {
-          log.error(error);
-          result = {
-            status: false,
-            key: key,
-            option: currentOption,
-            localConflictOptions: [],
-          };
-        } finally {
-          finishWaitPress();
-          if (!settled) {
-            settled = true;
-            resolve(result);
-          }
-        }
+      const keyboardListener = DOMUtils.onKeyboard(window, "keyup", async (keyName, keyValue, ohterCodeList) => {
+        if (submitting || settled) return;
+        submitting = true;
+        const option = { keyName, keyValue, ohterCodeList };
+        let localConflictOptions: ShortCutLocalStorageOption[] = [];
+        const status = await this.saveOption(key, option, expected, () => {
+          if (settled) return false;
+          const all = [
+            ...this.getLocalAllOptions(),
+            ...this.#data.otherShortCutOptions,
+            ...this.#data.otherShortCutInstances.flatMap((other) => other.getLocalAllOptions()),
+          ];
+          const encoded = JSON.stringify(option);
+          localConflictOptions = all.filter((item) => item.key !== key && JSON.stringify(item.value) === encoded);
+          return !localConflictOptions.length;
+        });
+        finish({ status, key, option, localConflictOptions });
       });
-      this.#data.currentWaitEnterPressInstanceHandler = () => {
-        finishWaitPress();
-        if (!settled) {
-          settled = true;
-          resolve({
-            status: false,
-            canceled: true,
-            key: key,
-            option: {
-              keyName: "",
-              keyValue: "",
-              ohterCodeList: [],
-            },
-            localConflictOptions: [],
-          });
-        }
-      };
+      this.#data.currentWaitEnterPressInstanceHandler = () =>
+        finish({
+          status: false,
+          canceled: true,
+          key,
+          option: { keyName: "", keyValue: "", ohterCodeList: [] },
+          localConflictOptions: [],
+        });
     });
   }
   /**

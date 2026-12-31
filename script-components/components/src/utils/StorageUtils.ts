@@ -17,6 +17,9 @@ type ListenerData = {
   callback: (key: string, newValue: any, oldValue: any) => IPromise<void>;
 };
 
+const sameValue = (a: unknown, b: unknown) =>
+  Object.is(a, b) || (typeof a === "object" && typeof b === "object" && JSON.stringify(a) === JSON.stringify(b));
+
 class StorageUtils {
   /** 存储的键名 */
   storageKey: string;
@@ -25,7 +28,9 @@ class StorageUtils {
   /** 缓存数据 */
   private cacheData: any;
   /** 取消监听的回调 */
-  private callbacks: (() => void)[] = [];
+  private listenerId?: ReturnType<typeof GM_addValueChangeListener>;
+  /** 在缓存更新之后刷新当前面板，避免依赖多个 GM 监听器的派发顺序。 */
+  onRefresh?: () => void;
   /**
    * 存储的键名，可以是多层的，如：a.b.c
    *
@@ -54,7 +59,6 @@ class StorageUtils {
     this.listenerData = new utils.Dictionary();
 
     this.getLocalValue = this.getLocalValue.bind(this);
-    this.setLocalValue = this.setLocalValue.bind(this);
     this.destory = this.destory.bind(this);
 
     this.set = this.set.bind(this);
@@ -79,59 +83,47 @@ class StorageUtils {
    * 销毁
    */
   private destory() {
-    this.cacheData = null;
-    for (let index = this.callbacks.length - 1; index >= 0; index--) {
-      const cb = this.callbacks[index];
-      cb();
-      this.callbacks.splice(index, 1);
+    this.cacheData = undefined;
+    if (this.listenerId != null) GM_removeValueChangeListener(this.listenerId);
+    this.listenerId = undefined;
+  }
+
+  private readStorage() {
+    return GM_getValue<Record<string, any>>(this.storageKey) ?? {};
+  }
+
+  private getLocalValue() {
+    if (!this.cacheData) {
+      this.cacheData = this.readStorage();
+      this.listenerId = GM_addValueChangeListener(this.storageKey, () => this.refresh());
+    }
+    return this.cacheData;
+  }
+
+  // GM 通知可能迟到或重复。先发布最新快照，监听回调可以同步读取或修改其他键。
+  private refresh() {
+    const previous = this.cacheData;
+    if (!previous) return;
+    const current = this.readStorage();
+    this.cacheData = current;
+    this.onRefresh?.();
+    for (const key of this.listenerData.keys()) {
+      const before = previous[key];
+      const after = current[key];
+      if (!sameValue(before, after) && sameValue(this.cacheData?.[key], after))
+        void this.emitValueChangeListener(key, after, before);
     }
   }
-  /**
-   * 获取本地值
-   */
-  private getLocalValue(): any {
-    if (this.cacheData == null) {
-      let localValue = GM_getValue(this.storageKey);
-      if (localValue == null) {
-        localValue = {};
-        this.setLocalValue(localValue);
-      }
-      // 清空旧的
-      this.destory();
-      // 缓存数据
-      this.cacheData = localValue;
-      const listenerId = GM_addValueChangeListener(this.storageKey, (name, oldValue, newValue) => {
-        this.cacheData = null;
-        this.cacheData = newValue;
-      });
-      this.callbacks.push(() => {
-        GM_removeValueChangeListener(listenerId);
-      });
-      return localValue;
-    } else {
-      return this.cacheData;
-    }
-  }
-  /**
-   * 设置本地值
-   * @param value
-   */
-  private setLocalValue(value: any) {
-    this.cacheData = null;
-    this.cacheData = value;
+
+  private setLocalValue(value: Record<string, any>, assertActive?: () => void) {
+    assertActive?.();
     GM_setValue(this.storageKey, value);
+    // 某些管理器延后派发本地通知。
+    this.refresh();
   }
-  /**
-   * 设置值
-   * @param key 键
-   * @param value 值
-   */
-  set(key: string, value: any) {
-    const oldValue = this.get(key);
-    const localValue = this.getLocalValue();
-    Reflect.set(localValue, key, value);
-    this.setLocalValue(localValue);
-    this.emitValueChangeListener(key, value, oldValue);
+
+  set(key: string, value: any, assertActive?: () => void) {
+    this.setLocalValue({ ...this.readStorage(), [key]: value }, assertActive);
   }
   /**
    * 获取值
@@ -153,12 +145,10 @@ class StorageUtils {
    * 删除值
    * @param key 键
    */
-  delete(key: string) {
-    const oldValue = this.get(key);
-    const localValue = this.getLocalValue();
-    Reflect.deleteProperty(localValue, key);
-    this.setLocalValue(localValue);
-    this.emitValueChangeListener(key, void 0, oldValue);
+  delete(key: string, assertActive?: () => void) {
+    const next = { ...this.readStorage() };
+    delete next[key];
+    this.setLocalValue(next, assertActive);
   }
   /**
    * 判断是否存在该值
@@ -185,8 +175,8 @@ class StorageUtils {
    * 清空所有值
    */
   clear() {
-    this.destory();
     GM_deleteValue(this.storageKey);
+    this.refresh();
   }
   /**
    * 监听值改变
@@ -196,6 +186,7 @@ class StorageUtils {
    * @param callback 值改变的回调函数
    */
   addValueChangeListener(key: string, callback: <T>(key: string, newValue: T, oldValue: T) => void) {
+    this.getLocalValue();
     const listenerId = Math.random();
     const listenerData = this.listenerData.get(key) || [];
     listenerData.push({
@@ -224,7 +215,8 @@ class StorageUtils {
           flag = true;
         }
       }
-      this.listenerData.set(key, listenerData);
+      if (listenerData.length) this.listenerData.set(key, listenerData);
+      else this.listenerData.delete(key);
     }
     return flag;
   }
@@ -234,32 +226,16 @@ class StorageUtils {
    * @param newValue 新值
    * @param oldValue 旧值
    */
-  emitValueChangeListener(key: string, newValue: any, oldValue: any): Promise<void>;
-  async emitValueChangeListener(...args: any[]) {
-    const [key, newValue, oldValue] = args;
-    if (!this.listenerData.has(key)) {
-      return;
-    }
-    const listenerData = this.listenerData.get(key)!;
-    for (let index = 0; index < listenerData.length; index++) {
-      const data = listenerData[index];
-      if (typeof data.callback === "function") {
-        // let value = this.get<any>(key);
-        let __newValue;
-        let __oldValue;
-        if (args.length === 1) {
-          // [key]
-        } else if (args.length === 2) {
-          // [key, newValue]
-          __newValue = newValue;
-        } else if (args.length === 3) {
-          // [key, newValue, oldValue]
-          __newValue = newValue;
-          __oldValue = oldValue;
-        }
-        await data.callback(key, __newValue, __oldValue);
-      }
-    }
+  async emitValueChangeListener(key: string, newValue: any, oldValue: any) {
+    // 同一轮同步派发，避免上一轮在 await 之后把旧值投递给后面的监听器。
+    const listeners = this.listenerData.get(key) ?? [];
+    const current = this.cacheData?.[key];
+    await Promise.all(
+      [...listeners].map(async (listener) => {
+        if (sameValue(this.cacheData?.[key], current) && listeners.includes(listener))
+          await listener.callback(key, newValue, oldValue);
+      })
+    );
   }
 }
 

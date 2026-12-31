@@ -130,7 +130,7 @@ it("未指定范围与显式 all 不共用规则或编译计划，跨页写入�
     ]) {
       repo.setAllRule([rule("remote")]);
       state.recordOnlyShowFilteredRule("video", rule("remote"));
-      change();
+      await change();
       assert.equal(hits.has("video"), false);
       assert.deepEqual(state.getFilterRules(), repo.getAllRule());
     }
@@ -200,7 +200,7 @@ it("R-08 同页直接覆盖、清空、恢复配置立即更新规则，仓库�
   GM_setValue(storageKey, [rule("restore")]);
   assert.equal(state.getFilterRules()[0].uuid, "restore");
   const before = state.ruleVersion;
-  repo.setRule(rule("restore", "changed"));
+  await repo.setRule(rule("restore", "changed"));
   assert.equal(state.ruleVersion, before + 1);
   assert.equal(state.getFilterRules()[0].name, "changed");
 });
@@ -230,7 +230,7 @@ it("R-04 连续超时的规则跨无关更新和重挂载仍暂停，修改自�
   state.ensureDynamicValues();
   assert.ok(paused(), "重挂载不应恢复 A");
   assert.equal(base.getRuleDiagnostics("slow").timeoutCount, 3);
-  repo.setRule(rule("slow", "replaced"));
+  await repo.setRule(rule("slow", "replaced"));
   assert.equal(paused(), false);
 });
 
@@ -290,12 +290,12 @@ it("R 边界1 确认清空时不能删除期间变化的规则", async (t) => {
     repo.setAllRule([rule("X")]);
     const before = await option.data();
     simulateRemoteChange(storageKey, latest);
-    const cleared = option.bottomControls.clear.callback(before);
+    const cleared = await option.bottomControls.clear.callback(before);
     assert.deepEqual(repo.getAllRule(), latest);
     assert.equal(cleared, false);
   }
   repo.setAllRule([rule("X")]);
-  assert.equal(option.bottomControls.clear.callback(await option.data()), true);
+  assert.equal(await option.bottomControls.clear.callback(await option.data()), true);
   assert.deepEqual(repo.getAllRule(), []);
 });
 it("R P2-05 非法存储不可被添加或确认清空覆盖", async (t) => {
@@ -306,8 +306,8 @@ it("R P2-05 非法存储不可被添加或确认清空覆盖", async (t) => {
   const broken = [null, rule("X")];
   GM_setValue(storageKey, broken);
   try {
-    assert.equal(repo.addRule(rule("Y")), false);
-    assert.equal(repo.clearAllRule([]), false);
+    assert.equal(await repo.addRule(rule("Y")), false);
+    assert.equal(await repo.clearAllRule([]), false);
     assert.deepEqual(GM_getValue(storageKey), broken);
   } finally {
     GM_setValue(storageKey, []);
@@ -409,7 +409,7 @@ it("Y P2-02 异常配置暂停计划并保留未变规则的超时诊断，真�
 it("W P1-02 局部更新后远端恢复旧列表也不能清空", async (t) => {
   const { view, root, dialogs, repo, simulateRemoteChange } = await clearFixture(t);
   const edited = rule("X", "local");
-  repo.setRule(edited);
+  await repo.setRule(edited);
   t.mock.method(view, "createRuleItemElement", () => ({}));
   await view.updateRuleItemElement(edited, { after() {}, remove() {} }, root);
   simulateRemoteChange(storageKey, [rule("X"), rule("Y")]);
@@ -422,7 +422,7 @@ it("W P1-02 确认期间窗口已展示另一版本，即使远端又恢复原�
   const { view, root, dialogs, repo, simulateRemoteChange } = await clearFixture(t);
   await dialogs[0].btn.other.callback();
   const edited = rule("X", "local");
-  repo.setRule(edited);
+  await repo.setRule(edited);
   t.mock.method(view, "createRuleItemElement", () => ({}));
   await view.updateRuleItemElement(edited, { after() {}, remove() {} }, root);
   simulateRemoteChange(storageKey, [rule("X"), rule("Y")]);
@@ -513,4 +513,200 @@ it("精简 A8 基准重置只清一次共享仓库并终止旧解析，诊断重
   assert.equal(state.resetSignal.aborted, false);
   assert.equal(store.has("X"), false);
   assert.equal(clear.mock.callCount(), 1);
+});
+
+for (const action of ["close", "destroy", "repeat", "retry", "confirm", "lock-abort", "busy"])
+  it("网络导入在请求与确认期间只接受当前窗口的一次提交 " + action, async (t) => {
+    const { DOMUtils, pops, httpx } = await runtime.load("/src/env.ts");
+    const { default: Qmsg } = await import("qmsg");
+    const repo = new FilterRuleRepository();
+    const initial = action === "confirm" ? [rule("same")] : [];
+    repo.setAllRule(initial);
+    const writes = t.mock.method(repo, "setAllRule");
+    const error = t.mock.method(Qmsg, "error", () => {});
+    t.mock.method(Qmsg, "success", () => {});
+    const closeLoading = t.mock.fn();
+    t.mock.method(Qmsg, "loading", () => ({ close: closeLoading }));
+    const request = Promise.withResolvers();
+    const abort = t.mock.fn();
+    const get = t.mock.method(httpx, "get", () => Object.assign(request.promise, { abort }));
+    const input = { value: "https://example.com/rules.json" };
+    const next = rule("same", "new");
+    const response = { status: true, data: { responseText: JSON.stringify([next]) } };
+    const confirm = Promise.withResolvers();
+    let open, prompt, destroy;
+    t.mock.method(pops, "alert", (cfg) => {
+      if (cfg.title.text === "覆盖规则") {
+        if (action !== "confirm") queueMicrotask(() => cfg.btn.close.callback({ close() {} }));
+        confirm.resolve(cfg);
+        return { close() {} };
+      }
+      return { close() {}, $shadowRoot: { querySelector: (q) => (q.includes("network") ? "open" : null) } };
+    });
+    t.mock.method(DOMUtils, "on", (node, evt, fn) => {
+      if (node === "open") open = fn;
+      return { off() {} };
+    });
+    t.mock.method(DOMUtils, "onKeyboard", () => {});
+    t.mock.method(DOMUtils, "emit", () => {});
+    t.mock.method(pops, "prompt", (cfg) => {
+      prompt = cfg;
+      return {
+        $shadowRoot: { querySelector: (q) => (q === "input" ? input : {}) },
+        emitter: {
+          on(name, fn) {
+            if (name === "pops:before-destory") destroy = fn;
+          },
+        },
+      };
+    });
+    const imported = t.mock.fn();
+    repo.importRules(imported);
+    open(new Event("click", { cancelable: true }));
+    const details = { text: input.value, close: t.mock.fn() };
+    const submit = () => prompt.btn.ok.callback(details);
+    const entered = Promise.withResolvers();
+    if (action === "lock-abort" || action === "busy") {
+      t.mock.method(Qmsg, "warning", () => {});
+      installLock(t, (name, options, run) => {
+        entered.resolve(run);
+        return action === "busy" ? run(null) : release.promise.then(() => run({}));
+      });
+    }
+    const release = Promise.withResolvers();
+    const work = submit();
+    const duplicate = action === "repeat" ? submit() : undefined;
+    if (action === "close") prompt.btn.close.callback(details);
+    if (action === "destroy") destroy?.();
+    if (action === "retry") request.reject(new Error("failure"));
+    else request.resolve(response);
+    if (action === "lock-abort" || action === "busy") {
+      await Promise.race([entered.promise, work.then(() => assert.fail("规则导入未申请配置锁"))]);
+      if (action === "lock-abort") {
+        destroy();
+        release.resolve();
+      }
+    }
+    if (action === "confirm") {
+      const dialog = await confirm.promise;
+      prompt.btn.close.callback(details);
+      dialog.btn.ok.callback({ close() {} });
+    }
+    await Promise.all([work, duplicate]);
+    if (action === "retry") {
+      get.mock.mockImplementation(async () => response);
+      await submit();
+    }
+    const accepted = action === "repeat" || action === "retry";
+    assert.equal(get.mock.callCount(), action === "retry" ? 2 : 1);
+    assert.equal(writes.mock.callCount(), Number(accepted));
+    assert.equal(imported.mock.callCount(), Number(accepted));
+    assert.equal(error.mock.callCount(), Number(action === "retry"));
+    assert.equal(abort.mock.callCount(), Number(action === "close" || action === "destroy"));
+    assert.equal(closeLoading.mock.callCount(), get.mock.callCount());
+    assert.deepEqual(
+      repo.getAllRule().map((r) => r.name),
+      accepted ? ["new"] : initial.map((r) => r.name)
+    );
+  });
+
+it("同一新增表单重复提交只保存一条，取消清理不能删除刚保存的规则", async (t) => {
+  const { default: Qmsg } = await import("qmsg");
+  const warning = t.mock.method(Qmsg, "warning", () => {});
+  const { createVideoFilterRuleView } = await runtime.load("/src/main/video/filter/DouYinVideoFilterRuleView.ts");
+  const { pops } = await runtime.load("/src/env.ts");
+  const { ATTRIBUTE_KEY, PROPS_STORAGE_API } = await runtime.load("@components/setting/panel-config");
+  const repo = await mountRules(t, []);
+  let id = 0;
+  const { option } = createVideoFilterRuleView(state, () => rule(String(++id), ""));
+  const name = {
+    [pops.fn.PanelHandlerComponents().$data.nodeStoreConfigKey]: { attributes: { [ATTRIBUTE_KEY]: "name" } },
+    [PROPS_STORAGE_API]: { get: () => "新规则" },
+  };
+  const form = { querySelectorAll: (query) => (query === ".rule-form-ulist > li" ? [name] : []) };
+  const submit = (draft) => option.itemControls.edit.onsubmit(form, false, draft);
+  const draft = await option.getAddData();
+  const results = await Promise.all([submit(draft), submit(draft)]);
+  assert.deepEqual(
+    results.map((result) => result.success),
+    [true, false]
+  );
+  assert.equal(warning.mock.callCount(), 1);
+  await option.deleteData(draft);
+  assert.deepEqual(repo.getAllRule(), [rule(draft.uuid, "新规则")]);
+  assert.equal((await submit(await option.getAddData())).success, true);
+  assert.equal(repo.getAllRule().length, 2);
+});
+
+function installLock(t, request) {
+  const previous = Object.getOwnPropertyDescriptor(navigator, "locks");
+  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+  t.after(() => {
+    if (previous) Object.defineProperty(navigator, "locks", previous);
+    else delete navigator.locks;
+  });
+}
+
+it("设置、规则增删改、切换和清空竞争同一配置锁，忙时规则不会写入", async (t) => {
+  const { Panel } = await runtime.load("@components/setting/panel");
+  const { SCRIPT_NAME } = await runtime.load("@components/env.base");
+  const a = rule("A");
+  const repo = await mountRules(t, [a]);
+  const requests = [];
+  installLock(t, (name, options, run) => {
+    requests.push([name, options.ifAvailable]);
+    return run(options.ifAvailable ? null : {});
+  });
+  assert.equal(await Panel.setValue("test-current", 3), true);
+  for (const result of await Promise.all([
+    repo.addRule(rule("B")),
+    repo.deleteRule(a),
+    repo.setRule(rule("A", "new"), a),
+    repo.setEnabled("A", false),
+    repo.clearAllRule([a]),
+  ]))
+    assert.equal(result, false);
+  assert.deepEqual(
+    requests,
+    [false, true, true, true, true, true].map((flag) => [`userscript:${SCRIPT_NAME}:config-import`, flag])
+  );
+  assert.deepEqual(repo.getAllRule(), [a]);
+  await Panel.deleteValue("test-current");
+});
+
+it("获锁前远端改名、表单取消或清空窗口换代，拒绝迟到写入；切换基于最新行", async (t) => {
+  const a = rule("A"),
+    b = rule("B"),
+    remote = rule("A", "new");
+  const repo = await mountRules(t, [a]);
+  const gate = Promise.withResolvers(),
+    controller = new AbortController();
+  installLock(t, async (_, options, run) => {
+    await gate.promise;
+    return run({});
+  });
+  let current = true;
+  const edits = [
+    repo.setRule(rule("A", "edit"), a),
+    repo.deleteRule(a),
+    repo.addRule(rule("C"), controller.signal),
+    repo.clearAllRule([remote, b], () => current),
+    repo.setEnabled("A", false),
+  ];
+  controller.abort();
+  current = false;
+  repo.setAllRule([remote, b]);
+  gate.resolve();
+  assert.deepEqual(await Promise.all(edits), [false, false, false, false, true]);
+  assert.deepEqual(repo.getAllRule(), [{ ...remote, enable: false }, b]);
+});
+
+it("GM 静默丢弃规则更新时，仓库返回失败且不污染已有数组", async (t) => {
+  const a = rule("A");
+  const repo = await mountRules(t, [a]);
+  const store = globalThis.__TEST_GM_STORE__;
+  t.mock.method(store, "set", (k, v) => (k === storageKey ? store : Map.prototype.set.call(store, k, v)));
+  assert.equal(await repo.setEnabled("A", false), false);
+  assert.equal(await repo.deleteRule(a), false);
+  assert.deepEqual(repo.getAllRule(), [rule("A")]);
 });

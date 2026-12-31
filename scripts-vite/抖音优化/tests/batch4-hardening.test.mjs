@@ -16,7 +16,6 @@ let findCommentTimeMatches;
 let parseCommentTimestampSeconds;
 let hookCopyLinkButton;
 let DouYinLiveMessageFilter;
-let DouYinLiveMessage;
 let DouYinHook;
 let DouYinLive;
 let DouYin;
@@ -231,7 +230,6 @@ before(async () => {
   ));
   ({ hookCopyLinkButton } = await runtime.load("/src/main/video/player/DouYinVideoPlayerCopyLink.ts"));
   ({ DouYinLiveMessageFilter } = await runtime.load("/src/main/live/DouYinLiveMessageFilter.ts"));
-  ({ DouYinLiveMessage } = await runtime.load("/src/main/live/DouYinLiveMessage.ts"));
   ({ DouYinHook } = await runtime.load("/src/hook/DouYinHook.ts"));
   ({ DouYinLive } = await runtime.load("/src/main/live/DouYinLive.ts"));
   ({ DouYin } = await runtime.load("/src/main/DouYin.ts"));
@@ -402,6 +400,17 @@ describe("DouYinVideoPlayerCommentTimeJump XSS safety, colon-chain boundaries, S
       assert.equal(backgroundVideo.currentTime, 0);
       assert.deepEqual(qmsgErrors, ["未找到视频元素"]);
 
+      const live = imageSlide.appendChild(
+        new MockMiniElement("div", { class: "isSmallWindow", "data-e2e": "feed-live" })
+      );
+      const preview = live.appendChild(new MockMiniElement("video"));
+      const main = imageSlide.appendChild(new MockMiniElement("video"));
+      main.currentTime = preview.currentTime = 0;
+      main.duration = 500;
+      capturedClickHandler(new Event("click", { cancelable: true }), timeSpans[1]);
+      assert.equal(main.currentTime, 245);
+      assert.equal(preview.currentTime, 0);
+
       // Clicking timestamp inside an external portal comment (no slide ancestor) DOES fall back to active player
       const portalTimeSpan = new MockMiniElement("span", { class: "dy-comment-time", "data-time": "245" });
       const portalClickEvent = new Event("click", { cancelable: true });
@@ -439,6 +448,43 @@ describe("DouYinVideoPlayerCommentTimeJump XSS safety, colon-chain boundaries, S
 });
 
 describe("DouYinVideoPlayerCopyLink awemeInfo priority", () => {
+  it("只有最后一次复制可提示结果，卸载和迟到的失败都不能干扰新请求", async (t) => {
+    let click;
+    const button = new MockMiniElement("div").appendChild(new MockMiniElement("button"));
+    const url = { shareInfo: { shareUrl: "https://www.douyin.com/video/1?test" } };
+    t.mock.method(DOMUtils, "on", (_, __, ___, callback) => {
+      click = () => callback(new Event("click", { cancelable: true }), button);
+      return { off() {} };
+    });
+    t.mock.method(utils, "getReactInstance", () => ({
+      reactFiber: { return: { return: { memoizedProps: { awemeInfo: url } } } },
+    }));
+    const copies = [];
+    t.mock.method(utils, "copy", () => {
+      const task = Promise.withResolvers();
+      copies.push(task);
+      return task.promise;
+    });
+    const messages = [];
+    t.mock.method(Qmsg, "success", (text) => messages.push(text));
+    t.mock.method(Qmsg, "error", (text) => messages.push(text));
+    const [stop] = hookCopyLinkButton();
+    const old = click();
+    const latest = click();
+    copies[1].resolve(true);
+    await latest;
+    copies[0].reject(new Error("old"));
+    await old;
+    assert.deepEqual(messages, ["已复制链接"]);
+    const failed = click();
+    copies[2].reject(new Error("copy"));
+    await failed;
+    const disposed = click();
+    stop();
+    copies[3].resolve(true);
+    await disposed;
+    assert.deepEqual(messages, ["已复制链接", "复制链接失败"]);
+  });
   it("prefers button-owned awemeInfo with shareUrl over root originData fallback", async () => {
     const originalDOMOn = DOMUtils.on;
     const originalGetReact = utils.getReactInstance;
@@ -534,10 +580,9 @@ describe("DouYinLiveMessageFilter invalid regex isolation & PatchScope decoder h
     }
   });
 
-  it("composes hookLiveMessageDecoder via PatchScope synchronously, is cleanup-idempotent, and falls back on non-patchable decoder", async () => {
+  it("composes hookLiveMessageDecoder via PatchScope synchronously, is cleanup-idempotent, and falls back on non-patchable decoder", async (t) => {
     const originalHref = globalThis.location.href;
     const originalGet = DouYinLiveMessageFilter.get;
-    const originalFilterMessage = DouYinLiveMessage.filterMessage;
     const prevMsgInstance = Reflect.get(globalThis.window, "__MESSAGE_INSTANCE__");
 
     globalThis.location.href = "https://live.douyin.com/123456";
@@ -560,14 +605,13 @@ describe("DouYinLiveMessageFilter invalid regex isolation & PatchScope decoder h
     let fallbackMountCount = 0;
     let fallbackCleanupCount = 0;
 
-    DouYinLiveMessage.filterMessage = () => {
+    t.mock.method(DouYinMutationScheduler, "register", (task) => {
+      assert.equal(task.id, "live.messageFilter");
       fallbackMountCount++;
-      return [
-        () => {
-          fallbackCleanupCount++;
-        },
-      ];
-    };
+      return () => {
+        fallbackCleanupCount++;
+      };
+    });
 
     const runCleanups = (list) => {
       if (typeof list === "function") list();
@@ -594,13 +638,15 @@ describe("DouYinLiveMessageFilter invalid regex isolation & PatchScope decoder h
       assert.equal(siblingCalls, 2);
 
       // Restoring live decoder hook keeps sibling wrapper intact; second cleanup call is idempotent
+      const pending = baseDecoder.decode(new Uint8Array(), "blocked");
       runCleanups(stopDecoderHook);
       runCleanups(stopDecoderHook);
       stopDecoderHook = undefined;
+      assert.deepEqual(await pending, { content: "屏蔽词" }, "停用之前开始解码的消息不能继续套用已卸载的过滤器");
 
       const afterRestore = await baseDecoder.decode(new Uint8Array(), "blocked");
       assert.equal(afterRestore.content, "屏蔽词", "filter hook must be removed");
-      assert.equal(siblingCalls, 3, "sibling PatchScope wrapper must still execute after live hook restores");
+      assert.equal(siblingCalls, 4, "sibling PatchScope wrapper must still execute after live hook restores");
 
       siblingScope.restore();
       assert.equal(baseDecoder.decode, originalDecodeRef);
@@ -614,16 +660,19 @@ describe("DouYinLiveMessageFilter invalid regex isolation & PatchScope decoder h
         loadSchema() {},
       });
       Reflect.set(globalThis.window, "__MESSAGE_INSTANCE__", { decoder: frozenDecoder });
+      const init = t.mock.method(DouYinLiveMessageFilter, "init");
       stopFrozenHook = DouYinHook.hookLiveMessageDecoder();
       assert.equal(fallbackMountCount, 1, "non-patchable decoder must fall back to DOM filterMessage");
+      assert.equal(init.mock.callCount(), 1, "DOM 回退沿用同一组规则监听");
+      assert.notEqual(DouYinLiveMessageFilter.$data.ruleListener, undefined);
       runCleanups(stopFrozenHook);
       stopFrozenHook = undefined;
       assert.equal(fallbackCleanupCount, 1);
+      assert.equal(DouYinLiveMessageFilter.$data.ruleListener, undefined);
     } finally {
       runCleanups(stopDecoderHook);
       runCleanups(stopFrozenHook);
       siblingScope.restore();
-      DouYinLiveMessage.filterMessage = originalFilterMessage;
       DouYinLiveMessageFilter.get = originalGet;
       DouYinLiveMessageFilter.cleanup();
       Reflect.set(globalThis.window, "__MESSAGE_INSTANCE__", prevMsgInstance);

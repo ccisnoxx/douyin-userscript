@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         抖音优化
 // @namespace    https://github.com/ccisnoxx/douyin-userscript
-// @version      2026.12.30
+// @version      2027.1.1.4
 // @author       ccisnoxx
 // @description  视频过滤，包括广告、直播或自定义规则，屏蔽登录弹窗、自定义视频清晰度、禁止自动播放、自动进入全屏、双击进入全屏、屏蔽弹幕和礼物特效、手机模式、自定义视频和评论区背景色等
 // @license      GPL-3.0-only
@@ -20,13 +20,15 @@
 // @grant        GM_deleteValue
 // @grant        GM_download
 // @grant        GM_getResourceText
+// @grant        GM_getTab
+// @grant        GM_getTabs
 // @grant        GM_getValue
 // @grant        GM_info
 // @grant        GM_listValues
 // @grant        GM_registerMenuCommand
 // @grant        GM_removeValueChangeListener
+// @grant        GM_saveTab
 // @grant        GM_setValue
-// @grant        GM_setValues
 // @grant        GM_unregisterMenuCommand
 // @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
@@ -19137,6 +19139,8 @@
   var _GM_deleteValue = (() => (typeof GM_deleteValue != "undefined" ? GM_deleteValue : void 0))();
   var _GM_download = (() => (typeof GM_download != "undefined" ? GM_download : void 0))();
   var _GM_getResourceText = (() => (typeof GM_getResourceText != "undefined" ? GM_getResourceText : void 0))();
+  var _GM_getTab = (() => (typeof GM_getTab != "undefined" ? GM_getTab : void 0))();
+  var _GM_getTabs = (() => (typeof GM_getTabs != "undefined" ? GM_getTabs : void 0))();
   var _GM_getValue = (() => (typeof GM_getValue != "undefined" ? GM_getValue : void 0))();
   var _GM_info = (() => (typeof GM_info != "undefined" ? GM_info : void 0))();
   var _GM_listValues = (() => (typeof GM_listValues != "undefined" ? GM_listValues : void 0))();
@@ -19144,8 +19148,8 @@
     typeof GM_registerMenuCommand != "undefined" ? GM_registerMenuCommand : void 0)();
   var _GM_removeValueChangeListener = (() =>
     typeof GM_removeValueChangeListener != "undefined" ? GM_removeValueChangeListener : void 0)();
+  var _GM_saveTab = (() => (typeof GM_saveTab != "undefined" ? GM_saveTab : void 0))();
   var _GM_setValue = (() => (typeof GM_setValue != "undefined" ? GM_setValue : void 0))();
-  var _GM_setValues = (() => (typeof GM_setValues != "undefined" ? GM_setValues : void 0))();
   var _GM_unregisterMenuCommand = (() =>
     typeof GM_unregisterMenuCommand != "undefined" ? GM_unregisterMenuCommand : void 0)();
   var _GM_xmlhttpRequest = (() => (typeof GM_xmlhttpRequest != "undefined" ? GM_xmlhttpRequest : void 0))();
@@ -20126,6 +20130,31 @@
     }
   };
   var qmsg = new Qmsg();
+  async function runRouteCallback(parent, timeoutMs, run, onTimeout) {
+    if (parent?.aborted) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer;
+    let cancel;
+    const cancelled = new Promise((resolve) => {
+      cancel = (reason) => {
+        controller.abort(reason);
+        resolve();
+      };
+    });
+    const abort = () => cancel(parent?.reason);
+    parent?.addEventListener("abort", abort, { once: true });
+    try {
+      if (Number.isFinite(timeoutMs) && timeoutMs > 0) timer = setTimeout(() => cancel(onTimeout()), timeoutMs);
+      const work = Promise.resolve().then(() => {
+        if (!signal.aborted) return run(signal);
+      });
+      await Promise.race([work, cancelled]);
+    } finally {
+      if (timer !== void 0) clearTimeout(timer);
+      parent?.removeEventListener("abort", abort);
+    }
+  }
   var CommonUtil = {
     waitRemove(...args) {
       args.forEach((selector) => {
@@ -20304,24 +20333,34 @@
         .replace(/\n/g, "<br>")
         .replace(/\t/g, "&nbsp;&nbsp;&nbsp;&nbsp;");
     },
-    interval(fn, intervalTime, timeout = 5e3) {
+    interval(fn, intervalTime, timeout = 5e3, signal) {
+      if (signal?.aborted) return;
       let timeId;
-      let maxTimeout = timeout - intervalTime;
-      let intervalTimeCount = intervalTime;
-      let loop = async (isTimeout) => {
-        const result = await fn(isTimeout);
-        if ((typeof result === "boolean" && result) || isTimeout) {
-          utils.workerClearTimeout(timeId);
-          return;
+      const stop = () => {
+        signal?.removeEventListener("abort", stop);
+        if (timeId !== void 0) utils.workerClearTimeout(timeId);
+        timeId = void 0;
+      };
+      signal?.addEventListener("abort", stop, { once: true });
+      let elapsed = intervalTime;
+      const loop = async (isTimeout) => {
+        timeId = void 0;
+        if (signal?.aborted) return;
+        try {
+          if ((await fn(isTimeout)) || isTimeout || signal?.aborted) {
+            stop();
+            return;
+          }
+          elapsed += intervalTime;
+          if (elapsed > timeout - intervalTime) {
+            loop(true);
+            return;
+          }
+          timeId = utils.workerSetTimeout(() => void loop(false), intervalTime);
+        } catch (error) {
+          stop();
+          throw error;
         }
-        intervalTimeCount += intervalTime;
-        if (intervalTimeCount > maxTimeout) {
-          loop(true);
-          return;
-        }
-        timeId = utils.workerSetTimeout(() => {
-          loop(false);
-        }, intervalTime);
       };
       loop(false);
     },
@@ -20404,12 +20443,209 @@
     },
   };
   var KEY = "GM_Panel";
+  var extraConfigKeys = new Set();
+  function registerConfigKey(key) {
+    extraConfigKeys.add(key);
+    return key;
+  }
+  var controls = new WeakMap();
+  function bindConfigControl(element, key, refresh) {
+    element.setAttribute("data-config-control", "");
+    controls.set(element, {
+      key,
+      refresh,
+    });
+  }
+  function refreshConfigControls(root, key) {
+    for (const element of root.querySelectorAll("[data-config-control]")) {
+      const control = controls.get(element);
+      if (control?.key === key) control.refresh();
+    }
+  }
   var ATTRIBUTE_INIT = "data-init";
   var ATTRIBUTE_KEY = "data-key";
   var ATTRIBUTE_DEFAULT_VALUE = "data-default-value";
   var ATTRIBUTE_INIT_MORE_VALUE = "data-init-more-value";
   var ATTRIBUTE_PLUGIN_SEARCH_CONFIG = "data-plugin-search-config";
   var PROPS_STORAGE_API = "data-storage-api";
+  function readTabs(read) {
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("油猴标签数据读取超时")), 3e3);
+      try {
+        read((value) => {
+          clearTimeout(timeout);
+          resolve(value);
+        });
+      } catch (error) {
+        clearTimeout(timeout);
+        reject(error);
+      }
+    });
+  }
+  var claimLifetime = 12e3;
+  var currentTab = () => readTabs((receive) => _GM_getTab(receive));
+  async function tryTabWrite(write) {
+    const tab = await currentTab();
+    if (tab.configWriter && tab.configWriter.expires > Date.now()) return null;
+    const writer = {
+      id: utils.generateUUID(),
+      expires: Date.now() + claimLifetime,
+    };
+    try {
+      _GM_saveTab({
+        ...tab,
+        configWriter: writer,
+      });
+      const tabs = await readTabs((receive) => _GM_getTabs(receive));
+      const now = Date.now();
+      const active = Object.values(tabs)
+        .map((item) => item.configWriter)
+        .filter((item) => item && item.expires > now);
+      if (now >= writer.expires - claimLifetime / 2 || active.length !== 1 || active[0]?.id !== writer.id) return null;
+      return write(() => {
+        if (Date.now() >= writer.expires) throw new Error("配置写入已超时，请核对后重试");
+      });
+    } finally {
+      try {
+        const latest = await currentTab();
+        if (latest.configWriter?.id === writer.id) {
+          delete latest.configWriter;
+          _GM_saveTab(latest);
+        }
+      } catch (error) {
+        log.warn("配置写入标记未能及时清理，将在到期后失效", error);
+      }
+    }
+  }
+  var claiming = false;
+  function coordinateTabs(write, mode) {
+    if (!_GM_getTab || !_GM_saveTab || !_GM_getTabs) {
+      if (_GM_info?.scriptHandler === "Tampermonkey") throw new Error("缺少油猴标签协调接口，请核对脚本权限");
+      return write(() => {});
+    }
+    return requestTabWrite(write, mode);
+  }
+  async function requestTabWrite(write, mode) {
+    if (window.top !== window.self) return null;
+    for (let attempt = 0; ; attempt++) {
+      let result = null;
+      if (!claiming) {
+        claiming = true;
+        try {
+          result = await tryTabWrite(write);
+        } finally {
+          claiming = false;
+        }
+      }
+      if (result !== null || mode === "try") return result;
+      if (attempt >= 4) throw new Error("其他标签正在写入配置，请稍后重试");
+      await new Promise((resolve) => setTimeout(resolve, 20 + Math.random() * 60));
+    }
+  }
+  async function withConfigWriteLock(write, mode = "try") {
+    if (!navigator.locks) return coordinateTabs(write, mode);
+    return navigator.locks.request(`userscript:${SCRIPT_NAME}:config-import`, { ifAvailable: mode === "try" }, (lock) =>
+      lock ? coordinateTabs(write, mode) : null
+    );
+  }
+  var ConfigImportError = class extends Error {
+    verified;
+    total;
+    constructor(verified, total, cause) {
+      super("配置未完整写入或核对失败，已停止后续操作", { cause });
+      this.verified = verified;
+      this.total = total;
+    }
+  };
+  var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  var matches = (actual, expected) =>
+    Object.keys(expected).every((key) => Object.hasOwn(actual, key) && same(actual[key], expected[key]));
+  var sameSnapshot = (actual, expected) =>
+    Object.keys(actual).length === Object.keys(expected).length && matches(actual, expected);
+  var isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+  function readScriptConfig(fallbackKeys = [KEY]) {
+    const keys = typeof _GM_listValues === "function" ? _GM_listValues() : fallbackKeys;
+    return Object.fromEntries(keys.map((key) => [key, _GM_getValue(key)]).filter(([, value]) => value !== void 0));
+  }
+  function prepareConfigImport(text, before) {
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      return;
+    }
+    if (
+      !isObject(data) ||
+      !Object.keys(data).length ||
+      (Object.hasOwn(data, "GM_Panel") && !isObject(data["GM_Panel"]))
+    )
+      return;
+    const incoming = data;
+    const hasPanel = isObject(incoming["GM_Panel"]) && Object.keys(incoming["GM_Panel"]).length > 0;
+    const targets = Object.keys(incoming).filter((key) => key !== "GM_Panel" || hasPanel);
+    if (typeof _GM_listValues !== "function")
+      before = {
+        ...readScriptConfig(targets),
+        ...before,
+      };
+    const canReplace = hasPanel && typeof _GM_listValues === "function" && typeof _GM_deleteValue === "function";
+    return {
+      hasPanel,
+      canReplace,
+      commit(replace, signal, assertActive) {
+        if (signal?.aborted || (replace && !canReplace)) return false;
+        const matchesTargets = (actual, expected) => {
+          if (replace) return sameSnapshot(actual, expected);
+          return targets.every((key) => {
+            if (key !== "GM_Panel") return same(actual[key], expected[key]);
+            const a = actual[key] ?? {};
+            const b = expected[key] ?? {};
+            return (
+              isObject(a) && isObject(b) && Object.keys(incoming["GM_Panel"]).every((field) => same(a[field], b[field]))
+            );
+          });
+        };
+        let current = readScriptConfig(targets);
+        if (!matchesTargets(current, before)) return false;
+        const expected = Object.assign(Object.create(null), current);
+        const changes = targets.filter((key) => {
+          const value = incoming[key];
+          const old = current[key];
+          if (!replace && key === "GM_Panel" && isObject(value)) return !isObject(old) || !matches(old, value);
+          return !same(old, value);
+        });
+        if (replace) changes.push(...Object.keys(current).filter((key) => !Object.hasOwn(incoming, key)));
+        let verified = 0;
+        try {
+          for (const key of changes) {
+            signal?.throwIfAborted();
+            let next = Object.hasOwn(incoming, key) ? incoming[key] : void 0;
+            if (!replace && key === "GM_Panel" && isObject(next))
+              next = {
+                ...current[key],
+                ...next,
+              };
+            assertActive?.();
+            if (next === void 0) {
+              _GM_deleteValue(key);
+              delete expected[key];
+            } else {
+              _GM_setValue(key, next);
+              expected[key] = next;
+            }
+            current = readScriptConfig(targets);
+            if (!same(current[key], next)) throw new Error("配置写入后读回不一致");
+            verified++;
+            if (!matchesTargets(current, expected)) throw new Error("写入期间配置发生变化");
+          }
+          signal?.throwIfAborted();
+        } catch (cause) {
+          throw new ConfigImportError(verified, changes.length, cause);
+        }
+        return true;
+      },
+    };
+  }
   var PanelSizeUtil = {
     followBrowserSize: false,
     get width() {
@@ -20505,7 +20741,95 @@
         }, 500);
       };
       const dbclick_callback = () => {
-        const importConfig = (importEndCallBack) => {
+        let pending;
+        let disposed = false;
+        const importConfig = () => {
+          if (disposed) return;
+          pending?.abort();
+          const owner = new AbortController();
+          pending = owner;
+          const { signal } = owner;
+          const before = refreshPreview();
+          if (!before) return;
+          const importFile = (text) => {
+            if (signal.aborted) return false;
+            const plan = prepareConfigImport(text, before);
+            if (!plan) {
+              qmsg.warning(translateCallback("请导入非空的脚本配置 JSON 对象，规则数组请使用规则导入"));
+              return false;
+            }
+            let submitting = false;
+            const commit = async (replace) => {
+              if (signal.aborted || submitting) return;
+              submitting = true;
+              try {
+                const result = await withConfigWriteLock((assertActive) => plan.commit(replace, signal, assertActive));
+                if (signal.aborted) return;
+                if (result === null) qmsg.warning(translateCallback("其他操作正在写入配置，请核对后重试"));
+                else if (result) qmsg.success(translateCallback("配置导入完毕"));
+                else qmsg.warning(translateCallback("配置已变化，请核对后重新导入"));
+              } catch (error) {
+                log.error("配置写入失败", error);
+                if (error instanceof ConfigImportError)
+                  qmsg.error(
+                    translateCallback("导入未完成，逐项读回通过 {{verified}}/{{total}}，请核对当前配置", {
+                      verified: error.verified,
+                      total: error.total,
+                    })
+                  );
+                else qmsg.error(translateCallback("配置导入失败，请核对当前配置"));
+              } finally {
+                owner.abort();
+                refreshPreview();
+              }
+            };
+            const message = plan.canReplace
+              ? "合并覆盖只更新备份中的设置和存储项。清空后导入会删除备份未包含的设置和存储项。"
+              : plan.hasPanel
+                ? "仅更新备份中包含的设置和存储项。"
+                : "备份不含面板设置，仅覆盖备份中的存储项。现有面板设置将保留。";
+            const decision = __pops__.confirm({
+              title: {
+                text: translateCallback("确认导入配置"),
+                position: "center",
+              },
+              content: {
+                text: translateCallback(message),
+                html: false,
+              },
+              btn: {
+                ok: {
+                  enable: true,
+                  text: translateCallback("合并覆盖"),
+                  callback: () => commit(false),
+                },
+                other: {
+                  enable: plan.canReplace,
+                  text: translateCallback("清空后导入"),
+                  type: "danger",
+                  callback: () => commit(true),
+                },
+                cancel: {
+                  enable: true,
+                  text: translateCallback("取消"),
+                  callback: () => owner.abort(),
+                },
+                close: {
+                  enable: true,
+                  callback: () => owner.abort(),
+                },
+              },
+              width: PanelUISize.info.width,
+              height: "auto",
+            });
+            const closeDecision = () => decision.close();
+            signal.addEventListener("abort", closeDecision, { once: true });
+            decision.emitter.on("pops:before-destory", () => {
+              signal.removeEventListener("abort", closeDecision);
+              owner.abort();
+            });
+            return true;
+          };
           const $alert = __pops__.alert({
             title: {
               text: translateCallback("请选择导入方式"),
@@ -20552,54 +20876,59 @@
           const $local = $alert.$shadowRoot.querySelector(".btn-control[data-mode='local']");
           const $network = $alert.$shadowRoot.querySelector(".btn-control[data-mode='network']");
           const $clipboard = $alert.$shadowRoot.querySelector(".btn-control[data-mode='clipboard']");
-          const updateConfigToStorage = async (data) => {
-            if (confirm(translateCallback("是否清空脚本存储的配置？（如果点击取消按钮，则仅做配置覆盖处理）"))) {
-              if (typeof _GM_listValues === "function") {
-                if (typeof _GM_deleteValue === "function") {
-                  _GM_listValues().forEach((key) => {
-                    _GM_deleteValue(key);
-                  });
-                  qmsg.success(translateCallback("已清空脚本存储的配置"));
-                } else qmsg.error(translateCallback("不支持GM_deleteValue函数，无法执行删除脚本配置"));
-              } else qmsg.error(translateCallback("不支持GM_listValues函数，无法清空脚本存储的配置"));
-            }
-            if (typeof _GM_setValues === "function") _GM_setValues(data);
-            else
-              Object.keys(data).forEach((key) => {
-                _GM_setValue(key, data[key]);
-              });
-            qmsg.success(translateCallback("配置导入完毕"));
-            importEndCallBack?.();
-          };
-          const importFile = (configText) => {
-            return new Promise(async (resolve) => {
-              const data = utils.toJSON(configText);
-              if (Object.keys(data).length === 0) qmsg.warning(translateCallback("解析为空配置，不导入"));
-              else await updateConfigToStorage(data);
-              resolve(true);
-            });
+          let selected = false;
+          const selectSource = () => {
+            if (selected || signal.aborted) return false;
+            selected = true;
+            $alert.close();
+            return true;
           };
           domUtils.on($local, "click", (event) => {
             domUtils.preventEvent(event);
-            $alert.close();
+            if (!selectSource()) return;
             const $input = domUtils.createElement("input", {
               type: "file",
               accept: ".json",
             });
-            domUtils.on($input, ["propertychange", "input"], () => {
+            domUtils.on($input, "change", () => {
               if (!$input.files?.length) return;
-              const uploadFile = $input.files[0];
-              const fileReader = new FileReader();
-              fileReader.onload = () => {
-                importFile(fileReader.result);
+              if (signal.aborted) return;
+              const reader = new FileReader();
+              const stop = () => reader.abort();
+              signal.addEventListener("abort", stop, { once: true });
+              reader.onloadend = () => {
+                signal.removeEventListener("abort", stop);
+                if (signal.aborted) return;
+                if (reader.error) qmsg.error(translateCallback("配置文件读取失败"));
+                else importFile(reader.result);
               };
-              fileReader.readAsText(uploadFile, "UTF-8");
+              reader.readAsText($input.files[0], "UTF-8");
             });
             $input.click();
           });
           domUtils.on($network, "click", (event) => {
             domUtils.preventEvent(event);
-            $alert.close();
+            if (!selectSource()) return;
+            let closed = false;
+            let loading;
+            let request;
+            const release = () => {
+              loading?.close();
+              loading = void 0;
+              request?.abort?.();
+              request = void 0;
+            };
+            const updateControls = () => {
+              $promptInput.readOnly = !!loading;
+              $promptOk.disabled = !!loading || !$promptInput.value.trim();
+            };
+            const cancel = () => {
+              if (closed) return;
+              closed = true;
+              signal.removeEventListener("abort", closePrompt);
+              owner.abort();
+              release();
+            };
             const $prompt = __pops__.prompt({
               title: {
                 text: translateCallback("网络导入"),
@@ -20614,27 +20943,42 @@
                 close: {
                   enable: true,
                   callback(details) {
+                    cancel();
                     details.close();
                   },
                 },
                 ok: {
                   text: translateCallback("导入"),
                   callback: async (details) => {
-                    const url = details.text;
-                    if (utils.isNull(url)) {
-                      qmsg.error(translateCallback("请填入完整的url"));
-                      return;
+                    if (closed || loading) return;
+                    const url = details.text.trim();
+                    if (!url) return;
+                    loading = qmsg.loading(translateCallback("正在获取配置..."));
+                    updateControls();
+                    try {
+                      request = httpx.get(url, { allowInterceptConfig: false });
+                      const response = await request;
+                      if (signal.aborted) return;
+                      if (!response.status) {
+                        qmsg.error(translateCallback("获取配置失败"));
+                        return;
+                      }
+                      request = void 0;
+                      if (importFile(response.data.responseText)) {
+                        closed = true;
+                        signal.removeEventListener("abort", closePrompt);
+                        details.close();
+                      }
+                    } catch (error) {
+                      if (!signal.aborted) {
+                        log.error("配置导入失败", error);
+                        qmsg.error(translateCallback("配置导入失败"));
+                      }
+                    } finally {
+                      request = void 0;
+                      release();
+                      if (!closed) updateControls();
                     }
-                    const $loading = qmsg.loading(translateCallback("正在获取配置..."));
-                    const response = await httpx.get(url, { allowInterceptConfig: false });
-                    $loading.close();
-                    if (!response.status) {
-                      log.error(response);
-                      qmsg.error(translateCallback("获取配置失败"), { consoleLogContent: true });
-                      return;
-                    }
-                    if (!(await importFile(response.data.responseText))) return;
-                    details.close();
                   },
                 },
                 cancel: { enable: false },
@@ -20651,26 +20995,29 @@
             });
             const $promptInput = $prompt.$shadowRoot.querySelector("input");
             const $promptOk = $prompt.$shadowRoot.querySelector(".pops-prompt-btn-ok");
-            domUtils.on($promptInput, ["input", "propertychange"], () => {
-              if (domUtils.val($promptInput) === "") domUtils.attr($promptOk, "disabled", "true");
-              else domUtils.removeAttr($promptOk, "disabled");
-            });
+            const closePrompt = () => {
+              cancel();
+              $prompt.close();
+            };
+            signal.addEventListener("abort", closePrompt, { once: true });
+            $prompt.emitter.on("pops:before-destory", cancel);
+            domUtils.on($promptInput, ["input", "propertychange"], updateControls);
             domUtils.onKeyboard($promptInput, "keydown", (keyName, keyValue, otherCodeList) => {
-              if (keyName === "Enter" && otherCodeList.length === 0) {
-                if (domUtils.val($promptInput) !== "") domUtils.emit($promptOk, "click");
-              }
+              if (keyName === "Enter" && !otherCodeList.length && !$promptOk.disabled)
+                domUtils.emit($promptOk, "click");
             });
-            domUtils.emit($promptInput, "input");
+            updateControls();
           });
           domUtils.on($clipboard, "click", async (event) => {
             domUtils.preventEvent(event);
-            $alert.close();
-            let clipboardText = await CommonUtil.getClipboardText();
+            if (!selectSource()) return;
+            const clipboardText = await CommonUtil.getClipboardText();
+            if (signal.aborted) return;
             if (clipboardText.trim() === "") {
               qmsg.warning(translateCallback("获取到的剪贴板内容为空"));
               return;
             }
-            if (!(await importFile(clipboardText))) return;
+            importFile(clipboardText);
           });
         };
         const exportConfig = (
@@ -20738,36 +21085,35 @@
             } else qmsg.error(translateCallback("复制失败"));
           });
         };
-        const $textarea = __pops__
-          .confirm({
-            title: {
-              text: translateCallback("配置"),
-              position: "center",
-            },
-            content: {
-              text: `<textarea name="config-value" id="config" readonly></textarea>`,
-              html: true,
-            },
-            btn: {
-              ok: {
-                enable: true,
-                type: "primary",
-                text: translateCallback("导入"),
-                callback() {
-                  importConfig();
-                },
-              },
-              cancel: {
-                enable: true,
-                text: translateCallback("导出"),
-                callback() {
-                  exportConfig(void 0, configDataStr);
-                },
+        const $dialog = __pops__.confirm({
+          title: {
+            text: translateCallback("配置"),
+            position: "center",
+          },
+          content: {
+            text: `<textarea name="config-value" id="config" readonly></textarea>`,
+            html: true,
+          },
+          btn: {
+            ok: {
+              enable: true,
+              type: "primary",
+              text: translateCallback("导入"),
+              callback() {
+                importConfig();
               },
             },
-            width: PanelSizeUtil.width < 450 ? "90vw" : "450px",
-            height: "auto",
-            style: `
+            cancel: {
+              enable: true,
+              text: translateCallback("导出"),
+              callback() {
+                if (refreshPreview()) exportConfig(void 0, $textarea.value);
+              },
+            },
+          },
+          width: PanelSizeUtil.width < 450 ? "90vw" : "450px",
+          height: "auto",
+          style: `
           .pops{
             max-height: 90dvh;
           }
@@ -20802,21 +21148,35 @@
             --textarea-bd-color: #c0c4cc;
           }
         `,
-          })
-          .$shadowRoot.querySelector("textarea");
-        const configData = {};
-        if (typeof _GM_listValues === "function")
-          _GM_listValues().forEach((key) => {
-            const value = _GM_getValue(key);
-            Reflect.set(configData, key, value);
-          });
-        else {
+        });
+        const $textarea = $dialog.$shadowRoot.querySelector("textarea");
+        const listeners = new Map();
+        const refreshPreview = () => {
+          if (disposed) return;
+          let config;
+          try {
+            config = readScriptConfig();
+          } catch (error) {
+            $textarea.value = "";
+            log.error("配置读取失败", error);
+            qmsg.error(translateCallback("配置读取失败，请重新核对"));
+            return;
+          }
+          for (const key of [KEY, ...extraConfigKeys, ...Object.keys(config)])
+            if (!listeners.has(key) && typeof _GM_addValueChangeListener === "function")
+              listeners.set(key, _GM_addValueChangeListener(key, refreshPreview));
+          $textarea.value = JSON.stringify(config, null, 2);
+          return config;
+        };
+        $dialog.emitter.on("pops:before-destory", () => {
+          disposed = true;
+          pending?.abort();
+          for (const id of listeners.values()) _GM_removeValueChangeListener(id);
+          listeners.clear();
+        });
+        if (typeof _GM_listValues !== "function")
           qmsg.warning(translateCallback("不支持函数GM_listValues，仅导出菜单配置"));
-          const panelLocalValue = _GM_getValue(KEY);
-          Reflect.set(configData, KEY, panelLocalValue);
-        }
-        const configDataStr = CommonUtil.toStr(configData);
-        $textarea.value = configDataStr;
+        refreshPreview();
       };
       const click_callback = () => {
         const script = _GM_info?.script;
@@ -20985,11 +21345,14 @@
       return flag;
     }
   };
+  var sameValue = (a, b) =>
+    Object.is(a, b) || (typeof a === "object" && typeof b === "object" && JSON.stringify(a) === JSON.stringify(b));
   var StorageUtils = class {
     storageKey;
     listenerData;
     cacheData;
-    callbacks = [];
+    listenerId;
+    onRefresh;
     constructor(key) {
       if (typeof key === "string") {
         const trimKey = key.trim();
@@ -20998,7 +21361,6 @@
       } else throw new TypeError("key must be a string");
       this.listenerData = new utils$1.Dictionary();
       this.getLocalValue = this.getLocalValue.bind(this);
-      this.setLocalValue = this.setLocalValue.bind(this);
       this.destory = this.destory.bind(this);
       this.set = this.set.bind(this);
       this.get = this.get.bind(this);
@@ -21019,42 +21381,46 @@
       this.destory();
     }
     destory() {
-      this.cacheData = null;
-      for (let index = this.callbacks.length - 1; index >= 0; index--) {
-        (0, this.callbacks[index])();
-        this.callbacks.splice(index, 1);
-      }
+      this.cacheData = void 0;
+      if (this.listenerId != null) _GM_removeValueChangeListener(this.listenerId);
+      this.listenerId = void 0;
+    }
+    readStorage() {
+      return _GM_getValue(this.storageKey) ?? {};
     }
     getLocalValue() {
-      if (this.cacheData == null) {
-        let localValue = _GM_getValue(this.storageKey);
-        if (localValue == null) {
-          localValue = {};
-          this.setLocalValue(localValue);
-        }
-        this.destory();
-        this.cacheData = localValue;
-        const listenerId = _GM_addValueChangeListener(this.storageKey, (name, oldValue, newValue) => {
-          this.cacheData = null;
-          this.cacheData = newValue;
-        });
-        this.callbacks.push(() => {
-          _GM_removeValueChangeListener(listenerId);
-        });
-        return localValue;
-      } else return this.cacheData;
+      if (!this.cacheData) {
+        this.cacheData = this.readStorage();
+        this.listenerId = _GM_addValueChangeListener(this.storageKey, () => this.refresh());
+      }
+      return this.cacheData;
     }
-    setLocalValue(value) {
-      this.cacheData = null;
-      this.cacheData = value;
+    refresh() {
+      const previous = this.cacheData;
+      if (!previous) return;
+      const current = this.readStorage();
+      this.cacheData = current;
+      this.onRefresh?.();
+      for (const key of this.listenerData.keys()) {
+        const before = previous[key];
+        const after = current[key];
+        if (!sameValue(before, after) && sameValue(this.cacheData?.[key], after))
+          this.emitValueChangeListener(key, after, before);
+      }
+    }
+    setLocalValue(value, assertActive) {
+      assertActive?.();
       _GM_setValue(this.storageKey, value);
+      this.refresh();
     }
-    set(key, value) {
-      const oldValue = this.get(key);
-      const localValue = this.getLocalValue();
-      Reflect.set(localValue, key, value);
-      this.setLocalValue(localValue);
-      this.emitValueChangeListener(key, value, oldValue);
+    set(key, value, assertActive) {
+      this.setLocalValue(
+        {
+          ...this.readStorage(),
+          [key]: value,
+        },
+        assertActive
+      );
     }
     get(key, defaultValue) {
       const localValue = this.getLocalValue();
@@ -21063,12 +21429,10 @@
     getAll() {
       return this.getLocalValue();
     }
-    delete(key) {
-      const oldValue = this.get(key);
-      const localValue = this.getLocalValue();
-      Reflect.deleteProperty(localValue, key);
-      this.setLocalValue(localValue);
-      this.emitValueChangeListener(key, void 0, oldValue);
+    delete(key, assertActive) {
+      const next = { ...this.readStorage() };
+      delete next[key];
+      this.setLocalValue(next, assertActive);
     }
     has(key) {
       const localValue = this.getLocalValue();
@@ -21083,10 +21447,11 @@
       return Reflect.ownKeys(localValue).map((key) => Reflect.get(localValue, key));
     }
     clear() {
-      this.destory();
       _GM_deleteValue(this.storageKey);
+      this.refresh();
     }
     addValueChangeListener(key, callback) {
+      this.getLocalValue();
       const listenerId = Math.random();
       const listenerData = this.listenerData.get(key) || [];
       listenerData.push({
@@ -21111,31 +21476,65 @@
             flag = true;
           }
         }
-        this.listenerData.set(key, listenerData);
+        if (listenerData.length) this.listenerData.set(key, listenerData);
+        else this.listenerData.delete(key);
       }
       return flag;
     }
-    async emitValueChangeListener(...args) {
-      const [key, newValue, oldValue] = args;
-      if (!this.listenerData.has(key)) return;
-      const listenerData = this.listenerData.get(key);
-      for (let index = 0; index < listenerData.length; index++) {
-        const data = listenerData[index];
-        if (typeof data.callback === "function") {
-          let __newValue;
-          let __oldValue;
-          if (args.length === 1) {
-          } else if (args.length === 2) __newValue = newValue;
-          else if (args.length === 3) {
-            __newValue = newValue;
-            __oldValue = oldValue;
-          }
-          await data.callback(key, __newValue, __oldValue);
-        }
-      }
+    async emitValueChangeListener(key, newValue, oldValue) {
+      const listeners = this.listenerData.get(key) ?? [];
+      const current = this.cacheData?.[key];
+      await Promise.all(
+        [...listeners].map(async (listener) => {
+          if (sameValue(this.cacheData?.[key], current) && listeners.includes(listener))
+            await listener.callback(key, newValue, oldValue);
+        })
+      );
     }
   };
   var PopsPanelStorageApi = new StorageUtils(KEY);
+  var pending = new Map();
+  var isPanelWritePending = (key) => pending.has(key);
+  var readPanel = () => _GM_getValue("GM_Panel") ?? {};
+  async function writePanelValue(key, change) {
+    const ticket = Symbol();
+    if ("value" in change) pending.set(key, ticket);
+    try {
+      const before = "value" in change ? readPanel()[key] : void 0;
+      return (
+        (await withConfigWriteLock((assertActive) => {
+          const fields = readPanel();
+          const current = fields[key];
+          const next = "update" in change ? change.update(current, fields) : change.value;
+          if ("update" in change && next === void 0) return false;
+          if ("value" in change) {
+            if (pending.get(key) !== ticket) return false;
+            if (
+              JSON.stringify(current) !== JSON.stringify(before) &&
+              JSON.stringify(current) !== JSON.stringify(next)
+            ) {
+              qmsg.warning("设置已变化，未覆盖，请重新打开面板核对");
+              return false;
+            }
+          }
+          if (JSON.stringify(current) === JSON.stringify(next)) return true;
+          if (next === void 0) PopsPanelStorageApi.delete(key, assertActive);
+          else PopsPanelStorageApi.set(key, next, assertActive);
+          if (JSON.stringify(readPanel()[key]) !== JSON.stringify(next)) throw new Error("设置写入后读回不一致");
+          return true;
+        }, "wait")) === true
+      );
+    } catch (error) {
+      log.error("设置写入失败", error);
+      qmsg.error("设置保存失败，请重新打开面板核对");
+      return false;
+    } finally {
+      if (pending.get(key) === ticket) {
+        pending.delete(key);
+        PopsPanelStorageApi.onRefresh?.();
+      }
+    }
+  }
   var Panel = {
     $data: {
       __contentConfigInitDefaultValue: null,
@@ -21248,7 +21647,11 @@
       return this.$data.contentConfigInitDefaultValue.get(key);
     },
     setValue(key, value) {
-      PopsPanelStorageApi.set(key, value);
+      return writePanelValue(key, { value });
+    },
+    toggleValue(key, enabled = true, fallback) {
+      const initial = this.getDefaultValue(key) ?? fallback;
+      return writePanelValue(key, { update: (current) => ((current ?? initial) === enabled ? false : enabled) });
     },
     getValue(key, defaultValue) {
       const localValue = PopsPanelStorageApi.get(key);
@@ -21259,7 +21662,7 @@
       return localValue;
     },
     deleteValue(key) {
-      PopsPanelStorageApi.delete(key);
+      return writePanelValue(key, { value: void 0 });
     },
     hasKey(key) {
       return PopsPanelStorageApi.has(key);
@@ -21555,10 +21958,14 @@
     },
     addUrlChangeWithExecMenuOnceListener(key, callback) {
       key = this.transformKey(key);
-      this.$data.urlChangeReloadMenuExecOnce.set(key, callback);
+      const listeners = this.$data.urlChangeReloadMenuExecOnce;
+      const listener = (config) => {
+        if (listeners.get(key) === listener) return callback(config);
+      };
+      listeners.set(key, listener);
       return {
         off: () => {
-          return this.removeUrlChangeWithExecMenuOnceListener(key);
+          if (listeners.get(key) === listener) this.removeUrlChangeWithExecMenuOnceListener(key);
         },
       };
     },
@@ -21576,63 +21983,25 @@
       const signal = config?.signal;
       if (signal?.aborted) return;
       const timeoutMs = config?.callbackTimeoutMs ?? 1e3;
-      const runCallback = async (callback) => {
-        const callbackController = new AbortController();
-        let timerId;
-        let onOuterAbort;
-        if (signal) {
-          if (signal.aborted) {
-            callbackController.abort(signal.reason);
-            return;
+      const runCallback = (callback) =>
+        runRouteCallback(
+          signal,
+          timeoutMs,
+          (signal) =>
+            callback(
+              config
+                ? {
+                    ...config,
+                    signal,
+                  }
+                : void 0
+            ),
+          () => {
+            const error = new Error(`[Panel] urlChange callback timed out after ${timeoutMs}ms`);
+            log.warn(error.message);
+            return error;
           }
-          onOuterAbort = () => {
-            if (!callbackController.signal.aborted) callbackController.abort(signal.reason);
-          };
-          signal.addEventListener("abort", onOuterAbort, { once: true });
-        }
-        const callbackConfig = config
-          ? {
-              ...config,
-              signal: callbackController.signal,
-            }
-          : void 0;
-        try {
-          const racers = [
-            Promise.resolve()
-              .then(() => {
-                if (callbackController.signal.aborted) return;
-                return callback(callbackConfig);
-              })
-              .catch((error) => {
-                log.error("[Panel] urlChange callback failed", error);
-              }),
-          ];
-          if (Number.isFinite(timeoutMs) && timeoutMs > 0)
-            racers.push(
-              new Promise((resolve) => {
-                timerId = setTimeout(() => {
-                  log.warn(`[Panel] urlChange callback timed out after ${timeoutMs}ms`);
-                  if (!callbackController.signal.aborted)
-                    callbackController.abort(new Error(`[Panel] urlChange callback timed out after ${timeoutMs}ms`));
-                  resolve();
-                }, timeoutMs);
-              })
-            );
-          racers.push(
-            new Promise((resolve) => {
-              if (callbackController.signal.aborted) {
-                resolve();
-                return;
-              }
-              callbackController.signal.addEventListener("abort", () => resolve(), { once: true });
-            })
-          );
-          await Promise.race(racers);
-        } finally {
-          if (timerId !== void 0) clearTimeout(timerId);
-          if (signal && onOuterAbort) signal.removeEventListener("abort", onOuterAbort);
-        }
-      };
+        ).catch((error) => log.error("[Panel] urlChange callback failed", error));
       await Promise.allSettled(callbacks.map((callback) => runCallback(callback)));
     },
     showPanel(
@@ -21693,6 +22062,23 @@
       }
       `,
         ...this.$data.panelConfig,
+      });
+      const controlListeners = [...extraConfigKeys].map((key) =>
+        _GM_addValueChangeListener(key, () => refreshConfigControls($panel.$shadowRoot, key))
+      );
+      let queued = false;
+      const refreshSwitches = () => {
+        if (queued) return;
+        queued = true;
+        queueMicrotask(() => {
+          queued = false;
+          if (PopsPanelStorageApi.onRefresh === refreshSwitches) refreshConfigControls($panel.$shadowRoot, KEY);
+        });
+      };
+      PopsPanelStorageApi.onRefresh = refreshSwitches;
+      $panel.emitter.on("pops:before-destory", () => {
+        if (PopsPanelStorageApi.onRefresh === refreshSwitches) PopsPanelStorageApi.onRefresh = void 0;
+        for (const id of controlListeners) _GM_removeValueChangeListener(id);
       });
       this.$data.$panel = $panel;
       this.$data.panelContent = content;
@@ -22104,7 +22490,7 @@
       let isInit = false;
       let __value = defaultValue;
       const listenerId = this.addValueChangeListener(key, (_, newValue) => {
-        __value = newValue;
+        __value = newValue ?? Panel.getValue(key, defaultValue);
       });
       return {
         get value() {
@@ -22266,6 +22652,123 @@
   }
   new utils.DocumentCookieHandler();
   var _SCRIPT_NAME_ = SCRIPT_NAME || "抖音优化";
+  function isThenable(value) {
+    return (
+      value != null &&
+      (typeof value === "object" || typeof value === "function") &&
+      typeof Reflect.get(value, "then") === "function"
+    );
+  }
+  var fetchReads = new WeakMap();
+  function readFetch(response, upstream, run) {
+    const text = "text" in response;
+    const json = "json" in response;
+    let read = fetchReads.get(response);
+    if (!read) {
+      const view = { ...response };
+      read = {
+        view,
+        upstream,
+      };
+      fetchReads.set(response, read);
+      const result = run(view);
+      if (isThenable(result)) read.pending = result;
+    }
+    if (text) read.nativeText = response.text;
+    if (!read.pending) return publishFetch(response, text, json);
+    if (text) Reflect.deleteProperty(response, "text");
+    if (json) Reflect.deleteProperty(response, "json");
+    return read.pending.then(resumeFetch.bind(null, new WeakRef(response), text, json));
+  }
+  function resumeFetch(target, text, json) {
+    const response = target.deref();
+    if (response) publishFetch(response, text, json);
+  }
+  function publishFetch(response, text, json) {
+    const read = fetchReads.get(response);
+    read.pending = void 0;
+    const { view, upstream, nativeText } = read;
+    if (upstream && typeof view.text !== "string") view.text = JSON.stringify(view.json);
+    if (text) response.text = view.text ?? nativeText;
+    if (json) response.json = Object.hasOwn(view, "json") ? view.json : JSON.parse(view.text);
+  }
+  var stages = new WeakMap();
+  function awemeResponseStages(request) {
+    const existing = stages.get(request);
+    if (existing) return existing;
+    const chain = {};
+    const previous = request.response;
+    const replace = async (response) => {
+      try {
+        await chain.replace(response);
+      } finally {
+        await previous?.(response);
+      }
+    };
+    request.response = (response) => {
+      const upstream = chain.replace ? replace : previous;
+      const run = (view) => (chain.filter ? chain.filter(view, upstream) : upstream?.(view));
+      return request.type === "fetch" && ("text" in response || "json" in response)
+        ? readFetch(response, !!upstream, run)
+        : run(response);
+    };
+    stages.set(request, chain);
+    return chain;
+  }
+  function awemeBody(response) {
+    if (typeof response.text === "string") {
+      const write = (text) => {
+        response.text = text;
+      };
+      return {
+        value: response.text,
+        write,
+        replace: (_data, text) => write(text),
+      };
+    }
+    if (Object.hasOwn(response, "json"))
+      return {
+        value: response.json,
+        write: (text) => {
+          response.text = text;
+        },
+        replace: (data) => {
+          response.json = data;
+        },
+      };
+    if (typeof response.responseText === "string" || typeof response.response === "string") {
+      const write = (text) => {
+        if (typeof response.responseText === "string") response.responseText = text;
+        if (typeof response.response === "string") response.response = text;
+      };
+      return {
+        value: typeof response.responseText === "string" ? response.responseText : response.response,
+        write,
+        replace: (_data, text) => write(text),
+      };
+    }
+    if (Object.prototype.toString.call(response.response) === "[object Object]")
+      return {
+        value: response.response,
+        replace: (data) => Reflect.set(response, "response", data),
+      };
+  }
+  function waitForRequest(request, signal) {
+    let cancel;
+    return new Promise((resolve, reject) => {
+      cancel = () => {
+        resolve(void 0);
+        try {
+          request.abort?.();
+        } catch (error) {
+          log.error("取消网络请求失败", error);
+        }
+      };
+      request.then(resolve, reject);
+      if (signal.aborted) cancel();
+      else signal.addEventListener("abort", cancel, { once: true });
+    }).finally(() => signal.removeEventListener("abort", cancel));
+  }
   var ApiConfig = {
     BASE_URL: "https://www.douyin.com/",
     getCommonData() {
@@ -22511,6 +23014,49 @@
     DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key,
     DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
   ];
+  var MountResources = class {
+    report;
+    controller = new AbortController();
+    cleanups = [];
+    constructor(report) {
+      this.report = report;
+    }
+    get signal() {
+      return this.controller.signal;
+    }
+    add(cleanup) {
+      if (this.signal.aborted) this.run(cleanup);
+      else this.cleanups.push(cleanup);
+    }
+    adopt(result, onRejected) {
+      if (result && typeof result === "object" && "then" in result && typeof result.then === "function")
+        Promise.resolve(result).then((resources) => this.accept(resources), onRejected);
+      else this.accept(result);
+    }
+    accept(result) {
+      if (Array.isArray(result)) {
+        if (this.signal.aborted) for (let i = result.length - 1; i >= 0; i--) this.accept(result[i]);
+        else for (const resource of result) this.accept(resource);
+      } else if (typeof result === "function") this.add(result);
+      else if (result && typeof result.remove === "function") this.add(() => result.remove());
+    }
+    run(cleanup) {
+      try {
+        cleanup();
+      } catch (error) {
+        this.report("cleanup", error);
+      }
+    }
+    release() {
+      if (this.signal.aborted) return;
+      try {
+        this.controller.abort();
+      } catch (error) {
+        this.report("abort", error);
+      }
+      while (this.cleanups.length) this.run(this.cleanups.pop());
+    }
+  };
   var SLOW_THRESHOLD_MS = 16;
   var MAX_RECENT_SLOW_CALLS = 30;
   var MAX_LONG_TASKS = 30;
@@ -22674,9 +23220,6 @@
     maxMs: roundMs(entry.maxMs),
     lastMs: roundMs(entry.lastMs),
   });
-  var isThenable$3 = (value) => {
-    return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
-  };
   var pushPerfEvent = (kind, key, meta, durationMs, timestamp) => {
     if (level !== "trace") return;
     pushRecentEvent({
@@ -22940,7 +23483,7 @@
       const startedAt = performance.now();
       try {
         const result = fn();
-        if (isThenable$3(result))
+        if (isThenable(result))
           return result.then(
             (value) => {
               this.record(key, performance.now() - startedAt, meta);
@@ -23347,34 +23890,6 @@
       return String(value);
     }
   };
-  var isThenable$2 = (value) => {
-    return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
-  };
-  var toCleanupList = (result) => {
-    const cleanups = [];
-    const append = (value) => {
-      if (value == null) return;
-      if (typeof value === "function") {
-        cleanups.push(value);
-        return;
-      }
-      if (typeof Element !== "undefined" && value instanceof Element) {
-        cleanups.push(() => {
-          value.remove();
-        });
-        return;
-      }
-      if (typeof value === "object" && "remove" in value && typeof value.remove === "function") {
-        cleanups.push(() => {
-          value.remove();
-        });
-        return;
-      }
-      if (Array.isArray(value)) for (let index = 0; index < value.length; index++) append(value[index]);
-    };
-    append(result);
-    return cleanups;
-  };
   var createDefaultPanelSettingsAdapter = () => {
     return {
       getValue(key, defaultValue) {
@@ -23431,76 +23946,32 @@
     const autoStart = options.autoStart ?? true;
     const customWaitDomReady = options.waitDomReady;
     const entries = new Map();
-    const keySubscribers = new Map();
-    const keyListenerIds = new Map();
+    const subscriptions = new Map();
+    const dirtyIds = new Set();
     let nextSeq = 0;
     let started = false;
     let batchDepth = 0;
-    let reconcilingDepth = 0;
-    let activeRouteOverride = null;
-    let deferredRouteOverride = null;
+    let reconciling = false;
+    let routeWork;
     let currentBeforeUrl = null;
-    const flushDeferredRouteOverride = () => {
-      if (batchDepth === 0 && reconcilingDepth === 0 && deferredRouteOverride != null) {
-        activeRouteOverride = deferredRouteOverride.previous;
-        deferredRouteOverride = null;
-      }
-    };
-    const dirtyIds = new Set();
-    const getCurrentRoute = () => {
-      if (activeRouteOverride) return activeRouteOverride;
-      if (options.getRouteSnapshot) return options.getRouteSnapshot();
-      return DouYinRouter.getSnapshot();
-    };
-    const runCleanups = (entry, cleanups) => {
-      for (let index = cleanups.length - 1; index >= 0; index--)
-        try {
-          cleanups[index]();
-        } catch (error) {
-          entry.lastError = error;
-          log.error(`[FeatureRuntime:${runtimeName}] cleanup failed`, {
-            id: entry.id,
-            scope: entry.definition.scope,
-            error,
-          });
-        }
-    };
+    const getCurrentRoute = () =>
+      routeWork?.phase === "commit" ? routeWork.route : (options.getRouteSnapshot?.() ?? DouYinRouter.getSnapshot());
     const unmountEntry = (entry) => {
-      if (!entry.active && !entry.waitingDomReady && entry.cleanups.length === 0 && !entry.abortController) return;
-      const wasActive = entry.active;
-      entry.active = false;
-      entry.waitingDomReady = false;
-      entry.stateKey = null;
+      const instance = entry.instance;
+      if (!instance) return;
+      entry.instance = null;
       entry.generation++;
-      if (wasActive) entry.unmountCount++;
-      const pendingCleanups = entry.cleanups;
-      entry.cleanups = [];
-      entry.routeChangeListeners.clear();
-      const controller = entry.abortController;
-      entry.abortController = null;
-      if (controller && !controller.signal.aborted)
-        try {
-          controller.abort();
-        } catch (error) {
-          entry.lastError = error;
-          log.error(`[FeatureRuntime:${runtimeName}] abort failed`, {
-            id: entry.id,
-            scope: entry.definition.scope,
-            error,
-          });
+      entry.unmountCount++;
+      instance.listeners.clear();
+      DouYinPerformance.measure(
+        `douyin.feature.unmount.${entry.definition.scope}`,
+        () => instance.resources.release(),
+        {
+          id: entry.id,
+          scope: entry.definition.scope,
+          cleanupCount: instance.resources.cleanups.length,
         }
-      if (pendingCleanups.length > 0)
-        DouYinPerformance.measure(
-          `douyin.feature.unmount.${entry.definition.scope}`,
-          () => {
-            runCleanups(entry, pendingCleanups);
-          },
-          {
-            id: entry.id,
-            scope: entry.definition.scope,
-            cleanupCount: pendingCleanups.length,
-          }
-        );
+      );
     };
     const evaluateDesiredStateKey = (entry, route, beforeUrl) => {
       try {
@@ -23522,246 +23993,91 @@
         return null;
       }
     };
-    const mountEntry = (entry, desiredStateKey, route, beforeUrl) => {
-      const controller = new AbortController();
-      const currentGeneration = ++entry.generation;
-      entry.active = true;
-      entry.waitingDomReady = false;
-      entry.stateKey = desiredStateKey;
-      entry.abortController = controller;
-      entry.cleanups = [];
+    const mountEntry = (entry, stateKey, route, beforeUrl) => {
+      const { id, definition } = entry;
+      const { scope } = definition;
+      const generation = ++entry.generation;
+      const resources = new MountResources((phase, error) => {
+        if (!entry.instance || entry.instance.resources === resources) entry.lastError = error;
+        log.error(`[FeatureRuntime:${runtimeName}] ${phase} failed`, {
+          id,
+          scope,
+          error,
+        });
+      });
+      const instance = {
+        resources,
+        listeners: new Set(),
+        stateKey,
+        waitingDomReady: Boolean(definition.waitDomReady),
+      };
+      entry.instance = instance;
       entry.lastError = void 0;
       entry.mountCount++;
+      const fail = (error) => {
+        if (entry.instance === instance) {
+          entry.lastError = error;
+          unmountEntry(entry);
+        }
+        log.error(`[FeatureRuntime:${runtimeName}] mount failed`, {
+          id,
+          scope,
+          error,
+        });
+      };
       const executeMount = () => {
-        if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) return;
-        entry.waitingDomReady = false;
+        if (entry.instance !== instance) return;
+        instance.waitingDomReady = false;
         const context = {
-          id: entry.id,
-          scope: entry.definition.scope,
+          id,
+          scope,
           route,
           beforeUrl,
-          generation: currentGeneration,
-          signal: controller.signal,
+          generation,
+          signal: resources.signal,
           settings: settingsSnapshot,
-          getRoute() {
-            return getCurrentRoute();
-          },
+          getRoute: getCurrentRoute,
           onRouteChange(callback) {
-            if (typeof callback !== "function") return () => {};
-            if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) return () => {};
-            entry.routeChangeListeners.add(callback);
-            let removed = false;
-            const unsubscribe = () => {
-              if (removed) return;
-              removed = true;
-              entry.routeChangeListeners.delete(callback);
+            if (typeof callback !== "function" || resources.signal.aborted) return () => {};
+            instance.listeners.add(callback);
+            return () => {
+              instance.listeners.delete(callback);
             };
-            entry.cleanups.push(unsubscribe);
-            return unsubscribe;
           },
           onCleanup(fn) {
-            if (typeof fn !== "function") return;
-            if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
-              runCleanups(entry, [fn]);
-              return;
-            }
-            entry.cleanups.push(fn);
+            if (typeof fn === "function") resources.add(fn);
           },
         };
         try {
-          const rawResult = DouYinPerformance.measure(
-            `douyin.feature.mount.${entry.definition.scope}`,
-            () => entry.definition.mount(context),
+          const result = DouYinPerformance.measure(
+            `douyin.feature.mount.${scope}`,
+            () => definition.mount(context),
             () => ({
-              id: entry.id,
-              scope: entry.definition.scope,
-              activeCleanupCount: entry.cleanups.length,
+              id,
+              scope,
+              activeCleanupCount: resources.cleanups.length,
             })
           );
-          if (isThenable$2(rawResult))
-            Promise.resolve(rawResult).then(
-              (resolvedResult) => {
-                const resolvedCleanups = toCleanupList(resolvedResult);
-                if (!resolvedCleanups.length) return;
-                if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
-                  runCleanups(entry, resolvedCleanups);
-                  return;
-                }
-                entry.cleanups.push(...resolvedCleanups);
-              },
-              (error) => {
-                if (entry.generation === currentGeneration) {
-                  entry.lastError = error;
-                  const registeredCleanups = entry.cleanups;
-                  entry.cleanups = [];
-                  entry.active = false;
-                  entry.waitingDomReady = false;
-                  entry.stateKey = null;
-                  entry.abortController = null;
-                  if (!controller.signal.aborted) controller.abort();
-                  if (registeredCleanups.length > 0) runCleanups(entry, registeredCleanups);
-                }
-                log.error(`[FeatureRuntime:${runtimeName}] async mount failed`, {
-                  id: entry.id,
-                  scope: entry.definition.scope,
-                  error,
-                });
-              }
-            );
-          else {
-            const syncCleanups = toCleanupList(rawResult);
-            if (!syncCleanups.length) return;
-            if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted)
-              runCleanups(entry, syncCleanups);
-            else entry.cleanups.push(...syncCleanups);
-          }
+          resources.adopt(result, fail);
         } catch (error) {
-          entry.lastError = error;
-          const registeredCleanups = entry.cleanups;
-          entry.cleanups = [];
-          entry.active = false;
-          entry.waitingDomReady = false;
-          entry.stateKey = null;
-          entry.abortController = null;
-          if (!controller.signal.aborted) controller.abort();
-          if (registeredCleanups.length > 0) runCleanups(entry, registeredCleanups);
-          log.error(`[FeatureRuntime:${runtimeName}] mount failed`, {
-            id: entry.id,
-            scope: entry.definition.scope,
-            error,
-          });
+          fail(error);
         }
       };
-      if (!entry.definition.waitDomReady) {
+      if (!instance.waitingDomReady) {
         executeMount();
         return;
       }
-      if (customWaitDomReady) {
-        let ranSync = false;
-        entry.waitingDomReady = true;
-        const cancelWait = customWaitDomReady(controller.signal, () => {
-          ranSync = true;
-          executeMount();
-        });
-        if (
-          typeof cancelWait === "function" &&
-          !ranSync &&
-          entry.waitingDomReady &&
-          entry.generation === currentGeneration
-        )
-          entry.cleanups.push(cancelWait);
-        return;
-      }
-      if (typeof document === "undefined" || document.readyState !== "loading") {
-        executeMount();
-        return;
-      }
-      entry.waitingDomReady = true;
-      const cancelReady = onDomReady(executeMount, controller.signal);
-      if (entry.waitingDomReady && entry.generation === currentGeneration) entry.cleanups.push(cancelReady);
-    };
-    const reconcileEntrySet = (targetEntries, route, beforeUrl) => {
-      if (targetEntries.length === 0) return;
-      const sortedAsc = [...targetEntries].sort(compareEntriesAsc);
-      const desiredMap = new Map();
-      for (let index = 0; index < sortedAsc.length; index++) {
-        const entry = sortedAsc[index];
-        desiredMap.set(entry, evaluateDesiredStateKey(entry, route, beforeUrl));
-      }
-      for (let index = sortedAsc.length - 1; index >= 0; index--) {
-        const entry = sortedAsc[index];
-        const desired = desiredMap.get(entry) ?? null;
-        if (entry.active && (desired === null || desired !== entry.stateKey)) unmountEntry(entry);
-      }
-      for (let index = 0; index < sortedAsc.length; index++) {
-        const entry = sortedAsc[index];
-        if (entries.get(entry.id) !== entry) continue;
-        const desired = desiredMap.get(entry) ?? null;
-        if (desired !== null && (!entry.active || entry.stateKey !== desired))
-          mountEntry(entry, desired, route, beforeUrl);
-      }
-    };
-    const drainDirtyQueue = () => {
-      if (batchDepth > 0 || !started) return;
-      if (reconcilingDepth > 0) return;
-      reconcilingDepth++;
+      const ready = () => {
+        if (instance.waitingDomReady) executeMount();
+      };
       try {
-        let guard = 0;
-        while (dirtyIds.size > 0) {
-          if (++guard > 32) {
-            log.error(`[FeatureRuntime:${runtimeName}] reconciliation loop limit exceeded`, {
-              pendingIds: Array.from(dirtyIds),
-            });
-            dirtyIds.clear();
-            break;
-          }
-          const batchIds = Array.from(dirtyIds);
-          dirtyIds.clear();
-          const targetEntries = [];
-          for (let index = 0; index < batchIds.length; index++) {
-            const entry = entries.get(batchIds[index]);
-            if (entry) targetEntries.push(entry);
-          }
-          if (targetEntries.length > 0) reconcileEntrySet(targetEntries, getCurrentRoute(), currentBeforeUrl);
-        }
-      } finally {
-        reconcilingDepth--;
-        flushDeferredRouteOverride();
+        const cancel = customWaitDomReady
+          ? customWaitDomReady(resources.signal, ready)
+          : onDomReady(ready, resources.signal);
+        if (cancel && instance.waitingDomReady) resources.add(cancel);
+      } catch (error) {
+        fail(error);
       }
-    };
-    const markDirty = (ids) => {
-      for (const id of ids) if (entries.has(id)) dirtyIds.add(id);
-      drainDirtyQueue();
-    };
-    const subscribeKeyForEntry = (entry, key) => {
-      entry.subscribedKeys.add(key);
-      let subscribers = keySubscribers.get(key);
-      if (!subscribers) {
-        subscribers = new Set();
-        keySubscribers.set(key, subscribers);
-        const listenerId = adapter.addValueChangeListener(key, () => {
-          const currentSubscribers = keySubscribers.get(key);
-          if (!currentSubscribers || currentSubscribers.size === 0) return;
-          markDirty(currentSubscribers);
-        });
-        keyListenerIds.set(key, listenerId);
-      }
-      subscribers.add(entry.id);
-    };
-    const unsubscribeAllKeysForEntry = (entry) => {
-      entry.subscribedKeys.forEach((key) => {
-        const subscribers = keySubscribers.get(key);
-        if (!subscribers) return;
-        subscribers.delete(entry.id);
-        if (subscribers.size === 0) {
-          keySubscribers.delete(key);
-          const listenerId = keyListenerIds.get(key);
-          keyListenerIds.delete(key);
-          if (listenerId !== void 0) adapter.removeValueChangeListener(listenerId);
-        }
-      });
-      entry.subscribedKeys.clear();
-    };
-    const syncEntrySubscriptions = (entry, nextKeys) => {
-      const desiredKeys = new Set(nextKeys ?? []);
-      entry.subscribedKeys.forEach((key) => {
-        if (!desiredKeys.has(key)) {
-          const subscribers = keySubscribers.get(key);
-          if (subscribers) {
-            subscribers.delete(entry.id);
-            if (subscribers.size === 0) {
-              keySubscribers.delete(key);
-              const listenerId = keyListenerIds.get(key);
-              keyListenerIds.delete(key);
-              if (listenerId !== void 0) adapter.removeValueChangeListener(listenerId);
-            }
-          }
-          entry.subscribedKeys.delete(key);
-        }
-      });
-      desiredKeys.forEach((key) => {
-        if (!entry.subscribedKeys.has(key)) subscribeKeyForEntry(entry, key);
-      });
     };
     const isRouteScope = (scope) => scope === "route" || scope === "route-family" || scope === "route-instance";
     const isRouteAffectedEntry = (entry) => {
@@ -23771,69 +24087,173 @@
         Boolean(entry.definition.reconcileOnRouteChange)
       );
     };
-    const createLeaseCleanup = (entry, token) => {
-      let released = false;
-      const release = () => {
-        if (released) return;
-        released = true;
-        if (!entry.leases.delete(token)) return;
-        if (entry.leases.size === 0 && entries.get(entry.id) === entry) runtime.unregister(entry.id);
+    const reconcileDirtyEntries = () => {
+      const work = routeWork;
+      const route = getCurrentRoute();
+      const beforeUrl = currentBeforeUrl;
+      const targets = [];
+      for (const id of dirtyIds) {
+        const entry = entries.get(id);
+        if (entry) targets.push(entry);
+      }
+      dirtyIds.clear();
+      const changes = targets.sort(compareEntriesAsc).map((entry) => ({
+        entry,
+        desired: evaluateDesiredStateKey(entry, route, beforeUrl),
+      }));
+      const isCurrent = (entry) =>
+        entries.get(entry.id) === entry &&
+        !dirtyIds.has(entry.id) &&
+        (routeWork === work || !isRouteAffectedEntry(entry));
+      for (let index = changes.length - 1; index >= 0; index--) {
+        const { entry, desired } = changes[index];
+        if (isCurrent(entry) && entry.instance && entry.instance.stateKey !== desired) unmountEntry(entry);
+      }
+      for (const { entry, desired } of changes) {
+        if (desired === null || entry.instance || !isCurrent(entry)) continue;
+        if (work?.phase === "prepare" && isRouteAffectedEntry(entry)) continue;
+        mountEntry(entry, desired, route, beforeUrl);
+      }
+    };
+    const notifySurvivors = (work) => {
+      const { survivors } = work;
+      if (!survivors) return;
+      work.survivors = void 0;
+      for (const [entry, instance] of survivors)
+        for (const listener of Array.from(instance.listeners)) {
+          if (routeWork !== work) return;
+          if (entry.instance !== instance || !instance.listeners.has(listener)) continue;
+          try {
+            listener(work.route, currentBeforeUrl);
+          } catch (error) {
+            if (entry.instance === instance) entry.lastError = error;
+            log.error(`[FeatureRuntime:${runtimeName}] onRouteChange failed`, {
+              id: entry.id,
+              scope: entry.definition.scope,
+              error,
+            });
+          }
+        }
+    };
+    const drainDirtyQueue = () => {
+      if (batchDepth || !started || reconciling) return;
+      reconciling = true;
+      try {
+        let guard = 0;
+        while (dirtyIds.size || (routeWork?.phase === "commit" && routeWork.survivors)) {
+          if (++guard > 32) {
+            log.error(`[FeatureRuntime:${runtimeName}] reconciliation loop limit exceeded`, {
+              pendingIds: Array.from(dirtyIds),
+            });
+            dirtyIds.clear();
+            break;
+          }
+          if (dirtyIds.size) reconcileDirtyEntries();
+          else if (routeWork?.phase === "commit") notifySurvivors(routeWork);
+        }
+      } finally {
+        reconciling = false;
+        if (routeWork?.phase === "commit") routeWork = void 0;
+      }
+    };
+    const markDirty = (ids) => {
+      for (const id of ids) if (entries.has(id)) dirtyIds.add(id);
+      drainDirtyQueue();
+    };
+    const syncEntrySubscriptions = (entry, keys) => {
+      const next = new Set(keys);
+      for (const key of entry.subscribedKeys) {
+        if (next.has(key)) continue;
+        const subscription = subscriptions.get(key);
+        subscription.ids.delete(entry.id);
+        if (!subscription.ids.size) {
+          subscriptions.delete(key);
+          adapter.removeValueChangeListener(subscription.listenerId);
+        }
+      }
+      for (const key of next) {
+        if (entry.subscribedKeys.has(key)) continue;
+        let subscription = subscriptions.get(key);
+        if (!subscription) {
+          const ids = new Set();
+          subscription = {
+            ids,
+            listenerId: adapter.addValueChangeListener(key, () => markDirty(ids)),
+          };
+          subscriptions.set(key, subscription);
+        }
+        subscription.ids.add(entry.id);
+      }
+      entry.subscribedKeys = next;
+    };
+    const prepareRoute = (route, beforeUrl) => {
+      currentBeforeUrl = beforeUrl;
+      started = true;
+      const work = {
+        phase: "prepare",
+        route,
       };
-      return Object.assign(release, {
-        token,
-        featureId: entry.id,
-        release,
-      });
+      routeWork = work;
+      const affected = Array.from(entries.values())
+        .filter((entry) => entry.instance && isRouteAffectedEntry(entry))
+        .sort(compareEntriesAsc);
+      for (let i = affected.length - 1; i >= 0 && routeWork === work; i--) {
+        const entry = affected[i];
+        const instance = entry.instance;
+        if (!instance) continue;
+        const { scope, remountOnRouteChange } = entry.definition;
+        if (
+          scope === "route-instance" ||
+          (isRouteScope(scope) && remountOnRouteChange) ||
+          evaluateDesiredStateKey(entry, route, beforeUrl) !== instance.stateKey
+        ) {
+          if (entry.instance === instance && routeWork === work) unmountEntry(entry);
+        }
+      }
+      return routeWork === work;
     };
     const runtime = {
       register(definition, registerOptions = {}) {
-        const token = Symbol(definition.id);
-        const existing = entries.get(definition.id);
-        if (existing) {
-          if (registerOptions.replace) {
-            unmountEntry(existing);
-            existing.leases.clear();
-            existing.leases.add(token);
-            existing.definition = definition;
-            syncEntrySubscriptions(existing, definition.settings);
-          } else if (!existing.active) {
-            existing.leases.add(token);
-            existing.definition = definition;
-            syncEntrySubscriptions(existing, definition.settings);
-          } else {
-            if (existing.definition !== definition) {
-              if (options.strictDuplicateCheck)
-                throw new Error(
-                  `[FeatureRuntime:${runtimeName}] duplicate registration with different definition for active feature "${definition.id}"`
-                );
-            }
-            existing.leases.add(token);
-          }
-          if (!started && autoStart) started = true;
-          if (started) markDirty([existing.id]);
-          return createLeaseCleanup(existing, token);
-        }
-        const entry = {
-          id: definition.id,
+        const { id } = definition;
+        const token = Symbol(id);
+        const existing = entries.get(id);
+        const entry = existing ?? {
+          id,
           seq: ++nextSeq,
           definition,
-          leases: new Set([token]),
+          leases: new Set(),
           subscribedKeys: new Set(),
-          routeChangeListeners: new Set(),
-          active: false,
-          waitingDomReady: false,
-          stateKey: null,
+          instance: null,
           generation: 0,
-          abortController: null,
-          cleanups: [],
           mountCount: 0,
           unmountCount: 0,
         };
-        entries.set(definition.id, entry);
-        syncEntrySubscriptions(entry, definition.settings);
-        if (!started && autoStart) started = true;
-        if (started) markDirty([entry.id]);
-        return createLeaseCleanup(entry, token);
+        if (entry.instance && !registerOptions.replace && entry.definition !== definition) {
+          if (options.strictDuplicateCheck)
+            throw new Error(
+              `[FeatureRuntime:${runtimeName}] duplicate registration with different definition for active feature "${id}"`
+            );
+        }
+        runtime.batch(() => {
+          if (!existing) entries.set(id, entry);
+          if (registerOptions.replace) entry.leases.clear();
+          entry.leases.add(token);
+          if (!entry.instance || registerOptions.replace) {
+            syncEntrySubscriptions(entry, definition.settings);
+            entry.definition = definition;
+          }
+          if (autoStart) started = true;
+          if (started) dirtyIds.add(id);
+          if (registerOptions.replace) unmountEntry(entry);
+        });
+        const release = () => {
+          if (entry.leases.delete(token) && !entry.leases.size && entries.get(id) === entry) runtime.unregister(id);
+        };
+        return Object.assign(release, {
+          token,
+          featureId: id,
+          release,
+        });
       },
       registerMany(definitions, registerOptions = {}) {
         const unregisters = [];
@@ -23851,94 +24271,51 @@
       unregister(id) {
         const entry = entries.get(id);
         if (!entry) return;
+        entries.delete(id);
         entry.leases.clear();
         dirtyIds.delete(id);
-        unmountEntry(entry);
-        unsubscribeAllKeysForEntry(entry);
-        entries.delete(id);
+        syncEntrySubscriptions(entry);
+        runtime.batch(() => unmountEntry(entry));
       },
       start(startOptions = {}) {
         if (startOptions.beforeUrl !== void 0) currentBeforeUrl = startOptions.beforeUrl;
-        started = true;
-        const previousOverride = activeRouteOverride;
-        if (startOptions.route) activeRouteOverride = startOptions.route;
-        try {
-          markDirty(entries.keys());
-        } finally {
-          if (batchDepth === 0) {
-            activeRouteOverride = previousOverride;
-            flushDeferredRouteOverride();
-          } else if (startOptions.route) deferredRouteOverride ??= { previous: previousOverride };
-        }
+        if (startOptions.route)
+          routeWork = {
+            phase: "commit",
+            route: startOptions.route,
+          };
+        runtime.reconcileAll();
       },
       prepareRouteTransition(nextRoute, beforeUrl = null) {
-        currentBeforeUrl = beforeUrl;
-        started = true;
-        const routeAffected = Array.from(entries.values())
-          .filter((entry) => entry.active && isRouteAffectedEntry(entry))
-          .sort(compareEntriesAsc);
-        for (let index = routeAffected.length - 1; index >= 0; index--) {
-          const entry = routeAffected[index];
-          if (
-            entry.definition.scope === "route-instance" ||
-            (isRouteScope(entry.definition.scope) && Boolean(entry.definition.remountOnRouteChange))
-          ) {
-            unmountEntry(entry);
-            continue;
-          }
-          const desired = evaluateDesiredStateKey(entry, nextRoute, beforeUrl);
-          if (desired === null || desired !== entry.stateKey) unmountEntry(entry);
-        }
+        prepareRoute(nextRoute, beforeUrl);
       },
-      commitRouteTransition(nextRoute, beforeUrl = null) {
+      skipRouteTransition(route) {
+        if (routeWork?.phase === "prepare" && routeWork.route.href === route.href) routeWork = void 0;
+      },
+      commitRouteTransition(route, beforeUrl = null) {
         currentBeforeUrl = beforeUrl;
         started = true;
-        const survivingGenerationById = new Map();
-        const affectedIds = [];
-        entries.forEach((entry) => {
-          if (entry.active && entry.routeChangeListeners.size > 0)
-            survivingGenerationById.set(entry.id, entry.generation);
-          if (isRouteAffectedEntry(entry)) affectedIds.push(entry.id);
-        });
-        const previousOverride = activeRouteOverride;
-        activeRouteOverride = nextRoute;
-        try {
-          markDirty(affectedIds);
-          survivingGenerationById.forEach((prevGen, id) => {
-            const entry = entries.get(id);
-            if (!entry || !entry.active || entry.generation !== prevGen || entry.routeChangeListeners.size === 0)
-              return;
-            for (const listener of Array.from(entry.routeChangeListeners)) {
-              if (!entry.active || entry.generation !== prevGen) break;
-              try {
-                listener(nextRoute, beforeUrl);
-              } catch (error) {
-                entry.lastError = error;
-                log.error(`[FeatureRuntime:${runtimeName}] onRouteChange failed`, {
-                  id: entry.id,
-                  scope: entry.definition.scope,
-                  error,
-                });
-              }
-            }
-          });
-        } finally {
-          if (batchDepth === 0) {
-            activeRouteOverride = previousOverride;
-            flushDeferredRouteOverride();
-          } else deferredRouteOverride ??= { previous: previousOverride };
+        const survivors = new Map();
+        for (const entry of entries.values()) {
+          if (entry.instance?.listeners.size) survivors.set(entry, entry.instance);
+          if (isRouteAffectedEntry(entry)) dirtyIds.add(entry.id);
         }
+        routeWork = {
+          phase: "commit",
+          route,
+          survivors,
+        };
+        drainDirtyQueue();
       },
       reconcileRoute(nextRoute, beforeUrl = null) {
-        runtime.prepareRouteTransition(nextRoute, beforeUrl);
-        runtime.commitRouteTransition(nextRoute, beforeUrl);
+        if (prepareRoute(nextRoute, beforeUrl)) runtime.commitRouteTransition(nextRoute, beforeUrl);
       },
       reconcileFeature(id) {
-        if (!started) started = true;
+        started = true;
         markDirty([id]);
       },
       reconcileAll() {
-        if (!started) started = true;
+        started = true;
         markDirty(entries.keys());
       },
       batch(fn) {
@@ -23947,12 +24324,7 @@
           return fn();
         } finally {
           batchDepth--;
-          if (batchDepth === 0)
-            try {
-              drainDirtyQueue();
-            } finally {
-              flushDeferredRouteOverride();
-            }
+          drainDirtyQueue();
         }
       },
       cleanupScope(scope) {
@@ -23961,29 +24333,28 @@
             scope === "route" ? isRouteScope(entry.definition.scope) : entry.definition.scope === scope
           )
           .sort(compareEntriesAsc);
-        for (let index = scopedEntries.length - 1; index >= 0; index--) {
-          dirtyIds.delete(scopedEntries[index].id);
-          unmountEntry(scopedEntries[index]);
-        }
+        const oldLeases = new Set(scopedEntries.flatMap((entry) => Array.from(entry.leases)));
+        runtime.batch(() => {
+          for (let i = scopedEntries.length - 1; i >= 0; i--) unmountEntry(scopedEntries[i]);
+          for (const entry of scopedEntries)
+            if (entries.get(entry.id) === entry && Array.from(entry.leases).every((token) => oldLeases.has(token)))
+              dirtyIds.delete(entry.id);
+        });
       },
       dispose() {
-        dirtyIds.clear();
-        const allEntries = Array.from(entries.values()).sort(compareEntriesAsc);
-        for (let index = allEntries.length - 1; index >= 0; index--) {
-          const entry = allEntries[index];
-          unmountEntry(entry);
-          unsubscribeAllKeysForEntry(entry);
-        }
-        entries.clear();
-        keySubscribers.clear();
-        keyListenerIds.forEach((listenerId) => {
-          adapter.removeValueChangeListener(listenerId);
+        runtime.batch(() => {
+          const allEntries = Array.from(entries.values()).sort(compareEntriesAsc);
+          for (let i = allEntries.length - 1; i >= 0; i--) unmountEntry(allEntries[i]);
+          for (const entry of entries.values()) {
+            entry.leases.clear();
+            syncEntrySubscriptions(entry);
+          }
+          entries.clear();
+          dirtyIds.clear();
+          routeWork = void 0;
+          currentBeforeUrl = null;
+          started = false;
         });
-        keyListenerIds.clear();
-        activeRouteOverride = null;
-        deferredRouteOverride = null;
-        currentBeforeUrl = null;
-        started = false;
       },
       getDiagnostics() {
         return Array.from(entries.values())
@@ -23992,22 +24363,25 @@
             id: entry.id,
             scope: entry.definition.scope,
             order: entry.definition.order ?? 0,
-            active: entry.active,
-            waitingDomReady: entry.waitingDomReady,
-            stateKey: entry.stateKey,
+            active: entry.instance !== null,
+            waitingDomReady: entry.instance?.waitingDomReady ?? false,
+            stateKey: entry.instance?.stateKey ?? null,
             generation: entry.generation,
             leaseCount: entry.leases.size,
             mountCount: entry.mountCount,
             unmountCount: entry.unmountCount,
-            activeCleanupCount: entry.cleanups.length,
+            activeCleanupCount: entry.instance?.resources.cleanups.length ?? 0,
             lastError: entry.lastError,
           }));
       },
       getActiveIds() {
         return Array.from(entries.values())
-          .filter((entry) => entry.active)
+          .filter((entry) => entry.instance)
           .sort(compareEntriesAsc)
           .map((entry) => entry.id);
+      },
+      isRoutePending() {
+        return routeWork?.phase === "prepare";
       },
       isStarted() {
         return started;
@@ -24605,6 +24979,10 @@
         },
       });
       this.__videoQualityPatchScope = scope;
+      const cleanup = () => {
+        if (this.__videoQualityPatchScope === scope) this.__videoQualityPatchScope = null;
+        scope.restore();
+      };
       const patchMethodSafely = (label, target, key, createWrapper) => {
         try {
           scope.patchMethod(target, key, createWrapper);
@@ -24695,54 +25073,40 @@
           log.error("localStorage AB 配置伪装失败", e.message);
         }
         const { remove } = ajaxHooker.hook((request) => {
-          let urlInst;
+          let url;
           try {
-            urlInst = new URL(CommonUtil.fixUrl(request.url));
+            url = new URL(CommonUtil.fixUrl(request.url));
           } catch {
             return;
           }
-          if (urlInst.pathname.startsWith("/service/2/abtest_config/")) {
-            const originResponse = request.response;
-            request.response = (response) => {
-              const rewriteAbResponse = () => {
-                const data = utils.toJSON(response.responseText);
-                if (data && typeof data === "object" && data["data"] && typeof data["data"] === "object") {
-                  data["data"]["has_2k"] = {
-                    val: 1,
-                    vid: "",
-                  };
-                  data["data"]["has_hdr"] = {
-                    val: 1,
-                    vid: "",
-                  };
-                  response.responseText = JSON.stringify(data);
-                }
+          if (!url.pathname.startsWith("/service/2/abtest_config/")) return;
+          const upstream = request.response;
+          request.response = (response) => {
+            const rewrite = () => {
+              if (scope.isRestored) return;
+              const data = utils.toJSON(response.responseText);
+              if (!data?.data || typeof data.data !== "object" || Array.isArray(data.data)) return;
+              data.data.has_2k = {
+                val: 1,
+                vid: "",
               };
-              if (typeof originResponse === "function") {
-                const originResult = originResponse(response);
-                if (
-                  typeof originResult === "object" &&
-                  originResult != null &&
-                  typeof Reflect.get(originResult, "then") === "function"
-                )
-                  return originResult.then(() => rewriteAbResponse());
-              }
-              rewriteAbResponse();
+              data.data.has_hdr = {
+                val: 1,
+                vid: "",
+              };
+              response.responseText = JSON.stringify(data);
             };
-          }
+            const result = upstream?.(response);
+            if (isThenable(result)) return Promise.resolve(result).then(rewrite);
+            rewrite();
+          };
         });
-        scope.addCleanup(() => {
-          remove();
-        });
+        scope.addCleanup(remove);
       } catch (error) {
-        scope.restore();
-        if (this.__videoQualityPatchScope === scope) this.__videoQualityPatchScope = null;
+        cleanup();
         throw error;
       }
-      return () => {
-        scope.restore();
-        if (this.__videoQualityPatchScope === scope) this.__videoQualityPatchScope = null;
-      };
+      return cleanup;
     },
     hookRecommendNoUserProfile() {
       log.info(`劫持拉取的推荐视频请求`);
@@ -24750,16 +25114,19 @@
       let pendingTtwidPromise = null;
       const refreshTtwidCount = 5;
       let currentRequestCount = 5;
+      const lifetime = new AbortController();
+      const { signal } = lifetime;
       const ensureTtwid = async () => {
         if (currentRequestCount < refreshTtwidCount && ttwid) return ttwid;
         if (!pendingTtwidPromise)
-          pendingTtwidPromise = Promise.resolve()
-            .then(() => ApiConfig.getTtwid())
+          pendingTtwidPromise = waitForRequest(
+            Promise.resolve().then(() => (signal.aborted ? void 0 : ApiConfig.getTtwid())),
+            signal
+          )
             .then((nextTtwid) => {
-              if (nextTtwid) {
+              if (!signal.aborted && nextTtwid) {
                 ttwid = nextTtwid;
                 currentRequestCount = 0;
-                log.success("new ttwid: " + ttwid);
               }
               return nextTtwid;
             })
@@ -24772,6 +25139,7 @@
         return pendingTtwidPromise;
       };
       const { remove } = this.ajaxHooker.hook(async (request) => {
+        if (signal.aborted) return;
         const url = CommonUtil.fixUrl(request.url);
         let urlInst;
         try {
@@ -24781,10 +25149,10 @@
         }
         if (urlInst.pathname.startsWith("/aweme/v1/web/tab/feed")) {
           const activeTtwid = await ensureTtwid();
-          if (!activeTtwid) return;
+          if (signal.aborted || !activeTtwid) return;
           currentRequestCount++;
-          const recommendResponsePromise = httpx
-            .get(url, {
+          const recommendResponsePromise = waitForRequest(
+            httpx.get(url, {
               anonymous: true,
               headers: {
                 "User-Agent": utils.getRandomPCUA(),
@@ -24792,32 +25160,33 @@
                 Accept: "*/*",
                 Cookie: "ttwid=" + activeTtwid,
               },
-            })
-            .catch((error) => {
-              log.error("无画像推荐请求异常，回退原始响应", error);
-              return null;
-            });
-          const originResponse = request.response;
-          request.response = async (response) => {
+            }),
+            signal
+          ).catch((error) => {
+            if (!signal.aborted) log.error("无画像推荐请求异常，回退原始响应", error);
+            return null;
+          });
+          awemeResponseStages(request).replace = async (response) => {
             try {
               const recommendResponse = await recommendResponsePromise;
-              if (recommendResponse?.status && recommendResponse?.data) {
+              if (!signal.aborted && recommendResponse?.status && recommendResponse?.data) {
                 const dataText = recommendResponse.data.responseText || "";
                 if (utils.isNull(dataText)) log.error("ttwid 返回空 body（被风控）");
                 else {
                   const data = utils.toJSON(dataText);
-                  if (data?.status_code === 0 && data?.aweme_list) response.responseText = dataText;
+                  if (data?.status_code === 0 && Array.isArray(data.aweme_list))
+                    awemeBody(response)?.replace(data, dataText);
                 }
               }
             } catch (error) {
               log.error("无画像推荐响应解析异常，回退原始响应", error);
-            } finally {
-              if (typeof originResponse === "function") await originResponse(response);
             }
           };
         }
       });
       return () => {
+        if (signal.aborted) return;
+        lifetime.abort();
         remove();
       };
     },
@@ -24931,9 +25300,6 @@
     const fn = globalThis.cancelIdleCallback;
     return typeof fn === "function" ? fn : void 0;
   };
-  var isThenable$1 = (value) => {
-    return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
-  };
   var isElement = (node) => {
     return typeof Element !== "undefined" && node instanceof Element;
   };
@@ -24962,7 +25328,6 @@
     for (let index = 0; index < tasks.length; index++) scopeSet.add(tasks[index].scope);
     const scopes = Array.from(scopeSet).sort();
     group.cachedTasks = tasks;
-    group.cachedScopes = scopes;
     group.cachedScopesJoined = scopes.join(",");
     group.cachedSingleScope = scopes.length === 1 ? scopes[0] : "common";
     group.cachedCallbackKey = `observer.scheduler.${group.cachedSingleScope}.callback`;
@@ -25055,14 +25420,6 @@
       },
     };
   };
-  var clearTaskBatch = (task) => {
-    task.pendingFullScan = false;
-    task.pendingRemoval = false;
-    task.pendingReason = void 0;
-    task.pendingChunks = [];
-    task.pendingChunkRecordTotal = 0;
-    task.pendingRecordCount = 0;
-  };
   var flattenRecordChunks = (chunks) => {
     if (chunks.length === 0) return EMPTY_RECORDS;
     if (chunks.length === 1) return chunks[0];
@@ -25074,62 +25431,46 @@
     return merged;
   };
   var takeTaskBatch = (task) => {
-    const isFullScan = task.pendingFullScan;
-    const reason = task.pendingReason ?? (isFullScan ? "immediate" : "mutation");
-    const recordCount = task.pendingRecordCount;
-    const records = isFullScan ? EMPTY_RECORDS : flattenRecordChunks(task.pendingChunks);
-    const removed = task.pendingRemoval;
-    clearTaskBatch(task);
-    return createMutationBatch(isFullScan, reason, recordCount, records, task.group.target, removed);
+    const pending = task.pending;
+    task.pending = void 0;
+    const { reason, recordCount } = pending;
+    if ("chunks" in pending)
+      return createMutationBatch(
+        false,
+        reason,
+        recordCount,
+        flattenRecordChunks(pending.chunks),
+        task.group.target,
+        pending.removal
+      );
+    return createMutationBatch(true, reason, recordCount, EMPTY_RECORDS, task.group.target, void 0);
   };
-  var markTaskQueued = (task, reason) => {
-    if (task.cleaned || task.disabled) return false;
-    if (task.running) {
-      if (task.dirty)
-        DouYinPerformance.increment(`observer.scheduler.${task.scope}.coalesced`, 1, {
-          taskId: task.id,
-          priority: task.priority,
-          reason,
-        });
-      else task.dirty = true;
-      if (reason === "immediate") {
-        task.pendingFullScan = true;
-        task.pendingReason = "immediate";
-        task.pendingChunks = [];
-        task.pendingChunkRecordTotal = 0;
-      } else if (!task.pendingFullScan) task.pendingReason = "dirty";
-      return false;
-    }
+  var enqueueTaskMutations = (task, mutations, bypass) => {
+    const shouldSchedule = task.phase === "idle";
     if (task.pending)
       DouYinPerformance.increment(`observer.scheduler.${task.scope}.coalesced`, 1, {
         taskId: task.id,
         priority: task.priority,
-        reason,
+        reason: "mutation",
       });
-    else task.pending = true;
-    if (reason === "immediate") {
-      task.pendingFullScan = true;
-      task.pendingReason = "immediate";
-      task.pendingChunks = [];
-      task.pendingChunkRecordTotal = 0;
-    } else if (task.pendingReason == null) task.pendingReason = "mutation";
-    return true;
-  };
-  var enqueueTaskMutations = (task, mutations, bypass) => {
-    const shouldSchedule = markTaskQueued(task, "mutation");
-    if (task.cleaned || mutations.length === 0) return shouldSchedule;
-    task.pendingRecordCount += mutations.length;
-    if (task.pendingFullScan) return shouldSchedule;
-    if (task.pendingChunkRecordTotal + mutations.length > MAX_PENDING_RECORDS_PER_TASK) {
-      task.pendingFullScan = true;
-      task.pendingReason = "overflow";
-      task.pendingChunks = [];
-      task.pendingChunkRecordTotal = 0;
+    const pending = (task.pending ??= {
+      reason: shouldSchedule ? "mutation" : "dirty",
+      recordCount: 0,
+      chunks: [],
+      removal: false,
+    });
+    pending.recordCount += mutations.length;
+    if (!("chunks" in pending)) return shouldSchedule;
+    if (pending.recordCount > MAX_PENDING_RECORDS_PER_TASK) {
+      task.pending = {
+        reason: "overflow",
+        recordCount: pending.recordCount,
+      };
       return shouldSchedule;
     }
     const selector = task.removalSelector;
-    if (selector && !task.pendingRemoval)
-      task.pendingRemoval = mutations.some(({ removedNodes }) => {
+    if (selector && !pending.removal)
+      pending.removal = mutations.some(({ removedNodes }) => {
         if (!removedNodes?.length) return false;
         if (bypass) return true;
         return Array.from(removedNodes).some(
@@ -25137,8 +25478,7 @@
             isElement(node) && (typeof selector === "string" ? subtreeMatchesSelector(node, selector) : selector(node))
         );
       });
-    task.pendingChunks.push(mutations);
-    task.pendingChunkRecordTotal += mutations.length;
+    pending.chunks.push(mutations);
     return shouldSchedule;
   };
   var incrementCounterAggregate = (aggregates, task, collectTaskIdSample) => {
@@ -25173,33 +25513,24 @@
   };
   var cancelQueueFlush = (group, priority) => {
     const state = getQueueFlushState(group, priority);
-    if (state.callbackId != null) {
-      if (priority === "idle") {
-        const cancelIdle = getCancelIdleCallback();
-        if (cancelIdle) cancelIdle(state.callbackId);
-      } else if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(state.callbackId);
-      state.callbackId = void 0;
-    }
-    if (state.timerId != null) {
-      clearTimeout(state.timerId);
-      state.timerId = void 0;
-      state.timerDueAt = void 0;
-    }
+    state.cancel?.();
+    state.cancel = void 0;
+    state.dueAt = void 0;
   };
   var cancelFlush = (group) => {
     cancelQueueFlush(group, "frame");
     cancelQueueFlush(group, "idle");
   };
+  var isQueued = (task, priority) => task.priority === priority && task.phase === "idle" && task.pending !== void 0;
   var hasPendingTasks = (group, priority) => {
-    for (const task of group.tasks.values())
-      if (task.priority === priority && task.pending && !task.cleaned && !task.disabled && !task.running) return true;
+    for (const task of group.tasks.values()) if (isQueued(task, priority)) return true;
     return false;
   };
   var toTaskDiagnostic = (task) => ({
     id: task.id,
     scope: task.scope,
-    active: !task.cleaned && !task.disabled,
-    disabled: task.disabled,
+    active: task.phase === "idle" || task.phase === "running",
+    disabled: task.phase === "disabled",
     disabledReason: task.disabledReason,
     consecutiveErrorCount: task.consecutiveErrorCount,
     totalErrorCount: task.totalErrorCount,
@@ -25220,11 +25551,9 @@
       errorPolicy: task.errorPolicy,
     });
     if (task.errorPolicy === "disable-task" && task.consecutiveErrorCount >= task.maxConsecutiveErrors) {
-      task.disabled = true;
+      task.phase = "disabled";
       task.disabledReason = `连续失败 ${task.consecutiveErrorCount} 次，已熔断暂停`;
-      task.pending = false;
-      task.dirty = false;
-      clearTaskBatch(task);
+      task.pending = void 0;
       log.warn(`[DouYinMutationScheduler] task "${task.id}" circuit-broken`, {
         scope: task.scope,
         consecutiveErrorCount: task.consecutiveErrorCount,
@@ -25354,83 +25683,46 @@
   var scheduleFlush = (group, priority, delayMs = 0) => {
     if (group.tasks.size === 0 || !hasPendingTasks(group, priority)) return;
     const state = getQueueFlushState(group, priority);
-    if (delayMs <= 0) {
-      if (state.timerId != null) {
-        clearTimeout(state.timerId);
-        state.timerId = void 0;
-        state.timerDueAt = void 0;
-      }
-      if (state.callbackId != null) return;
-      if (priority === "idle") {
-        const requestIdle = getRequestIdleCallback();
-        if (requestIdle) {
-          state.callbackId = requestIdle(
-            (deadline) => {
-              state.callbackId = void 0;
-              flushQueue(group, "idle", deadline);
-            },
-            { timeout: IDLE_CALLBACK_TIMEOUT_MS }
-          );
-          return;
-        }
-        state.timerDueAt = performance.now() + IDLE_FALLBACK_DELAY_MS;
-        state.timerId = setTimeout(() => {
-          state.timerId = void 0;
-          state.timerDueAt = void 0;
-          flushQueue(group, "idle");
-        }, IDLE_FALLBACK_DELAY_MS);
+    if (state.cancel) {
+      if (state.dueAt === void 0 || state.dueAt <= performance.now() + delayMs) return;
+      cancelQueueFlush(group, priority);
+    }
+    const flush = (deadline) => {
+      state.cancel = void 0;
+      state.dueAt = void 0;
+      if (delayMs > 0) scheduleFlush(group, priority);
+      else flushQueue(group, priority, deadline);
+    };
+    if (delayMs > 0) state.dueAt = performance.now() + delayMs;
+    else if (priority === "idle") {
+      const requestIdle = getRequestIdleCallback();
+      if (requestIdle) {
+        const id = requestIdle(flush, { timeout: IDLE_CALLBACK_TIMEOUT_MS });
+        state.cancel = () => getCancelIdleCallback()?.(id);
         return;
       }
-      if (typeof requestAnimationFrame === "function") {
-        state.callbackId = requestAnimationFrame(() => {
-          state.callbackId = void 0;
-          flushQueue(group, "frame");
-        });
-        return;
-      }
-      state.timerDueAt = performance.now() + 16;
-      state.timerId = setTimeout(() => {
-        state.timerId = void 0;
-        state.timerDueAt = void 0;
-        flushQueue(group, "frame");
-      }, 16);
+    } else if (typeof requestAnimationFrame === "function") {
+      const id = requestAnimationFrame(() => flush());
+      state.cancel = () => globalThis.cancelAnimationFrame?.(id);
       return;
     }
-    if (state.callbackId != null) return;
-    const dueAt = performance.now() + delayMs;
-    if (state.timerId != null) {
-      if (state.timerDueAt != null && state.timerDueAt <= dueAt) return;
-      clearTimeout(state.timerId);
-      state.timerId = void 0;
-      state.timerDueAt = void 0;
-    }
-    state.timerDueAt = dueAt;
-    state.timerId = setTimeout(() => {
-      state.timerId = void 0;
-      state.timerDueAt = void 0;
-      scheduleFlush(group, priority);
-    }, delayMs);
+    const timer = setTimeout(flush, delayMs || (priority === "idle" ? IDLE_FALLBACK_DELAY_MS : 16));
+    state.cancel = () => clearTimeout(timer);
   };
-  var finishTaskRun = (task) => {
-    task.running = false;
-    if (task.cleaned || task.disabled) {
-      task.dirty = false;
-      task.pending = false;
-      clearTaskBatch(task);
-      return;
+  var finishTaskRun = (task, failure) => {
+    if (task.phase !== "running") return;
+    if (failure) reportTaskError(task, failure.error);
+    else handleTaskSuccess(task);
+    if (task.phase !== "running") return;
+    task.phase = "idle";
+    if (task.pending) {
+      const remaining = task.lastRunAt + task.minIntervalMs - performance.now();
+      scheduleFlush(task.group, task.priority, Math.max(0, Math.ceil(remaining)));
     }
-    if (!task.dirty) return;
-    task.dirty = false;
-    task.pending = true;
-    if (task.pendingReason == null) task.pendingReason = task.pendingFullScan ? "overflow" : "dirty";
-    const now = performance.now();
-    const remainingWaitMs = task.lastRunAt + task.minIntervalMs - now;
-    scheduleFlush(task.group, task.priority, remainingWaitMs > 0 ? Math.ceil(remainingWaitMs) : 0);
   };
   var executeTask = (task, pendingTaskCount) => {
     const batch = takeTaskBatch(task);
-    task.pending = false;
-    task.running = true;
+    task.phase = "running";
     task.lastRunAt = performance.now();
     try {
       const result = DouYinPerformance.measure(
@@ -25438,25 +25730,18 @@
         () => task.run(batch),
         () => getTaskRunMeta(task, pendingTaskCount, batch)
       );
-      if (isThenable$1(result)) {
-        result.then(
-          () => {
-            handleTaskSuccess(task);
-            finishTaskRun(task);
-          },
-          (error) => {
-            reportTaskError(task, error);
-            finishTaskRun(task);
-          }
+      if (isThenable(result)) {
+        Promise.resolve(result).then(
+          () => finishTaskRun(task),
+          (error) => finishTaskRun(task, { error })
         );
         return;
       }
-      handleTaskSuccess(task);
-      finishTaskRun(task);
     } catch (error) {
-      reportTaskError(task, error);
-      finishTaskRun(task);
+      finishTaskRun(task, { error });
+      return;
     }
+    finishTaskRun(task);
   };
   var shouldYieldSlice = (sliceStartedAt, sliceBudgetMs, deadline) => {
     if (deadline && !deadline.didTimeout && deadline.timeRemaining() <= 1) return true;
@@ -25470,7 +25755,7 @@
     const now = performance.now();
     let minWaitMs;
     for (const task of group.tasks.values()) {
-      if (task.priority !== priority || !task.pending || task.cleaned || task.disabled || task.running) continue;
+      if (!isQueued(task, priority)) continue;
       const waitMs = task.lastRunAt + task.minIntervalMs - now;
       if (waitMs <= 0) {
         scheduleFlush(group, priority, 0);
@@ -25486,11 +25771,7 @@
     const tasksSnapshot = Array.from(group.tasks.values());
     const taskCount = tasksSnapshot.length;
     let pendingTaskCount = 0;
-    for (let index = 0; index < taskCount; index++) {
-      const task = tasksSnapshot[index];
-      if (task.priority === priority && task.pending && !task.cleaned && !task.disabled && !task.running)
-        pendingTaskCount++;
-    }
+    for (let index = 0; index < taskCount; index++) if (isQueued(tasksSnapshot[index], priority)) pendingTaskCount++;
     if (pendingTaskCount === 0) return;
     const startCursor = (priority === "idle" ? group.idleCursor : group.frameCursor) % taskCount;
     let nextCursor = startCursor;
@@ -25499,7 +25780,7 @@
     for (let offset = 0; offset < taskCount; offset++) {
       const index = (startCursor + offset) % taskCount;
       const task = tasksSnapshot[index];
-      if (task.priority !== priority || !task.pending || task.cleaned || task.disabled || task.running) continue;
+      if (!isQueued(task, priority)) continue;
       const now = performance.now();
       const waitMs = task.lastRunAt + task.minIntervalMs - now;
       if (waitMs > 0) {
@@ -25562,7 +25843,7 @@
         for (let offset = 0; offset < taskCount; offset++) {
           const taskIndex = (gateStartIndex + offset) % taskCount;
           const task = tasks[taskIndex];
-          if (task.cleaned || task.disabled) continue;
+          if (task.phase === "removed" || task.phase === "disabled") continue;
           let taskMutations;
           const selectors = task.effectiveWakeSelectors;
           if (!Boolean(selectors?.length)) taskMutations = mutations;
@@ -25722,7 +26003,6 @@
       observer,
       tasks: new Map(),
       cachedTasks: [],
-      cachedScopes: [],
       cachedScopesJoined: "",
       cachedCallbackKey: "observer.scheduler.common.callback",
       cachedSingleScope: "common",
@@ -25736,11 +26016,9 @@
     return group;
   };
   var removeTask = (task) => {
-    if (task.cleaned) return;
-    task.cleaned = true;
-    task.pending = false;
-    task.dirty = false;
-    clearTaskBatch(task);
+    if (task.phase === "removed") return;
+    task.phase = "removed";
+    task.pending = void 0;
     if (tasksById.get(task.id) === task) tasksById.delete(task.id);
     const group = task.group;
     if (group.tasks.get(task.id) === task) group.tasks.delete(task.id);
@@ -25759,47 +26037,38 @@
     const effectiveWakeSelectors = task.wakeSelectors ?? task.mutationSelectors;
     validateMutationSelectors(task.id, effectiveWakeSelectors);
     if (typeof task.removalSelector === "string") validateMutationSelectors(task.id, [task.removalSelector]);
-    tasksById.get(task.id)?.cleanup();
+    const previous = tasksById.get(task.id);
+    if (previous) removeTask(previous);
     const group = getOrCreateGroup(task.target, task.config);
     const priority = task.priority ?? DEFAULT_PRIORITY;
-    const token = Symbol(task.id);
     const scheduledTask = {
       ...task,
-      token,
       group,
       effectiveWakeSelectors,
       errorPolicy: task.errorPolicy ?? DEFAULT_ERROR_POLICY,
       maxConsecutiveErrors: Math.max(1, task.maxConsecutiveErrors ?? DEFAULT_MAX_CONSECUTIVE_ERRORS),
       priority,
-      cleaned: false,
-      disabled: false,
+      phase: "idle",
       disabledReason: void 0,
       consecutiveErrorCount: 0,
       totalErrorCount: 0,
       lastError: void 0,
       lastSuccessfulRun: void 0,
-      pending: false,
-      running: false,
-      dirty: false,
+      pending: task.immediate
+        ? {
+            reason: "immediate",
+            recordCount: 0,
+          }
+        : void 0,
       lastRunAt: Number.NEGATIVE_INFINITY,
       minIntervalMs: Math.max(0, task.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS),
-      pendingFullScan: false,
-      pendingReason: void 0,
-      pendingChunks: [],
-      pendingChunkRecordTotal: 0,
-      pendingRecordCount: 0,
-      cleanup: () => {
-        if (scheduledTask.token === token) removeTask(scheduledTask);
-      },
     };
     group.tasks.set(task.id, scheduledTask);
     tasksById.set(task.id, scheduledTask);
     refreshGroupCache(group);
     updateActiveTaskGauge(group);
-    if (task.immediate) {
-      if (markTaskQueued(scheduledTask, "immediate")) scheduleFlush(group, priority);
-    }
-    return scheduledTask.cleanup;
+    if (scheduledTask.pending) scheduleFlush(group, priority);
+    return () => removeTask(scheduledTask);
   };
   var isWithinRoot = (element, root, includeRoot = true) => {
     if (typeof document !== "undefined" && root === document) return true;
@@ -25882,90 +26151,54 @@
     const callbackTimeoutMs = options.callbackTimeoutMs ?? 1e3;
     let currentGeneration = 0;
     let activeController = null;
-    const transition = (beforeUrl, url) => {
-      const generation = ++currentGeneration;
-      if (activeController && !activeController.signal.aborted) activeController.abort();
+    const transition = async (beforeUrl, url) => {
+      const previous = activeController;
       const controller = new AbortController();
-      activeController = controller;
       const context = {
         beforeUrl,
         url,
-        generation,
+        generation: ++currentGeneration,
         signal: controller.signal,
       };
-      const abortOldRoute = options.abortOldRoute ?? options.cleanupRoute;
+      activeController = controller;
+      previous?.abort();
+      if (controller.signal.aborted) return false;
       try {
-        abortOldRoute?.(context);
+        (options.abortOldRoute ?? options.cleanupRoute)?.(context);
       } catch (error) {
         options.onError?.(context, error);
       }
-      return (async () => {
-        const emitController = new AbortController();
-        let timerId;
-        let onRouteAbort;
-        const abortEmit = (reason) => {
-          if (!emitController.signal.aborted) emitController.abort(reason);
-        };
-        if (controller.signal.aborted) abortEmit(controller.signal.reason);
-        else {
-          onRouteAbort = () => abortEmit(controller.signal.reason);
-          controller.signal.addEventListener("abort", onRouteAbort, { once: true });
-        }
-        try {
-          const racers = [
-            Promise.resolve()
-              .then(() => {
-                if (generation !== currentGeneration || controller.signal.aborted || emitController.signal.aborted)
-                  return;
-                return options.emitUrlChange({
-                  ...context,
-                  signal: emitController.signal,
-                  callbackTimeoutMs,
-                });
-              })
-              .catch((error) => {
-                options.onError?.(context, error);
-              }),
-          ];
-          if (Number.isFinite(callbackTimeoutMs) && callbackTimeoutMs > 0)
-            racers.push(
-              new Promise((resolve) => {
-                timerId = setTimeout(() => {
-                  abortEmit(new Error(`[DouYinRouteCoordinator] emitUrlChange timed out after ${callbackTimeoutMs}ms`));
-                  resolve();
-                }, callbackTimeoutMs);
-              })
-            );
-          racers.push(
-            new Promise((resolve) => {
-              if (emitController.signal.aborted) {
-                resolve();
-                return;
-              }
-              emitController.signal.addEventListener("abort", () => resolve(), { once: true });
-            })
-          );
-          await Promise.race(racers);
-        } finally {
-          if (timerId !== void 0) clearTimeout(timerId);
-          if (onRouteAbort) controller.signal.removeEventListener("abort", onRouteAbort);
-        }
-        if (generation !== currentGeneration || controller.signal.aborted) return false;
-        try {
-          if (options.finalizeOldRoute) options.finalizeOldRoute(context);
-          if (generation !== currentGeneration || controller.signal.aborted) return false;
-          options.initRoute(context);
-          return true;
-        } catch (error) {
-          options.onError?.(context, error);
-          return false;
-        }
-      })();
+      try {
+        await runRouteCallback(
+          controller.signal,
+          callbackTimeoutMs,
+          (signal) =>
+            options.emitUrlChange({
+              ...context,
+              signal,
+              callbackTimeoutMs,
+            }),
+          () => new Error(`[DouYinRouteCoordinator] emitUrlChange timed out after ${callbackTimeoutMs}ms`)
+        );
+      } catch (error) {
+        options.onError?.(context, error);
+      }
+      if (controller.signal.aborted) return false;
+      try {
+        options.finalizeOldRoute?.(context);
+        if (controller.signal.aborted) return false;
+        options.initRoute(context);
+        return !controller.signal.aborted;
+      } catch (error) {
+        options.onError?.(context, error);
+        return false;
+      }
     };
     const dispose = () => {
       currentGeneration++;
-      if (activeController && !activeController.signal.aborted) activeController.abort();
+      const previous = activeController;
       activeController = null;
+      previous?.abort();
     };
     return {
       transition,
@@ -26330,6 +26563,23 @@
       });
     },
   };
+  var PLAYER_RIGHT_GRID_SELECTOR = "xg-right-grid, .douyin-player-controls-right";
+  var PLAYER_CONTROLS_SELECTOR = `${PLAYER_RIGHT_GRID_SELECTOR}, xg-controls, .douyin-player-controls`;
+  var isLivePreview = (element) => !!element.closest(".isSmallWindow")?.matches('[data-e2e="feed-live"]');
+  var isPlayerPreview = (element) =>
+    !!element.closest("xg-right-grid, .douyin-player-controls-right") || isLivePreview(element);
+  function findOutsidePreview(root, selector) {
+    const first = root.querySelector(selector);
+    if (!first || !isPlayerPreview(first)) return first;
+    for (const candidate of root.querySelectorAll(selector)) if (!isPlayerPreview(candidate)) return candidate;
+    return null;
+  }
+  var findPlaybackVideo = (root, selector = "video") => findOutsidePreview(root, selector);
+  var feedTrack = (element) => element.closest('[data-e2e="feed-item"]')?.parentElement;
+  var isFeedTrackMoving = (track) =>
+    track
+      ?.getAnimations()
+      .some((a) => "transitionProperty" in a && a.transitionProperty === "transform" && a.playState === "running");
   var DouYinElementUtil = {
     watchFeedVideoListChange(callback) {
       let $os = null;
@@ -26416,13 +26666,10 @@
       };
     },
     getInViewVideo() {
-      const $videos = Array.from($$("video"))
-        .map(($video) => {
-          if (DouYinUtils.isVideoEmptySrc($video)) return;
-          return $video;
-        })
-        .filter((it) => it != null);
-      return this.getInViewNode($videos);
+      const videos = Array.from($$("video")).filter(
+        (video) => !isPlayerPreview(video) && !DouYinUtils.isVideoEmptySrc(video)
+      );
+      return this.getInViewNode(videos);
     },
     getInViewPlayButton() {
       const $btn = Array.from($$(".xgplayer-play"));
@@ -26850,7 +27097,7 @@
     },
   };
   var DouYinLiveMessageFilter = {
-    key: "douyin-live-danmu-rule",
+    key: registerConfigKey("douyin-live-danmu-rule"),
     $data: {
       rule: [],
       invalidRules: [],
@@ -26859,15 +27106,19 @@
       block_emoji: false,
       block_room_message: false,
       listenerIds: [],
+      ruleListener: void 0,
     },
     cleanup() {
       this.$data.listenerIds.forEach((listenerId) => {
         Panel.removeValueChangeListener(listenerId);
       });
       this.$data.listenerIds.length = 0;
+      if (this.$data.ruleListener != null) _GM_removeValueChangeListener(this.$data.ruleListener);
+      this.$data.ruleListener = void 0;
     },
     init() {
       this.cleanup();
+      this.$data.ruleListener = _GM_addValueChangeListener(this.key, () => this.initRule());
       this.initRule();
       [
         {
@@ -26903,7 +27154,9 @@
     initRule() {
       this.$data.rule.length = 0;
       this.$data.invalidRules.length = 0;
-      const localRule = this.get().trim();
+      const raw = this.get();
+      if (typeof raw !== "string") return;
+      const localRule = raw.trim();
       if (!localRule) return;
       localRule.split("\n").forEach((rawItem) => {
         const pattern = rawItem.trim();
@@ -26980,8 +27233,21 @@
           });
       return flag;
     },
-    set(value) {
-      _GM_setValue(this.key, value);
+    async set(value, expected, isCurrent) {
+      try {
+        return (
+          (await withConfigWriteLock((assertActive) => {
+            if (this.get() !== expected || typeof expected !== "string" || isCurrent?.() === false) return false;
+            if (value === expected) return true;
+            assertActive();
+            _GM_setValue(this.key, value);
+            return this.get() === value;
+          })) === true
+        );
+      } catch (error) {
+        log.error("弹幕规则保存失败", error);
+        return false;
+      }
     },
     get() {
       return _GM_getValue(this.key, "");
@@ -26992,7 +27258,6 @@
       log.info("消息过滤");
       const observerTarget = document.body || document.documentElement;
       const chatItemSelector = "#chatroom .webcast-chatroom .webcast-chatroom___item:not([data-is-filter])";
-      DouYinLiveMessageFilter.init();
       const stopObserver = DouYinMutationScheduler.register({
         id: "live.messageFilter",
         scope: "live",
@@ -27021,10 +27286,7 @@
 					height: 100% !important;
 				}
 			`),
-        () => {
-          stopObserver();
-          DouYinLiveMessageFilter.cleanup();
-        },
+        stopObserver,
       ];
     },
     execFilter(messageInst, method) {
@@ -27361,9 +27623,9 @@
             return async function (...args2) {
               const [, method] = args2;
               const payload = await Reflect.apply(originalDecode, this, args2);
+              if (cleaned) return payload;
               try {
-                const flag = await DouYinLiveMessage.execFilter({ payload }, method);
-                if (typeof flag === "boolean" && flag) return {};
+                if (DouYinLiveMessage.execFilter({ payload }, method)) return {};
               } catch (error) {
                 log.error("[DouYinHook] live message filter threw, falling back to original payload", error);
               }
@@ -27402,8 +27664,11 @@
         () => {
           if (cleaned) return;
           cleaned = true;
-          runInnerCleanups();
-          cleanupFilter();
+          try {
+            runInnerCleanups();
+          } finally {
+            cleanupFilter();
+          }
         },
       ];
     },
@@ -28097,6 +28362,113 @@
       DouYinHotBlock.init();
     },
   };
+  function preventVideoAutoplay({ findVideo, matchesRoute, signal, reloadOnResume }) {
+    const controller = new AbortController();
+    let release;
+    const stop = () => {
+      signal?.removeEventListener("abort", stop);
+      controller.abort();
+      release?.();
+      release = void 0;
+    };
+    if (signal?.aborted) return stop;
+    signal?.addEventListener("abort", stop, { once: true });
+    waitNodeWithSignal(findVideo, {
+      signal: controller.signal,
+      attributeFilter: ["class", "data-e2e", "id"],
+    }).then((video) => {
+      if (!video) return;
+      const ownsVideo = () => !controller.signal.aborted && matchesRoute() && findVideo() === video;
+      if (!ownsVideo()) return;
+      const pause = () => {
+        video.autoplay = false;
+        video.pause();
+      };
+      pause();
+      if (!ownsVideo()) return;
+      const finish = () => {
+        if (release !== unbind) return;
+        unbind();
+        release = void 0;
+        if (!reloadOnResume || !ownsVideo()) return;
+        let needsReload = true;
+        const paused = domUtils.on(
+          video,
+          "pause",
+          () => {
+            needsReload = true;
+          },
+          { capture: true }
+        );
+        const played = domUtils.on(
+          video,
+          "play",
+          () => {
+            if (!needsReload || !ownsVideo()) return;
+            needsReload = false;
+            reloadOnResume();
+          },
+          { capture: true }
+        );
+        release = () => {
+          paused.off();
+          played.off();
+        };
+      };
+      const resume = (event) => {
+        if (release !== unbind || !ownsVideo()) return;
+        domUtils.preventEvent(event);
+        finish();
+        if (video.paused) video.play();
+        else video.pause();
+      };
+      const play = domUtils.on(
+        video,
+        "play",
+        (event) => {
+          if (release !== unbind || !ownsVideo()) return;
+          domUtils.preventEvent(event);
+          pause();
+          log.success("成功禁止自动播放视频");
+        },
+        { capture: true }
+      );
+      const click = domUtils.on(video.parentElement, "click", resume, {
+        capture: true,
+        overrideTarget: false,
+      });
+      const keyboard = domUtils.on(
+        window,
+        "keydown",
+        (event) => {
+          if (event.code !== "Space" || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+          if (!DouYinUtils.isIgnoreKeyboardTarget()) resume(event);
+        },
+        { capture: true }
+      );
+      const timer = setTimeout(finish, 3e3);
+      function unbind() {
+        clearTimeout(timer);
+        play.off();
+        click.off();
+        keyboard.off();
+      }
+      release = unbind;
+    });
+    return stop;
+  }
+  var sleepAbortable = (delayMs, signal) => {
+    if (signal?.aborted || delayMs <= 0) return Promise.resolve();
+    return new Promise((resolve) => {
+      const finish = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, delayMs);
+      signal?.addEventListener("abort", finish, { once: true });
+    });
+  };
   var selectorDependsOnAttributes = (selector) => {
     return /\[[^\]]+\]/.test(selector);
   };
@@ -28207,21 +28579,6 @@
         finish(finalMatches.length > 0 ? finalMatches : null);
       }, timeoutMs);
       checkSelector();
-    });
-  };
-  var sleepAbortable = (delayMs, signal) => {
-    if (signal?.aborted || delayMs <= 0) return Promise.resolve();
-    return new Promise((resolve) => {
-      let settled = false;
-      const finish = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timerId);
-        signal?.removeEventListener("abort", finish);
-        resolve();
-      };
-      const timerId = setTimeout(finish, delayMs);
-      signal?.addEventListener("abort", finish, { once: true });
     });
   };
   var ReactUtils = {
@@ -31983,8 +32340,6 @@
   });
   var PLAYER_ROOT_SELECTOR = ".basePlayerContainer, .xgplayer, .douyin-player";
   var ACTIVE_FEED_VIDEO_SELECTOR = '[data-e2e="feed-active-video"]';
-  var PLAYER_RIGHT_GRID_SELECTOR = "xg-right-grid, .douyin-player-controls-right";
-  var PLAYER_CONTROLS_SELECTOR = `${PLAYER_RIGHT_GRID_SELECTOR}, xg-controls, .douyin-player-controls`;
   var outsidePlayerFiber = (live) => {
     const outer = live?.parentElement?.closest(PLAYER_ROOT_SELECTOR);
     return outer && utils.getReactInstance(outer)?.reactFiber;
@@ -32062,7 +32417,7 @@
     const $player = $el.closest(".xgplayer, .douyin-player");
     if ($player) return $player;
     if ($el instanceof HTMLElement && $el.matches("xg-right-grid, .douyin-player-controls-right")) return null;
-    return $el.querySelector(PLAYER_ROOT_SELECTOR);
+    return findOutsidePreview($el, PLAYER_ROOT_SELECTOR);
   };
   var inLive = (live, element) => element.closest(`[data-e2e="feed-live"], ${PLAYER_RIGHT_GRID_SELECTOR}`) === live;
   var livePlayers = (parent, live) =>
@@ -32087,7 +32442,6 @@
     }
     return null;
   };
-  var isPlayerPreview = (video) => !!video.closest(PLAYER_RIGHT_GRID_SELECTOR);
   var belongsToRoot = (root, element) => {
     if (!element || !element.isConnected) return false;
     if (element.tagName === "VIDEO" && isPlayerPreview(element)) return false;
@@ -32815,7 +33169,10 @@
     }
   })();
   var GestureBack = class {
-    isBacking = false;
+    backing;
+    get isBacking() {
+      return Boolean(this.backing);
+    }
     config;
     constructor(config) {
       this.config = config;
@@ -32832,6 +33189,8 @@
       this.quitGestureBackMode(true);
     }
     removePopStateEvent() {
+      this.backing?.abort();
+      this.backing = void 0;
       domUtils.off(this.config.win, "popstate", this.popStateEvent, { capture: true });
     }
     enterGestureBackMode() {
@@ -32853,26 +33212,25 @@
       domUtils.on(this.config.win, "popstate", this.popStateEvent, { capture: true });
     }
     async quitGestureBackMode(isUrlChange = false) {
-      this.isBacking = true;
-      log.success("退出手势模式");
-      if (typeof this.config.beforeHistoryBackCallBack === "function")
-        this.config.beforeHistoryBackCallBack(isUrlChange);
-      let maxDate = Date.now() + 5e3;
-      while (true) {
-        if (Date.now() > maxDate) {
-          log.error("未知情况，history.back()失败，无法退出手势模式");
-          break;
-        }
-        if (this.config.win.location.hash.endsWith(this.config.hash)) {
-          log.info("history.back()");
+      if (this.backing) return;
+      const request = new AbortController();
+      this.backing = request;
+      try {
+        this.config.beforeHistoryBackCallBack?.(isUrlChange);
+        const deadline = Date.now() + 5e3;
+        while (!request.signal.aborted && this.config.win.location.hash.endsWith(this.config.hash)) {
+          if (Date.now() > deadline) {
+            log.error("未知情况，history.back()失败，无法退出手势模式");
+            break;
+          }
           this.config.win.history.back();
-          await utils$1.sleep(this.config.backDelayTime || 150);
-        } else break;
+          await sleepAbortable(this.config.backDelayTime || 150, request.signal);
+        }
+        if (request.signal.aborted) return;
+      } finally {
+        if (this.backing === request) this.removePopStateEvent();
       }
-      log.success("移除popstate事件");
-      this.removePopStateEvent();
-      this.isBacking = false;
-      if (typeof this.config.afterHistoryBackCallBack === "function") this.config.afterHistoryBackCallBack(isUrlChange);
+      this.config.afterHistoryBackCallBack?.(isUrlChange);
     }
   };
   var mobile_default$1 =
@@ -33158,15 +33516,24 @@
           } else qmsg.error("获取关闭评论区按钮react信息失败");
         } else qmsg.error("未找到关闭评论区的按钮");
       }
-      let cleaned = false;
+      let pending;
+      const cancelOpen = () => {
+        pending?.abort();
+        pending = void 0;
+      };
       const result1 = domUtils.on(
         document,
         "click",
         `.xgplayer div[data-e2e="feed-comment-icon"]`,
         () => {
           log.info(`手势 => 打开评论区`);
-          domUtils.waitNode($closeSelector, 1e4).then(($el) => {
-            if (cleaned || !$el || DouYinRouter.isLive()) return;
+          cancelOpen();
+          const request = (pending = new AbortController());
+          const href = location.href;
+          waitNodeWithSignal($closeSelector, { signal: request.signal }).then(($el) => {
+            if (pending !== request) return;
+            pending = void 0;
+            if (!$el || location.href !== href || DouYinRouter.isLive()) return;
             log.info(`手势 => 评论区出现`);
             gestureback.enterGestureBackMode();
           });
@@ -33182,6 +33549,7 @@
         $closeSelector,
         () => {
           log.info(`手势 => 关闭评论区`);
+          cancelOpen();
           gestureback.quitGestureBackMode();
         },
         {
@@ -33191,7 +33559,7 @@
       );
       return [
         () => {
-          cleaned = true;
+          cancelOpen();
           result1.off();
           result2.off();
           gestureback.removePopStateEvent();
@@ -33199,72 +33567,56 @@
       ];
     },
     repairVideoProgressBar(signal) {
+      if (signal?.aborted) return;
       log.info("修复进度条按钮");
-      const result = [
-        addStyle(`
-          /* 禁止触发touch事件，因为会影响到按钮点击不到 */
-          @media screen and (max-width: 600px) and (orientation: portrait),
-            screen and (max-height: 600px) and (orientation: landscape) {
-            xg-outer,
-            xg-inners {
-              pointer-events: none;
-            }
-          }
-          `),
-      ];
-      let cleaned = false;
-      let touchStartOff;
-      let touchEndOff;
-      let cancelDomReady;
-      result.push(() => {
-        cleaned = true;
-        cancelDomReady?.();
-        cancelDomReady = void 0;
-        touchStartOff?.();
-        touchEndOff?.();
-        touchStartOff = void 0;
-        touchEndOff = void 0;
-      });
-      const isMobile = () => {
-        if (DouYinUtils.isVerticalScreen()) return window.innerWidth <= 600;
-        else return window.innerHeight <= 600;
+      const dragging = "data-dy-progress-dragging";
+      const style = addStyle(`
+      @media screen and (max-width: 600px) and (orientation: portrait),
+        screen and (max-height: 600px) and (orientation: landscape) {
+        xg-outer,
+        xg-inners {
+          pointer-events: none;
+        }
+        xg-progress[${dragging}] xg-outer {
+          height: 6px !important;
+        }
+      }
+    `);
+      let active;
+      const clear = () => {
+        active?.deref()?.removeAttribute(dragging);
+        active = void 0;
       };
-      cancelDomReady = onDomReady(() => {
-        if (cleaned || signal?.aborted) return;
-        const touchStartListener = domUtils.on(
-          document.body,
-          "touchstart",
-          "xg-progress",
-          (_event, $click) => {
-            if (cleaned || !isMobile()) return;
-            const $xg_outer = $click.querySelector("xg-outer");
-            if ($xg_outer) $xg_outer.style.height = "6px";
-          },
-          {
-            capture: true,
-            passive: true,
-            overrideTarget: false,
-          }
-        );
-        const touchEndListener = domUtils.on(
-          document.body,
-          "touchend",
-          "xg-progress",
-          (_event, $click) => {
-            if (cleaned || !isMobile()) return;
-            const $xg_outer = $click.querySelector("xg-outer");
-            if ($xg_outer) $xg_outer.style.height = "";
-          },
-          {
-            capture: true,
-            passive: true,
-            overrideTarget: false,
-          }
-        );
-        touchStartOff = touchStartListener.off;
-        touchEndOff = touchEndListener.off;
-      });
-      return result;
+      const options = {
+        capture: true,
+        passive: true,
+        overrideTarget: false,
+      };
+      const start = domUtils.on(
+        document,
+        "touchstart",
+        "xg-progress",
+        (_event, bar) => {
+          clear();
+          active = new WeakRef(bar);
+          bar.setAttribute(dragging, "");
+        },
+        options
+      );
+      const finish = (event, bar) => {
+        if (active?.deref() === bar && !event.targetTouches?.length) clear();
+      };
+      const end = domUtils.on(document, "touchend", "xg-progress", finish, options);
+      const cancel = domUtils.on(document, "touchcancel", "xg-progress", finish, options);
+      return [
+        style,
+        () => {
+          start.off();
+          end.off();
+          cancel.off();
+          clear();
+        },
+      ];
     },
   };
   var DouYinVideoPlayerBlockMouseHoverTip = {
@@ -33478,10 +33830,10 @@
         let $videoContainer = null;
         if (DouYinRouter.isVideo()) {
           $videoContainer = $click.closest('[data-e2e="video-detail"]');
-          $video = $videoContainer?.querySelector('[data-e2e="player-container"] video') ?? null;
+          if ($videoContainer) $video = findPlaybackVideo($videoContainer, '[data-e2e="player-container"] video');
         } else {
           $videoContainer = $click.closest('[data-e2e="feed-active-video"], #sliderVideo, .sliderVideo, #slideMode');
-          $video = $videoContainer?.querySelector("video") ?? null;
+          if ($videoContainer) $video = findPlaybackVideo($videoContainer);
         }
         if (!$video && !$videoContainer) $video = douYinPlayerRuntime.resolveCurrent()?.video ?? null;
         if (!$video) {
@@ -33580,59 +33932,438 @@
   }
   function hookCopyLinkButton() {
     log.info("修改页面的分享-复制链接");
-    return [
-      domUtils.on(
-        document,
-        "click",
-        'div[data-e2e="video-share-container"] div[data-inuser="false"] button:contains("复制链接")',
-        (event, selectorTarget) => {
-          domUtils.preventEvent(event);
-          const $click = selectorTarget;
-          const rectFiber = utils.getReactInstance($click.parentElement)?.reactFiber;
-          const buttonAwemeInfo = rectFiber?.return?.return?.memoizedProps?.awemeInfo;
-          const hasShareUrl = (candidate) =>
-            typeof candidate?.shareInfo?.shareUrl === "string" && candidate.shareInfo.shareUrl !== "";
-          let awemeInfo = hasShareUrl(buttonAwemeInfo) ? buttonAwemeInfo : null;
-          if (!awemeInfo) {
-            const runtimeAwemeInfo = douYinPlayerRuntime.resolveAwemeIdentity($click).awemeInfo;
-            awemeInfo = hasShareUrl(runtimeAwemeInfo)
-              ? runtimeAwemeInfo
-              : (buttonAwemeInfo ?? runtimeAwemeInfo ?? null);
-          }
-          if (awemeInfo == null || typeof awemeInfo !== "object") {
-            qmsg.error("获取awemeInfo属性失败");
+    let revision = 0;
+    const result = domUtils.on(
+      document,
+      "click",
+      'div[data-e2e="video-share-container"] div[data-inuser="false"] button:contains("复制链接")',
+      async (event, selectorTarget) => {
+        domUtils.preventEvent(event);
+        const current = ++revision;
+        const $click = selectorTarget;
+        const props = utils.getReactInstance($click.parentElement)?.reactFiber?.return?.return?.memoizedProps;
+        const buttonInfo = props?.awemeInfo;
+        const readUrl = (info) => {
+          const url = info?.shareInfo?.shareUrl;
+          return typeof url === "string" ? url.trim() : "";
+        };
+        let shareUrl = readUrl(buttonInfo);
+        if (!shareUrl) {
+          const fallback = douYinPlayerRuntime.resolveAwemeIdentity($click).awemeInfo;
+          shareUrl = readUrl(fallback);
+          if (!shareUrl) {
+            qmsg.error(buttonInfo || fallback ? "获取shareUrl属性失败" : "获取awemeInfo属性失败");
             return;
           }
-          log.info(`视频awemeInfo：`, awemeInfo);
-          let shareUrl = awemeInfo?.shareInfo?.shareUrl;
-          if (typeof shareUrl !== "string") {
-            qmsg.error("获取shareUrl属性失败");
-            return;
-          }
-          log.info(`视频链接：` + shareUrl);
-          try {
-            const shareUrlInst = new URL(shareUrl);
-            shareUrlInst.search = "";
-            shareUrl = shareUrlInst.toString();
-            log.info(`去除search参数后的链接：` + shareUrl);
-          } catch {}
-          utils.copy(shareUrl).then((copyFlag) => {
-            let toast = rectFiber?.return?.return?.memoizedProps?.toast;
-            if (copyFlag) {
-              toast = typeof toast === "function" ? toast : qmsg.success;
-              toast("已复制链接");
-            } else {
-              toast = typeof toast === "function" ? toast : qmsg.error;
-              toast("复制链接失败");
-            }
-          });
-        },
-        {
-          capture: true,
-          overrideTarget: false,
         }
-      ).off,
+        try {
+          const url = new URL(shareUrl);
+          url.search = "";
+          shareUrl = url.href;
+        } catch {}
+        const toast = props?.toast;
+        let copied = false;
+        try {
+          copied = await utils.copy(shareUrl);
+        } catch (error) {
+          if (current === revision) log.error("复制链接失败", error);
+        }
+        if (current !== revision) return;
+        const text = copied ? "已复制链接" : "复制链接失败";
+        if (typeof toast === "function") toast(text);
+        else if (copied) qmsg.success(text);
+        else qmsg.error(text);
+      },
+      {
+        capture: true,
+        overrideTarget: false,
+      }
+    );
+    return [
+      () => {
+        revision++;
+        result.off();
+      },
     ];
+  }
+  var isObjectRecord = (value) => {
+    return typeof value === "object" && value != null && !Array.isArray(value);
+  };
+  var awemeListAdapter = {
+    id: "xhr_hook_callback_1",
+    mutateResponse: true,
+    getEntries(data) {
+      return Array.isArray(data?.aweme_list) ? data.aweme_list : null;
+    },
+    inspectEntry(entry) {
+      if (!isObjectRecord(entry)) return { kind: "skip" };
+      return {
+        kind: "aweme",
+        aweme: entry,
+      };
+    },
+  };
+  var followDataAdapter = {
+    id: "xhr_hook_callback_2",
+    mutateResponse: true,
+    getEntries(data) {
+      return Array.isArray(data?.data) ? data.data : null;
+    },
+    inspectEntry(entry) {
+      if (!isObjectRecord(entry)) return { kind: "skip" };
+      const rawAweme = isObjectRecord(entry["aweme"]) ? entry["aweme"] : null;
+      const rawCellRoom = isObjectRecord(entry["cell_room"]) ? entry["cell_room"] : null;
+      if (!rawAweme && !rawCellRoom) return { kind: "skip" };
+      return {
+        kind: "aweme",
+        aweme: rawCellRoom
+          ? {
+              ...(rawAweme ?? {}),
+              cell_room: rawCellRoom,
+            }
+          : rawAweme,
+      };
+    },
+  };
+  var moduleCardsAdapter = {
+    id: "xhr_hook_callback_3",
+    mutateResponse: true,
+    getEntries(data) {
+      return Array.isArray(data?.cards) ? data.cards : null;
+    },
+    inspectEntry(entry, scopeName) {
+      if (!isObjectRecord(entry)) return { kind: "skip" };
+      const rawAwemeField = entry["aweme"];
+      if (typeof rawAwemeField === "string") {
+        if (rawAwemeField.trim() === "") return { kind: "skip" };
+        const parsed = DouYinPerformance.measure(
+          `filter.response.${scopeName}.jsonParse`,
+          () => utils.toJSON(rawAwemeField),
+          { nestedField: "cards.aweme" }
+        );
+        if (!isObjectRecord(parsed) || Object.keys(parsed).length === 0) return { kind: "skip" };
+        return {
+          kind: "aweme",
+          aweme: parsed,
+        };
+      }
+      if (isObjectRecord(rawAwemeField) && Object.keys(rawAwemeField).length > 0)
+        return {
+          kind: "aweme",
+          aweme: rawAwemeField,
+        };
+      return { kind: "skip" };
+    },
+  };
+  var searchDataAdapter = {
+    id: "xhr_hook_callback_4",
+    mutateResponse: true,
+    getEntries(data) {
+      return Array.isArray(data?.data) ? data.data : null;
+    },
+    inspectEntry(entry) {
+      if (!isObjectRecord(entry)) return { kind: "skip" };
+      const rawAwemeInfo = entry["aweme_info"];
+      if (isObjectRecord(rawAwemeInfo))
+        return {
+          kind: "aweme",
+          aweme: rawAwemeInfo,
+        };
+      const rawMixInfo = entry["aweme_mix_info"];
+      if (isObjectRecord(rawMixInfo) && Array.isArray(rawMixInfo["mix_items"]))
+        return {
+          kind: "mix",
+          mixItems: rawMixInfo["mix_items"],
+        };
+      return { kind: "skip" };
+    },
+  };
+  var awemeDetailAdapter = {
+    id: "xhr_hook_callback_5",
+    mutateResponse: false,
+    getEntries(data) {
+      const detail = data?.["aweme_detail"];
+      return isObjectRecord(detail) ? [detail] : null;
+    },
+    inspectEntry(entry) {
+      return {
+        kind: "aweme",
+        aweme: entry,
+      };
+    },
+  };
+  var FILTER_RESPONSE_ADAPTERS = {
+    awemeList: awemeListAdapter,
+    followData: followDataAdapter,
+    moduleCards: moduleCardsAdapter,
+    searchData: searchDataAdapter,
+    awemeDetail: awemeDetailAdapter,
+  };
+  var USER_POST_PATH = "/aweme/v1/web/aweme/post/";
+  var RESPONSE_ROUTE_LIST = [
+    {
+      scopeName: "xhr-tab",
+      pathPrefixes: ["/aweme/v1/web/tab/feed"],
+      adapter: awemeListAdapter,
+    },
+    {
+      scopeName: "xhr-userHome",
+      pathPrefixes: [USER_POST_PATH],
+      adapter: awemeListAdapter,
+    },
+    {
+      scopeName: "xhr-mix",
+      pathPrefixes: ["/aweme/v1/web/mix/aweme/"],
+      adapter: awemeListAdapter,
+    },
+    {
+      scopeName: "xhr-related",
+      pathPrefixes: ["/aweme/v1/web/aweme/related/"],
+      adapter: awemeListAdapter,
+    },
+    {
+      scopeName: "xhr-follow",
+      pathPrefixes: ["/aweme/v1/web/follow/feed"],
+      adapter: followDataAdapter,
+    },
+    {
+      scopeName: "xhr-familiar",
+      pathPrefixes: ["/aweme/v1/web/familiar/feed"],
+      adapter: followDataAdapter,
+    },
+    {
+      scopeName: "xhr-module",
+      pathPrefixes: ["/aweme/v1/web/module/feed"],
+      adapter: moduleCardsAdapter,
+    },
+    {
+      scopeName: "xhr-module",
+      pathPrefixes: ["/aweme/v2/web/module/feed"],
+      adapter: awemeListAdapter,
+    },
+    {
+      scopeName: "xhr-search",
+      pathPrefixes: ["/aweme/v1/web/general/search/single/", "/aweme/v1/web/search/item/"],
+      adapter: searchDataAdapter,
+    },
+    {
+      scopeName: "xhr-video",
+      pathPrefixes: ["/aweme/v1/web/aweme/detail/"],
+      adapter: awemeDetailAdapter,
+    },
+  ];
+  var maxBodyBytes = 8388608;
+  var searchPath = "/aweme/v1/web/general/search/stream/";
+  async function* searchFrames(reader, handle, signal) {
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const encoder = new TextEncoder();
+    const header = new Uint8Array(10);
+    let used = 0;
+    let frame;
+    let pass = false;
+    while (!signal.aborted) {
+      const { value: chunk, done } = await reader.read();
+      if (done) break;
+      let pos = 0;
+      while (pos < chunk.length && !signal.aborted) {
+        if (pass) {
+          yield chunk.subarray(pos);
+          break;
+        }
+        if (!frame) {
+          const byte = chunk[pos++];
+          header[used++] = byte;
+          if (byte !== 10 && used < header.length) continue;
+          const line = header.slice(0, used);
+          const hex = String.fromCharCode(...line);
+          const length = /^[0-9a-f]{1,8}\r\n$/i.test(hex) ? Number.parseInt(hex, 16) : 0;
+          if (!length || length > maxBodyBytes) {
+            pass = true;
+            used = 0;
+            yield line;
+            continue;
+          }
+          frame = new Uint8Array(used + length + 2);
+          frame.set(line);
+        }
+        const n = Math.min(frame.length - used, chunk.length - pos);
+        frame.set(chunk.subarray(pos, pos + n), used);
+        pos += n;
+        used += n;
+        if (used !== frame.length) continue;
+        const raw = frame;
+        frame = void 0;
+        used = 0;
+        if (raw.at(-2) !== 13 || raw.at(-1) !== 10) {
+          pass = true;
+          yield raw;
+          continue;
+        }
+        let replacement;
+        try {
+          const changed = await handle(decoder.decode(raw.subarray(raw.indexOf(10) + 1, -2)));
+          if (changed !== void 0) {
+            const body = encoder.encode(changed);
+            const prefix = encoder.encode(body.byteLength.toString(16) + "\r\n");
+            replacement = new Uint8Array(prefix.length + body.length + 2);
+            replacement.set(prefix);
+            replacement.set(body, prefix.length);
+            replacement.set([13, 10], replacement.length - 2);
+          }
+        } catch (error) {
+          if (!signal.aborted) log.warn("搜索流单帧处理失败，保留原始帧", error);
+        }
+        yield replacement ?? raw;
+      }
+    }
+    if (used && !signal.aborted) yield (frame ?? header).slice(0, used);
+  }
+  async function* postBody(reader, handle, signal) {
+    const chunks = [];
+    let length = 0;
+    while (!signal.aborted) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      length += value.length;
+      if (length > maxBodyBytes) {
+        yield* chunks;
+        chunks.length = 0;
+        yield value;
+        while (!signal.aborted) {
+          const part = await reader.read();
+          if (part.done) return;
+          yield part.value;
+        }
+        return;
+      }
+      chunks.push(value);
+    }
+    if (!length || signal.aborted) return;
+    const raw = new Uint8Array(length);
+    let offset = 0;
+    for (const part of chunks) {
+      raw.set(part, offset);
+      offset += part.length;
+    }
+    let changed;
+    try {
+      changed = await handle(new TextDecoder("utf-8", { fatal: true }).decode(raw));
+    } catch (error) {
+      if (!signal.aborted) log.warn("主页作品处理失败，保留原始正文", error);
+    }
+    yield changed === void 0 ? raw : new TextEncoder().encode(changed);
+  }
+  function interceptStream(response, read, handle, lifetime, requestSignal) {
+    const reader = response.body.getReader();
+    const frames = read(reader, handle, lifetime.signal);
+    let detach;
+    const body = new ReadableStream(
+      {
+        start(controller) {
+          if (!requestSignal) return;
+          const abort = () => {
+            controller.error(requestSignal.reason);
+            lifetime.abort(requestSignal.reason);
+            reader.cancel(requestSignal.reason).catch((error) => {
+              if (error !== requestSignal.reason && error?.name !== "AbortError") log.warn("关闭响应流失败", error);
+            });
+          };
+          if (requestSignal.aborted) return abort();
+          requestSignal.addEventListener("abort", abort, { once: true });
+          detach = () => requestSignal.removeEventListener("abort", abort);
+        },
+        async pull(controller) {
+          try {
+            const part = await frames.next();
+            if (lifetime.signal.aborted) return;
+            if (part.done) {
+              detach?.();
+              controller.close();
+            } else controller.enqueue(part.value);
+          } catch (error) {
+            detach?.();
+            controller.error(error);
+          }
+        },
+        cancel(reason) {
+          detach?.();
+          lifetime.abort(reason);
+          return reader.cancel(reason);
+        },
+      },
+      { highWaterMark: 0 }
+    );
+    const headers = new Headers(response.headers);
+    headers.delete("content-length");
+    headers.delete("content-encoding");
+    const result = new Response(body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+    for (const key of ["url", "type", "redirected"])
+      Object.defineProperty(result, key, {
+        value: response[key],
+        configurable: true,
+      });
+    return result;
+  }
+  function hookFetchBody(onResponse) {
+    const scope = new PatchScope({
+      owner: "douyin-fetch-body",
+      onError: (error) => log.error("Fetch 正文注册失败", error),
+    });
+    scope.patchMethod(
+      _unsafeWindow,
+      "fetch",
+      (original) =>
+        function (input, init) {
+          const pending = original.call(this, input, init);
+          const url =
+            typeof input === "string"
+              ? input
+              : input && typeof input === "object"
+                ? "url" in input
+                  ? input.url
+                  : input.href
+                : void 0;
+          if (
+            scope.isRestored ||
+            typeof url !== "string" ||
+            (!url.includes(searchPath) && !url.includes("/aweme/v1/web/aweme/post/"))
+          )
+            return pending;
+          const requestSignal =
+            init?.signal !== void 0
+              ? init.signal
+              : typeof input === "object" && "signal" in input
+                ? input.signal
+                : void 0;
+          return pending.then((response) => {
+            if (scope.isRestored || !response.ok || !response.body || response.bodyUsed || response.body.locked)
+              return response;
+            const target = new URL(response.url || url, _unsafeWindow.location.href);
+            if (
+              (target.pathname !== searchPath && target.pathname !== "/aweme/v1/web/aweme/post/") ||
+              target.protocol !== "https:" ||
+              !/^(www|www-hj)\.douyin\.com$/.test(target.hostname)
+            )
+              return response;
+            const post = target.pathname === USER_POST_PATH;
+            if (post && !/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? ""))
+              return response;
+            const lifetime = new AbortController();
+            return interceptStream(
+              response,
+              post ? postBody : searchFrames,
+              onResponse(post ? "xhr-userHome" : "xhr-search", target.origin + target.pathname, lifetime.signal),
+              lifetime,
+              requestSignal
+            );
+          });
+        }
+    );
+    return () => scope.restore();
   }
   var serializeRule = (rule) =>
     JSON.stringify(rule, (_key, value) => {
@@ -36162,6 +36893,22 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       }, 1500);
     }
   };
+  function askImportDecision(signal, fallback, open) {
+    return new Promise((resolve) => {
+      const finish = (value) => {
+        signal?.removeEventListener("abort", cancel);
+        resolve(value);
+      };
+      const cancel = () => {
+        finish(fallback);
+        dialog.close();
+      };
+      const dialog = open(finish);
+      dialog.emitter?.on("pops:before-destory", () => finish(fallback));
+      if (signal?.aborted) cancel();
+      else signal?.addEventListener("abort", cancel, { once: true });
+    });
+  }
   var validRuleScopes = new Set([
     "all",
     "xhr-tab",
@@ -36312,8 +37059,9 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     const index = rules.findIndex((item) => item.uuid === uuid);
     return index >= 0 && rules.some((item, i) => i !== index && item.uuid === uuid) ? -1 : index;
   };
+  var storageKey = registerConfigKey("dy-video-filter-rule");
   var FilterRuleRepository = class {
-    storage = new RuleStorage({ STORAGE_API_KEY: "dy-video-filter-rule" });
+    storage = new RuleStorage({ STORAGE_API_KEY: storageKey });
     option;
     constructor(option = {}) {
       this.option = option;
@@ -36374,42 +37122,63 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     setAllRule(rules) {
       this.storage.setAllRule(rules);
       this.reconcileRules();
+      if (!this.matchesStoredRules(rules)) throw new Error("过滤规则写入后读回不一致");
+    }
+    async mutate(change, signal) {
+      try {
+        return (
+          (await withConfigWriteLock((assertActive) => {
+            if (signal?.aborted) return false;
+            const stored = this.readStoredRules();
+            if (!stored) return false;
+            const rules = [...stored];
+            if (!change(rules)) return false;
+            if (serializeRule(rules) !== serializeRule(stored)) {
+              assertActive();
+              this.setAllRule(rules);
+            }
+            return true;
+          })) === true
+        );
+      } catch (error) {
+        log.error("过滤规则写入失败", error);
+        return false;
+      }
     }
     setEnabled(uuid, enable) {
-      const rules = this.getAllRule();
-      const index = uniqueRuleIndex(rules, uuid);
-      if (index < 0) return false;
-      if (rules[index].enable !== enable) {
+      return this.mutate((rules) => {
+        const index = uniqueRuleIndex(rules, uuid);
+        if (index < 0) return false;
         rules[index] = {
           ...rules[index],
           enable,
         };
-        this.setAllRule(rules);
-      }
-      return true;
+        return true;
+      });
     }
-    setRule(rule, expected) {
-      const rules = this.getAllRule();
-      const index = uniqueRuleIndex(rules, rule.uuid);
-      if (index < 0 || (expected && serializeRule(rules[index]) !== serializeRule(expected))) return false;
-      rules[index] = rule;
-      this.setAllRule(rules);
-      return true;
+    setRule(rule, expected, signal) {
+      return this.mutate((rules) => {
+        const index = uniqueRuleIndex(rules, rule.uuid);
+        if (index < 0 || (expected && serializeRule(rules[index]) !== serializeRule(expected))) return false;
+        rules[index] = rule;
+        return true;
+      }, signal);
     }
-    addRule(rule) {
-      const rules = this.readStoredRules();
-      if (!rules || rules.some((item) => item.uuid === rule.uuid)) return false;
-      this.setAllRule([...rules, rule]);
-      return true;
+    addRule(rule, signal) {
+      return this.mutate((rules) => {
+        if (rules.some((item) => item.uuid === rule.uuid)) return false;
+        rules.push(rule);
+        return true;
+      }, signal);
     }
     deleteRule(rule) {
-      const uuid = typeof rule === "string" ? rule : rule.uuid;
-      const rules = this.getAllRule();
-      const index = uniqueRuleIndex(rules, uuid);
-      if (index < 0 || (typeof rule !== "string" && serializeRule(rules[index]) !== serializeRule(rule))) return false;
-      rules.splice(index, 1);
-      this.setAllRule(rules);
-      return true;
+      return this.mutate((rules) => {
+        const index = uniqueRuleIndex(rules, typeof rule === "string" ? rule : rule.uuid);
+        if (index < 0 || (typeof rule !== "string" && serializeRule(rules[index]) !== serializeRule(rule)))
+          return false;
+        rules.splice(index, 1);
+        return true;
+      });
     }
     selectEvaluatedRules(targets) {
       const selected = new Set(targets.map(serializeRule));
@@ -36425,11 +37194,12 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       const rules = this.readStoredRules();
       return !!rules && serializeRule(rules) === serializeRule(displayed);
     }
-    clearAllRule(expected) {
-      const rules = this.readStoredRules();
-      if (!rules || (expected && serializeRule(rules) !== serializeRule(expected))) return false;
-      if (rules.length) this.setAllRule([]);
-      return true;
+    clearAllRule(expected, isCurrent) {
+      return this.mutate((rules) => {
+        if (isCurrent?.() === false || (expected && serializeRule(rules) !== serializeRule(expected))) return false;
+        rules.length = 0;
+        return true;
+      });
     }
     importRules(importEndCallBack) {
       const $alert = __pops__.alert({
@@ -36493,74 +37263,65 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             enabledFunctionRules.length > 5
               ? `<p style="margin-top: 6px;">其余 ${enabledFunctionRules.length - 5} 条未展开。</p>`
               : "";
-          const functionRuleDecision = await new Promise((resolve) => {
-            let settled = false;
-            const finish = (decision) => {
-              if (settled) return;
-              settled = true;
-              resolve(decision);
-            };
-            __pops__
-              .confirm({
-                title: {
-                  text: "安全确认：包含自定义脚本规则",
-                  position: "center",
-                },
-                content: {
-                  text: `
+          const functionRuleDecision = await askImportDecision(importMeta?.signal, "cancel", (finish) =>
+            __pops__.confirm({
+              title: {
+                text: "安全确认：包含自定义脚本规则",
+                position: "center",
+              },
+              content: {
+                text: `
                 <div style="line-height: 1.6; word-break: break-all;">
                   <p>检测到 <strong>${enabledFunctionRules.length}</strong> 条处于启用状态的自定义函数规则。导入的函数规则默认仅运行在受限沙箱模式（无网络请求和页面特权），仍建议先以禁用状态导入并审查代码。</p>
                   <ul style="margin: 8px 0 0 18px; padding: 0;">${previewItems}</ul>
                   ${moreTip}
                 </div>
               `,
-                  html: true,
-                },
-                btn: {
-                  ok: {
-                    text: "以禁用状态导入（推荐）",
-                    type: "primary",
-                    callback(details) {
-                      details.close();
-                      finish("disable");
-                    },
-                  },
-                  other: {
-                    enable: true,
-                    text: "仍保持启用导入",
-                    type: "danger",
-                    callback(details) {
-                      details.close();
-                      finish("enable");
-                    },
-                  },
-                  cancel: {
-                    enable: true,
-                    text: "取消导入",
-                    callback(details) {
-                      details.close();
-                      finish("cancel");
-                    },
-                  },
-                  close: {
-                    callback(details) {
-                      details.close();
-                      finish("cancel");
-                    },
+                html: true,
+              },
+              btn: {
+                ok: {
+                  text: "以禁用状态导入（推荐）",
+                  type: "primary",
+                  callback(details) {
+                    finish("disable");
+                    details.close();
                   },
                 },
-                width: PanelUISize.info.width,
-                height: "auto",
-                mask: {
+                other: {
                   enable: true,
-                  clickEvent: { toClose: false },
+                  text: "仍保持启用导入",
+                  type: "danger",
+                  callback(details) {
+                    finish("enable");
+                    details.close();
+                  },
                 },
-                drag: true,
-              })
-              ?.emitter?.on("pops:before-destory", () => {
-                finish("cancel");
-              });
-          });
+                cancel: {
+                  enable: true,
+                  text: "取消导入",
+                  callback(details) {
+                    finish("cancel");
+                    details.close();
+                  },
+                },
+                close: {
+                  callback(details) {
+                    finish("cancel");
+                    details.close();
+                  },
+                },
+              },
+              width: PanelUISize.info.width,
+              height: "auto",
+              mask: {
+                enable: true,
+                clickEvent: { toClose: false },
+              },
+              drag: true,
+            })
+          );
+          if (importMeta?.signal?.aborted) return false;
           if (functionRuleDecision === "cancel") {
             qmsg.info("已取消导入");
             return false;
@@ -36573,90 +37334,82 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         const duplicateCount = rulesToImport.filter((item) => original.has(item.uuid)).length;
         let confirmRepeat = false;
         if (duplicateCount)
-          confirmRepeat = await new Promise((resolve) => {
-            let settled = false;
-            const finish = (value) => {
-              if (settled) return;
-              settled = true;
-              resolve(value);
-            };
-            __pops__
-              .alert({
-                title: {
-                  text: "覆盖规则",
-                  position: "center",
-                },
-                content: {
-                  text: `存在相同的uuid的规则 ${duplicateCount}条，是否进行覆盖？`,
-                  html: true,
-                },
-                btn: {
-                  close: {
-                    callback(details) {
-                      finish(false);
-                      details.close();
-                    },
-                  },
-                  ok: {
-                    text: "覆盖",
-                    callback(details) {
-                      finish(true);
-                      details.close();
-                    },
+          confirmRepeat = await askImportDecision(importMeta?.signal, false, (finish) =>
+            __pops__.alert({
+              title: {
+                text: "覆盖规则",
+                position: "center",
+              },
+              content: {
+                text: `存在相同的uuid的规则 ${duplicateCount}条，是否进行覆盖？`,
+                html: true,
+              },
+              btn: {
+                close: {
+                  callback(details) {
+                    finish(false);
+                    details.close();
                   },
                 },
-                width: PanelUISize.info.width,
-                height: PanelUISize.info.height,
-                mask: {
-                  enable: true,
-                  clickEvent: { toClose: false },
+                ok: {
+                  text: "覆盖",
+                  callback(details) {
+                    finish(true);
+                    details.close();
+                  },
                 },
-                drag: true,
-              })
-              ?.emitter?.on("pops:before-destory", () => {
-                finish(false);
-              });
-          });
-        const stored = this.readStoredRules();
-        if (!stored) {
-          qmsg.warning("现有规则格式异常，请先恢复配置，再导入规则");
-          return false;
-        }
-        const latest = [...stored];
-        const positions = new Map();
-        latest.forEach(({ uuid }, index) => positions.set(uuid, positions.has(uuid) ? -1 : index));
+              },
+              width: PanelUISize.info.width,
+              height: PanelUISize.info.height,
+              mask: {
+                enable: true,
+                clickEvent: { toClose: false },
+              },
+              drag: true,
+            })
+          );
+        if (importMeta?.signal?.aborted) return false;
         let added = 0;
         let replaced = 0;
         let conflicts = 0;
-        for (let i = 0; i < rulesToImport.length; i++) {
-          const item = rulesToImport[i];
-          const before = original.get(item.uuid);
-          if (before !== void 0 && !confirmRepeat) continue;
-          const index = positions.get(item.uuid);
-          if (index === void 0 && before === void 0) {
-            latest.push(item);
-            added++;
-          } else if (index === void 0 || index < 0 || before !== serializeRule(latest[index])) {
-            conflicts++;
-            continue;
-          } else {
-            const { provenance, trustLevel, ...current } = latest[index];
-            const { provenance: incoming, trustLevel: incomingTrust, ...candidate } = item;
-            if (
-              serializeRule(current) === serializeRule(candidate) &&
-              (!isFunctionHandlerRule(item) ||
-                (trustLevel === incomingTrust &&
-                  provenance?.source === incoming?.source &&
-                  provenance?.sourceUrl === incoming?.sourceUrl &&
-                  provenance?.contentHash === incoming?.contentHash))
-            )
+        const saved = await this.mutate((latest) => {
+          const positions = new Map();
+          latest.forEach(({ uuid }, index) => positions.set(uuid, positions.has(uuid) ? -1 : index));
+          for (let i = 0; i < rulesToImport.length; i++) {
+            const item = rulesToImport[i];
+            const before = original.get(item.uuid);
+            if (before !== void 0 && !confirmRepeat) continue;
+            const index = positions.get(item.uuid);
+            if (index === void 0 && before === void 0) {
+              latest.push(item);
+              added++;
+            } else if (index === void 0 || index < 0 || before !== serializeRule(latest[index])) {
+              conflicts++;
               continue;
-            latest[index] = item;
-            replaced++;
+            } else {
+              const { provenance, trustLevel, ...current } = latest[index];
+              const { provenance: incoming, trustLevel: incomingTrust, ...candidate } = item;
+              if (
+                serializeRule(current) === serializeRule(candidate) &&
+                (!isFunctionHandlerRule(item) ||
+                  (trustLevel === incomingTrust &&
+                    provenance?.source === incoming?.source &&
+                    provenance?.sourceUrl === incoming?.sourceUrl &&
+                    provenance?.contentHash === incoming?.contentHash))
+              )
+                continue;
+              latest[index] = item;
+              replaced++;
+            }
+            if (validRules[i].enable && !item.enable) disabledFunctionRuleCount++;
           }
-          if (validRules[i].enable && !item.enable) disabledFunctionRuleCount++;
+          return true;
+        }, importMeta?.signal);
+        if (importMeta?.signal?.aborted) return false;
+        if (!saved) {
+          qmsg.warning("规则导入未完成，配置忙或存储异常，请核对后重试");
+          return false;
         }
-        if (added || replaced) this.setAllRule(latest);
         if (conflicts) qmsg.warning(`确认期间有 ${conflicts} 条规则已变化，已保留最新状态，请重新核对`);
         const disabledTip =
           disabledFunctionRuleCount > 0 ? `，选择禁用导入的脚本规则 ${disabledFunctionRuleCount} 条` : "";
@@ -36713,6 +37466,13 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       domUtils.on($network, "click", (event) => {
         domUtils.preventEvent(event);
         $alert.close();
+        const lifetime = new AbortController();
+        const { signal } = lifetime;
+        let submitting = false;
+        const updateControls = () => {
+          $promptInput.readOnly = submitting;
+          $promptOk.disabled = submitting || !$promptInput.value?.trim();
+        };
         const $prompt = __pops__.prompt({
           title: {
             text: "网络导入",
@@ -36727,41 +37487,52 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             close: {
               enable: true,
               callback(details) {
+                lifetime.abort();
                 details.close();
               },
             },
             ok: {
               text: "导入",
               callback: async (details) => {
-                const url = details.text;
-                if (utils.isNull(url)) {
+                if (signal.aborted || submitting) return;
+                const url = details.text.trim();
+                if (!url) {
                   qmsg.error("请填入完整的url");
                   return;
                 }
-                const $loading = qmsg.loading("正在获取配置...");
-                let response;
+                submitting = true;
+                updateControls();
                 try {
-                  response = await httpx.get(url, { allowInterceptConfig: false });
-                } catch (error) {
-                  log.error("网络导入过滤规则异常", error);
-                  qmsg.error("获取配置失败", { consoleLogContent: true });
-                  return;
+                  const loading = qmsg.loading("正在获取配置...", { customClass: "dy-import-" + utils.generateUUID() });
+                  let response;
+                  try {
+                    response = await waitForRequest(httpx.get(url, { allowInterceptConfig: false }), signal);
+                  } catch (error) {
+                    if (signal.aborted) return;
+                    log.error("网络导入过滤规则异常", error);
+                  } finally {
+                    loading.close();
+                  }
+                  if (signal.aborted) return;
+                  if (!response?.status) {
+                    qmsg.error("获取配置失败", { consoleLogContent: true });
+                    return;
+                  }
+                  if (
+                    (await importFile(response.data.responseText, {
+                      source: "network",
+                      sourceUrl: url,
+                      signal,
+                    })) &&
+                    !signal.aborted
+                  ) {
+                    lifetime.abort();
+                    details.close();
+                  }
                 } finally {
-                  $loading.close();
+                  submitting = false;
+                  if (!signal.aborted) updateControls();
                 }
-                if (!response?.status) {
-                  log.error(response);
-                  qmsg.error("获取配置失败", { consoleLogContent: true });
-                  return;
-                }
-                if (
-                  !(await importFile(response.data.responseText, {
-                    source: "network",
-                    sourceUrl: url,
-                  }))
-                )
-                  return;
-                details.close();
               },
             },
             cancel: { enable: false },
@@ -36771,18 +37542,14 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           width: PanelUISize.info.width,
           height: "auto",
         });
+        $prompt.emitter?.on("pops:before-destory", () => lifetime.abort());
         const $promptInput = $prompt.$shadowRoot.querySelector("input");
         const $promptOk = $prompt.$shadowRoot.querySelector(".pops-prompt-btn-ok");
-        domUtils.on($promptInput, ["input", "propertychange"], () => {
-          if (domUtils.val($promptInput) === "") domUtils.attr($promptOk, "disabled", "true");
-          else domUtils.removeAttr($promptOk, "disabled");
-        });
+        domUtils.on($promptInput, ["input", "propertychange"], updateControls);
         domUtils.onKeyboard($promptInput, "keydown", (keyName, keyValue, otherCodeList) => {
-          if (keyName === "Enter" && otherCodeList.length === 0) {
-            if (domUtils.val($promptInput) !== "") domUtils.emit($promptOk, "click");
-          }
+          if (keyName === "Enter" && !otherCodeList.length && !$promptOk.disabled) domUtils.emit($promptOk, "click");
         });
-        domUtils.emit($promptInput, "input");
+        updateControls();
       });
       domUtils.on($clipboard, "click", async (event) => {
         domUtils.preventEvent(event);
@@ -36854,6 +37621,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     workController = new AbortController();
     previous.abort();
   }
+  var selectionKey = (scope, enabledOnly) => `${enabledOnly ? "enabled" : "all"}:${scope ?? "*"}`;
   var DouYinVideoFilterState = {
     get resetSignal() {
       return workController.signal;
@@ -36879,7 +37647,10 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     get videoFilterRuleStorage() {
       if (this.__videoFilterRuleStorage == null)
         this.__videoFilterRuleStorage = new FilterRuleRepository({
-          onRulesChanged: (ids, retained) => this.invalidateRules(ids, retained),
+          onRulesChanged: (ids, retained) => {
+            this.invalidateRules(ids, retained);
+            abortPendingWork();
+          },
         });
       return this.__videoFilterRuleStorage;
     },
@@ -36929,7 +37700,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     },
     trimOnlyShowFilteredMap(maxLength) {
       const normalizedLimit = Math.max(0, Math.floor(maxLength));
-      const keys = Array.from(this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.keys());
+      const keys = this.isFilterAwemeInfoListWithOnlyShowFilteredVideo.keys();
       const overflow = keys.length - normalizedLimit;
       if (overflow <= 0) return 0;
       for (let index = 0; index < overflow; index++)
@@ -36951,7 +37722,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     getCompiledPlan(scopeName, useEnableRule = true) {
       const rules = this.getFilterRules(scopeName, useEnableRule);
       if (!rules.length) return null;
-      const ruleCacheKey = `${useEnableRule ? "enabled" : "all"}:${scopeName ?? "*"}`;
+      const ruleCacheKey = selectionKey(scopeName, useEnableRule);
       return this.filterBase.compileRulePlan(rules, `v${this.__filterRuleVersion}:${ruleCacheKey}`);
     },
     getFilterRules(scopeName, useEnableRule = true) {
@@ -36971,7 +37742,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           this.__filterRuleCache = ruleCache;
         }
         const videoFilterRules = ruleCache.sortedRules;
-        const ruleCacheKey = `${useEnableRule ? "enabled" : "all"}:${scopeKey}`;
+        const ruleCacheKey = selectionKey(scopeName, useEnableRule);
         const cachedRules = ruleCache.filteredRulesByCacheKey.get(ruleCacheKey);
         if (cachedRules) return cachedRules;
         const filteredRules = videoFilterRules.filter(
@@ -36993,161 +37764,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     DouYinVideoFilterState.resetDiagnosticsAndCaches();
     abortPendingWork();
   });
-  var isObjectRecord = (value) => {
-    return typeof value === "object" && value != null && !Array.isArray(value);
-  };
-  var awemeListAdapter = {
-    id: "xhr_hook_callback_1",
-    mutateResponse: true,
-    getEntries(data) {
-      return Array.isArray(data?.aweme_list) ? data.aweme_list : null;
-    },
-    inspectEntry(entry) {
-      if (!isObjectRecord(entry)) return { kind: "skip" };
-      return {
-        kind: "aweme",
-        aweme: entry,
-      };
-    },
-  };
-  var followDataAdapter = {
-    id: "xhr_hook_callback_2",
-    mutateResponse: true,
-    getEntries(data) {
-      return Array.isArray(data?.data) ? data.data : null;
-    },
-    inspectEntry(entry) {
-      if (!isObjectRecord(entry)) return { kind: "skip" };
-      const rawAweme = isObjectRecord(entry["aweme"]) ? entry["aweme"] : null;
-      const rawCellRoom = isObjectRecord(entry["cell_room"]) ? entry["cell_room"] : null;
-      if (!rawAweme && !rawCellRoom) return { kind: "skip" };
-      return {
-        kind: "aweme",
-        aweme: rawCellRoom
-          ? {
-              ...(rawAweme ?? {}),
-              cell_room: rawCellRoom,
-            }
-          : rawAweme,
-      };
-    },
-  };
-  var RESPONSE_ROUTE_LIST = [
-    {
-      scopeName: "xhr-tab",
-      pathPrefixes: ["/aweme/v1/web/tab/feed"],
-      adapter: awemeListAdapter,
-    },
-    {
-      scopeName: "xhr-userHome",
-      pathPrefixes: ["/aweme/v1/web/aweme/post/"],
-      adapter: awemeListAdapter,
-    },
-    {
-      scopeName: "xhr-mix",
-      pathPrefixes: ["/aweme/v1/web/mix/aweme/"],
-      adapter: awemeListAdapter,
-    },
-    {
-      scopeName: "xhr-related",
-      pathPrefixes: ["/aweme/v1/web/aweme/related/"],
-      adapter: awemeListAdapter,
-    },
-    {
-      scopeName: "xhr-follow",
-      pathPrefixes: ["/aweme/v1/web/follow/feed"],
-      adapter: followDataAdapter,
-    },
-    {
-      scopeName: "xhr-familiar",
-      pathPrefixes: ["/aweme/v1/web/familiar/feed"],
-      adapter: followDataAdapter,
-    },
-    {
-      scopeName: "xhr-module",
-      pathPrefixes: ["/aweme/v1/web/module/feed"],
-      adapter: {
-        id: "xhr_hook_callback_3",
-        mutateResponse: true,
-        getEntries(data) {
-          return Array.isArray(data?.cards) ? data.cards : null;
-        },
-        inspectEntry(entry, scopeName) {
-          if (!isObjectRecord(entry)) return { kind: "skip" };
-          const rawAwemeField = entry["aweme"];
-          if (typeof rawAwemeField === "string") {
-            if (rawAwemeField.trim() === "") return { kind: "skip" };
-            const parsed = DouYinPerformance.measure(
-              `filter.response.${scopeName}.jsonParse`,
-              () => utils.toJSON(rawAwemeField),
-              { nestedField: "cards.aweme" }
-            );
-            if (!isObjectRecord(parsed) || Object.keys(parsed).length === 0) return { kind: "skip" };
-            return {
-              kind: "aweme",
-              aweme: parsed,
-            };
-          }
-          if (isObjectRecord(rawAwemeField) && Object.keys(rawAwemeField).length > 0)
-            return {
-              kind: "aweme",
-              aweme: rawAwemeField,
-            };
-          return { kind: "skip" };
-        },
-      },
-    },
-    {
-      scopeName: "xhr-module",
-      pathPrefixes: ["/aweme/v2/web/module/feed"],
-      adapter: awemeListAdapter,
-    },
-    {
-      scopeName: "xhr-search",
-      pathPrefixes: ["/aweme/v1/web/general/search/single/", "/aweme/v1/web/search/item/"],
-      adapter: {
-        id: "xhr_hook_callback_4",
-        mutateResponse: true,
-        getEntries(data) {
-          return Array.isArray(data?.data) ? data.data : null;
-        },
-        inspectEntry(entry) {
-          if (!isObjectRecord(entry)) return { kind: "skip" };
-          const rawAwemeInfo = entry["aweme_info"];
-          if (isObjectRecord(rawAwemeInfo))
-            return {
-              kind: "aweme",
-              aweme: rawAwemeInfo,
-            };
-          const rawMixInfo = entry["aweme_mix_info"];
-          if (isObjectRecord(rawMixInfo) && Array.isArray(rawMixInfo["mix_items"]))
-            return {
-              kind: "mix",
-              mixItems: rawMixInfo["mix_items"],
-            };
-          return { kind: "skip" };
-        },
-      },
-    },
-    {
-      scopeName: "xhr-video",
-      pathPrefixes: ["/aweme/v1/web/aweme/detail/"],
-      adapter: {
-        id: "xhr_hook_callback_5",
-        mutateResponse: false,
-        getEntries(data) {
-          const detail = data?.["aweme_detail"];
-          return isObjectRecord(detail) ? [detail] : null;
-        },
-        inspectEntry(entry) {
-          return {
-            kind: "aweme",
-            aweme: entry,
-          };
-        },
-      },
-    },
-  ];
   var NetworkAwemeConsumers = class {
     registrations = new Set();
     active;
@@ -37204,9 +37820,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       return previous?.controller;
     }
   };
-  var isThenable = (value) => {
-    return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
-  };
   var pipelineHostsByHooker = new WeakMap();
   var getNetworkAwemeInfoMaxLength = () => (window.innerWidth > 768 ? 500 : 250);
   function* iterateAwemes(specs) {
@@ -37239,29 +37852,15 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     if (mutate) entries.length = write;
   }
   var createPipelineRunner = (host) => {
-    const createNetworkAwemeInfoBatch = () => ({ recordedCount: 0 });
-    const flushNetworkAwemeInfoBatch = (batch) => {
-      if (batch.recordedCount === 0) return;
+    const finishCollection = (recordedCount) => {
+      if (!recordedCount) return;
       const maxLength = getNetworkAwemeInfoMaxLength();
       host.awemeStore.trim(maxLength, 64);
       DouYinPerformance.gauge("filter.cache.networkAwemeInfoMap.size", host.awemeStore.coldSize, {
         maxLength,
         hotSize: host.awemeStore.hotSize,
-        recordedCount: batch.recordedCount,
+        recordedCount,
       });
-    };
-    const parseResponseData = (scopeName, response) => {
-      return DouYinPerformance.measure(
-        `filter.response.${scopeName}.jsonParse`,
-        () => utils.toJSON(response.responseText),
-        { responseLength: typeof response.responseText === "string" ? response.responseText.length : 0 }
-      );
-    };
-    const stringifyResponseData = (scopeName, data) => {
-      return DouYinPerformance.measure(`filter.response.${scopeName}.jsonStringify`, () => JSON.stringify(data));
-    };
-    const writeResponseDataIfChanged = (scopeName, response, data, changed) => {
-      if (changed) response.responseText = stringifyResponseData(scopeName, data);
     };
     const getSafeResponseMeta = (scopeName, finalUrl) => {
       if (typeof finalUrl !== "string")
@@ -37287,25 +37886,8 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       DouYinPerformance.increment(`filter.response.${scopeName}.items`, result.count, { filtered: result.filter });
       DouYinPerformance.increment(`filter.response.${scopeName}.filtered`, result.filter, { count: result.count });
     };
-    const finalizeResponseBatch = (
-      scopeName,
-      response,
-      data,
-      batch,
-      filterInfo,
-      batchPerfMetrics,
-      logPrefix,
-      shouldWriteResponse = true
-    ) => {
-      flushFilterBatchPerfMetrics(batchPerfMetrics);
-      if (logPrefix && filterInfo.filter)
-        log.info(`${logPrefix} ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`);
-      flushNetworkAwemeInfoBatch(batch);
-      recordFilterResponseResult(scopeName, filterInfo);
-      if (shouldWriteResponse) writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
-    };
     const collect = (specs, transaction, scope) => {
-      const batch = createNetworkAwemeInfoBatch();
+      let recordedCount = 0;
       const recordMode = host.consumers.recordMode;
       for (const aweme of iterateAwemes(specs))
         if (
@@ -37315,24 +37897,25 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             scope,
           })
         )
-          batch.recordedCount++;
-      flushNetworkAwemeInfoBatch(batch);
+          recordedCount++;
+      finishCollection(recordedCount);
     };
     const processAdapterResponse = (
-      filterState,
+      onlyMatched,
+      version,
       adapter,
       scopeName,
-      response,
+      writeText,
       data,
       entries,
       compiledPlan,
       epoch,
       transaction,
-      startedAt
+      startedAt,
+      streamSignal
     ) => {
+      const filterState = epoch.state;
       const filterBase = filterState.filterBase;
-      const onlyMatched = Boolean(filterState.onlyShowFilteredVideo?.value);
-      const version = filterState.ruleVersion;
       const diagnosticRevision = filterBase.diagnosticRevision;
       const budgetMs = epoch.responseBudgetMs;
       const deadlineMs =
@@ -37351,7 +37934,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         ? createFilterBatchPerfMetrics(scopeName, compiledPlan.sourceRules.length, entries.length)
         : void 0;
       const commit = () => {
-        const batch = createNetworkAwemeInfoBatch();
+        let recordedCount = 0;
         const recordMode = host.consumers.recordMode;
         let cursor = 0;
         let filtered = 0;
@@ -37369,7 +37952,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                 fullConversion: result.isFullProjection ? transformAwemeInfo : void 0,
               })
             ) {
-              batch.recordedCount++;
+              recordedCount++;
               if (onlyMatched)
                 filterState.recordOnlyShowFilteredRule(
                   awemeId,
@@ -37381,25 +37964,24 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             }
           }
           const remove = onlyMatched ? !result.isFilter : result.isFilter;
-          if (remove) {
+          if (adapter.mutateResponse && remove) {
             filtered++;
             if (matchedFilterRule) filterBase.sendDislikeVideo(matchedFilterRule, aweme);
           }
           return remove;
         });
-        finalizeResponseBatch(
-          scopeName,
-          response,
-          data,
-          batch,
-          {
-            count: results.length,
-            filter: filtered,
-          },
-          batchPerfMetrics,
-          adapter.mutateResponse ? adapter.id : void 0,
-          adapter.mutateResponse
-        );
+        flushFilterBatchPerfMetrics(batchPerfMetrics);
+        finishCollection(recordedCount);
+        recordFilterResponseResult(scopeName, {
+          count: results.length,
+          filter: filtered,
+        });
+        if (filtered) {
+          log.info(`${adapter.id} ${scopeName}: 本次请求共计${results.length}个视频，成功过滤${filtered}个`);
+          writeText?.(
+            DouYinPerformance.measure(`filter.response.${scopeName}.jsonStringify`, () => JSON.stringify(data))
+          );
+        }
       };
       const metric = `filter.response.${scopeName}.awemeLoop`;
       const info = () => ({ count: results.length });
@@ -37410,10 +37992,13 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           collect(specs, transaction, scopeName);
         }
       };
-      const signal =
-        compiledPlan.hasAsyncHandler && filterState.resetSignal
-          ? AbortSignal.any([epoch.controller.signal, filterState.resetSignal])
-          : epoch.controller.signal;
+      let signal = epoch.controller.signal;
+      if (compiledPlan.hasAsyncHandler) {
+        const signals = [signal];
+        if (filterState.resetSignal) signals.push(filterState.resetSignal);
+        if (streamSignal) signals.push(streamSignal);
+        if (signals.length > 1) signal = AbortSignal.any(signals);
+      }
       const stale = () =>
         !host.awemeStore.isResponseActive(transaction) ||
         transaction.changedStats.size > 0 ||
@@ -37514,9 +38099,13 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         commit();
       })();
     };
-    return (adapter, scopeName, request) => {
-      const originResponse = request.response;
-      request.response = (response) =>
+    return (adapter, scopeName, finalUrl, streamSignal) => {
+      const initial = host.consumers.filter;
+      const activation = initial?.controller.signal;
+      const version = initial?.state.ruleVersion;
+      const onlyMatched = Boolean(initial?.state.onlyShowFilteredVideo?.value);
+      const lifetime = streamSignal ? AbortSignal.any([host.lifetime.signal, streamSignal]) : host.lifetime.signal;
+      return (readBody, upstream) =>
         host.awemeStore.processResponse((transaction) => {
           const processResponse = () =>
             DouYinPerformance.measure(
@@ -37525,24 +38114,38 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                 if (!host.awemeStore.isResponseActive(transaction)) return;
                 const startedAt = performance.now();
                 const filterEpoch = host.consumers.filter;
-                const filterState = filterEpoch?.state;
-                const compiledPlan = filterState?.getCompiledPlan(scopeName);
+                const compiledPlan =
+                  filterEpoch &&
+                  filterEpoch.controller.signal === activation &&
+                  filterEpoch.state.ruleVersion === version
+                    ? filterEpoch.state.getCompiledPlan(scopeName)
+                    : null;
                 if (!compiledPlan && !host.consumers.hasCollector) return;
-                const data = parseResponseData(scopeName, response);
+                const body = readBody();
+                if (!body) return;
+                const { value } = body;
+                const data =
+                  typeof value === "string"
+                    ? DouYinPerformance.measure(`filter.response.${scopeName}.jsonParse`, () => utils.toJSON(value), {
+                        responseLength: value.length,
+                      })
+                    : value;
                 const entries = adapter.getEntries(data);
                 if (!entries) return;
-                if (filterState && filterEpoch && compiledPlan)
+                if (filterEpoch && compiledPlan)
                   return processAdapterResponse(
-                    filterState,
+                    onlyMatched,
+                    version,
                     adapter,
                     scopeName,
-                    response,
+                    body.write,
                     data,
                     entries,
                     compiledPlan,
                     filterEpoch,
                     transaction,
-                    startedAt
+                    startedAt,
+                    streamSignal
                   );
                 collect(
                   entries.map((entry) => adapter.inspectEntry(entry, scopeName)),
@@ -37550,10 +38153,10 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                   scopeName
                 );
               },
-              () => getSafeResponseMeta(scopeName, response.finalUrl)
+              () => getSafeResponseMeta(scopeName, finalUrl)
             );
-          if (typeof originResponse === "function") {
-            const originResult = originResponse(response);
+          if (upstream) {
+            const originResult = upstream();
             if (isThenable(originResult))
               return host.awemeStore.waitForUpstream(
                 transaction,
@@ -37563,7 +38166,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
               );
           }
           return processResponse();
-        }, host.lifetime.signal);
+        }, lifetime);
     };
   };
   function registerNetworkAwemeConsumer(consumerId, options) {
@@ -37576,7 +38179,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         awemeStore: options?.awemeStore ?? douYinAwemeStore,
         hookResult: null,
       };
-      const registerAdapterResponse = createPipelineRunner(host);
+      const onArrival = createPipelineRunner(host);
       host.hookResult = ajaxHooker.hook((request) => {
         if (host.consumers.size === 0) return;
         let urlInst;
@@ -37589,8 +38192,30 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           route.pathPrefixes.some((pathPrefix) => urlInst.pathname.startsWith(pathPrefix))
         );
         if (!responseRoute) return;
-        registerAdapterResponse(responseRoute.adapter, responseRoute.scopeName, request);
+        awemeResponseStages(request).filter = (response, upstream) => {
+          return onArrival(
+            responseRoute.adapter,
+            responseRoute.scopeName,
+            response.finalUrl
+          )(() => awemeBody(response), upstream ? () => upstream(response) : void 0);
+        };
       });
+      if (ajaxHooker === DouYinNetWorkHook.__ajaxHooker)
+        host.stopFetchBody = hookFetchBody((scope, url, signal) => {
+          const adapter =
+            scope === "xhr-search" ? FILTER_RESPONSE_ADAPTERS.searchData : FILTER_RESPONSE_ADAPTERS.awemeList;
+          const processFrame = onArrival(adapter, scope, url, signal);
+          return async (text) => {
+            let changed;
+            await processFrame(() => ({
+              value: text,
+              write: (value) => {
+                changed = value;
+              },
+            }));
+            return changed;
+          };
+        });
       pipelineHostsByHooker.set(ajaxHooker, host);
     } else if (options?.awemeStore && options.awemeStore !== host.awemeStore)
       throw new Error(`NetworkAwemePipelineHost already bound to a different AwemeStore (consumer: ${consumerId})`);
@@ -37601,6 +38226,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         pipelineHostsByHooker.delete(ajaxHooker);
         host.lifetime.abort();
         host.hookResult?.remove();
+        host.stopFetchBody?.();
       });
   }
   function registerVideoFilterNetworkHook(
@@ -37781,16 +38407,10 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     };
     #flag = { isWaitPress: false };
     constructor(KEY) {
-      if (typeof KEY === "string") this.KEY = KEY;
-      this.initData();
+      this.KEY = registerConfigKey(KEY ?? this.KEY);
     }
     initConfig(key, option) {
-      if (this.hasOption(key)) {
-      } else this.setOption(key, option);
-    }
-    initData(localOptions) {
-      this.#data.localOptions.length = 0;
-      this.#data.localOptions = localOptions ?? this.getLocalAllOptions();
+      if (!this.hasOption(key)) return this.saveOption(key, option, void 0);
     }
     isWaitKeyboardPress() {
       return this.#flag.isWaitPress || ShortCut.#waitPressCount > 0;
@@ -37808,50 +38428,55 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       return _GM_getValue(this.KEY, []);
     }
     hasOption(key) {
-      return !!this.getLocalAllOptions().find((item) => item.key === key);
+      return !!this.getOption(key);
     }
     hasOptionValue(key) {
-      if (this.hasOption(key)) return !(this.getOption(key)?.value == null);
-      else return false;
+      return this.getOption(key)?.value != null;
     }
     getOption(key, defaultValue) {
       return this.getLocalAllOptions().find((item) => item.key === key) ?? defaultValue;
     }
-    setOption(key, value) {
-      const localOptions = this.getLocalAllOptions();
-      const findIndex = localOptions.findIndex((item) => item.key === key);
-      if (findIndex == -1)
-        localOptions.push({
-          key,
-          value,
-        });
-      else Reflect.set(localOptions[findIndex], "value", value);
-      this.initData(localOptions);
-      _GM_setValue(this.KEY, localOptions);
-    }
-    emptyOption(key) {
-      let flag = false;
-      const localOptions = this.getLocalAllOptions();
-      const findIndex = localOptions.findIndex((item) => item.key === key);
-      if (findIndex !== -1) {
-        localOptions[findIndex].value = null;
-        flag = true;
+    async saveOption(key, value, expected, canSave) {
+      try {
+        return (
+          (await withConfigWriteLock((assertActive) => {
+            const options = [...this.getLocalAllOptions()];
+            const index = options.findIndex((item) => item.key === key);
+            if (JSON.stringify(options[index]) !== JSON.stringify(expected) || canSave?.() === false) return false;
+            if (value === void 0 || value === null) {
+              if (index < 0) return false;
+              if (value === void 0) options.splice(index, 1);
+              else
+                options[index] = {
+                  ...options[index],
+                  value,
+                };
+            } else if (index < 0)
+              options.push({
+                key,
+                value,
+              });
+            else
+              options[index] = {
+                ...options[index],
+                value,
+              };
+            assertActive();
+            _GM_setValue(this.KEY, options);
+            this.#data.localOptions = this.getLocalAllOptions();
+            return JSON.stringify(options) === JSON.stringify(this.#data.localOptions);
+          }, "wait")) === true
+        );
+      } catch (error) {
+        log.error("快捷键保存失败", error);
+        return false;
       }
-      this.initData(localOptions);
-      _GM_setValue(this.KEY, localOptions);
-      return flag;
     }
-    deleteOption(key) {
-      let flag = false;
-      const localOptions = this.getLocalAllOptions();
-      const findValueIndex = localOptions.findIndex((item) => item.key === key);
-      if (findValueIndex !== -1) {
-        localOptions.splice(findValueIndex, 1);
-        flag = true;
-      }
-      this.initData(localOptions);
-      _GM_setValue(this.KEY, localOptions);
-      return flag;
+    emptyOption(key, expected = this.getOption(key)) {
+      return this.saveOption(key, null, expected);
+    }
+    deleteOption(key, expected = this.getOption(key)) {
+      return this.saveOption(key, void 0, expected);
     }
     translateKeyboardValueToButtonText(keyboardValue) {
       let result = "";
@@ -37863,11 +38488,8 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       return result;
     }
     getShowText(key, defaultShowText) {
-      if (this.hasOption(key)) {
-        const localOption = this.getOption(key);
-        if (localOption.value == null) return defaultShowText;
-        else return this.translateKeyboardValueToButtonText(localOption.value);
-      } else return defaultShowText;
+      const value = this.getOption(key)?.value;
+      return value == null ? defaultShowText : this.translateKeyboardValueToButtonText(value);
     }
     clearGlobalKeyboardListener() {
       this.#data.listenGeneration++;
@@ -37875,6 +38497,12 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     }
     initGlobalKeyboardListener(shortCutOption, config) {
       this.clearGlobalKeyboardListener();
+      const refresh = () => {
+        this.#data.localOptions = this.getLocalAllOptions();
+      };
+      const id = _GM_addValueChangeListener(this.KEY, refresh);
+      this.#data.listenerOffList.push(() => _GM_removeValueChangeListener(id));
+      refresh();
       if (!this.#data.localOptions.length) log.info("快捷键配置为空，保持监听以便录入后立即生效");
       const generation = this.#data.listenGeneration;
       const setListenKeyboard = ($target, option) => {
@@ -37968,89 +38596,60 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     }
     async enterShortcutKeys(key) {
       this.cancelEnterShortcutKeys();
+      const expected = this.getOption(key);
       this.#flag.isWaitPress = true;
       ShortCut.#waitPressCount++;
       return new Promise((resolve) => {
         let settled = false;
-        const finishWaitPress = () => {
-          if (this.#flag.isWaitPress) {
-            this.#flag.isWaitPress = false;
-            ShortCut.#waitPressCount = Math.max(0, ShortCut.#waitPressCount - 1);
-          }
+        let submitting = false;
+        const finish = (result) => {
+          if (settled) return;
+          settled = true;
+          this.#flag.isWaitPress = false;
+          ShortCut.#waitPressCount--;
           keyboardListener.off();
           this.#data.currentWaitEnterPressInstanceHandler = null;
+          resolve(result);
         };
-        const keyboardListener = domUtils.onKeyboard(window, "keyup", (keyName, keyValue, ohterCodeList) => {
-          const currentOption = {
+        const keyboardListener = domUtils.onKeyboard(window, "keyup", async (keyName, keyValue, ohterCodeList) => {
+          if (submitting || settled) return;
+          submitting = true;
+          const option = {
             keyName,
             keyValue,
             ohterCodeList,
           };
-          let result = {};
-          try {
-            const shortcutJSONString = JSON.stringify(currentOption);
-            let allOptions = this.getLocalAllOptions();
-            if (Array.isArray(this.#data.otherShortCutOptions))
-              allOptions = allOptions.concat(this.#data.otherShortCutOptions);
-            if (this.#data.otherShortCutInstances.length)
-              this.#data.otherShortCutInstances.forEach((otherInstance) => {
-                allOptions = allOptions.concat(otherInstance.getLocalAllOptions());
-              });
-            const localConflictOptions = allOptions.filter((localValue) => {
-              if (localValue.key === key) return false;
-              const localShortCutJSONString = JSON.stringify(localValue.value);
-              if (localValue.value != null && shortcutJSONString === localShortCutJSONString) return true;
-              return false;
-            });
-            if (localConflictOptions.length) {
-              result = {
-                status: false,
-                key,
-                option: currentOption,
-                localConflictOptions,
-              };
-              return result;
-            }
-            this.setOption(key, currentOption);
-            result = {
-              status: true,
-              key,
-              option: currentOption,
-              localConflictOptions: [],
-            };
-          } catch (error) {
-            log.error(error);
-            result = {
-              status: false,
-              key,
-              option: currentOption,
-              localConflictOptions: [],
-            };
-          } finally {
-            finishWaitPress();
-            if (!settled) {
-              settled = true;
-              resolve(result);
-            }
-          }
+          let localConflictOptions = [];
+          const status = await this.saveOption(key, option, expected, () => {
+            if (settled) return false;
+            const all = [
+              ...this.getLocalAllOptions(),
+              ...this.#data.otherShortCutOptions,
+              ...this.#data.otherShortCutInstances.flatMap((other) => other.getLocalAllOptions()),
+            ];
+            const encoded = JSON.stringify(option);
+            localConflictOptions = all.filter((item) => item.key !== key && JSON.stringify(item.value) === encoded);
+            return !localConflictOptions.length;
+          });
+          finish({
+            status,
+            key,
+            option,
+            localConflictOptions,
+          });
         });
-        this.#data.currentWaitEnterPressInstanceHandler = () => {
-          finishWaitPress();
-          if (!settled) {
-            settled = true;
-            resolve({
-              status: false,
-              canceled: true,
-              key,
-              option: {
-                keyName: "",
-                keyValue: "",
-                ohterCodeList: [],
-              },
-              localConflictOptions: [],
-            });
-          }
-        };
+        this.#data.currentWaitEnterPressInstanceHandler = () =>
+          finish({
+            status: false,
+            canceled: true,
+            key,
+            option: {
+              keyName: "",
+              keyValue: "",
+              ohterCodeList: [],
+            },
+            localConflictOptions: [],
+          });
       });
     }
     cancelEnterShortcutKeys() {
@@ -38879,6 +39478,57 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     }
     return showHTML;
   };
+  function startVideoDownload(url, fileName, download) {
+    let request;
+    let status = "active";
+    const pending = () => status === "active" || status === "transferred";
+    const abortIfCancelled = () => {
+      if (status === "cancelled" && typeof request?.abort === "function") request.abort();
+    };
+    const progress = qmsg.loading("下载中...", {
+      customClass: "dy-download-" + utils.generateUUID(),
+      showClose: true,
+      onClose() {
+        if (!pending()) return;
+        status = "cancelled";
+        abortIfCancelled();
+      },
+    });
+    const finish = (error) => {
+      if (!pending()) return;
+      status = "settled";
+      progress.close();
+      if (error) qmsg.error(error, { timeout: 6e3 });
+      else qmsg.success(`下载 ${fileName} 已完成`);
+    };
+    try {
+      request = download({
+        url,
+        name: fileName,
+        headers: { Referer: window.location.href },
+        onload: () => finish(),
+        onprogress(details) {
+          if (status !== "active" || !Number.isFinite(details?.loaded) || details.loaded < 0) return;
+          const { loaded, total } = details;
+          if (Number.isFinite(total) && total > 0) {
+            if (loaded >= total) status = "transferred";
+            progress.setText(`下载中...${(Math.min(1, loaded / total) * 100).toFixed(2)}%`);
+          } else progress.setText(`下载中...${utils.formatByteToSize(loaded)}`);
+        },
+        onerror(error) {
+          if (!pending()) return;
+          log.error("下载失败", error);
+          finish(`下载 ${fileName} 失败或已取消${error?.error ? " 原因：" + error.error : ""}`);
+        },
+        ontimeout: () => finish(`下载 ${fileName} 请求超时`),
+      });
+    } catch (error) {
+      log.error("启动下载失败", error);
+      finish(`下载 ${fileName} 失败，请检查下载权限或稍后重试`);
+      return;
+    }
+    abortIfCancelled();
+  }
   function supportVideoDownloader($parseNode) {
     log.info("视频下载支持");
     const showParseInfoDialog = (data) => {
@@ -39027,14 +39677,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             return;
           }
           let fileName = $click.getAttribute("data-file-name") || "download";
-          const isSupport_GM_download = function () {
-            try {
-              return typeof _GM_download === "function";
-            } catch (error) {
-              log.error(error);
-              return false;
-            }
-          };
           if (Panel.getValue("dy-video-popupDownloadRenameFileName")) {
             const renameFileName = globalThis.prompt("请确认下载的文件名", fileName);
             if (typeof renameFileName === "string") {
@@ -39045,58 +39687,12 @@ if (typeof self !== "undefined" && "onmessage" in self) {
               return;
             }
           }
-          if (!isSupport_GM_download()) {
+          if (typeof _GM_download !== "function") {
             log.error("当前脚本环境不支持API 【GM_download】");
             window.open(url, "_blank", "noopener,noreferrer");
             return;
           }
-          let abortDownload = null;
-          let isSuccessDownload = false;
-          let isDownloadEnd = false;
-          let downloadingQmsg = qmsg.loading("下载中...", {
-            showClose: true,
-            onClose() {
-              if (!isSuccessDownload && typeof abortDownload === "function") abortDownload();
-            },
-          });
-          let result = _GM_download({
-            url,
-            name: fileName,
-            headers: { Referer: window.location.href },
-            onload() {
-              isSuccessDownload = true;
-              downloadingQmsg.close();
-              qmsg.success(`下载 ${fileName} 已完成`);
-            },
-            onprogress(details) {
-              if (
-                typeof details === "object" &&
-                details != null &&
-                "loaded" in details &&
-                "total" in details &&
-                !isDownloadEnd
-              ) {
-                if (typeof details.total === "number" && details.total > 0) {
-                  const formatProgressNum = (Math.min(1, Math.max(0, details.loaded / details.total)) * 100).toFixed(2);
-                  downloadingQmsg.setText(`下载中...${formatProgressNum}%`);
-                  if (details.loaded >= details.total) isDownloadEnd = true;
-                } else if (typeof details.loaded === "number" && details.loaded >= 0)
-                  downloadingQmsg.setText(`下载中...${utils.formatByteToSize(details.loaded)}`);
-              }
-            },
-            onerror(error) {
-              downloadingQmsg.close();
-              log.error("下载失败error👉", error);
-              if (typeof error === "object" && error["error"])
-                qmsg.error(`下载 ${fileName} 失败或已取消 原因：${error["error"]}`, { timeout: 6e3 });
-              else qmsg.error(`下载 ${fileName} 失败或已取消`);
-            },
-            ontimeout() {
-              downloadingQmsg.close();
-              qmsg.error(`下载 ${fileName} 请求超时`);
-            },
-          });
-          if (typeof result === "object" && result != null && "abort" in result) abortDownload = result.abort;
+          startVideoDownload(url, fileName, _GM_download);
         },
         {
           capture: true,
@@ -39224,16 +39820,14 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           return;
         }
         const downloadTime = utils.formatTime(void 0, "yyyy-MM-dd_HH:mm:ss");
-        const videoOrPictureTransformOption = {
+        const mediaFileName = transformDownloadFileName({
           downloadTime,
           uid: transformAwemeInfo.uid,
           nickname,
           desc,
           awemeId: transformAwemeInfo.awemeId,
           originDesc: transformAwemeInfo.originDesc,
-        };
-        const videoDownloadFileName = transformDownloadFileName(videoOrPictureTransformOption);
-        const pictureDownloadFileName = transformDownloadFileName(videoOrPictureTransformOption);
+        });
         const musicDownloadFileName = transformDownloadFileName(
           {
             album: transformAwemeInfo.musicAlbum ?? "",
@@ -39251,7 +39845,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             desc,
           },
           videoDownloadInfo: {
-            fileName: videoDownloadFileName,
+            fileName: mediaFileName,
             urlInfoList: videoDownloadUrlList,
           },
           musicDownloadInfo: {
@@ -39259,7 +39853,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             urlInfoList: musicDownloadUrlList,
           },
           pictureDownloadInfo: {
-            fileName: pictureDownloadFileName,
+            fileName: mediaFileName,
             urlInfoList: pictureDownloadUrlList,
           },
         });
@@ -39328,11 +39922,36 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     liveFullScreen() {
       return '[id^="living_player_container"] .douyin-player .douyin-player-controls-right svg:has(>path[d="M9.5 8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2h-13zm10 11h-1.501v2H20.5a1 1 0 0 0 1-1v-2.5h-2V19zm-7 0v-1.5h-2V20a1 1 0 0 0 1 1h2.499v-2H12.5zm0-6h1.499v-2H11.5a1 1 0 0 0-1 1v2.5h2V13zm7 0h-1.501v-2H20.5a1 1 0 0 1 1 1v2.5h-2V13z"])';
     },
-    liveQuitFullScreen() {
-      return '[id^="living_player_container"] .douyin-player .douyin-player-controls-right svg:has(>path[d="M7.5 10a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V10zm3 4.5v-2h1.499V11h2v2.5a1 1 0 0 1-1 1H10.5zM20 11h-2v2.498a1 1 0 0 0 1 1h2.5v-2H20V11zm0 8.5h1.5v-2H19a1 1 0 0 0-1 1V21h2v-1.5zM12 21v-1.498h-1.5v-2H13a1 1 0 0 1 1 1V21h-2z"])';
+  };
+  var pendingFullscreen;
+  var DouYinVideoPlayerState = {
+    get isWaitEnterFullScreen() {
+      return pendingFullscreen !== void 0;
+    },
+    cancelFullscreenWait() {
+      pendingFullscreen?.();
+    },
+    beginFullscreenWait(external) {
+      if (pendingFullscreen || external?.aborted) return;
+      const controller = new AbortController();
+      const finish = () => {
+        if (pendingFullscreen !== cancel) return;
+        pendingFullscreen = void 0;
+        external?.removeEventListener("abort", cancel);
+      };
+      const cancel = () => {
+        finish();
+        controller.abort();
+      };
+      pendingFullscreen = cancel;
+      external?.addEventListener("abort", cancel, { once: true });
+      return {
+        signal: controller.signal,
+        finish,
+        cancel,
+      };
     },
   };
-  var DouYinVideoPlayerState = { isWaitEnterFullScreen: false };
   var PLAYER_INACTIVE_ATTR = "data-dy-player-inactive";
   var POINTER_IDLE_ATTR = "data-dy-pointer-idle";
   var PLAYER_SELECTOR = ".xgplayer, .douyin-player";
@@ -39620,131 +40239,102 @@ if (typeof self !== "undefined" && "onmessage" in self) {
   function autoEnterElementFullScreen(userKeyBoard = false, isWebSiteFullScreen = true, options) {
     if (options?.signal?.aborted) return () => {};
     if (userKeyBoard) {
-      const keydownEvent = new KeyboardEvent(
-        "keydown",
-        isWebSiteFullScreen
-          ? {
-              bubbles: true,
-              cancelable: true,
-              key: "Y",
-              code: "KeyY",
-            }
-          : {
-              bubbles: true,
-              cancelable: true,
-              key: "H",
-              code: "KeyH",
-            }
-      );
+      DouYinVideoPlayerState.cancelFullscreenWait();
+      const key = isWebSiteFullScreen ? "Y" : "H";
+      const keydownEvent = new KeyboardEvent("keydown", {
+        bubbles: true,
+        cancelable: true,
+        key,
+        code: "Key" + key,
+      });
       domUtils.emit(document.body || document, keydownEvent, { disableHook: true });
       log.success(`成功自动进入${isWebSiteFullScreen ? "网页" : ""}全屏:使用快捷键触发的方式`);
       return () => {};
     }
-    if (DouYinVideoPlayerState.isWaitEnterFullScreen) {
-      log.warn(`已存在等待进入全屏...`);
+    if (document.fullscreenElement) return () => {};
+    const wait = DouYinVideoPlayerState.beginFullscreenWait(options?.signal);
+    if (!wait) {
+      log.warn("已存在等待进入全屏...");
       return () => {};
     }
-    DouYinVideoPlayerState.isWaitEnterFullScreen = true;
-    const controller = new AbortController();
-    const externalSignal = options?.signal;
-    const startRouteSnapshot = DouYinRouter.getSnapshot();
-    let ownsWaitFlag = true;
-    const releaseWaitFlag = () => {
-      if (!ownsWaitFlag) return;
-      ownsWaitFlag = false;
-      DouYinVideoPlayerState.isWaitEnterFullScreen = false;
+    const start = DouYinRouter.getSnapshot();
+    const findButton = () => {
+      if (start.isLive)
+        return isWebSiteFullScreen ? $(DouYinElement.liveWebsiteFullScreen()) : $(DouYinElement.liveFullScreen());
+      if (!isWebSiteFullScreen) return $(DouYinElement.activeVideoFullScreen());
+      const active = '[data-e2e="feed-active-video"]';
+      const selector = DouYinElement.videoFullScreen();
+      const button = $(active + " " + selector) || $(DouYinElement.searchPageActiveVideoFullScreen());
+      if (button || $(active)) return button ?? null;
+      const standalone = $(selector);
+      return standalone?.closest('[data-e2e="feed-video"], [data-e2e="feed-live"]') ? null : standalone;
     };
-    const onExternalAbort = () => {
-      cancel();
-    };
-    const cancel = () => {
-      externalSignal?.removeEventListener("abort", onExternalAbort);
-      if (!controller.signal.aborted) controller.abort();
-      releaseWaitFlag();
-    };
-    externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
     onDomReady(() => {
-      if (controller.signal.aborted) {
-        releaseWaitFlag();
-        return;
-      }
       ReactUtils.waitReactPropsToSet(
-        () => {
-          if (controller.signal.aborted) return null;
-          if (isWebSiteFullScreen) {
-            if (DouYinRouter.isLive()) return $(DouYinElement.liveWebsiteFullScreen());
-            else return $(DouYinElement.videoFullScreen()) || $(DouYinElement.searchPageActiveVideoFullScreen());
-          } else if (DouYinRouter.isLive())
-            return $(DouYinElement.liveFullScreen()) || $(DouYinElement.liveQuitFullScreen());
-          else return $(DouYinElement.activeVideoFullScreen());
-        },
+        findButton,
         "reactProps",
         {
-          check(reactInstance) {
-            return typeof reactInstance?.onClick === "function";
-          },
-          set: (_reactInstance, $target) => {
-            externalSignal?.removeEventListener("abort", onExternalAbort);
-            releaseWaitFlag();
-            if (controller.signal.aborted || !$target.isConnected) return;
-            const currentSnapshot = DouYinRouter.getSnapshot();
+          check: (props, target) => typeof props?.onClick === "function" && !isFeedTrackMoving(feedTrack(target)),
+          set: (_, target) => {
+            if (wait.signal.aborted || !target.isConnected) return;
+            const current = DouYinRouter.getSnapshot();
+            if (current.href !== start.href || current.isLive !== start.isLive) return;
             if (
-              currentSnapshot.href !== startRouteSnapshot.href ||
-              currentSnapshot.isLive !== startRouteSnapshot.isLive
+              document.fullscreenElement ||
+              (isWebSiteFullScreen && target.closest('.isCssFullScreen, #slidelist[class*="isCssFullScreen"]'))
             )
               return;
-            const $targetPlayerRoot = $target.closest(".basePlayerContainer, .xgplayer, .douyin-player");
-            if ($targetPlayerRoot && !$targetPlayerRoot.isConnected) return;
+            target.click();
             log.success(`成功自动进入${isWebSiteFullScreen ? "网页" : ""}全屏：通过点击按钮触发的方式`);
-            $target.click();
-          },
-          failWait: () => {
-            externalSignal?.removeEventListener("abort", onExternalAbort);
-            releaseWaitFlag();
           },
         },
-        { signal: controller.signal }
+        { signal: wait.signal }
       )
-        .catch((error) => {
-          log.error("自动进入全屏等待失败", error);
-        })
-        .finally(() => {
-          externalSignal?.removeEventListener("abort", onExternalAbort);
-          releaseWaitFlag();
-        });
-    }, controller.signal);
-    return cancel;
+        .catch((error) => log.error("自动进入全屏等待失败", error))
+        .finally(wait.finish);
+    }, wait.signal);
+    return wait.cancel;
   }
   function doubleClickAction(action) {
     const isWebSiteFullScreen = action === "website-fullscreen";
     log.info("双击video动作：" + action);
-    const pausedBeforeClick = new WeakMap();
-    return domUtils.onOneOrDouble(
+    let first;
+    return domUtils.on(
       document,
+      "click",
       [".newVideoPlayer", ".slider-video"],
-      (evt, $selector, options) => {
-        if (options.isDouble) {
-          domUtils.preventEvent(evt);
-          autoEnterElementFullScreen(true, isWebSiteFullScreen);
-        }
-        const $video = $selector.querySelector("video");
-        if (!$video) {
-          qmsg.error("未找到video元素");
+      (evt, $selector) => {
+        const previous = first;
+        first = void 0;
+        if (
+          evt.target instanceof Element &&
+          (evt.target.closest("xg-right-grid, .douyin-player-controls-right, xg-controls, .douyin-player-controls") ||
+            isLivePreview(evt.target))
+        )
+          return;
+        const video = findPlaybackVideo($selector);
+        const target = video ?? $selector;
+        const sameSource = () => previous?.src === video?.src && previous?.currentSrc === video?.currentSrc;
+        if (previous?.target.deref() !== target || !sameSource() || evt.timeStamp - previous.time > 288) {
+          first = {
+            target: new WeakRef(target),
+            src: video?.src,
+            currentSrc: video?.currentSrc,
+            paused: video?.paused,
+            time: evt.timeStamp,
+          };
           return;
         }
-        if (options.isDouble) {
-          if (pausedBeforeClick.get($video) ?? false) {
-            log.info(`双击动作：${$video.paused ? "保持暂停" : "由播放恢复到双击前的暂停"}`);
-            $video.pause();
-          } else {
-            log.info(`双击动作：${$video.paused ? "由暂停恢复到双击前的播放" : "保持播放"}`);
-            $video.play();
-          }
-        } else pausedBeforeClick.set($video, $video.paused);
+        domUtils.preventEvent(evt);
+        autoEnterElementFullScreen(true, isWebSiteFullScreen);
+        if (!video?.isConnected || !sameSource() || video.paused === previous.paused) return;
+        if (previous.paused) video.pause();
+        else
+          video.play().catch((error) => {
+            if (error?.name !== "AbortError") log.error("双击全屏后恢复播放失败", error);
+          });
       },
       {
-        eventType: "click",
-        checkClickTime: 288,
         capture: true,
         overrideTarget: false,
       }
@@ -39976,11 +40566,19 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       },
     ])
   );
-  var syncVideoQualityStorage = (definition, serialized) => {
+  var syncVideoQualityStorage = ({ definition, serialized }, clickedHeight) => {
     const localQualityStr = _unsafeWindow.sessionStorage.getItem(QUALITY_SESSION_KEY);
     if (localQualityStr) {
-      if (utils.toJSON(localQualityStr)?.["gearName"] === definition.gearName) return;
+      const localQualityConfig = utils.toJSON(localQualityStr);
+      if (localQualityConfig?.["gearName"] === definition.gearName) return;
+      if (
+        clickedHeight !== void 0 &&
+        (typeof localQualityConfig?.gearName !== "string" ||
+          qualityHeight(localQualityConfig.gearName) !== clickedHeight)
+      )
+        return;
     }
+    if (!localQualityStr && clickedHeight !== void 0) return;
     _unsafeWindow.sessionStorage.setItem(QUALITY_SESSION_KEY, serialized);
   };
   var INNER_PLAYER_ROOT_SELECTOR = ".xgplayer, .douyin-player";
@@ -40004,15 +40602,56 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     !item.matches('[disabled], [aria-disabled="true"], .disabled') &&
     !item.querySelector('.login, .loginV2, [aria-disabled="true"]') &&
     !/登录|会员专享|付费/.test(item.textContent);
-  var bestAvailableGear = (menu, limit) => {
+  var readDecodedGears = (menu, { video, awemeId }, limit) => {
+    const props = utils.getReactInstance(menu)?.reactContainer?.stateNode?.current?.memoizedState?.element?.props;
+    const player = props?.player;
+    if (!player || !video) return;
+    if (
+      (player.video && player.video !== video) ||
+      (awemeId && props.awemeInfo?.awemeId && props.awemeInfo.awemeId !== awemeId)
+    )
+      return null;
+    const streams = player.config?.definition?.list;
+    if (limit === 0 || !Array.isArray(streams)) return;
+    const current = player.curDefinition;
+    if (!player.video || !video.videoWidth || !video.videoHeight || current?.definition == null) return null;
+    if (!awemeId || !props.awemeInfo?.awemeId) return null;
+    const heights = new Set();
+    let decodedHeight;
+    for (const stream of streams) {
+      const id = stream?.definition;
+      if (id === "自动" || id === 0 || id === "0") continue;
+      if (typeof id !== "number" && typeof id !== "string") return null;
+      const gear = VIDEO_QUALITY_BY_GEAR_TYPE.get(Number(id))?.definition;
+      if (!gear || gear.done !== 1) return null;
+      const height = qualityHeight(gear.gearName);
+      if (height === void 0) return null;
+      heights.add(height);
+      if (
+        String(gear.gearType) === String(current.definition) &&
+        stream.width === video.videoWidth &&
+        stream.height === video.videoHeight
+      )
+        decodedHeight = height;
+    }
+    return decodedHeight === void 0
+      ? null
+      : {
+          heights,
+          decodedHeight,
+        };
+  };
+  var bestAvailableGear = (menu, limit, context) => {
     const list = menu.querySelector(".gear .virtual");
     if (!list) return;
+    const decoded = readDecodedGears(menu, context, limit);
+    if (decoded === null) return;
     let best;
     for (const item of list.children) {
       if (!(item instanceof HTMLElement) || !item.matches(".item") || !isAvailableGear(item)) continue;
       const label = item.textContent.trim();
       const height = qualityHeight(label);
-      if (height === void 0 || height > limit) continue;
+      if (height === void 0 || height > limit || (height > 0 && decoded && !decoded.heights.has(height))) continue;
       const hdr = /HDR/i.test(label);
       if (!best || height > best.height || (height === best.height && best.hdr && !hdr))
         best = {
@@ -40021,7 +40660,12 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           hdr,
         };
     }
-    return best?.item;
+    return (
+      best && {
+        ...best,
+        belowTarget: decoded && decoded.decodedHeight < best.height,
+      }
+    );
   };
   var qualityMenuId = (menu) => /playclarity-setting-unique-(\d+)(?:-|\s|$)/.exec(menu.className)?.[1];
   var currentQualityMenu = (context, player, previousId) => {
@@ -40053,11 +40697,12 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     if (ambiguous || (previousId && fallback && qualityMenuId(fallback) !== previousId)) return;
     return fallback;
   };
-  var watchQualityMenu = (context, limit, preloadUntil, release) => {
+  var watchQualityMenu = (context, preference, preloadUntil, claimCorrection, release) => {
     const { root, signal, video } = context;
     if (!video || video.closest('[data-e2e="feed-live"]')) return;
     const player = video.closest(INNER_PLAYER_ROOT_SELECTOR) ?? root;
-    const track = video.closest('[data-e2e="feed-item"]')?.parentElement;
+    const track = feedTrack(video);
+    const limit = qualityHeight(preference.definition.gearName);
     let stopped = false;
     let preloadTimer;
     let lastClick;
@@ -40065,18 +40710,17 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       if (stopped || document.hidden || preloadTimer !== void 0) return;
       const menu = currentQualityMenu(context, player);
       if (!menu) return;
-      const item = bestAvailableGear(menu, limit);
-      if (!item || item.classList.contains("selected")) {
+      const best = bestAvailableGear(menu, limit, context);
+      if (!best) return;
+      const { item, height, belowTarget } = best;
+      const selected = item.classList.contains("selected");
+      if (selected && !belowTarget) {
         lastClick = void 0;
         return;
       }
-      if (lastClick?.item === item && lastClick.label === item.textContent) return;
-      if (
-        track
-          ?.getAnimations()
-          .some((a) => "transitionProperty" in a && a.transitionProperty === "transform" && a.playState === "running")
-      )
-        return;
+      if (selected && (video.paused || video.readyState < 2)) return;
+      if (!selected && lastClick?.item === item && lastClick.label === item.textContent) return;
+      if (isFeedTrackMoving(track)) return;
       const { percentage, nodeCenterX, nodeCenterY } = DouYinElementUtil.getPercentInWindowView(video);
       if (percentage <= 0) return;
       const slide = root.closest('[data-e2e="feed-active-video"], [data-e2e="video-detail"], .sliderVideo') ?? root;
@@ -40084,16 +40728,19 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         .elementsFromPoint(nodeCenterX, nodeCenterY)
         .find((el) => !el.matches(".pops-shadow-container"));
       if (!hit || !slide.contains(hit)) return;
+      if (selected && (!context.awemeId || !claimCorrection(context.awemeId))) return;
       lastClick = {
         item,
         label: item.textContent,
       };
       item.click();
+      if (!stopped && douYinPlayerRuntime.current?.signal === signal && height < limit)
+        syncVideoQualityStorage(preference, height);
     };
     const onSlideSettled = (event) => {
       if (event.target === track && event.propertyName === "transform") apply();
     };
-    const onPlaying = (event) => {
+    const onMediaChange = (event) => {
       if (event.target === video) apply();
     };
     const remaining = preloadUntil - performance.now();
@@ -40122,14 +40769,16 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       track?.removeEventListener("transitionend", onSlideSettled);
       track?.removeEventListener("transitioncancel", onSlideSettled);
       document.removeEventListener("visibilitychange", apply);
-      document.removeEventListener("playing", onPlaying, true);
+      document.removeEventListener("playing", onMediaChange, true);
+      document.removeEventListener("resize", onMediaChange, true);
       signal.removeEventListener("abort", release);
     };
     signal.addEventListener("abort", release, { once: true });
     track?.addEventListener("transitionend", onSlideSettled);
     track?.addEventListener("transitioncancel", onSlideSettled);
     document.addEventListener("visibilitychange", apply);
-    document.addEventListener("playing", onPlaying, true);
+    document.addEventListener("playing", onMediaChange, true);
+    document.addEventListener("resize", onMediaChange, true);
     return {
       apply,
       stop,
@@ -40151,10 +40800,15 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       },
     });
     storageScope.patchStorage(_unsafeWindow.sessionStorage, QUALITY_SESSION_KEY, serialized);
-    const limit = qualityHeight(definition.gearName);
     let menu;
     let manual;
     let preloadUntil = 0;
+    let correctedId;
+    const claimCorrection = (id) => {
+      if (correctedId === id) return false;
+      correctedId = id;
+      return true;
+    };
     const release = () => {
       menu?.stop();
       menu = void 0;
@@ -40203,9 +40857,10 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         }
         manual = void 0;
       }
-      if (!manual) syncVideoQualityStorage(definition, serialized);
+      if (!manual) syncVideoQualityStorage(entry);
       if (!context) return;
-      menu = watchQualityMenu(context, limit, preloadUntil, release);
+      if (context.awemeId && correctedId !== context.awemeId) correctedId = void 0;
+      menu = watchQualityMenu(context, entry, preloadUntil, claimCorrection, release);
       menu?.apply();
     };
     const active = douYinPlayerRuntime.resolveCurrent();
@@ -40226,47 +40881,44 @@ if (typeof self !== "undefined" && "onmessage" in self) {
   var findPlayerVideoForElement = ($el) => {
     const $innerRoot = $el.closest(INNER_PLAYER_ROOT_SELECTOR);
     if ($innerRoot) {
-      const $innerVideo = $innerRoot.querySelector("video");
+      const $innerVideo = findPlaybackVideo($innerRoot);
       if ($innerVideo) return $innerVideo;
     }
     const $outerRoot = $el.closest(OUTER_PLAYER_ROOT_SELECTOR);
-    if ($outerRoot) return $outerRoot.querySelector("video");
+    if ($outerRoot) return findPlaybackVideo($outerRoot);
     return null;
   };
   var applyRateToPlaybackSetting = ($playbackSetting, numericRate, ignoreLive = false) => {
+    if (ignoreLive && $playbackSetting.closest('[data-e2e="feed-live"]')) return false;
     const $video = findPlayerVideoForElement($playbackSetting);
-    if (ignoreLive && ($video?.closest('[data-e2e="feed-live"]') || $playbackSetting.closest('[data-e2e="feed-live"]')))
-      return false;
+    if (ignoreLive && $video?.closest('[data-e2e="feed-live"]')) return false;
     if ($video && $video.playbackRate !== numericRate) $video.playbackRate = numericRate;
-    const updatePlayBackRatio =
-      utils.getReactInstance($playbackSetting).reactContainer?.memoizedState?.element?.props?.xgCase
-        ?.updatePlayBackRatio;
-    if (typeof updatePlayBackRatio === "function") {
-      updatePlayBackRatio();
-      return true;
-    }
-    return false;
+    const player = utils.getReactInstance($playbackSetting).reactContainer?.memoizedState?.element?.props?.xgCase;
+    if (typeof player?.updatePlayBackRatio !== "function") return false;
+    player.updatePlayBackRatio();
+    return true;
   };
+  var pagePlaybackSettings = () => PLAYBACK_SETTING_SELECTORS.flatMap((selector) => Array.from($$(selector)));
+  function applyPlaybackRate(rate, settings, videos, ignoreLive, isCurrent) {
+    _unsafeWindow.sessionStorage.setItem(PLAYBACK_RATE_SESSION_KEY, rate);
+    const numericRate = Number(rate);
+    let applied = false;
+    for (const setting of settings) {
+      if (applyRateToPlaybackSetting(setting, numericRate, ignoreLive)) applied = true;
+      if (isCurrent && !isCurrent()) return applied;
+    }
+    for (const video of videos)
+      if (video.playbackRate !== numericRate && !isPlayerPreview(video) && !video.closest('[data-e2e="feed-live"]'))
+        video.playbackRate = numericRate;
+    return applied;
+  }
   function chooseVideoRate(rate = "1", options) {
-    const setRate = function (value = "1") {
-      _unsafeWindow.sessionStorage.setItem(PLAYBACK_RATE_SESSION_KEY, String(value));
-      let isSuccess = false;
-      const $$playbackSetting = [...$$("xg-icon.xgplayer-playback-setting"), ...$$(".douyin-player-playback-setting")];
-      if (!$$playbackSetting.length) {
-        if (!options?.silent) qmsg.error("未找到倍速按钮元素");
-        return false;
-      }
-      const numericRate = Number(value);
-      const ignoreLive = Boolean(options?.ignoreLive);
-      $$playbackSetting.forEach(($playbackSetting) => {
-        if (applyRateToPlaybackSetting($playbackSetting, numericRate, ignoreLive)) isSuccess = true;
-      });
-      if (!isSuccess) {
-        if (!options?.silent) qmsg.error("设置倍速失败，原因：未找到更新播放倍速的函数");
-      } else log.success("调用函数设置倍速成功");
-      return isSuccess;
-    };
-    return setRate(rate);
+    const settings = pagePlaybackSettings();
+    const applied = applyPlaybackRate(rate, settings, [], Boolean(options?.ignoreLive));
+    if (applied) log.success("调用函数设置倍速成功");
+    else if (!options?.silent)
+      qmsg.error(settings.length ? "设置倍速失败，原因：未找到更新播放倍速的函数" : "未找到倍速按钮元素");
+    return applied;
   }
   function objectFit(value) {
     if (!["fill", "contain", "cover", "none", "scale-down"].includes(value)) return;
@@ -40278,41 +40930,25 @@ if (typeof self !== "undefined" && "onmessage" in self) {
 		}
 		`);
   }
-  var applyRateToVideos = (videos, rate) => {
-    for (const video of videos)
-      if (video.playbackRate !== rate && !video.closest('[data-e2e="feed-live"]')) video.playbackRate = rate;
-  };
-  var applyRateToPage = (rate) => {
-    const applied = chooseVideoRate(rate, {
-      silent: true,
-      ignoreLive: true,
-    });
-    applyRateToVideos($$("video"), Number(rate));
-    return applied;
-  };
   function playbackrate(rate) {
     const numericRate = Number(rate);
     if (utils.isNull(rate) || Number.isNaN(numericRate)) return;
     log.info(`自定义播放倍速：${rate}`);
     const rateStr = String(rate);
+    let stopped = false;
+    const isCurrent = () => !stopped;
     const scanPlaybackRate = (batch) => {
       let applied = false;
       DouYinPerformance.measure(
         "player.playbackRate.scan",
         () => {
-          if (DouYinRouter.isLive()) return;
-          if (batch.isFullScan) {
-            applied = applyRateToPage(rateStr);
-            return;
-          }
-          const $playbackSettings = DouYinMutationScheduler.collectElements(batch, PLAYBACK_SETTING_SELECTORS);
-          const $videos = DouYinMutationScheduler.collectElements(batch, "video");
-          if (!$playbackSettings.length && !$videos.length) return;
-          _unsafeWindow.sessionStorage.setItem(PLAYBACK_RATE_SESSION_KEY, rateStr);
-          $playbackSettings.forEach(($playbackSetting) => {
-            if (applyRateToPlaybackSetting($playbackSetting, numericRate, true)) applied = true;
-          });
-          applyRateToVideos($videos, numericRate);
+          if (stopped || DouYinRouter.isLive()) return;
+          const settings = batch.isFullScan
+            ? pagePlaybackSettings()
+            : DouYinMutationScheduler.collectElements(batch, PLAYBACK_SETTING_SELECTORS);
+          const videos = batch.isFullScan ? $$("video") : DouYinMutationScheduler.collectElements(batch, "video");
+          if (!batch.isFullScan && !settings.length && !videos.length) return;
+          applied = applyPlaybackRate(rateStr, settings, videos, true, isCurrent);
         },
         () => ({
           pathname: window.location.pathname,
@@ -40323,16 +40959,19 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       );
     };
     const applyRateOnMediaEvent = (event) => {
-      if (DouYinRouter.isLive()) return;
       const target = event.target;
-      if (!(target instanceof HTMLVideoElement)) return;
-      if (target.closest('[data-e2e="feed-live"]')) return;
-      if (target.playbackRate !== numericRate) target.playbackRate = numericRate;
-      _unsafeWindow.sessionStorage.setItem(PLAYBACK_RATE_SESSION_KEY, rateStr);
-      const $playbackSetting = target
+      if (
+        stopped ||
+        DouYinRouter.isLive() ||
+        !(target instanceof HTMLVideoElement) ||
+        isPlayerPreview(target) ||
+        target.closest('[data-e2e="feed-live"]')
+      )
+        return;
+      const setting = target
         .closest(".basePlayerContainer, .xgplayer, .douyin-player")
         ?.querySelector(PLAYBACK_SETTING_SELECTORS.join(", "));
-      if ($playbackSetting) applyRateToPlaybackSetting($playbackSetting, numericRate, true);
+      applyPlaybackRate(rateStr, setting ? [setting] : [], [target], true, isCurrent);
     };
     document.addEventListener("loadedmetadata", applyRateOnMediaEvent, true);
     document.addEventListener("play", applyRateOnMediaEvent, true);
@@ -40350,16 +40989,14 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       priority: "frame",
       run: scanPlaybackRate,
     });
-    return [
-      () => {
-        document.removeEventListener("loadedmetadata", applyRateOnMediaEvent, true);
-        document.removeEventListener("play", applyRateOnMediaEvent, true);
-        stopObserver();
-      },
-      () => {
-        applyRateToPage("1");
-      },
-    ];
+    return () => {
+      if (stopped) return;
+      stopped = true;
+      document.removeEventListener("loadedmetadata", applyRateOnMediaEvent, true);
+      document.removeEventListener("play", applyRateOnMediaEvent, true);
+      stopObserver();
+      applyPlaybackRate("1", pagePlaybackSettings(), $$("video"), true);
+    };
   }
   function registerVideoPlayerSettingBindings(target) {
     const routeSwitch = (id, keys, mount, options) =>
@@ -40555,9 +41192,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         "shortcut-shieldLeftNavigator": {
           callback() {
             log.info("触发快捷键 ==> 【屏蔽】左侧导航栏");
-            const KEY = "shieldLeftNavigator";
-            const enable = Panel.getValue(KEY);
-            Panel.setValue(KEY, !enable);
+            Panel.toggleValue("shieldLeftNavigator");
           },
         },
       };
@@ -40668,27 +41303,14 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         },
         "dy-video-shortcut-immersionMode": {
           callback() {
-            let value = Panel.getValue(
-              DouYinVideoPlayerSettingRegistry.fullScreen.key,
-              DouYinVideoPlayerSettingRegistry.fullScreen.defaultValue
-            );
-            if (typeof value === "boolean") value = !value;
-            else value = true;
-            log.info("触发快捷键 ==> 沉浸模式：" + value);
-            Panel.setValue(DouYinVideoPlayerSettingRegistry.fullScreen.key, value);
+            const { key, defaultValue } = DouYinVideoPlayerSettingRegistry.fullScreen;
+            Panel.toggleValue(key, true, defaultValue);
           },
         },
         "dy-video-shortcut-immersionMode-bottomInfoWrap-rightToolBar": {
           callback() {
-            let value = Panel.getValue(
-              DouYinVideoPlayerSettingRegistry.fullScreen.key,
-              DouYinVideoPlayerSettingRegistry.fullScreen.defaultValue
-            );
-            const defaultValue = "bottomInfoWrap-rightToolBar";
-            if (value === defaultValue) value = false;
-            else value = defaultValue;
-            log.info("触发快捷键 ==> 沉浸模式：" + value);
-            Panel.setValue(DouYinVideoPlayerSettingRegistry.fullScreen.key, value);
+            const { key, defaultValue } = DouYinVideoPlayerSettingRegistry.fullScreen;
+            Panel.toggleValue(key, "bottomInfoWrap-rightToolBar", defaultValue);
           },
         },
         "dy-video-shortcut-changeVideoMuted": {
@@ -40704,24 +41326,27 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           },
         },
         "dy-video-shortcut-playbackRate": {
-          callback() {
+          async callback() {
             log.info("触发快捷键 ==> 倍速播放");
-            const enable = !Panel.getValue(
-              DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key,
-              DouYinVideoPlayerSettingRegistry.playbackRateEnabled.defaultValue
-            );
-            const rate = Panel.getValue(
-              DouYinVideoPlayerSettingRegistry.playbackRateValue.key,
-              DouYinVideoPlayerSettingRegistry.playbackRateValue.defaultValue
-            );
-            if (enable) {
-              if (utils.isNull(rate)) {
-                qmsg.error("请先选择固定倍速");
-                return;
-              }
-              qmsg.success("开启倍速：" + rate);
-            } else qmsg.info("关闭倍速");
-            Panel.setValue(DouYinVideoPlayerSettingRegistry.playbackRateEnabled.key, enable);
+            const { playbackRateEnabled, playbackRateValue } = DouYinVideoPlayerSettingRegistry;
+            let enable = false;
+            let rate;
+            if (
+              !(await writePanelValue(playbackRateEnabled.key, {
+                update(current, fields) {
+                  enable = !(current ?? playbackRateEnabled.defaultValue);
+                  rate = fields[playbackRateValue.key] ?? playbackRateValue.defaultValue;
+                  if (enable && utils.isNull(rate)) {
+                    qmsg.error("请先选择固定倍速");
+                    return;
+                  }
+                  return enable;
+                },
+              }))
+            )
+              return;
+            if (enable) qmsg.success("开启倍速：" + rate);
+            else qmsg.info("关闭倍速");
           },
         },
         "dy-video-shortcut-nextChapter": {
@@ -41281,32 +41906,25 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         "live-shieldTopToolBarInfo": {
           callback(key) {
             log.info("快捷键 ==> 【屏蔽】顶栏信息");
-            const enable = Panel.getValue(key);
-            Panel.setValue(key, !enable);
+            Panel.toggleValue(key);
           },
         },
         "dy-live-block-chatroom": {
           callback() {
             log.info("快捷键 ==> 【屏蔽】聊天室");
-            const KEY = "live-shieldChatRoom";
-            const enable = Panel.getValue(KEY);
-            Panel.setValue(KEY, !enable);
+            Panel.toggleValue("live-shieldChatRoom");
           },
         },
         "dy-live-shieldGiftEffects": {
           callback: () => {
             log.info("快捷键 ==> 【屏蔽】礼物特效");
-            const KEY = "live-shieldGiftEffects";
-            const enable = Panel.getValue(KEY);
-            Panel.setValue(KEY, !enable);
+            Panel.toggleValue("live-shieldGiftEffects");
           },
         },
         "dy-live-shortcut-shieldGiftColumn": {
           callback() {
             log.info(`触发快捷键  ==> 【屏蔽】底部的礼物栏`);
-            const KEY = "live-shieldGiftColumn";
-            const enable = Panel.getValue(KEY);
-            Panel.setValue(KEY, !enable);
+            Panel.toggleValue("live-shieldGiftColumn");
           },
         },
         "dy-live-shortcut-changeVideoMuted": {
@@ -41340,9 +41958,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         "dy-live-shortcut-shielYellowCar": {
           callback() {
             log.info(`触发快捷键 ==> 【屏蔽】小黄车`);
-            const KEY = "live-shielYellowCar";
-            const enable = Panel.getValue(KEY);
-            Panel.setValue(KEY, !enable);
+            Panel.toggleValue("live-shielYellowCar");
           },
         },
       };
@@ -41983,130 +42599,14 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     },
     disableVideoAutoPlay(signal) {
       log.info("禁止自动播放视频");
-      let cleanupRegisteredListeners;
-      waitNodeWithSignal(
-        () =>
+      return preventVideoAutoplay({
+        signal,
+        matchesRoute: () => DouYinRouter.isLive() && !DouYinRouter.isLiveUCenter(),
+        findVideo: () =>
           document.querySelector('.basicPlayer[data-e2e="basicPlayer"] video') ??
           document.querySelector("#PlayerLayout .douyin-player video"),
-        {
-          signal,
-          attributeFilter: ["class", "data-e2e", "id"],
-        }
-      ).then(($video) => {
-        if (signal.aborted || !$video || !DouYinRouter.isLive() || DouYinRouter.isLiveUCenter()) return;
-        $video.autoplay = false;
-        $video.pause();
-        const timeout = 3e3;
-        domUtils.off($video, "play", void 0, { capture: true }, (value) => {
-          return value.callback.toString().includes("disable autoplay listener remove tag");
-        });
-        domUtils.off($video, "pause", void 0, { capture: true }, (value) => {
-          return value.callback.toString().includes("disable autoplay listener remove tag");
-        });
-        domUtils.off($video.parentElement, "click", void 0, {}, (value) => {
-          return value.callback.toString().includes("disable autoplay listener remove tag");
-        });
-        domUtils.off(window, "keydown", void 0, { capture: true }, (value) => {
-          return value.callback.toString().includes("disable autoplay listener remove tag");
-        });
-        let timeId;
-        let initialListenersStopped = false;
-        let pauseReloadListener;
-        let playReloadListener;
-        const removeReloadWorkaround = () => {
-          pauseReloadListener?.off();
-          pauseReloadListener = void 0;
-          playReloadListener?.off();
-          playReloadListener = void 0;
-        };
-        const listenPlayVideo = () => {
-          playReloadListener?.off();
-          domUtils.off($video, "play", void 0, { capture: true }, (value) => {
-            return value.callback.toString().includes("disable autoplay listener remove tag");
-          });
-          playReloadListener = domUtils.on(
-            $video,
-            "play",
-            () => {
-              log.info(`播放-视频重载`);
-              DouYinLivePlayer.reloadVideo();
-            },
-            {
-              once: true,
-              capture: true,
-            }
-          );
-        };
-        const stopInitialListeners = (enableReloadWorkaround) => {
-          if (initialListenersStopped) return;
-          initialListenersStopped = true;
-          if (timeId != null) {
-            clearTimeout(timeId);
-            timeId = void 0;
-          }
-          playListener.off();
-          clickListener.off();
-          keyboardListener.off();
-          log.info(`已移除监听自动播放`);
-          if (!enableReloadWorkaround || signal.aborted) return;
-          pauseReloadListener = domUtils.on(
-            $video,
-            "pause",
-            () => {
-              listenPlayVideo();
-            },
-            { capture: true }
-          );
-          listenPlayVideo();
-        };
-        const playCallback = (evt) => {
-          domUtils.preventEvent(evt);
-          $video.autoplay = false;
-          $video.pause();
-          log.success("成功禁止自动播放视频(直播)");
-        };
-        const playListener = domUtils.on($video, "play", playCallback, { capture: true });
-        const clickListener = domUtils.on(
-          $video.parentElement,
-          "click",
-          (evt) => {
-            domUtils.preventEvent(evt);
-            stopInitialListeners(true);
-            if ($video.paused) $video.play();
-            else $video.pause();
-          },
-          {
-            capture: true,
-            once: true,
-            overrideTarget: false,
-          }
-        );
-        const keyboardListener = domUtils.on(
-          window,
-          "keydown",
-          (evt) => {
-            if (DouYinUtils.isIgnoreKeyboardTarget()) return;
-            if (evt.code === "Space" && !evt.ctrlKey && !evt.altKey && !evt.shiftKey && !evt.metaKey) {
-              domUtils.preventEvent(evt);
-              stopInitialListeners(true);
-              if ($video.paused) $video.play();
-              else $video.pause();
-            }
-          },
-          { capture: true }
-        );
-        timeId = setTimeout(() => {
-          stopInitialListeners(true);
-        }, timeout);
-        cleanupRegisteredListeners = () => {
-          stopInitialListeners(false);
-          removeReloadWorkaround();
-        };
-        if (signal.aborted) cleanupRegisteredListeners();
+        reloadOnResume: () => DouYinLivePlayer.reloadVideo(),
       });
-      return () => {
-        cleanupRegisteredListeners?.();
-      };
     },
     changeBackgroundColor() {
       log.info("修改视频背景颜色");
@@ -42329,6 +42829,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       );
     },
   };
+  var activeVideo = () => findPlaybackVideo(document, '.page-recommend-container [data-e2e="feed-active-video"] video');
   var DouYinRecommend = {
     init() {
       douYinFeatureRuntime.registerMany([
@@ -42339,7 +42840,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           matchRoute: (route) => route.isRecommend,
           remountOnRouteChange: true,
           trackValues: false,
-          mount: () => this.pauseVideo(),
+          mount: ({ signal }) => this.pauseVideo(signal),
         }),
         defineMenuFeature({
           id: "dy-recommend-disable-video-satisfaction",
@@ -42362,98 +42863,20 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         }),
       ]);
     },
-    pauseVideo() {
-      log.info(`禁止自动播放`);
-      let cleaned = false;
-      let cleanupListeners;
-      domUtils.waitAnyNode(['.page-recommend-container [data-e2e="feed-active-video"] video'], 1e4).then(($video) => {
-        if (cleaned || !$video || !DouYinRouter.isRecommend()) return;
-        $video.autoplay = false;
-        $video.pause();
-        const timeout = 3e3;
-        domUtils.off($video, "play", void 0, { capture: true }, (value) => {
-          return value.callback.toString().includes("disable autoplay listener remove tag");
-        });
-        domUtils.off($video.parentElement, "click", void 0, {}, (value) => {
-          return value.callback.toString().includes("disable autoplay listener remove tag");
-        });
-        domUtils.off(window, "keydown", void 0, { capture: true }, (value) => {
-          return value.callback.toString().includes("disable autoplay listener remove tag");
-        });
-        const offAllListener = () => {
-          clearTimeout(timeId);
-          playListener.off();
-          clickListener.off();
-          keyboardListener?.off();
-          cleanupListeners = void 0;
-          log.info(`已移除监听自动播放`);
-        };
-        const playCallback = (evt) => {
-          domUtils.preventEvent(evt);
-          $video.autoplay = false;
-          $video.pause();
-          log.success("成功禁止自动播放视频");
-        };
-        const playListener = domUtils.on($video, "play", playCallback, { capture: true });
-        const clickListener = domUtils.on(
-          $video.parentElement,
-          "click",
-          (evt) => {
-            domUtils.preventEvent(evt);
-            offAllListener();
-            if ($video.paused) $video.play();
-            else $video.pause();
-          },
-          {
-            capture: true,
-            once: true,
-          }
-        );
-        const keyboardListener = domUtils.on(
-          window,
-          "keydown",
-          (evt) => {
-            if (DouYinUtils.isIgnoreKeyboardTarget()) return;
-            if (evt.code === "Space" && !evt.ctrlKey && !evt.altKey && !evt.shiftKey && !evt.metaKey) {
-              domUtils.preventEvent(evt);
-              offAllListener();
-              if ($video.paused) $video.play();
-              else $video.pause();
-            }
-          },
-          { capture: true }
-        );
-        const timeId = setTimeout(offAllListener, timeout);
-        cleanupListeners = offAllListener;
-      });
+    pauseVideo(signal) {
+      log.info("禁止自动播放");
       return [
-        () => {
-          cleaned = true;
-          cleanupListeners?.();
-        },
+        preventVideoAutoplay({
+          signal,
+          matchesRoute: () => DouYinRouter.isRecommend(),
+          findVideo: activeVideo,
+        }),
       ];
     },
     automaticContinuousPlayback(isPlayCollection) {
       log.info(`自动连播`);
-      const isLiveSlideContainer = ($container) => {
-        return (
-          $container.matches('[data-e2e="feed-live"]') ||
-          Boolean($container.closest('[data-e2e="feed-live"]')) ||
-          Boolean($container.querySelector('[data-e2e="feed-live"]'))
-        );
-      };
-      const queryActiveVideo = () => {
-        const $videos = $$('.page-recommend-container [data-e2e="feed-active-video"] video');
-        for (let index = 0; index < $videos.length; index++) {
-          const $video = $videos[index];
-          const $activeContainer = $video.closest('[data-e2e="feed-active-video"]');
-          if ($activeContainer && !isLiveSlideContainer($activeContainer)) return $video;
-        }
-        return null;
-      };
       const keyboardHookPageUpAndDown = Panel.getDynamicValue("dy-keyboard-hook-pageUpAndDown");
-      let cleaned = false;
-      let switchGeneration = 0;
+      let pendingSwitch;
       const switchActiveVideo = () => {
         const $next = $(".xgplayer-playswitch-next");
         if ($next) $next.click();
@@ -42473,101 +42896,79 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           domUtils.emit(document.body || document, keydownEvent, { disableHook: true });
         }
       };
-      const queryRelatedModeInfo = () => {
-        const $relatedList = $$("#related-card-list-container .related-list-item-in-small-card");
-        const currentRelatedPlayIndex = $relatedList.findIndex(($el) => {
-          return Boolean($el.querySelector(".video-playing-item"));
-        });
+      const exitCollection = () => {
         const $exit = $(
           '.slider-video span:has(svg path[d="M16.7071 3.29289C16.3166 2.90237 15.6834 2.90237 15.2929 3.29289L7.29289 11.2929C6.90237 11.6834 6.90237 12.3166 7.29289 12.7071L15.2929 20.7071C15.6834 21.0976 16.3166 21.0976 16.7071 20.7071C17.0976 20.3166 17.0976 19.6834 16.7071 19.2929L9.41421 12L16.7071 4.70711C17.0976 4.31658 17.0976 3.68342 16.7071 3.29289Z"])'
         );
-        return {
-          listLength: $relatedList.length,
-          currentIndex: currentRelatedPlayIndex,
-          maxIndex: $relatedList.length - 1,
-          isEnded: currentRelatedPlayIndex === $relatedList.length - 1,
-          $exit,
-          $relatedList,
-          $currentRelated: $relatedList[currentRelatedPlayIndex],
-        };
+        if ($exit) $exit.click();
+        else log.error("退出合集失败，未找到退出合集按钮");
+      };
+      const getCollectionEntry = (container) => {
+        const entry = $(
+          `xpath:.//div[contains(@class,'under-title-tag')]/descendant::span[contains(text(),"合集")]`,
+          container
+        );
+        if (!entry) return;
+        const key = utils.getReactInstance(entry)?.reactFiber?.return?.key;
+        if (key !== "series" && key !== "mix" && !entry.textContent.trim().startsWith("合集：")) return;
+        if (!entry.parentElement?.parentElement?.textContent.includes("已是最新集")) return entry;
       };
       const endedListener = domUtils.on(
         document,
         "ended",
         async (evt) => {
-          if (cleaned || !DouYinRouter.isRecommend()) return;
+          if (!DouYinRouter.isRecommend()) return;
           const target = evt.target;
           if (!(target instanceof Element) || target.tagName !== "VIDEO") return;
           const $activeVideo = target;
           const $activeContainer = $activeVideo.closest('[data-e2e="feed-active-video"]');
-          if (!$activeContainer || isLiveSlideContainer($activeContainer)) return;
+          if (!$activeContainer || isPlayerPreview($activeVideo) || $activeVideo.closest('[data-e2e="feed-live"]'))
+            return;
           if (!$activeContainer.closest(".page-recommend-container")) return;
           log.success(`视频播放完毕，准备切换至下一个视频`);
           domUtils.preventEvent(evt);
-          const currentGeneration = ++switchGeneration;
-          const isStale = () => cleaned || currentGeneration !== switchGeneration || !DouYinRouter.isRecommend();
-          const currentVideoSrc = $activeVideo.src;
-          const alreadyInSlideMode = Boolean($activeVideo.closest("#slideMode"));
-          if (isPlayCollection && !alreadyInSlideMode) {
-            const $collectionNextEpisode = $(
-              `xpath:.//div[contains(@class,'under-title-tag')]/descendant::span[contains(text(),"合集")]`,
-              $activeContainer
-            );
-            if ($collectionNextEpisode) {
-              const key = utils.getReactInstance($collectionNextEpisode)?.reactFiber?.return?.key;
-              if (key === "series" || key === "mix" || $collectionNextEpisode.textContent.trim().startsWith("合集：")) {
-                if (!$collectionNextEpisode.parentElement?.parentElement?.textContent.trim().includes("已是最新集")) {
-                  log.success(`点击 合集`);
-                  $collectionNextEpisode.click();
-                  await domUtils.waitNode("#slideMode", 3e3);
-                  if (isStale()) return;
-                  log.success(`合集容器加载完成`);
-                  await utils.sleep(1500);
-                  if (isStale()) return;
-                }
-              }
-            }
+          pendingSwitch?.abort();
+          pendingSwitch = new AbortController();
+          const { signal } = pendingSwitch;
+          const src = $activeVideo.src;
+          const currentSrc = $activeVideo.currentSrc;
+          const stillCurrent = () =>
+            !signal.aborted &&
+            DouYinRouter.isRecommend() &&
+            $activeVideo.src === src &&
+            $activeVideo.currentSrc === currentSrc &&
+            activeVideo() === $activeVideo;
+          const collection =
+            isPlayCollection && !$activeVideo.closest("#slideMode") && getCollectionEntry($activeContainer);
+          if (collection) {
+            collection.click();
+            await waitNodeWithSignal("#slideMode", {
+              signal,
+              timeoutMs: 3e3,
+            });
+            if (!stillCurrent()) return;
+            await sleepAbortable(1500, signal);
           }
-          if (isStale()) return;
           CommonUtil.interval(
-            async (isTimeout) => {
-              if (isStale()) return true;
-              const isSlideMode = Boolean($activeVideo.closest("#slideMode"));
-              if (isTimeout) {
-                const { $exit } = queryRelatedModeInfo();
-                if (isSlideMode) {
-                  log.success(`当前视频为合集中的最后一个视频，退出合集并播放下一个视频`);
-                  if ($exit) {
-                    $exit.click();
-                    log.info(`点击退出合集按钮`);
-                    await utils.sleep(1500);
-                  } else log.error(`退出合集失败，未找到退出合集按钮`);
-                } else log.error(`切换视频超时，切换失败`);
-                return true;
-              }
-              const $playingVideo = queryActiveVideo();
-              const playingSrc = $playingVideo?.src;
-              if (isSlideMode) {
-                if (playingSrc && $activeVideo === $playingVideo && currentVideoSrc !== playingSrc) {
-                  log.success("合集-切换视频成功");
-                  return true;
-                }
-              } else if ($activeVideo !== $playingVideo) {
-                log.success("切换视频成功");
+            (timedOut) => {
+              if (!stillCurrent()) return true;
+              if (timedOut) {
+                if ($activeVideo.closest("#slideMode")) exitCollection();
+                else log.error("切换视频超时，切换失败");
                 return true;
               }
               switchActiveVideo();
             },
             500,
-            5e3
+            5e3,
+            signal
           );
         },
         { capture: true }
       );
       return [
         () => {
-          cleaned = true;
-          switchGeneration++;
+          pendingSwitch?.abort();
           endedListener.off();
         },
         keyboardHookPageUpAndDown.destory,
@@ -43946,8 +44347,17 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         qmsg.warning("请先执行当前的录入操作");
         return;
       }
-      if (shortCut.hasOptionValue(key)) {
-        shortCut.emptyOption(key);
+      const current = shortCut.getOption(key);
+      if ($btn.textContent !== getButtonText()) {
+        $btn.textContent = getButtonText();
+        qmsg.warning("快捷键已变化，请核对后重试");
+        return;
+      }
+      if (current?.value != null) {
+        if (!(await shortCut.emptyOption(key, current))) {
+          qmsg.warning("快捷键未清空，请核对配置后重试");
+          return;
+        }
         qmsg.success("清空快捷键");
       } else {
         const $loading = qmsg.loading("请按下快捷键...", {
@@ -43969,19 +44379,36 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           if (typeof afterEnterShortCutCallBack === "function") {
             const flag = await afterEnterShortCutCallBack(option, shortCut);
             if (typeof flag === "boolean" && !flag) {
-              shortCut.deleteOption(key);
+              if (
+                !(await shortCut.deleteOption(key, {
+                  key,
+                  value: option,
+                }))
+              )
+                qmsg.warning("快捷键已变化，请核对最新配置");
               return;
             }
           }
           log.success("录入快捷键", option);
           qmsg.success("录入成功");
         } else {
+          if (!localConflictOptions.length) {
+            qmsg.warning("快捷键未保存，请核对配置后重试");
+            return;
+          }
           const conflictKeyText = localConflictOptions.map((item) => item.key).join("、") || isUsedKey;
           qmsg.error(`快捷键 ${shortCut.translateKeyboardValueToButtonText(option)} 已被 ${conflictKeyText} 占用`);
         }
       }
-      domUtils.html($btn, getButtonText());
+      $btn.textContent = getButtonText();
     });
+    result.afterAddToUListCallBack = (_, { target }) => {
+      const label = target?.querySelector(".pops-panel-button span");
+      if (label)
+        bindConfigControl(label, shortCut.getStorageKey(), () => {
+          label.textContent = getButtonText();
+        });
+    };
     result.attributes = {};
     Reflect.set(result.attributes, ATTRIBUTE_INIT, () => {
       return false;
@@ -44020,21 +44447,14 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         if (typeof selectCallBack === "function") {
           if (selectCallBack(isSelectedInfo)) return;
         }
-        this.props[PROPS_STORAGE_API].set(key, value);
-        if (typeof valueChangeCallBack === "function") valueChangeCallBack(isSelectedInfo);
+        const storageApiValue = this.props[PROPS_STORAGE_API];
+        PanelComponents.save(storageApiValue, key, value, () => valueChangeCallBack?.(isSelectedInfo));
       },
       data,
     };
     Reflect.set(result.attributes, ATTRIBUTE_KEY, key);
     Reflect.set(result.attributes, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
-    PanelComponents.initComponentsStorageApi("select", result, {
-      get(key, defaultValue) {
-        return Panel.getValue(key, defaultValue);
-      },
-      set(key, value) {
-        Panel.setValue(key, value);
-      },
-    });
+    PanelComponents.initComponentsStorageApi("select", result);
     return result;
   };
   var UISelectMultiple = function (
@@ -44072,21 +44492,13 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         if (typeof selectCallBack === "function") {
           if (selectCallBack(selectInfo)) return;
         }
-        storageApiValue.set(key, value);
-        if (typeof valueChangeCallBack === "function") valueChangeCallBack(selectInfo);
+        PanelComponents.save(storageApiValue, key, value, () => valueChangeCallBack?.(selectInfo));
       },
       data: selectData,
     };
     Reflect.set(result.attributes, ATTRIBUTE_KEY, key);
     Reflect.set(result.attributes, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
-    PanelComponents.initComponentsStorageApi("select-multiple", result, {
-      get(key, defaultValue) {
-        return Panel.getValue(key, defaultValue);
-      },
-      set(key, value) {
-        Panel.setValue(key, value);
-      },
-    });
+    PanelComponents.initComponentsStorageApi("select-multiple", result);
     return result;
   };
   var UISlider = function (
@@ -44118,8 +44530,8 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         if (typeof changeCallback === "function") {
           if (changeCallback(event, value)) return;
         }
-        this.props[PROPS_STORAGE_API].set(key, value);
-        if (typeof valueChangeCallBack === "function") valueChangeCallBack(event, value);
+        const storageApiValue = this.props[PROPS_STORAGE_API];
+        PanelComponents.save(storageApiValue, key, value, () => valueChangeCallBack?.(event, value));
       },
       min,
       max,
@@ -44127,14 +44539,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     };
     Reflect.set(result.attributes, ATTRIBUTE_KEY, key);
     Reflect.set(result.attributes, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
-    PanelComponents.initComponentsStorageApi("slider", result, {
-      get(key, defaultValue) {
-        return Panel.getValue(key, defaultValue);
-      },
-      set(key, value) {
-        Panel.setValue(key, value);
-      },
-    });
+    PanelComponents.initComponentsStorageApi("slider", result);
     return result;
   };
   var UISwitch = function (
@@ -44172,11 +44577,17 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         if (typeof clickCallBack === "function") {
           if (clickCallBack(event, value)) return;
         }
-        this.props[PROPS_STORAGE_API].set(key, value);
-        if (typeof valueChangeCallBack === "function") valueChangeCallBack(event, value);
+        const storageApiValue = this.props[PROPS_STORAGE_API];
+        return PanelComponents.save(storageApiValue, key, value, () => valueChangeCallBack?.(event, value));
       },
       afterAddToUListCallBack: (...args) => {
         afterAddToUListCallBack?.(...args);
+        const [view, { target }] = args;
+        const control = target && Reflect.get(target, "data-switch");
+        if (target && control && PanelComponents.usesPanelStorage(view))
+          bindConfigControl(target, KEY, () => {
+            if (!isPanelWritePending(key)) control.setStatus(view.getValue());
+          });
         if (shortCutOption) {
           const shortCut = shortCutOption.handler.shortCut;
           const shortCutKey = shortCutOption.key ?? key;
@@ -44202,18 +44613,16 @@ if (typeof self !== "undefined" && "onmessage" in self) {
               { style: "margin-right: 5px;display: inline-flex;" }
             );
             const $icon = $wrapper.querySelector(".pops-bottom-icon");
-            domUtils.on(
-              $icon,
-              "click",
-              function (evt) {
-                shortCutOption.handler.shortCut.deleteOption(shortCutKey);
-                $tooltip.toolTip.offEvent();
-                $tooltip.toolTip.close();
-                $tooltip.toolTip.destory();
-                $wrapper.remove();
-              },
-              { once: true }
-            );
+            domUtils.on($icon, "click", async () => {
+              if (!(await shortCut.deleteOption(shortCutKey))) {
+                qmsg.warning("快捷键未删除，请核对配置后重试");
+                return;
+              }
+              $tooltip.toolTip.offEvent();
+              $tooltip.toolTip.close();
+              $tooltip.toolTip.destory();
+              $wrapper.remove();
+            });
             const $tooltip = __pops__.tooltip({
               $target: $icon,
               content: () => {
@@ -44257,6 +44666,10 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                         qmsg.success("录入成功");
                         renderKeyboard();
                       } else {
+                        if (!localConflictOptions.length) {
+                          qmsg.warning("快捷键未保存，请核对配置后重试");
+                          return;
+                        }
                         const conflictKeyText = localConflictOptions.map((item) => item.key).join("、") || isUsedKey;
                         qmsg.error(
                           `快捷键 ${shortCut.translateKeyboardValueToButtonText(option)} 已被 ${conflictKeyText} 占用`
@@ -44274,14 +44687,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     };
     Reflect.set(result.attributes, ATTRIBUTE_KEY, key);
     Reflect.set(result.attributes, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
-    PanelComponents.initComponentsStorageApi("switch", result, {
-      get(key, defaultValue) {
-        return Panel.getValue(key, defaultValue);
-      },
-      set(key, value) {
-        Panel.setValue(key, value);
-      },
-    });
+    PanelComponents.initComponentsStorageApi("switch", result);
     return result;
   };
   var UITextArea = function (
@@ -44311,23 +44717,35 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         if (typeof changeCallback === "function") {
           if (changeCallback(event, value)) return;
         }
-        this.props[PROPS_STORAGE_API].set(key, value);
-        if (typeof valueChangeCallBack === "function") valueChangeCallBack(event, value);
+        const storageApiValue = this.props[PROPS_STORAGE_API];
+        PanelComponents.save(storageApiValue, key, value, () => valueChangeCallBack?.(event, value));
       },
     };
     Reflect.set(result.attributes, ATTRIBUTE_KEY, key);
     Reflect.set(result.attributes, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
-    PanelComponents.initComponentsStorageApi("switch", result, {
-      get(key, defaultValue) {
-        return Panel.getValue(key, defaultValue);
-      },
-      set(key, value) {
-        Panel.setValue(key, value);
-      },
-    });
+    PanelComponents.initComponentsStorageApi("switch", result);
     return result;
   };
+  var defaultStorage = {
+    get(key, defaultValue) {
+      return Panel.getValue(key, defaultValue);
+    },
+    set(key, value) {
+      return Panel.setValue(key, value);
+    },
+  };
   var PanelComponents = {
+    usesPanelStorage(config) {
+      return config.props?.[PROPS_STORAGE_API]?.get === defaultStorage.get;
+    },
+    save(storage, key, value, onSaved) {
+      const saved = storage.set(key, value);
+      if (saved)
+        return saved.then((ok) => {
+          if (ok) onSaved();
+        });
+      onSaved();
+    },
     $data: {
       __storeApiFn: null,
       get storeApiValue() {
@@ -44345,11 +44763,8 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     setStorageApi(type, storageApiValue) {
       this.$data.storeApiValue.set(type, storageApiValue);
     },
-    initComponentsStorageApi(type, config, storageApiValue) {
-      let propsStorageApi;
-      if (this.hasStorageApi(type)) propsStorageApi = this.getStorageApi(type);
-      else propsStorageApi = storageApiValue;
-      this.setComponentsStorageApiProperty(config, propsStorageApi);
+    initComponentsStorageApi(type, config, storageApiValue = defaultStorage) {
+      this.setComponentsStorageApiProperty(config, this.getStorageApi(type) ?? storageApiValue);
     },
     setComponentsStorageApiProperty(config, storageApiValue) {
       Reflect.set(config.props, PROPS_STORAGE_API, storageApiValue);
@@ -44383,20 +44798,13 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         if (typeof changeCallback === "function") {
           if (changeCallback(event, value, isValid)) return;
         }
-        this.props[PROPS_STORAGE_API].set(key, value);
-        if (typeof valueChangeCallback === "function") valueChangeCallback(event, value, isValid);
+        const storageApiValue = this.props[PROPS_STORAGE_API];
+        PanelComponents.save(storageApiValue, key, value, () => valueChangeCallback?.(event, value, isValid));
       },
     };
     Reflect.set(result.attributes, ATTRIBUTE_KEY, key);
     Reflect.set(result.attributes, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
-    PanelComponents.initComponentsStorageApi("input", result, {
-      get(key, defaultValue) {
-        return Panel.getValue(key, defaultValue);
-      },
-      set(key, value) {
-        Panel.setValue(key, value);
-      },
-    });
+    PanelComponents.initComponentsStorageApi("input", result);
     return result;
   };
   var RuleEditView = class {
@@ -44637,7 +45045,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                     callback: async () => {
                       const viewChanged = clear?.isCurrent && expected !== displayed;
                       if (viewChanged) qmsg.warning("列表已刷新，请核对后重新确认");
-                      if (viewChanged || clear?.callback?.(expected) === false) {
+                      if (viewChanged || (await clear?.callback?.(expected, () => expected === displayed)) === false) {
                         $askDialog.close();
                         if (refreshFiltered) await refreshFiltered();
                         else await this.updateRuleContaienrElement($popsConfirm.$shadowRoot);
@@ -44779,15 +45187,13 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       } else domUtils.hide($searchContainer, false);
     }
     showEditView(isEdit, editData, $parentShadowRoot, $editRuleItemElement, updateDataCallBack, submitCallBack) {
+      const lifetime = new AbortController();
       let dialogCloseCallBack = async (isSubmit) => {
         if (isSubmit) {
           if (typeof submitCallBack === "function") submitCallBack(await this.option.getData(editData));
-        } else {
-          if (!isEdit) await this.option.deleteData(editData);
-          if (isEdit && this.option.reloadItem && $editRuleItemElement && $parentShadowRoot)
-            await this.reloadRuleItem(editData, $editRuleItemElement, $parentShadowRoot);
-          else if (typeof updateDataCallBack === "function") updateDataCallBack(await this.option.getData(editData));
-        }
+        } else if (isEdit && this.option.reloadItem && $editRuleItemElement && $parentShadowRoot)
+          await this.reloadRuleItem(editData, $editRuleItemElement, $parentShadowRoot);
+        else if (typeof updateDataCallBack === "function") updateDataCallBack(await this.option.getData(editData));
       };
       new RuleEditView({
         title: isEdit ? "编辑" : "添加",
@@ -44805,19 +45211,21 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           },
           cancel: {
             callback: async (detail) => {
+              lifetime.abort();
               detail.close();
               await dialogCloseCallBack(false);
             },
           },
           close: {
             callback: async (detail) => {
+              lifetime.abort();
               detail.close();
               await dialogCloseCallBack(false);
             },
           },
         },
         onsubmit: async ($form, data) => {
-          let result = await this.option.itemControls.edit.onsubmit($form, isEdit, data);
+          let result = await this.option.itemControls.edit.onsubmit($form, isEdit, data, lifetime.signal);
           if (result.success) {
             if (isEdit) {
               qmsg.success("修改成功");
@@ -44834,7 +45242,9 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         style: this.option.itemControls.edit.style,
         width: this.option.itemControls.edit.width,
         height: this.option.itemControls.edit.height,
-      }).showView();
+      })
+        .showView()
+        .then((dialog) => dialog.emitter?.on("pops:before-destory", () => lifetime.abort()));
     }
     parseViewElement($shadowRoot) {
       const $container = $shadowRoot.querySelector(".rule-view-container");
@@ -45035,7 +45445,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
   ) {
     const panelHandlerComponents = __pops__.fn.PanelHandlerComponents();
     const dynamicOptionSourceMap = new WeakMap();
-    const conflict = () => qmsg.warning("规则已变化、已删除或 UUID 重复，请重新核对");
+    const conflict = () => qmsg.warning("规则未保存，配置忙、规则已变化或存储异常，请核对后重试");
     const ambiguousRows = new WeakSet();
     const ruleViewOption = {
       title: "视频过滤器",
@@ -45052,16 +45462,11 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           return row;
         });
       },
-      getAddData: () => {
-        return getTemplateData();
-      },
+      getAddData: getTemplateData,
       getDataItemName: (data) => {
         const diagnostic = state.filterBase.getRuleDiagnostics(data);
         if (!diagnostic) return data.name;
         return `${data.name}（命中${diagnostic.hitCount}次${diagnostic.lastError ? "，最近错误" : ""}）`;
-      },
-      updateData: (data) => {
-        return state.videoFilterRuleStorage.setRule(data);
       },
       deleteData: (data) => {
         return !ambiguousRows.has(data) && state.videoFilterRuleStorage.deleteRule(data);
@@ -45079,15 +45484,16 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           getEnable(data) {
             return data.enable;
           },
-          callback: (data, enable) => {
-            if (ambiguousRows.has(data) || !state.videoFilterRuleStorage.setEnabled(data.uuid, enable)) conflict();
+          callback: async (data, enable) => {
+            if (ambiguousRows.has(data) || !(await state.videoFilterRuleStorage.setEnabled(data.uuid, enable)))
+              conflict();
           },
         },
         edit: {
           enable: true,
-          getView: (data, isEdit) => {
+          getView: (data) => {
             const $fragment = document.createDocumentFragment();
-            data = isEdit ? structuredClone(data) : getTemplateData();
+            data = structuredClone(data);
             const enable_template = UISwitch("启用", "enable", true);
             Reflect.set(enable_template.props, PROPS_STORAGE_API, generateStorageApi(data));
             const { $el: $enable } = panelHandlerComponents.createSectionContainerItem_switch(enable_template);
@@ -45135,16 +45541,9 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                   text: "相关推荐",
                   value: "xhr-related",
                 },
-              ].map((it) => {
-                const result = {
-                  ...it,
-                  value: it.value,
-                };
-                result.value;
-                return result;
-              }),
+              ],
               void 0,
-              "选择需要在xxx上生效的作用域"
+              "选择规则生效的页面"
             );
             Reflect.set(scope_template.props, PROPS_STORAGE_API, generateStorageApi(data.data));
             const { $el: $scope } = panelHandlerComponents.createSectionContainerItem_select_multiple(scope_template);
@@ -45249,10 +45648,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
               domUtils.on($dynamicDelete, "click", (event) => {
                 domUtils.preventEvent(event);
                 domUtils.remove($dynamicUListContainer);
-                if (Array.isArray(data.dynamicData)) {
-                  const findIndex = data.dynamicData.findIndex((it) => it == dynamicData);
-                  if (findIndex !== -1) data.dynamicData.splice(findIndex, 1);
-                }
               });
               const $dynamicUList = $dynamicUListContainer.querySelector(".dynamic-forms");
               const dynamicItemNodes = createDynamicItemNode(dynamicData);
@@ -45269,9 +45664,9 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             $fragment.append($enable, $name, $scope, ...createDynamicItemNode(data.data), $dynamicContainer);
             return $fragment;
           },
-          onsubmit: async ($form, isEdit, editData) => {
+          onsubmit: async ($form, isEdit, editData, signal) => {
             const $ulist_li = $form.querySelectorAll(".rule-form-ulist > li");
-            const data = getTemplateData();
+            const data = !isEdit && editData ? structuredClone(editData) : getTemplateData();
             if (isEdit && editData) {
               data.uuid = editData.uuid;
               preserveNonFormRuleOptionFields(data.data, editData.data);
@@ -45373,14 +45768,14 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                   };
                 }
               }
-            let successFlag = false;
-            if (isEdit) {
-              successFlag =
-                !!editData && !ambiguousRows.has(editData) && state.videoFilterRuleStorage.setRule(data, editData);
-              if (!successFlag) conflict();
-            } else successFlag = state.videoFilterRuleStorage.addRule(data);
+            const success = isEdit
+              ? !!editData &&
+                !ambiguousRows.has(editData) &&
+                (await state.videoFilterRuleStorage.setRule(data, editData, signal))
+              : await state.videoFilterRuleStorage.addRule(data, signal);
+            if (!success && !signal?.aborted) conflict();
             return {
-              success: successFlag,
+              success,
               data,
             };
           },
@@ -45533,12 +45928,12 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           enable: true,
           isCurrent: (displayed) => {
             if (state.videoFilterRuleStorage.matchesStoredRules(displayed)) return true;
-            qmsg.warning("规则已变化或格式异常，未清空。请核对最新规则后再确认");
+            qmsg.warning("配置忙、规则已变化或格式异常，未清空。请核对最新规则后再确认");
             return false;
           },
-          callback: (expected) => {
-            if (state.videoFilterRuleStorage.clearAllRule(expected)) return true;
-            qmsg.warning("规则已变化或格式异常，未清空。请核对最新规则后再确认");
+          callback: async (expected, isCurrent) => {
+            if (await state.videoFilterRuleStorage.clearAllRule(expected, isCurrent)) return true;
+            qmsg.warning("配置忙、规则已变化或格式异常，未清空。请核对最新规则后再确认");
             return false;
           },
         },
@@ -46001,7 +46396,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
   };
   var DouYin = {
     __featuresRegistered: false,
-    __routePending: false,
     init() {
       if (!(DouYinRouter.isIndex() || DouYinRouter.isLive()) || DouYinRouter.isLiveUCenter()) {
         if (!CommonUtil.isTopWindow()) {
@@ -46142,7 +46536,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
     },
     removeAds(signal) {
       const GLOBAL_BANNER_ATTR = "data-dy-block-global-banner";
-      let cleaned = false;
       const localAbortController = new AbortController();
       const onOuterAbort = () => {
         if (!localAbortController.signal.aborted) localAbortController.abort();
@@ -46168,11 +46561,11 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           signal: localAbortController.signal,
         }
       ).then(($el) => {
-        if (cleaned || localAbortController.signal.aborted || !$el) return;
+        if (localAbortController.signal.aborted || !$el) return;
         domUtils.remove($el);
       });
       const markGlobalBanners = () => {
-        if (cleaned) return;
+        if (localAbortController.signal.aborted) return;
         const nextMarked = new Set();
         const wallpaperModals = Array.from($$("#wallpaper-modal"));
         for (let index = 0; index < wallpaperModals.length; index++) {
@@ -46221,7 +46614,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       return [
         addStyle(block_default$8),
         () => {
-          cleaned = true;
           signal?.removeEventListener("abort", onOuterAbort);
           if (!localAbortController.signal.aborted) localAbortController.abort();
           stopBannerObserver();
@@ -46277,9 +46669,11 @@ if (typeof self !== "undefined" && "onmessage" in self) {
           });
         },
         initRoute: ({ beforeUrl, url: currentUrl }) => {
-          this.__routePending = false;
           const nextRoute = DouYinRouter.getSnapshot(currentUrl);
-          if (!(nextRoute.isIndex || nextRoute.isLive) || nextRoute.isLiveUCenter) return;
+          if (!(nextRoute.isIndex || nextRoute.isLive) || nextRoute.isLiveUCenter) {
+            douYinFeatureRuntime.skipRouteTransition(nextRoute);
+            return;
+          }
           if (!this.__featuresRegistered) {
             this.init();
             return;
@@ -46304,7 +46698,6 @@ if (typeof self !== "undefined" && "onmessage" in self) {
         },
       });
       const transition = (beforeUrl, currentUrl) => {
-        this.__routePending = true;
         url = currentUrl;
         DouYinRouterChangeData.beforeURL = beforeUrl;
         DouYinRouterChangeData.currentURL = currentUrl;
@@ -46326,7 +46719,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       const navigation = window.navigation;
       navigation?.addEventListener("currententrychange", onLiveHistoryChange);
       const { beforeURL, currentURL } = DouYinRouterChangeData;
-      if (this.__routePending || currentURL !== url)
+      if (douYinFeatureRuntime.isRoutePending() || currentURL !== url)
         transition(currentURL === url ? (beforeURL ?? currentURL) : currentURL, url);
       return [
         () => {
@@ -48699,6 +49092,34 @@ if (typeof self !== "undefined" && "onmessage" in self) {
       },
     ],
   };
+  function bindLiveRuleInput(textarea) {
+    let displayed = DouYinLiveMessageFilter.get();
+    textarea.value = displayed;
+    let draft;
+    const refresh = () => {
+      if (draft) return;
+      displayed = DouYinLiveMessageFilter.get();
+      textarea.value = displayed;
+    };
+    bindConfigControl(textarea, DouYinLiveMessageFilter.key, refresh);
+    const save = utils.debounce(async () => {
+      const owner = draft;
+      const next = textarea.value;
+      const saved = await DouYinLiveMessageFilter.set(next, displayed, () => draft === owner);
+      if (saved) displayed = next;
+      if (draft !== owner) return;
+      if (!saved) {
+        qmsg.warning("弹幕规则未保存，请重新打开面板核对");
+        return;
+      }
+      draft = void 0;
+      refresh();
+    }, 1e3);
+    domUtils.on(textarea, ["input", "propertychange"], () => {
+      draft = Symbol();
+      save();
+    });
+  }
   var PanelLiveConfig = {
     id: "panel-config-live",
     title: "直播",
@@ -48943,16 +49364,7 @@ if (typeof self !== "undefined" && "onmessage" in self) {
                       },
                       { style: "width: 100%;" }
                     );
-                    const textarea = $textareaWrapper.querySelector("textarea");
-                    textarea.value = DouYinLiveMessageFilter.get();
-                    domUtils.on(
-                      textarea,
-                      ["input", "propertychange"],
-                      utils.debounce(function () {
-                        DouYinLiveMessageFilter.set(textarea.value);
-                        DouYinLiveMessageFilter.initRule();
-                      }, 1e3)
-                    );
+                    bindLiveRuleInput($textareaWrapper.querySelector("textarea"));
                     $li.appendChild($textareaWrapper);
                     return $li;
                   }),
@@ -49414,10 +49826,10 @@ if (typeof self !== "undefined" && "onmessage" in self) {
             false,
             false,
             "primary",
-            () => {
+            async () => {
               if (confirm("是否要重置最后执行时间？")) {
-                Panel.deleteValue("dy-chat-autoKeepTheSparkAlive-latestRunTimeStamp");
-                qmsg.success("重置成功");
+                if (await Panel.deleteValue("dy-chat-autoKeepTheSparkAlive-latestRunTimeStamp"))
+                  qmsg.success("重置成功");
               }
             }
           ),

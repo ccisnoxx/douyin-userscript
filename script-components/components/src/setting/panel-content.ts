@@ -1,9 +1,11 @@
 import type { PopsPanelContentConfig, UtilsDictionary } from "../types/compat";
 import Qmsg from "qmsg";
-import { GM_deleteValue, GM_getValue, GM_info, GM_listValues, GM_setValue, GM_setValues } from "ViteGM";
+import { GM_addValueChangeListener, GM_info, GM_listValues, GM_removeValueChangeListener } from "ViteGM";
 import { AnyTouch, DOMUtils, httpx, log, pops, SCRIPT_NAME, utils } from "../env.base";
 import { CommonUtil } from "../utils/CommonUtil";
-import { KEY } from "./panel-config";
+import { withConfigWriteLock } from "./config-write-lock";
+import { extraConfigKeys, KEY } from "./panel-config";
+import { ConfigImportError, prepareConfigImport, readScriptConfig } from "./panel-config-import";
 import { PanelSizeUtil } from "./panel-size-util";
 import { PanelUISize } from "./panel-ui-size";
 
@@ -107,11 +109,78 @@ const PanelContent = {
      * 双击 - 打开脚本配置
      */
     const dbclick_callback = () => {
-      /**
-       * 导入配置
-       * @param importEndCallBack 导入完毕后的回调
-       */
-      const importConfig = (importEndCallBack?: () => void) => {
+      let pending: AbortController | undefined;
+      let disposed = false;
+      const importConfig = () => {
+        if (disposed) return;
+        pending?.abort();
+        const owner = new AbortController();
+        pending = owner;
+        const { signal } = owner;
+        const before = refreshPreview();
+        if (!before) return;
+        const importFile = (text: string) => {
+          if (signal.aborted) return false;
+          const plan = prepareConfigImport(text, before);
+          if (!plan) {
+            Qmsg.warning(translateCallback("请导入非空的脚本配置 JSON 对象，规则数组请使用规则导入"));
+            return false;
+          }
+          let submitting = false;
+          const commit = async (replace: boolean) => {
+            if (signal.aborted || submitting) return;
+            submitting = true;
+            try {
+              const result = await withConfigWriteLock((assertActive) => plan.commit(replace, signal, assertActive));
+              if (signal.aborted) return;
+              if (result === null) Qmsg.warning(translateCallback("其他操作正在写入配置，请核对后重试"));
+              else if (result) Qmsg.success(translateCallback("配置导入完毕"));
+              else Qmsg.warning(translateCallback("配置已变化，请核对后重新导入"));
+            } catch (error) {
+              log.error("配置写入失败", error);
+              if (error instanceof ConfigImportError) {
+                Qmsg.error(
+                  translateCallback("导入未完成，逐项读回通过 {{verified}}/{{total}}，请核对当前配置", {
+                    verified: error.verified,
+                    total: error.total,
+                  })
+                );
+              } else Qmsg.error(translateCallback("配置导入失败，请核对当前配置"));
+            } finally {
+              owner.abort();
+              refreshPreview();
+            }
+          };
+          const message = plan.canReplace
+            ? "合并覆盖只更新备份中的设置和存储项。清空后导入会删除备份未包含的设置和存储项。"
+            : plan.hasPanel
+              ? "仅更新备份中包含的设置和存储项。"
+              : "备份不含面板设置，仅覆盖备份中的存储项。现有面板设置将保留。";
+          const decision = pops.confirm({
+            title: { text: translateCallback("确认导入配置"), position: "center" },
+            content: { text: translateCallback(message), html: false },
+            btn: {
+              ok: { enable: true, text: translateCallback("合并覆盖"), callback: () => commit(false) },
+              other: {
+                enable: plan.canReplace,
+                text: translateCallback("清空后导入"),
+                type: "danger",
+                callback: () => commit(true),
+              },
+              cancel: { enable: true, text: translateCallback("取消"), callback: () => owner.abort() },
+              close: { enable: true, callback: () => owner.abort() },
+            },
+            width: PanelUISize.info.width,
+            height: "auto",
+          });
+          const closeDecision = () => decision.close();
+          signal.addEventListener("abort", closeDecision, { once: true });
+          decision.emitter.on("pops:before-destory", () => {
+            signal.removeEventListener("abort", closeDecision);
+            owner.abort();
+          });
+          return true;
+        };
         const $alert = pops.alert({
           title: {
             text: translateCallback("请选择导入方式"),
@@ -163,79 +232,63 @@ const PanelContent = {
         const $network = $alert.$shadowRoot.querySelector<HTMLElement>(".btn-control[data-mode='network']")!;
         /** 剪贴板导入 */
         const $clipboard = $alert.$shadowRoot.querySelector<HTMLElement>(".btn-control[data-mode='clipboard']")!;
-        /**
-         * 将获取到的配置更新至存储
-         */
-        const updateConfigToStorage = async (data: any) => {
-          const clearLocalStorage = confirm(
-            translateCallback("是否清空脚本存储的配置？（如果点击取消按钮，则仅做配置覆盖处理）")
-          );
-          if (clearLocalStorage) {
-            if (typeof GM_listValues === "function") {
-              if (typeof GM_deleteValue === "function") {
-                const localStorageKeys = GM_listValues();
-                localStorageKeys.forEach((key) => {
-                  GM_deleteValue(key);
-                });
-                Qmsg.success(translateCallback("已清空脚本存储的配置"));
-              } else {
-                Qmsg.error(translateCallback("不支持GM_deleteValue函数，无法执行删除脚本配置"));
-              }
-            } else {
-              Qmsg.error(translateCallback("不支持GM_listValues函数，无法清空脚本存储的配置"));
-            }
-          }
-          if (typeof GM_setValues === "function") {
-            GM_setValues(data);
-          } else {
-            const keys = Object.keys(data);
-            keys.forEach((key) => {
-              const value = data[key];
-              GM_setValue(key, value);
-            });
-          }
-          Qmsg.success(translateCallback("配置导入完毕"));
-          importEndCallBack?.();
-        };
-        /**
-         * @param configText 订阅文件文本
-         */
-        const importFile = (configText: string) => {
-          return new Promise<boolean>(async (resolve) => {
-            const data = utils.toJSON(configText);
-            if (Object.keys(data).length === 0) {
-              Qmsg.warning(translateCallback("解析为空配置，不导入"));
-            } else {
-              await updateConfigToStorage(data);
-            }
-            resolve(true);
-          });
+        let selected = false;
+        const selectSource = () => {
+          if (selected || signal.aborted) return false;
+          selected = true;
+          $alert.close();
+          return true;
         };
         // 本地导入
         DOMUtils.on($local, "click", (event) => {
           DOMUtils.preventEvent(event);
-          $alert.close();
+          if (!selectSource()) return;
           const $input = DOMUtils.createElement("input", {
             type: "file",
             accept: ".json",
           });
-          DOMUtils.on($input, ["propertychange", "input"], () => {
+          DOMUtils.on($input, "change", () => {
             if (!$input.files?.length) {
               return;
             }
-            const uploadFile = $input.files![0];
-            const fileReader = new FileReader();
-            fileReader.onload = () => {
-              importFile(fileReader.result as string);
+            if (signal.aborted) return;
+            const reader = new FileReader();
+            const stop = () => reader.abort();
+            signal.addEventListener("abort", stop, { once: true });
+            reader.onloadend = () => {
+              signal.removeEventListener("abort", stop);
+              if (signal.aborted) return;
+              if (reader.error) Qmsg.error(translateCallback("配置文件读取失败"));
+              else importFile(reader.result as string);
             };
-            fileReader.readAsText(uploadFile, "UTF-8");
+            reader.readAsText($input.files[0], "UTF-8");
           });
           $input.click();
         });
         // 网络导入
         DOMUtils.on($network, "click", (event) => {
           DOMUtils.preventEvent(event);
-          $alert.close();
+          if (!selectSource()) return;
+          let closed = false;
+          let loading: ReturnType<typeof Qmsg.loading> | undefined;
+          let request: ReturnType<typeof httpx.get> | undefined;
+          const release = () => {
+            loading?.close();
+            loading = undefined;
+            request?.abort?.();
+            request = undefined;
+          };
+          const updateControls = () => {
+            $promptInput.readOnly = !!loading;
+            $promptOk.disabled = !!loading || !$promptInput.value.trim();
+          };
+          const cancel = () => {
+            if (closed) return;
+            closed = true;
+            signal.removeEventListener("abort", closePrompt);
+            owner.abort();
+            release();
+          };
           const $prompt = pops.prompt({
             title: {
               text: translateCallback("网络导入"),
@@ -250,32 +303,42 @@ const PanelContent = {
               close: {
                 enable: true,
                 callback(details) {
+                  cancel();
                   details.close();
                 },
               },
               ok: {
                 text: translateCallback("导入"),
                 callback: async (details) => {
-                  const url = details.text;
-                  if (utils.isNull(url)) {
-                    Qmsg.error(translateCallback("请填入完整的url"));
-                    return;
+                  if (closed || loading) return;
+                  const url = details.text.trim();
+                  if (!url) return;
+                  loading = Qmsg.loading(translateCallback("正在获取配置..."));
+                  updateControls();
+                  try {
+                    request = httpx.get(url, { allowInterceptConfig: false });
+                    const response = await request;
+                    if (signal.aborted) return;
+                    if (!response.status) {
+                      Qmsg.error(translateCallback("获取配置失败"));
+                      return;
+                    }
+                    request = undefined;
+                    if (importFile(response.data.responseText)) {
+                      closed = true;
+                      signal.removeEventListener("abort", closePrompt);
+                      details.close();
+                    }
+                  } catch (error) {
+                    if (!signal.aborted) {
+                      log.error("配置导入失败", error);
+                      Qmsg.error(translateCallback("配置导入失败"));
+                    }
+                  } finally {
+                    request = undefined;
+                    release();
+                    if (!closed) updateControls();
                   }
-                  const $loading = Qmsg.loading(translateCallback("正在获取配置..."));
-                  const response = await httpx.get(url, {
-                    allowInterceptConfig: false,
-                  });
-                  $loading.close();
-                  if (!response.status) {
-                    log.error(response);
-                    Qmsg.error(translateCallback("获取配置失败"), { consoleLogContent: true });
-                    return;
-                  }
-                  const flag = await importFile(response.data.responseText);
-                  if (!flag) {
-                    return;
-                  }
-                  details.close();
                 },
               },
               cancel: {
@@ -295,38 +358,30 @@ const PanelContent = {
             `,
           });
           const $promptInput = $prompt.$shadowRoot.querySelector<HTMLInputElement>("input")!;
-          const $promptOk = $prompt.$shadowRoot.querySelector<HTMLElement>(".pops-prompt-btn-ok")!;
-          DOMUtils.on($promptInput, ["input", "propertychange"], () => {
-            const value = DOMUtils.val($promptInput);
-            if (value === "") {
-              DOMUtils.attr($promptOk, "disabled", "true");
-            } else {
-              DOMUtils.removeAttr($promptOk, "disabled");
-            }
-          });
+          const $promptOk = $prompt.$shadowRoot.querySelector<HTMLButtonElement>(".pops-prompt-btn-ok")!;
+          const closePrompt = () => {
+            cancel();
+            $prompt.close();
+          };
+          signal.addEventListener("abort", closePrompt, { once: true });
+          $prompt.emitter.on("pops:before-destory", cancel);
+          DOMUtils.on($promptInput, ["input", "propertychange"], updateControls);
           DOMUtils.onKeyboard($promptInput, "keydown", (keyName, keyValue, otherCodeList) => {
-            if (keyName === "Enter" && otherCodeList.length === 0) {
-              const value = DOMUtils.val($promptInput);
-              if (value !== "") {
-                DOMUtils.emit($promptOk, "click");
-              }
-            }
+            if (keyName === "Enter" && !otherCodeList.length && !$promptOk.disabled) DOMUtils.emit($promptOk, "click");
           });
-          DOMUtils.emit($promptInput, "input");
+          updateControls();
         });
         // 剪贴板导入
         DOMUtils.on($clipboard, "click", async (event) => {
           DOMUtils.preventEvent(event);
-          $alert.close();
-          let clipboardText = await CommonUtil.getClipboardText();
+          if (!selectSource()) return;
+          const clipboardText = await CommonUtil.getClipboardText();
+          if (signal.aborted) return;
           if (clipboardText.trim() === "") {
             Qmsg.warning(translateCallback("获取到的剪贴板内容为空"));
             return;
           }
-          const flag = await importFile(clipboardText);
-          if (!flag) {
-            return;
-          }
+          importFile(clipboardText);
         });
       };
       /**
@@ -428,7 +483,7 @@ const PanelContent = {
             enable: true,
             text: translateCallback("导出"),
             callback() {
-              exportConfig(void 0, configDataStr);
+              if (refreshPreview()) exportConfig(void 0, $textarea.value);
             },
           },
         },
@@ -471,20 +526,35 @@ const PanelContent = {
         `,
       });
       const $textarea = $dialog.$shadowRoot.querySelector<HTMLTextAreaElement>("textarea")!;
-      const configData = {};
-      if (typeof GM_listValues === "function") {
-        const LocalKeys = GM_listValues();
-        LocalKeys.forEach((key) => {
-          const value = GM_getValue(key);
-          Reflect.set(configData, key, value);
-        });
-      } else {
+      const listeners = new Map<string, ReturnType<typeof GM_addValueChangeListener>>();
+      const refreshPreview = () => {
+        if (disposed) return;
+        let config;
+        try {
+          config = readScriptConfig();
+        } catch (error) {
+          $textarea.value = "";
+          log.error("配置读取失败", error);
+          Qmsg.error(translateCallback("配置读取失败，请重新核对"));
+          return;
+        }
+        for (const key of [KEY, ...extraConfigKeys, ...Object.keys(config)]) {
+          if (!listeners.has(key) && typeof GM_addValueChangeListener === "function") {
+            listeners.set(key, GM_addValueChangeListener(key, refreshPreview));
+          }
+        }
+        $textarea.value = JSON.stringify(config, null, 2);
+        return config;
+      };
+      $dialog.emitter.on("pops:before-destory", () => {
+        disposed = true;
+        pending?.abort();
+        for (const id of listeners.values()) GM_removeValueChangeListener(id);
+        listeners.clear();
+      });
+      if (typeof GM_listValues !== "function")
         Qmsg.warning(translateCallback("不支持函数GM_listValues，仅导出菜单配置"));
-        const panelLocalValue = GM_getValue(KEY);
-        Reflect.set(configData, KEY, panelLocalValue);
-      }
-      const configDataStr = CommonUtil.toStr(configData);
-      $textarea.value = configDataStr;
+      refreshPreview();
     };
     /**
      * 单击 - 打开脚本反馈页面

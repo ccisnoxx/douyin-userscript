@@ -9,7 +9,6 @@ import { UITextArea } from "@components/setting/components/ui-textarea";
 import { Panel } from "@components/setting/panel";
 import { ATTRIBUTE_DEFAULT_VALUE, ATTRIBUTE_KEY, PROPS_STORAGE_API } from "@components/setting/panel-config";
 import { RuleView, type RuleViewOption } from "@components/utils/RuleView";
-import type { PopsPanelSelectMultipleConfig } from "@components/types/compat";
 import Qmsg from "qmsg";
 import type { DouYinVideoConversionInfo } from "../../../../types/DouYinVideoType";
 import { DouYinVideoFilterState } from "./DouYinVideoFilterState";
@@ -53,7 +52,7 @@ export function createVideoFilterRuleView(
 ) {
   const panelHandlerComponents = pops.fn.PanelHandlerComponents();
   const dynamicOptionSourceMap = new WeakMap<Element, DouYinVideoFilterRuleDynamicOption>();
-  const conflict = () => Qmsg.warning("规则已变化、已删除或 UUID 重复，请重新核对");
+  const conflict = () => Qmsg.warning("规则未保存，配置忙、规则已变化或存储异常，请核对后重试");
   // 记录展示时无法唯一定位的行，避免另一页删去其中一条后误改幸存记录。
   const ambiguousRows = new WeakSet<DouYinVideoFilterRule>();
   const ruleViewOption: RuleViewOption<DouYinVideoFilterRule> = {
@@ -71,19 +70,13 @@ export function createVideoFilterRuleView(
         return row;
       });
     },
-    getAddData: () => {
-      return getTemplateData();
-    },
+    getAddData: getTemplateData,
     getDataItemName: (data) => {
       const diagnostic = state.filterBase.getRuleDiagnostics(data);
       if (!diagnostic) {
         return data.name;
       }
       return `${data.name}（命中${diagnostic.hitCount}次${diagnostic.lastError ? "，最近错误" : ""}）`;
-    },
-    updateData: (data) => {
-      const setFlag = state.videoFilterRuleStorage.setRule(data);
-      return setFlag;
     },
     deleteData: (data) => {
       return !ambiguousRows.has(data) && state.videoFilterRuleStorage.deleteRule(data);
@@ -103,16 +96,17 @@ export function createVideoFilterRuleView(
         getEnable(data) {
           return data.enable;
         },
-        callback: (data, enable) => {
-          if (ambiguousRows.has(data) || !state.videoFilterRuleStorage.setEnabled(data.uuid, enable)) conflict();
+        callback: async (data, enable) => {
+          if (ambiguousRows.has(data) || !(await state.videoFilterRuleStorage.setEnabled(data.uuid, enable)))
+            conflict();
         },
       },
       edit: {
         enable: true,
-        getView: (data, isEdit) => {
+        getView: (data) => {
           const $fragment = document.createDocumentFragment();
           // 表单控件直接写入传入对象，隔离草稿以保留打开时的比较基准。
-          data = isEdit ? structuredClone(data) : getTemplateData();
+          data = structuredClone(data);
 
           // 启用
           const enable_template = UISwitch("启用", "enable", true);
@@ -129,84 +123,22 @@ export function createVideoFilterRuleView(
             "作用域",
             "scope",
             [],
-            (
-              [
-                {
-                  text: "所有",
-                  value: "all",
-                },
-                {
-                  text: "精选",
-                  value: "xhr-module",
-                },
-                {
-                  text: "推荐",
-                  value: "xhr-tab",
-                },
-                {
-                  text: "关注",
-                  value: "xhr-follow",
-                },
-                {
-                  text: "朋友",
-                  value: "xhr-familiar",
-                },
-                {
-                  text: "搜索",
-                  value: "xhr-search",
-                },
-                {
-                  text: "用户主页",
-                  value: "xhr-userHome",
-                },
-                {
-                  text: "混合信息",
-                  value: "xhr-mix",
-                },
-                {
-                  text: "相关推荐",
-                  value: "xhr-related",
-                },
-                // {
-                //   text: "视频",
-                //   value: "xhr-video",
-                // },
-              ] as PopsPanelSelectMultipleConfig<DouYinVideoFilterRuleOptionScope>["data"]
-            ).map((it) => {
-              const result: PopsPanelSelectMultipleConfig<DouYinVideoFilterRuleOptionScope>["data"]["0"] = {
-                ...it,
-                value: it.value as DouYinVideoFilterRuleOptionScope,
-              };
-              if (result.value !== "all") {
-                // result.disable = function (value, allSelectedInfo) {
-                // 	return allSelectedInfo.some(
-                // 		(selectInfo) => selectInfo.value === "all"
-                // 	);
-                // };
-              }
-              return result;
-            }),
+            [
+              { text: "所有", value: "all" },
+              { text: "精选", value: "xhr-module" },
+              { text: "推荐", value: "xhr-tab" },
+              { text: "关注", value: "xhr-follow" },
+              { text: "朋友", value: "xhr-familiar" },
+              { text: "搜索", value: "xhr-search" },
+              { text: "用户主页", value: "xhr-userHome" },
+              { text: "混合信息", value: "xhr-mix" },
+              { text: "相关推荐", value: "xhr-related" },
+            ],
             void 0,
-            "选择需要在xxx上生效的作用域"
+            "选择规则生效的页面"
           );
           Reflect.set(scope_template.props!, PROPS_STORAGE_API, generateStorageApi(data.data));
           const { $el: $scope } = panelHandlerComponents.createSectionContainerItem_select_multiple(scope_template);
-
-          // const autoSendDisLikeRequest_template = UISwitch(
-          // 	"是否自动发送不感兴趣请求",
-          // 	"autoSendDisLikeRequest",
-          // 	false,
-          // 	void 0,
-          // 	"beta测试阶段"
-          // );
-          // Reflect.set(
-          // 	autoSendDisLikeRequest_template.props!,
-          // 	PROPS_STORAGE_API,
-          // 	generateStorageApi(data.data)
-          // );
-          // const { $el: $autoSendDisLikeRequest } = panelHandlerComponents.createSectionContainerItem_switch(
-          //   autoSendDisLikeRequest_template
-          // );
 
           const filterBase = state.filterBase;
           const douYinVideoHandlerInfoKey = <(keyof DouYinVideoConversionInfo)[]>(
@@ -335,12 +267,6 @@ export function createVideoFilterRuleView(
             DOMUtils.on($dynamicDelete, "click", (event) => {
               DOMUtils.preventEvent(event);
               DOMUtils.remove($dynamicUListContainer);
-              if (Array.isArray(data.dynamicData)) {
-                const findIndex = data.dynamicData.findIndex((it) => it == dynamicData);
-                if (findIndex !== -1) {
-                  data.dynamicData.splice(findIndex, 1);
-                }
-              }
             });
             /** 动态添加的项 */
             const $dynamicUList = $dynamicUListContainer.querySelector<HTMLUListElement>(".dynamic-forms")!;
@@ -362,20 +288,14 @@ export function createVideoFilterRuleView(
             }
           }
 
-          $fragment.append(
-            $enable,
-            $name,
-            $scope,
-            // $autoSendDisLikeRequest,
-            ...createDynamicItemNode(data.data),
-            $dynamicContainer
-          );
+          $fragment.append($enable, $name, $scope, ...createDynamicItemNode(data.data), $dynamicContainer);
           return $fragment;
         },
-        onsubmit: async ($form, isEdit, editData) => {
+        onsubmit: async ($form, isEdit, editData, signal) => {
           // 提交表单
           const $ulist_li = $form.querySelectorAll<HTMLLIElement>(".rule-form-ulist > li");
-          const data: DouYinVideoFilterRule = getTemplateData();
+          // 新增沿用打开表单时的 UUID，重复提交由仓库拒绝。
+          const data = !isEdit && editData ? structuredClone(editData) : getTemplateData();
           if (isEdit && editData) {
             data.uuid = editData.uuid;
             preserveNonFormRuleOptionFields(data.data, editData.data);
@@ -490,20 +410,13 @@ export function createVideoFilterRuleView(
               }
             }
           }
-          let successFlag: boolean = false;
-          if (isEdit) {
-            // 编辑、修改
-            successFlag =
-              !!editData && !ambiguousRows.has(editData) && state.videoFilterRuleStorage.setRule(data, editData);
-            if (!successFlag) conflict();
-          } else {
-            // 新增、添加
-            successFlag = state.videoFilterRuleStorage.addRule(data);
-          }
-          return {
-            success: successFlag,
-            data: data,
-          };
+          const success = isEdit
+            ? !!editData &&
+              !ambiguousRows.has(editData) &&
+              (await state.videoFilterRuleStorage.setRule(data, editData, signal))
+            : await state.videoFilterRuleStorage.addRule(data, signal);
+          if (!success && !signal?.aborted) conflict();
+          return { success, data };
         },
         style: /*css*/ `
           .pops-panel-textarea textarea{
@@ -654,12 +567,12 @@ export function createVideoFilterRuleView(
         enable: true,
         isCurrent: (displayed) => {
           if (state.videoFilterRuleStorage.matchesStoredRules(displayed)) return true;
-          Qmsg.warning("规则已变化或格式异常，未清空。请核对最新规则后再确认");
+          Qmsg.warning("配置忙、规则已变化或格式异常，未清空。请核对最新规则后再确认");
           return false;
         },
-        callback: (expected) => {
-          if (state.videoFilterRuleStorage.clearAllRule(expected)) return true;
-          Qmsg.warning("规则已变化或格式异常，未清空。请核对最新规则后再确认");
+        callback: async (expected, isCurrent) => {
+          if (await state.videoFilterRuleStorage.clearAllRule(expected, isCurrent)) return true;
+          Qmsg.warning("配置忙、规则已变化或格式异常，未清空。请核对最新规则后再确认");
           return false;
         },
       },
@@ -683,7 +596,6 @@ export function createVideoFilterRuleTemplateData(): DouYinVideoFilterRule {
     name: "",
     data: {
       scope: [],
-      // autoSendDisLikeRequest: false,
       ruleName: "nickname",
       isFunctionHandler: false,
       ruleValue: "",

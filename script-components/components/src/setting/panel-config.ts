@@ -1,5 +1,24 @@
 /** PopsPanel的存储键 */
 const KEY = "GM_Panel";
+// 新安装时这些键还不存在，GM_listValues 无法列出。由各存储入口登记。
+export const extraConfigKeys = new Set<string>();
+export function registerConfigKey(key: string) {
+  extraConfigKeys.add(key);
+  return key;
+}
+
+const controls = new WeakMap<Element, { key: string; refresh: () => void }>();
+export function bindConfigControl(element: Element, key: string, refresh: () => void) {
+  element.setAttribute("data-config-control", "");
+  controls.set(element, { key, refresh });
+}
+export function refreshConfigControls(root: ParentNode, key: string) {
+  for (const element of root.querySelectorAll("[data-config-control]")) {
+    const control = controls.get(element);
+    if (control?.key === key) control.refresh();
+  }
+}
+
 /**
  * 初始化配置时调用，该值是一个函数，如果该函数返回false则阻止默认行为（初始化默认值）
  * @example

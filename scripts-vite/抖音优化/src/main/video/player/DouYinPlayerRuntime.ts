@@ -7,6 +7,12 @@ import { utils } from "@/env";
 import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { committedFiber, committedParent } from "@/utils/ReactFiber";
 import { DouYinUtils } from "@/utils/DouYinUtils";
+import {
+  PLAYER_CONTROLS_SELECTOR,
+  PLAYER_RIGHT_GRID_SELECTOR,
+  findOutsidePreview,
+  isPlayerPreview,
+} from "@/utils/PlayerMedia";
 import type { ReactFiberNode } from "@components/types/compat";
 import type { DouYinVideoAwemeInfoWithDOM } from "../../../../types/DouYinVideoType";
 import { AwemeStore, douYinAwemeStore } from "../aweme/AwemeStore";
@@ -75,8 +81,7 @@ type CachedRootIdentity = {
 
 export const PLAYER_ROOT_SELECTOR = ".basePlayerContainer, .xgplayer, .douyin-player";
 const ACTIVE_FEED_VIDEO_SELECTOR = '[data-e2e="feed-active-video"]';
-export const PLAYER_RIGHT_GRID_SELECTOR = "xg-right-grid, .douyin-player-controls-right";
-export const PLAYER_CONTROLS_SELECTOR = `${PLAYER_RIGHT_GRID_SELECTOR}, xg-controls, .douyin-player-controls`;
+export { PLAYER_CONTROLS_SELECTOR, PLAYER_RIGHT_GRID_SELECTOR, isPlayerPreview };
 
 // 直播组件之间可沿 Fiber 向上读取，但不能越过包住这条直播的外部播放器。
 const outsidePlayerFiber = (live: Element | null) => {
@@ -174,7 +179,7 @@ export const resolvePlayerRootFromElement = ($el: Element | null | undefined): H
   }
   // 控件只能属于上层播放器，不能反查控件内部的第一个播放器。
   if ($el instanceof HTMLElement && $el.matches(PLAYER_RIGHT_GRID_SELECTOR)) return null;
-  return $el.querySelector<HTMLElement>(PLAYER_ROOT_SELECTOR);
+  return findOutsidePreview<HTMLElement>($el, PLAYER_ROOT_SELECTOR);
 };
 
 const inLive = (live: HTMLElement, element: Element) =>
@@ -206,8 +211,6 @@ const readPlayerChain = (start: HTMLElement, live: HTMLElement | null) => {
   }
   return null;
 };
-
-export const isPlayerPreview = (video: Element) => !!video.closest(PLAYER_RIGHT_GRID_SELECTOR);
 
 const belongsToRoot = (root: HTMLElement, element: Element | null | undefined): boolean => {
   if (!element || !element.isConnected) {

@@ -1,3 +1,4 @@
+import { runRouteCallback } from "./runRouteCallback";
 import type {
   PopsPanelConfig,
   PopsPanelContainerConfig,
@@ -7,10 +8,12 @@ import type {
   UtilsDictionary,
 } from "../types/compat";
 import Qmsg from "qmsg";
-import { unsafeWindow } from "ViteGM";
+import { GM_addValueChangeListener, GM_removeValueChangeListener, unsafeWindow } from "ViteGM";
 import { DOMUtils, log, pops, SCRIPT_NAME, utils } from "../env.base";
 import { CommonUtil } from "./../utils/CommonUtil";
 import {
+  extraConfigKeys,
+  refreshConfigControls,
   ATTRIBUTE_DEFAULT_VALUE,
   ATTRIBUTE_INIT,
   ATTRIBUTE_INIT_MORE_VALUE,
@@ -21,7 +24,7 @@ import {
 import { PanelContent } from "./panel-content";
 import { PanelMenu } from "./panel-menu";
 import { PanelMenuResultsHandler, type PanelMenuExecMenuResult } from "./panel-menu-results-handler";
-import { PopsPanelStorageApi } from "./panel-storage";
+import { PopsPanelStorageApi, writePanelValue } from "./panel-storage";
 import { PanelUISize } from "./panel-ui-size";
 
 type ExecMenuCallBackOption<T = any> = {
@@ -367,7 +370,12 @@ const Panel = {
    * @param value 值
    */
   setValue(key: string, value: any) {
-    PopsPanelStorageApi.set(key, value);
+    return writePanelValue(key, { value });
+  },
+  /** 在锁内基于最新值切换，连续快捷键不能合并成一次。 */
+  toggleValue(key: string, enabled: true | string = true, fallback?: unknown) {
+    const initial = this.getDefaultValue(key) ?? fallback;
+    return writePanelValue(key, { update: (current) => ((current ?? initial) === enabled ? false : enabled) });
   },
   /**
    * 获取值
@@ -392,7 +400,7 @@ const Panel = {
    * @param key 键
    */
   deleteValue(key: string) {
-    PopsPanelStorageApi.delete(key);
+    return writePanelValue(key, { value: undefined });
   },
   /**
    * 判断该键是否存在
@@ -938,10 +946,15 @@ const Panel = {
     callback: (config?: UrlChangeWithExecMenuOnceEventConfig) => IPromise<void>
   ) {
     key = this.transformKey(key);
-    this.$data.urlChangeReloadMenuExecOnce.set(key, callback);
+    const listeners = this.$data.urlChangeReloadMenuExecOnce;
+    // 同一回调也可能按相同 key 重新注册，释放和异步派发都按本次注册判断。
+    const listener = (config?: UrlChangeWithExecMenuOnceEventConfig) => {
+      if (listeners.get(key) === listener) return callback(config);
+    };
+    listeners.set(key, listener);
     return {
       off: () => {
-        return this.removeUrlChangeWithExecMenuOnceListener(key);
+        if (listeners.get(key) === listener) this.removeUrlChangeWithExecMenuOnceListener(key);
       },
     };
   },
@@ -975,72 +988,17 @@ const Panel = {
       return;
     }
     const timeoutMs = config?.callbackTimeoutMs ?? 1000;
-    const runCallback = async (callback: (cfg?: UrlChangeWithExecMenuOnceEventConfig) => IPromise<void>) => {
-      const callbackController = new AbortController();
-      let timerId: ReturnType<typeof setTimeout> | undefined;
-      let onOuterAbort: (() => void) | undefined;
-      if (signal) {
-        if (signal.aborted) {
-          callbackController.abort(signal.reason);
-          return;
+    const runCallback = (callback: (cfg?: UrlChangeWithExecMenuOnceEventConfig) => IPromise<void>) =>
+      runRouteCallback(
+        signal,
+        timeoutMs,
+        (signal) => callback(config ? { ...config, signal } : undefined),
+        () => {
+          const error = new Error(`[Panel] urlChange callback timed out after ${timeoutMs}ms`);
+          log.warn(error.message);
+          return error;
         }
-        onOuterAbort = () => {
-          if (!callbackController.signal.aborted) {
-            callbackController.abort(signal.reason);
-          }
-        };
-        signal.addEventListener("abort", onOuterAbort, { once: true });
-      }
-      const callbackConfig: UrlChangeWithExecMenuOnceEventConfig | undefined = config
-        ? {
-            ...config,
-            signal: callbackController.signal,
-          }
-        : undefined;
-      try {
-        const taskPromise = Promise.resolve()
-          .then(() => {
-            if (callbackController.signal.aborted) {
-              return;
-            }
-            return callback(callbackConfig);
-          })
-          .catch((error) => {
-            log.error("[Panel] urlChange callback failed", error);
-          });
-        const racers: Promise<unknown>[] = [taskPromise];
-        if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
-          racers.push(
-            new Promise<void>((resolve) => {
-              timerId = setTimeout(() => {
-                log.warn(`[Panel] urlChange callback timed out after ${timeoutMs}ms`);
-                if (!callbackController.signal.aborted) {
-                  callbackController.abort(new Error(`[Panel] urlChange callback timed out after ${timeoutMs}ms`));
-                }
-                resolve();
-              }, timeoutMs);
-            })
-          );
-        }
-        racers.push(
-          new Promise<void>((resolve) => {
-            if (callbackController.signal.aborted) {
-              resolve();
-              return;
-            }
-            callbackController.signal.addEventListener("abort", () => resolve(), { once: true });
-          })
-        );
-        await Promise.race(racers);
-      } finally {
-        if (timerId !== undefined) {
-          clearTimeout(timerId);
-        }
-        if (signal && onOuterAbort) {
-          signal.removeEventListener("abort", onOuterAbort);
-        }
-      }
-    };
+      ).catch((error) => log.error("[Panel] urlChange callback failed", error));
     await Promise.allSettled(callbacks.map((callback) => runCallback(callback)));
   },
   /**
@@ -1109,6 +1067,24 @@ const Panel = {
       }
       `,
       ...this.$data.panelConfig,
+    });
+    const controlListeners = [...extraConfigKeys].map((key) =>
+      GM_addValueChangeListener(key, () => refreshConfigControls($panel.$shadowRoot, key))
+    );
+    // 本地通知、同步读回及待写结束可能在同一轮发生，只同步一次仍打开的面板。
+    let queued = false;
+    const refreshSwitches = () => {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        if (PopsPanelStorageApi.onRefresh === refreshSwitches) refreshConfigControls($panel.$shadowRoot, KEY);
+      });
+    };
+    PopsPanelStorageApi.onRefresh = refreshSwitches;
+    $panel.emitter.on("pops:before-destory", () => {
+      if (PopsPanelStorageApi.onRefresh === refreshSwitches) PopsPanelStorageApi.onRefresh = undefined;
+      for (const id of controlListeners) GM_removeValueChangeListener(id);
     });
     this.$data.$panel = $panel;
     this.$data.panelContent = content;
@@ -1675,7 +1651,7 @@ const Panel = {
     let isInit = false;
     let __value = defaultValue;
     const listenerId = this.addValueChangeListener(key, (_, newValue) => {
-      __value = newValue;
+      __value = newValue ?? Panel.getValue<T>(key, defaultValue);
     });
     return {
       /**

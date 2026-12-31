@@ -15,6 +15,7 @@ import { UISelectMultiple } from "./components/ui-select-multiple";
 import { UISlider } from "./components/ui-slider";
 import { UISwitch } from "./components/ui-switch";
 import { UITextArea } from "./components/ui-textarea";
+import { Panel } from "./panel";
 import { PROPS_STORAGE_API } from "./panel-config";
 
 type PanelComponentsType = "input" | "select-multiple" | "select" | "slider" | "switch" | "textarea";
@@ -31,7 +32,7 @@ type PanelComponentsStorageApiValue = {
    * @param key 键名
    * @param value 值
    */
-  set(key: string, value: any): void;
+  set(key: string, value: any): void | Promise<boolean>;
 };
 
 type PanelComponentsConfig = {
@@ -40,7 +41,28 @@ type PanelComponentsConfig = {
   };
 };
 
+const defaultStorage: PanelComponentsStorageApiValue = {
+  get<T>(key: string, defaultValue: T) {
+    return Panel.getValue(key, defaultValue);
+  },
+  set(key, value) {
+    return Panel.setValue(key, value);
+  },
+};
+
 const PanelComponents = {
+  usesPanelStorage(config: { props?: Record<string, any> }) {
+    return config.props?.[PROPS_STORAGE_API]?.get === defaultStorage.get;
+  },
+  // 规则表单等自定义存储仍同步写草稿。持久化控件只在写入成功后触发回调。
+  save(storage: PanelComponentsStorageApiValue, key: string, value: unknown, onSaved: () => void) {
+    const saved = storage.set(key, value);
+    if (saved)
+      return saved.then((ok) => {
+        if (ok) onSaved();
+      });
+    onSaved();
+  },
   $data: {
     __storeApiFn: null as null | UtilsDictionary<PanelComponentsType, PanelComponentsStorageApiValue>,
     get storeApiValue() {
@@ -85,15 +107,9 @@ const PanelComponents = {
   initComponentsStorageApi(
     type: PanelComponentsType,
     config: PanelComponentsConfig,
-    storageApiValue: PanelComponentsStorageApiValue
+    storageApiValue: PanelComponentsStorageApiValue = defaultStorage
   ) {
-    let propsStorageApi: PanelComponentsStorageApiValue;
-    if (this.hasStorageApi(type)) {
-      propsStorageApi = this.getStorageApi(type)!;
-    } else {
-      propsStorageApi = storageApiValue;
-    }
-    this.setComponentsStorageApiProperty(config, propsStorageApi);
+    this.setComponentsStorageApiProperty(config, this.getStorageApi(type) ?? storageApiValue);
   },
   /**
    * 设置组件的存储接口属性

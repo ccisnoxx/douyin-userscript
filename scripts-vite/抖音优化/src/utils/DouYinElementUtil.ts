@@ -2,6 +2,7 @@ import { $, $$, DOMUtils, log, utils } from "@/env";
 import { DouYinMutationScheduler } from "@/observer/DouYinMutationScheduler";
 import { onDomReady } from "@/runtime/FeatureRuntime";
 import { DouYinUtils } from "./DouYinUtils";
+import { isPlayerPreview } from "./PlayerMedia";
 
 export const DouYinElementUtil = {
   /**
@@ -152,15 +153,10 @@ export const DouYinElementUtil = {
    * 视图内占据范围最大的排在最前面
    */
   getInViewVideo() {
-    const $videos = Array.from($$<HTMLVideoElement>("video"))
-      .map(($video) => {
-        // 忽略没有媒体资源的video标签
-        if (DouYinUtils.isVideoEmptySrc($video)) return;
-        return $video;
-      })
-      .filter((it) => it != null);
-    const videosInViewData = this.getInViewNode<HTMLVideoElement>($videos);
-    return videosInViewData;
+    const videos = Array.from($$<HTMLVideoElement>("video")).filter(
+      (video) => !isPlayerPreview(video) && !DouYinUtils.isVideoEmptySrc(video)
+    );
+    return this.getInViewNode(videos);
   },
   /**
    * 获取当前在视图内的播放按钮

@@ -6,6 +6,7 @@ import { DouYinMutationScheduler, type DouYinMutationBatch } from "@/observer/Do
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter } from "@/router/DouYinRouter";
 import { DouYinUtils } from "@/utils/DouYinUtils";
+import { findPlaybackVideo } from "@/utils/PlayerMedia";
 import Qmsg from "qmsg";
 import { douYinPlayerRuntime } from "./DouYinPlayerRuntime";
 
@@ -171,11 +172,11 @@ export function commentTimeJump() {
       if (DouYinRouter.isVideo()) {
         // 单个video下
         $videoContainer = $click.closest('[data-e2e="video-detail"]');
-        $video = $videoContainer?.querySelector<HTMLVideoElement>('[data-e2e="player-container"] video') ?? null;
+        if ($videoContainer) $video = findPlaybackVideo($videoContainer, '[data-e2e="player-container"] video');
       } else {
         // Single closest() picks the nearest enclosing slide so an active slide inside #slideMode wins over outer #slideMode.
         $videoContainer = $click.closest('[data-e2e="feed-active-video"], #sliderVideo, .sliderVideo, #slideMode');
-        $video = $videoContainer?.querySelector<HTMLVideoElement>("video") ?? null;
+        if ($videoContainer) $video = findPlaybackVideo($videoContainer);
       }
       // Only fall back to active player runtime when the comment lives outside any slide/detail container (e.g. external portal);
       // if a slide container matched without a <video> (e.g. image/note slide), never seek an unrelated background video.

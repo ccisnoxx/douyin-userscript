@@ -1,3 +1,4 @@
+import { sleepAbortable } from "./sleepAbortable";
 import { DOMUtils, log, utils } from "../env.base";
 
 /**
@@ -182,26 +183,6 @@ const waitNodeWithAbort = (
       finish(finalMatches.length > 0 ? finalMatches : null);
     }, timeoutMs);
     checkSelector();
-  });
-};
-
-const sleepAbortable = (delayMs: number, signal?: AbortSignal): Promise<void> => {
-  if (signal?.aborted || delayMs <= 0) {
-    return Promise.resolve();
-  }
-  return new Promise<void>((resolve) => {
-    let settled = false;
-    const finish = () => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      clearTimeout(timerId);
-      signal?.removeEventListener("abort", finish);
-      resolve();
-    };
-    const timerId = setTimeout(finish, delayMs);
-    signal?.addEventListener("abort", finish, { once: true });
   });
 };
 

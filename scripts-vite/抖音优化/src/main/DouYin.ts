@@ -38,7 +38,6 @@ import { DyChat } from "./chat/DyChat";
 
 export const DouYin = {
   __featuresRegistered: false,
-  __routePending: false,
   init() {
     if (!(DouYinRouter.isIndex() || DouYinRouter.isLive()) || DouYinRouter.isLiveUCenter()) {
       // 抖音会加载多个同域 iframe；非目标 iframe 跳过初始化即可，不应制造 error 噪音。
@@ -203,7 +202,6 @@ export const DouYin = {
    */
   removeAds(signal?: AbortSignal) {
     const GLOBAL_BANNER_ATTR = "data-dy-block-global-banner";
-    let cleaned = false;
     const localAbortController = new AbortController();
     const onOuterAbort = () => {
       if (!localAbortController.signal.aborted) {
@@ -235,13 +233,13 @@ export const DouYin = {
         signal: localAbortController.signal,
       }
     ).then(($el) => {
-      if (cleaned || localAbortController.signal.aborted || !$el) {
+      if (localAbortController.signal.aborted || !$el) {
         return;
       }
       DOMUtils.remove($el);
     });
     const markGlobalBanners = () => {
-      if (cleaned) {
+      if (localAbortController.signal.aborted) {
         return;
       }
       const nextMarked = new Set<Element>();
@@ -303,7 +301,6 @@ export const DouYin = {
     return [
       addStyle(blockCSS),
       () => {
-        cleaned = true;
         signal?.removeEventListener("abort", onOuterAbort);
         if (!localAbortController.signal.aborted) {
           localAbortController.abort();
@@ -376,9 +373,9 @@ export const DouYin = {
         });
       },
       initRoute: ({ beforeUrl, url: currentUrl }) => {
-        this.__routePending = false;
         const nextRoute = DouYinRouter.getSnapshot(currentUrl);
         if (!(nextRoute.isIndex || nextRoute.isLive) || nextRoute.isLiveUCenter) {
+          douYinFeatureRuntime.skipRouteTransition(nextRoute);
           return;
         }
         if (!this.__featuresRegistered) {
@@ -405,7 +402,6 @@ export const DouYin = {
       },
     });
     const transition = (beforeUrl: string, currentUrl: string) => {
-      this.__routePending = true;
       url = currentUrl;
       DouYinRouterChangeData.beforeURL = beforeUrl;
       DouYinRouterChangeData.currentURL = currentUrl;
@@ -429,7 +425,7 @@ export const DouYin = {
     navigation?.addEventListener("currententrychange", onLiveHistoryChange);
     // 停用期间可能漏掉导航，也可能中断同一地址的 prepare → commit。
     const { beforeURL, currentURL } = DouYinRouterChangeData;
-    if (this.__routePending || currentURL !== url) {
+    if (douYinFeatureRuntime.isRoutePending() || currentURL !== url) {
       transition(currentURL === url ? (beforeURL ?? currentURL) : currentURL, url);
     }
     return [

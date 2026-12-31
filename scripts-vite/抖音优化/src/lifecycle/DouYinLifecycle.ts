@@ -6,23 +6,16 @@
  * - route: cleared and recreated on Douyin SPA URL changes.
  * - feature: cleared when a menu-controlled feature is reloaded or disabled.
  */
+import { MountResources, type Cleanup, type MountResult, type SyncMountResult } from "@/runtime/MountResources";
 import { log } from "@/env";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter, type DouYinRouteSnapshot } from "@/router/DouYinRouter";
 import { unsafeWindow } from "ViteGM";
 
 export type DouYinLifecycleScope = "global" | "route" | "feature";
-export type DouYinLifecycleCleanup = () => void;
-
-export type DouYinLifecycleSyncCleanupResult =
-  | DouYinLifecycleCleanup
-  | Element
-  | null
-  | undefined
-  | void
-  | (DouYinLifecycleCleanup | Element | null | undefined | void)[];
-
-export type DouYinLifecycleCleanupResult = DouYinLifecycleSyncCleanupResult | Promise<DouYinLifecycleSyncCleanupResult>;
+export type DouYinLifecycleCleanup = Cleanup;
+export type DouYinLifecycleSyncCleanupResult = SyncMountResult;
+export type DouYinLifecycleCleanupResult = MountResult;
 
 export type DouYinLifecycleContext = {
   readonly signal: AbortSignal;
@@ -33,8 +26,9 @@ export type DouYinLifecycleContext = {
 type DouYinLifecycleEntry = {
   id: string;
   scope: DouYinLifecycleScope;
-  cleanups: DouYinLifecycleCleanup[];
-  abortController: AbortController | null;
+  mount: MountResources | null;
+  readonly cleanups: DouYinLifecycleCleanup[];
+  readonly abortController: AbortController | null;
   generation: number;
   registerCount: number;
   cleanupCount: number;
@@ -64,88 +58,27 @@ const entryMap = new Map<string, DouYinLifecycleEntry>();
 
 const getEntryKey = (id: string, scope: DouYinLifecycleScope) => `${scope}:${id}`;
 
-const isThenable = (value: unknown): value is PromiseLike<DouYinLifecycleSyncCleanupResult> => {
-  return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
-};
-
-const toCleanupList = (result: DouYinLifecycleSyncCleanupResult): DouYinLifecycleCleanup[] => {
-  const cleanupList: DouYinLifecycleCleanup[] = [];
-  const append = (value: DouYinLifecycleSyncCleanupResult) => {
-    if (value == null) {
-      return;
-    }
-    if (typeof value === "function") {
-      cleanupList.push(value);
-      return;
-    }
-    if (typeof Element !== "undefined" && value instanceof Element) {
-      cleanupList.push(() => {
-        value.remove();
-      });
-      return;
-    }
-    if (Array.isArray(value)) {
-      value.forEach((item) => append(item));
-    }
-  };
-
-  append(result);
-  return cleanupList;
-};
-
-const runCleanupList = (entry: DouYinLifecycleEntry, cleanups: DouYinLifecycleCleanup[]) => {
-  for (let index = cleanups.length - 1; index >= 0; index--) {
-    const cleanup = cleanups[index];
-    try {
-      cleanup();
-    } catch (error) {
-      entry.lastError = error;
-      log.error("[DouYinLifecycle] cleanup failed", {
-        id: entry.id,
-        scope: entry.scope,
-        error,
-      });
-    }
-  }
-};
-
 const cleanupEntry = (entry: DouYinLifecycleEntry) => {
-  if (!entry.active) {
-    return;
-  }
-  entry.active = false;
+  const mount = entry.mount;
+  if (!mount) return;
+  entry.mount = null;
   entry.generation++;
   entry.cleanupCount++;
+  DouYinPerformance.measure(`douyin.lifecycle.cleanup.${entry.scope}`, () => mount.release(), {
+    id: entry.id,
+    scope: entry.scope,
+    cleanupCount: mount.cleanups.length,
+  });
+};
 
-  const pendingCleanups = entry.cleanups;
-  entry.cleanups = [];
-
-  const controller = entry.abortController;
-  entry.abortController = null;
-  if (controller && !controller.signal.aborted) {
-    try {
-      controller.abort();
-    } catch (error) {
-      entry.lastError = error;
-      log.error("[DouYinLifecycle] abort failed", {
-        id: entry.id,
-        scope: entry.scope,
-        error,
-      });
-    }
+const cleanupMatching = (matches: (entry: DouYinLifecycleEntry) => boolean) => {
+  const snapshot = new Map<DouYinLifecycleEntry, MountResources>();
+  for (const entry of entryMap.values()) {
+    if (entry.mount && matches(entry)) snapshot.set(entry, entry.mount);
   }
-
-  DouYinPerformance.measure(
-    `douyin.lifecycle.cleanup.${entry.scope}`,
-    () => {
-      runCleanupList(entry, pendingCleanups);
-    },
-    {
-      id: entry.id,
-      scope: entry.scope,
-      cleanupCount: pendingCleanups.length,
-    }
-  );
+  for (const [entry, mount] of snapshot) {
+    if (entry.mount === mount) cleanupEntry(entry);
+  }
 };
 
 export const DouYinLifecycle = {
@@ -161,12 +94,19 @@ export const DouYinLifecycle = {
       entry = {
         id,
         scope,
-        cleanups: [],
-        abortController: null,
+        mount: null,
+        get active() {
+          return this.mount !== null;
+        },
+        get abortController() {
+          return this.mount?.controller ?? null;
+        },
+        get cleanups() {
+          return this.mount?.cleanups ?? [];
+        },
         generation: 0,
         registerCount: 0,
         cleanupCount: 0,
-        active: false,
       };
       entryMap.set(key, entry);
     }
@@ -175,85 +115,39 @@ export const DouYinLifecycle = {
     if (entry.active && option.singleton) {
       return entry;
     }
-    if (entry.active) {
+    if (entry.mount) {
+      const previousGeneration = entry.generation;
       cleanupEntry(entry);
+      // 清理期间若有更新的注册，即便它又卸载了，本次注册也不再接管。
+      if (entry.generation !== previousGeneration + 1) return entry;
     }
 
-    const abortController = new AbortController();
-    const currentGeneration = ++entry.generation;
-    const context: DouYinLifecycleContext = {
-      signal: abortController.signal,
-      route: DouYinRouter.getSnapshot(),
-      generation: currentGeneration,
+    const current = entry;
+    const generation = ++current.generation;
+    const mount = new MountResources((phase, error) => {
+      if (!current.mount || current.mount === mount) current.lastError = error;
+      log.error(`[DouYinLifecycle] ${phase} failed`, { id, scope, error });
+    });
+    current.mount = mount;
+    current.lastError = undefined;
+    const fail = (error: unknown) => {
+      if (current.mount === mount) {
+        current.lastError = error;
+        current.mount = null;
+        mount.release();
+      }
+      log.error("[DouYinLifecycle] register failed", { id, scope, error });
     };
-
-    entry.abortController = abortController;
-    entry.cleanups = [];
-    entry.active = true;
-    entry.lastError = undefined;
-
     try {
-      const rawResult = DouYinPerformance.measure(
+      const context = { signal: mount.signal, route: DouYinRouter.getSnapshot(), generation };
+      const result = DouYinPerformance.measure(
         `douyin.lifecycle.register.${scope}`,
         () => run(context),
-        () => ({
-          id,
-          scope,
-          activeCleanupCount: entry!.cleanups.length,
-        })
+        () => ({ id, scope, activeCleanupCount: mount.cleanups.length })
       );
-
-      if (isThenable(rawResult)) {
-        Promise.resolve(rawResult).then(
-          (resolvedResult) => {
-            const resolvedCleanups = toCleanupList(resolvedResult);
-            if (!resolvedCleanups.length) {
-              return;
-            }
-            if (!entry!.active || entry!.generation !== currentGeneration || abortController.signal.aborted) {
-              // Mount settled after cleanup/re-register: tear down leaked resources immediately.
-              runCleanupList(entry!, resolvedCleanups);
-              return;
-            }
-            entry!.cleanups.push(...resolvedCleanups);
-          },
-          (error) => {
-            if (entry!.generation === currentGeneration) {
-              entry!.lastError = error;
-              entry!.active = false;
-              entry!.abortController = null;
-              if (!abortController.signal.aborted) {
-                abortController.abort();
-              }
-            }
-            log.error("[DouYinLifecycle] async register failed", {
-              id,
-              scope,
-              error,
-            });
-          }
-        );
-      } else {
-        const syncCleanups = toCleanupList(rawResult);
-        if (!entry.active || entry.generation !== currentGeneration || abortController.signal.aborted) {
-          runCleanupList(entry, syncCleanups);
-        } else {
-          entry.cleanups.push(...syncCleanups);
-        }
-      }
+      mount.adopt(result, fail);
     } catch (error) {
-      entry.lastError = error;
-      entry.cleanups = [];
-      entry.active = false;
-      entry.abortController = null;
-      if (!abortController.signal.aborted) {
-        abortController.abort();
-      }
-      log.error("[DouYinLifecycle] register failed", {
-        id,
-        scope,
-        error,
-      });
+      fail(error);
       throw error;
     }
 
@@ -262,26 +156,20 @@ export const DouYinLifecycle = {
 
   getActiveSignal(id: string, scope: DouYinLifecycleScope): AbortSignal | undefined {
     const entry = entryMap.get(getEntryKey(id, scope));
-    return entry?.active ? entry.abortController?.signal : undefined;
+    return entry?.mount?.signal;
   },
 
   cleanup(id: string, scope?: DouYinLifecycleScope) {
-    const entries = scope
-      ? [entryMap.get(getEntryKey(id, scope))]
-      : Array.from(entryMap.values()).filter((entry) => entry.id === id);
-    entries.forEach((entry) => {
-      if (entry) {
-        cleanupEntry(entry);
-      }
-    });
+    if (scope) {
+      const entry = entryMap.get(getEntryKey(id, scope));
+      if (entry) cleanupEntry(entry);
+    } else {
+      cleanupMatching((entry) => entry.id === id);
+    }
   },
 
   cleanupScope(scope: DouYinLifecycleScope) {
-    entryMap.forEach((entry) => {
-      if (entry.scope === scope) {
-        cleanupEntry(entry);
-      }
-    });
+    cleanupMatching((entry) => entry.scope === scope);
   },
 
   getDiagnostics(): DouYinLifecycleDiagnostic[] {

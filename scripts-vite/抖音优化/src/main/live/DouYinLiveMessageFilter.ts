@@ -1,9 +1,11 @@
 import { $$, DOMUtils, log, utils } from "@/env";
 import { Panel } from "@components/setting/panel";
-import { GM_setValue, GM_getValue } from "ViteGM";
+import { registerConfigKey } from "@components/setting/panel-config";
+import { withConfigWriteLock } from "@components/setting/config-write-lock";
+import { GM_setValue, GM_getValue, GM_addValueChangeListener, GM_removeValueChangeListener } from "ViteGM";
 
 export const DouYinLiveMessageFilter = {
-  key: "douyin-live-danmu-rule",
+  key: registerConfigKey("douyin-live-danmu-rule"),
   $data: {
     rule: <RegExp[]>[],
     invalidRules: <{ pattern: string; error: string }[]>[],
@@ -16,15 +18,19 @@ export const DouYinLiveMessageFilter = {
     /** 【屏蔽】信息播报 */
     block_room_message: false,
     listenerIds: [] as number[],
+    ruleListener: undefined as ReturnType<typeof GM_addValueChangeListener> | undefined,
   },
   cleanup() {
     this.$data.listenerIds.forEach((listenerId) => {
       Panel.removeValueChangeListener(listenerId);
     });
     this.$data.listenerIds.length = 0;
+    if (this.$data.ruleListener != null) GM_removeValueChangeListener(this.$data.ruleListener);
+    this.$data.ruleListener = undefined;
   },
   init() {
     this.cleanup();
+    this.$data.ruleListener = GM_addValueChangeListener(this.key, () => this.initRule());
     this.initRule();
     [
       {
@@ -65,7 +71,9 @@ export const DouYinLiveMessageFilter = {
   initRule() {
     this.$data.rule.length = 0;
     this.$data.invalidRules.length = 0;
-    const localRule = this.get().trim();
+    const raw = this.get();
+    if (typeof raw !== "string") return;
+    const localRule = raw.trim();
     if (!localRule) {
       return;
     }
@@ -237,8 +245,21 @@ export const DouYinLiveMessageFilter = {
 
     return flag;
   },
-  set(value: string) {
-    GM_setValue(this.key, value);
+  async set(value: string, expected: string, isCurrent?: () => boolean) {
+    try {
+      return (
+        (await withConfigWriteLock((assertActive) => {
+          if (this.get() !== expected || typeof expected !== "string" || isCurrent?.() === false) return false;
+          if (value === expected) return true;
+          assertActive();
+          GM_setValue(this.key, value);
+          return this.get() === value;
+        })) === true
+      );
+    } catch (error) {
+      log.error("弹幕规则保存失败", error);
+      return false;
+    }
   },
   get() {
     return GM_getValue(this.key, "");

@@ -300,6 +300,7 @@ export const GM_info = {
   },
   scriptHandler: "test",
 };
+export const {GM_getTab, GM_saveTab, GM_getTabs} = globalThis.__TEST_GM_TABS__ ?? {};
 export const GM_getValue = (key, defaultValue) => (store.has(key) ? store.get(key) : defaultValue);
 export const GM_setValue = (key, value) => {
   const previous=store.get(key);

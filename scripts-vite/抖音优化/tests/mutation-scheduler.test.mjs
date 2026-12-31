@@ -443,3 +443,79 @@ describe("DouYinMutationScheduler gate caching, shared chunks, fairness, and ove
     assert.deepEqual(rootAddedExcluded, [child]);
   });
 });
+
+it("同名替换后忽略旧异步失败，在途变更只给当前实例补跑一次", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const old = Promise.withResolvers();
+  const current = Promise.withResolvers();
+  const batches = [];
+  const errors = [];
+  const options = {
+    id: "replaced",
+    target: new FakeElement(),
+    scope: "common",
+    config: { childList: true },
+    minIntervalMs: 0,
+    immediate: true,
+    onError: (error) => errors.push(error),
+  };
+  const stopOld = DouYinMutationScheduler.register({ ...options, run: () => old.promise });
+  t.mock.timers.tick(16);
+  const stop = DouYinMutationScheduler.register({
+    ...options,
+    run: (batch) => {
+      batches.push([batch.reason, batch.recordCount]);
+      if (batches.length === 1) return current.promise;
+    },
+  });
+  try {
+    stopOld();
+    t.mock.timers.tick(16);
+    const observer = createdObservers.at(-1);
+    const record = { type: "childList", target: options.target, addedNodes: [] };
+    observer.emit([record]);
+    observer.emit([record]);
+    old.reject(new Error("stale"));
+    await Promise.resolve();
+    t.mock.timers.tick(16);
+    assert.deepEqual(batches, [["immediate", 0]]);
+    current.resolve();
+    await Promise.resolve();
+    t.mock.timers.tick(16);
+    assert.deepEqual(batches, [
+      ["immediate", 0],
+      ["dirty", 2],
+    ]);
+    assert.deepEqual(errors, []);
+  } finally {
+    stop();
+  }
+});
+
+it("缺少原生帧与空闲回调时，持续变更不能推迟已排队的首次扫描", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const target = new FakeElement();
+  const runs = [];
+  const stops = ["frame", "idle"].map((priority) =>
+    DouYinMutationScheduler.register({
+      id: "fallback-" + priority,
+      scope: "common",
+      target,
+      priority,
+      immediate: true,
+      config: { childList: true },
+      run: () => {
+        runs.push(priority);
+      },
+    })
+  );
+  try {
+    for (let i = 0; i < 4; i++) {
+      createdObservers.at(-1).emit([{ type: "childList", target, addedNodes: [] }]);
+      t.mock.timers.tick(8);
+    }
+    assert.deepEqual(runs, ["frame", "idle"]);
+  } finally {
+    stops.forEach((stop) => stop());
+  }
+});

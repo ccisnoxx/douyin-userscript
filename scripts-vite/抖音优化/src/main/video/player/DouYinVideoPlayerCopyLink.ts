@@ -11,53 +11,57 @@ import { douYinPlayerRuntime } from "./DouYinPlayerRuntime";
  */
 export function hookCopyLinkButton() {
   log.info("修改页面的分享-复制链接");
+  let revision = 0;
   const result = DOMUtils.on(
     document,
     "click",
     'div[data-e2e="video-share-container"] div[data-inuser="false"] button:contains("复制链接")',
-    (event, selectorTarget) => {
+    async (event, selectorTarget) => {
       DOMUtils.preventEvent(event);
+      const current = ++revision;
       const $click = selectorTarget;
       const rectFiber = utils.getReactInstance($click.parentElement as HTMLElement)?.reactFiber;
-      const buttonAwemeInfo = rectFiber?.return?.return?.memoizedProps?.awemeInfo as DouYinVideoAwemeInfoWithDOM | null;
-      const hasShareUrl = (candidate: DouYinVideoAwemeInfoWithDOM | null | undefined) =>
-        typeof candidate?.shareInfo?.shareUrl === "string" && candidate.shareInfo.shareUrl !== "";
-      // Prefer button-owned awemeInfo (or whichever candidate actually provides shareInfo.shareUrl)
-      // so a root-level `originData` fallback in DouYinPlayerRuntime never shadows the button's awemeInfo.
-      let awemeInfo: DouYinVideoAwemeInfoWithDOM | null = hasShareUrl(buttonAwemeInfo) ? buttonAwemeInfo : null;
-      if (!awemeInfo) {
-        const runtimeAwemeInfo = douYinPlayerRuntime.resolveAwemeIdentity($click).awemeInfo;
-        awemeInfo = hasShareUrl(runtimeAwemeInfo) ? runtimeAwemeInfo : (buttonAwemeInfo ?? runtimeAwemeInfo ?? null);
-      }
-      if (awemeInfo == null || typeof awemeInfo !== "object") {
-        Qmsg.error("获取awemeInfo属性失败");
-        return;
-      }
-      log.info(`视频awemeInfo：`, awemeInfo);
-      let shareUrl = awemeInfo?.shareInfo?.shareUrl;
-      if (typeof shareUrl !== "string") {
-        Qmsg.error("获取shareUrl属性失败");
-        return;
-      }
-      log.info(`视频链接：` + shareUrl);
-      try {
-        const shareUrlInst = new URL(shareUrl);
-        shareUrlInst.search = "";
-        shareUrl = shareUrlInst.toString();
-        log.info(`去除search参数后的链接：` + shareUrl);
-      } catch {}
-      utils.copy(shareUrl).then((copyFlag) => {
-        let toast = rectFiber?.return?.return?.memoizedProps?.toast;
-        if (copyFlag) {
-          toast = typeof toast === "function" ? toast : Qmsg.success;
-          toast("已复制链接");
-        } else {
-          toast = typeof toast === "function" ? toast : Qmsg.error;
-          toast("复制链接失败");
+      const props = rectFiber?.return?.return?.memoizedProps;
+      const buttonInfo = props?.awemeInfo as DouYinVideoAwemeInfoWithDOM | undefined;
+      const readUrl = (info?: DouYinVideoAwemeInfoWithDOM | null) => {
+        const url = info?.shareInfo?.shareUrl;
+        return typeof url === "string" ? url.trim() : "";
+      };
+      let shareUrl = readUrl(buttonInfo);
+      if (!shareUrl) {
+        const fallback = douYinPlayerRuntime.resolveAwemeIdentity($click).awemeInfo;
+        shareUrl = readUrl(fallback);
+        if (!shareUrl) {
+          Qmsg.error(buttonInfo || fallback ? "获取shareUrl属性失败" : "获取awemeInfo属性失败");
+          return;
         }
-      });
+      }
+      try {
+        const url = new URL(shareUrl);
+        url.search = "";
+        shareUrl = url.href;
+      } catch {
+        // 站点也可能给出相对链接，此时保留原文。
+      }
+      const toast = props?.toast;
+      let copied = false;
+      try {
+        copied = await utils.copy(shareUrl);
+      } catch (error) {
+        if (current === revision) log.error("复制链接失败", error);
+      }
+      if (current !== revision) return;
+      const text = copied ? "已复制链接" : "复制链接失败";
+      if (typeof toast === "function") toast(text);
+      else if (copied) Qmsg.success(text);
+      else Qmsg.error(text);
     },
     { capture: true, overrideTarget: false }
   );
-  return [result.off];
+  return [
+    () => {
+      revision++;
+      result.off();
+    },
+  ];
 }

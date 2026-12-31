@@ -46,7 +46,7 @@ function makeHost() {
     }
     return register(name, { ajaxHooker, awemeStore: store, ...extra });
   }
-  return { respond, store, add };
+  return { respond, store, add, intercept: (request) => cb(request) };
 }
 function fakeFilter(wait) {
   const rule = { uuid: "r" };
@@ -2128,3 +2128,209 @@ for (const [field, updates, filtered] of [
     assert.equal(h.store.getRawSnapshot("X").statistics[field], updates.at(-1));
     assert.deepEqual(result.aweme_list, filtered ? [] : list);
   });
+
+for (const change of ["replace", "fallback", "enable", "rules", "direction"])
+  it("等待上游期间不把旧响应交给后来的过滤器或规则 " + change, async (t) => {
+    const h = makeHost();
+    const state = fakeFilter();
+    const next = fakeFilter();
+    state.ruleVersion = 1;
+    t.after(h.add("counts"));
+    if (change !== "enable") t.after(h.add("filter", { filterState: state }));
+    const gate = Promise.withResolvers();
+    const pending = h.respond(data, feed, () => gate.promise);
+    if (change === "rules") state.ruleVersion++;
+    else if (change === "direction") state.onlyShowFilteredVideo.value = true;
+    else {
+      const stop = h.add("filter", { filterState: next });
+      t.after(stop);
+      if (change === "fallback") stop();
+    }
+    gate.resolve();
+    assert.deepEqual(await pending, change === "direction" ? { aweme_list: [] } : data);
+    assert.deepEqual(next.dislikes, []);
+    assert.deepEqual(state.hits, []);
+    assert.deepEqual(state.dislikes, change === "direction" ? ids : []);
+    for (const id of ids) assert.ok(h.store.has(id));
+    assert.deepEqual(await h.respond(data), change === "direction" ? data : { aweme_list: [] });
+  });
+
+for (const field of ["json", "text", "response", "responseText"]) {
+  it("网络过滤按实际正文类型提交，XHR 文本两种读法一致 " + field, async (t) => {
+    const h = makeHost();
+    const state = fakeFilter();
+    t.after(h.add("filter", { filterState: state }));
+    const request = { url: "https://www.douyin.com" + feed, type: field.startsWith("response") ? "xhr" : "fetch" };
+    h.intercept(request);
+    const input = JSON.stringify(data);
+    const response =
+      field === "responseText"
+        ? { responseText: input, response: input }
+        : { [field]: field === "text" ? input : JSON.parse(input) };
+    await request.response(response);
+    const empty = { aweme_list: [] };
+    assert.deepEqual(
+      response,
+      field === "responseText"
+        ? { responseText: JSON.stringify(empty), response: JSON.stringify(empty) }
+        : { [field]: field === "text" ? JSON.stringify(empty) : empty }
+    );
+    assert.deepEqual(h.store.getHotIds(), ids);
+  });
+}
+
+for (const first of ["recommend", "filter"]) {
+  it("推荐替换与过滤并行注册，响应到达后换规则不能追溯过滤 " + first, async (t) => {
+    const { DouYinNetWorkHook: hooks } = await runtime.load("/src/hook/DouYinNetWorkHook.ts");
+    const { ApiConfig } = await runtime.load("/src/api/ApiConfig.ts");
+    const { httpx } = await runtime.load("/src/env.ts");
+    const gate = Promise.withResolvers();
+    t.mock.method(ApiConfig, "getTtwid", async () => "fixture");
+    t.mock.method(httpx, "get", () => gate.promise);
+    const callbacks = [];
+    const original = hooks.__ajaxHooker;
+    hooks.__ajaxHooker = {
+      hook(fn) {
+        callbacks.push(fn);
+        return { remove() {} };
+      },
+    };
+    t.after(() => {
+      hooks.__ajaxHooker = original;
+    });
+    const state = fakeFilter();
+    state.ruleVersion = 1;
+    const store = new AwemeStore();
+    const filter = () => register("filter", { filterState: state, awemeStore: store });
+    const recommend = () => hooks.hookRecommendNoUserProfile();
+    for (const start of first === "filter" ? [filter, recommend] : [recommend, filter]) t.after(start());
+    t.after(register("parseButton", { awemeStore: store }));
+    const upstream = t.mock.fn();
+    const request = { url: "https://www.douyin.com" + feed, response: upstream };
+    await Promise.all(callbacks.map((fn) => fn(request)));
+    const response = { responseText: '{"aweme_list":[]}' };
+    const pending = request.response(response);
+    state.ruleVersion++;
+    const replacement = { status_code: 0, ...data };
+    gate.resolve({ status: true, data: { responseText: JSON.stringify(replacement) } });
+    await pending;
+    assert.deepEqual(JSON.parse(response.responseText), replacement);
+    assert.deepEqual(state.dislikes, []);
+    assert.equal(upstream.mock.callCount(), 1);
+    assert.deepEqual(store.getHotIds(), ids);
+    const next = { url: request.url, type: "fetch" };
+    await Promise.all(callbacks.map((fn) => fn(next)));
+    const fresh = { json: { aweme_list: [] } };
+    await next.response(fresh);
+    assert.deepEqual(fresh, { json: { status_code: 0, aweme_list: [] } });
+    assert.deepEqual(state.dislikes, ids);
+  });
+}
+
+it("对象响应在规则失效时保留原列表，详情命中只采集不计移除", async (t) => {
+  const h = makeHost();
+  const gate = Promise.withResolvers();
+  const state = fakeFilter(() => gate.promise);
+  state.ruleVersion = 1;
+  t.after(h.add("filter", { filterState: state }));
+  t.after(h.add("parseButton"));
+  const request = { url: "https://www.douyin.com" + feed, type: "fetch" };
+  h.intercept(request);
+  const body = structuredClone(data);
+  const response = { json: body };
+  const pending = request.response(response);
+  state.ruleVersion++;
+  gate.resolve();
+  await pending;
+  assert.equal(response.json, body);
+  assert.deepEqual(body, data);
+  assert.deepEqual(h.store.getHotIds(), ids);
+  const detail = { aweme_detail: { aweme_id: "D" } };
+  assert.deepEqual(await h.respond(detail, detailPath), detail);
+  assert.ok(h.store.has("D"));
+  assert.deepEqual(state.dislikes, []);
+});
+
+// ajaxHooker 的 fetch clone 共用一个 response，每种读取方式第一次取到原文后才挂入对应字段。
+for (const first of ["text", "json"])
+  for (const scenario of ["顺序", "并发", "同方法等待中重读", "同方法迟到", "上游改写"]) {
+    it("Fetch 克隆混读复用同次过滤 " + first + scenario, async (t) => {
+      const { utils } = await runtime.load("/src/env.ts");
+      const late = Promise.withResolvers();
+      class FixtureResponse {
+        ok = true;
+        headers = {};
+        clone() {
+          return new FixtureResponse();
+        }
+        async text() {
+          if (scenario === "同方法迟到" && this === response) await late.promise;
+          return JSON.stringify(data);
+        }
+        async json() {
+          if (scenario === "同方法迟到" && this === response) await late.promise;
+          return structuredClone(data);
+        }
+      }
+      const win = { Response: FixtureResponse, XMLHttpRequest: class {}, fetch: async () => new FixtureResponse() };
+      const saved = Object.getOwnPropertyDescriptor(window, "unsafeWindow");
+      Object.defineProperty(window, "unsafeWindow", { configurable: true, value: win });
+      t.after(() => {
+        if (saved) Object.defineProperty(window, "unsafeWindow", saved);
+        else delete window.unsafeWindow;
+      });
+      const hooker = utils.ajaxHooker();
+      t.after(() => hooker.unhook());
+      const gate = Promise.withResolvers();
+      const state = fakeFilter();
+      const rewrite = scenario === "上游改写";
+      const expected = rewrite ? { aweme_list: [], changed: true } : { aweme_list: [] };
+      const previous = t.mock.fn(async (body) => {
+        await gate.promise;
+        if (rewrite) body[first] = first === "text" ? JSON.stringify(expected) : structuredClone(expected);
+      });
+      hooker.hook((req) => {
+        req.response = previous;
+      });
+      t.after(register("filter", { ajaxHooker: hooker, filterState: state, awemeStore: new AwemeStore() }));
+      const response = await win.fetch("https://www.douyin.com" + feed);
+      const read = async (source, key) => (key === "text" ? JSON.parse(await source.text()) : source.json());
+      const a = read(response.clone(), first);
+      if (scenario === "顺序" || rewrite) {
+        gate.resolve();
+        const received = await a;
+        assert.deepEqual(received, expected);
+        if (first === "json") received.aweme_list.push({ aweme_id: "page-edit" });
+      }
+      if (scenario === "同方法等待中重读") await new Promise((resolve) => setImmediate(resolve));
+      const b = read(response, scenario.startsWith("同方法") ? first : first === "text" ? "json" : "text");
+      gate.resolve();
+      if (scenario === "同方法迟到") {
+        await a;
+        late.resolve();
+      }
+      if (scenario === "顺序" || rewrite) assert.deepEqual(await b, expected);
+      else assert.deepEqual(await Promise.all([a, b]), [expected, expected]);
+      assert.equal(previous.mock.callCount(), 1);
+      assert.deepEqual(state.dislikes, rewrite ? [] : ids);
+    });
+  }
+
+it("Fetch 首读已发布后，迟到的克隆读取不得撤回尚待交付的过滤结果", async (t) => {
+  const h = makeHost();
+  const state = fakeFilter();
+  t.after(h.add("filter", { filterState: state }));
+  const req = { type: "fetch", url: "https://www-hj.douyin.com/aweme/v1/web/aweme/post/" };
+  h.intercept(req);
+  const response = { text: JSON.stringify(data) };
+  await req.response(response);
+  const filtered = JSON.stringify({ aweme_list: [] });
+  assert.equal(response.text, filtered);
+  // ajaxHooker 在回调完成后的另一个微任务才读取 text。此时另一份原生 json 可能刚刚返回。
+  response.json = structuredClone(data);
+  const late = req.response(response);
+  assert.equal(response.text, filtered);
+  await late;
+  assert.deepEqual(response.json, { aweme_list: [] });
+  assert.deepEqual(state.dislikes, ids);
+});

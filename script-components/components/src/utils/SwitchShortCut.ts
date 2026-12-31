@@ -19,8 +19,7 @@ export const SwitchShortCut = (KEY: string) => {
           target: "window",
           callback() {
             log.info(`快捷键 ==> ${name ?? key}`);
-            const enable = Panel.getValue(key);
-            Panel.setValue(key, !enable);
+            void Panel.toggleValue(key);
           },
         };
       });

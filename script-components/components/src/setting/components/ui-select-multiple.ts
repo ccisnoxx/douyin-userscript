@@ -1,6 +1,5 @@
 import type { PopsAlertConfig, PopsPanelSelectMultipleConfig } from "../../types/compat";
 import { log } from "../../env.base";
-import { Panel } from "../panel";
 import { PanelComponents, type PanelComponentsStorageApiValue } from "../panel-components";
 import { ATTRIBUTE_DEFAULT_VALUE, ATTRIBUTE_KEY, PROPS_STORAGE_API } from "../panel-config";
 
@@ -62,11 +61,7 @@ export const UISelectMultiple = function <T>(
           return;
         }
       }
-      storageApiValue.set(key, value);
-
-      if (typeof valueChangeCallBack === "function") {
-        valueChangeCallBack(selectInfo);
-      }
+      void PanelComponents.save(storageApiValue, key, value, () => valueChangeCallBack?.(selectInfo));
     },
     data: selectData,
   };
@@ -74,13 +69,6 @@ export const UISelectMultiple = function <T>(
   Reflect.set(result.attributes!, ATTRIBUTE_KEY, key);
   Reflect.set(result.attributes!, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
 
-  PanelComponents.initComponentsStorageApi("select-multiple", result as Required<PopsPanelSelectMultipleConfig<T>>, {
-    get<T>(key: string, defaultValue: T) {
-      return Panel.getValue(key, defaultValue);
-    },
-    set(key: string, value: any) {
-      Panel.setValue(key, value);
-    },
-  });
+  PanelComponents.initComponentsStorageApi("select-multiple", result as Required<PopsPanelSelectMultipleConfig<T>>);
   return result;
 };

@@ -28,10 +28,9 @@ export const PanelChatConfig: PopsPanelContentConfig = {
           false,
           false,
           "primary",
-          () => {
+          async () => {
             if (confirm("是否要重置最后执行时间？")) {
-              Panel.deleteValue("dy-chat-autoKeepTheSparkAlive-latestRunTimeStamp");
-              Qmsg.success("重置成功");
+              if (await Panel.deleteValue("dy-chat-autoKeepTheSparkAlive-latestRunTimeStamp")) Qmsg.success("重置成功");
             }
           }
         ),

@@ -1,5 +1,4 @@
 import type { PopsPanelTextAreaConfig } from "../../types/compat";
-import { Panel } from "../panel";
 import { PanelComponents, type PanelComponentsStorageApiValue } from "../panel-components";
 import { ATTRIBUTE_DEFAULT_VALUE, ATTRIBUTE_KEY, PROPS_STORAGE_API } from "../panel-config";
 
@@ -55,25 +54,14 @@ export const UITextArea = function (
       const storageApiValue = this.props![
         PROPS_STORAGE_API as keyof typeof this.props
       ] as PanelComponentsStorageApiValue;
-      storageApiValue.set(key, value);
-
-      if (typeof valueChangeCallBack === "function") {
-        valueChangeCallBack(event, value);
-      }
+      void PanelComponents.save(storageApiValue, key, value, () => valueChangeCallBack?.(event, value));
     },
   };
 
   Reflect.set(result.attributes!, ATTRIBUTE_KEY, key);
   Reflect.set(result.attributes!, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
 
-  PanelComponents.initComponentsStorageApi("switch", result as Required<PopsPanelTextAreaConfig>, {
-    get<T>(key: string, defaultValue: T) {
-      return Panel.getValue(key, defaultValue);
-    },
-    set(key: string, value: any) {
-      Panel.setValue(key, value);
-    },
-  });
+  PanelComponents.initComponentsStorageApi("switch", result as Required<PopsPanelTextAreaConfig>);
 
   return result;
 };

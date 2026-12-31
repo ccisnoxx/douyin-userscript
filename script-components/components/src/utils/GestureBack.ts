@@ -1,4 +1,4 @@
-import utils from "@whitesev/utils";
+import { sleepAbortable } from "./sleepAbortable";
 import { DOMUtils, log } from "../env.base";
 
 type GestureBackConfig = {
@@ -22,7 +22,10 @@ class GestureBack {
   /**
    * 是否正在后退
    */
-  isBacking = false;
+  private backing?: AbortController;
+  get isBacking() {
+    return Boolean(this.backing);
+  }
   config: Required<GestureBackConfig>;
   constructor(config: GestureBackConfig) {
     // @ts-ignore
@@ -52,6 +55,8 @@ class GestureBack {
    * 移除popstate事件监听
    */
   removePopStateEvent() {
+    this.backing?.abort();
+    this.backing = undefined;
     DOMUtils.off(this.config.win, "popstate", this.popStateEvent, {
       capture: true,
     });
@@ -88,31 +93,25 @@ class GestureBack {
    * @param isUrlChange 是否是url改变触发的
    */
   async quitGestureBackMode(isUrlChange: boolean = false) {
-    this.isBacking = true;
-    log.success("退出手势模式");
-    if (typeof this.config.beforeHistoryBackCallBack === "function") {
-      this.config.beforeHistoryBackCallBack(isUrlChange);
-    }
-    let maxDate = Date.now() + 1000 * 5;
-    while (true) {
-      if (Date.now() > maxDate) {
-        log.error("未知情况，history.back()失败，无法退出手势模式");
-        break;
-      }
-      if (this.config.win.location.hash.endsWith(this.config.hash)) {
-        log.info("history.back()");
+    if (this.backing) return;
+    const request = new AbortController();
+    this.backing = request;
+    try {
+      this.config.beforeHistoryBackCallBack?.(isUrlChange);
+      const deadline = Date.now() + 5000;
+      while (!request.signal.aborted && this.config.win.location.hash.endsWith(this.config.hash)) {
+        if (Date.now() > deadline) {
+          log.error("未知情况，history.back()失败，无法退出手势模式");
+          break;
+        }
         this.config.win.history.back();
-        await utils.sleep(this.config.backDelayTime || 150);
-      } else {
-        break;
+        await sleepAbortable(this.config.backDelayTime || 150, request.signal);
       }
+      if (request.signal.aborted) return;
+    } finally {
+      if (this.backing === request) this.removePopStateEvent();
     }
-    log.success("移除popstate事件");
-    this.removePopStateEvent();
-    this.isBacking = false;
-    if (typeof this.config.afterHistoryBackCallBack === "function") {
-      this.config.afterHistoryBackCallBack(isUrlChange);
-    }
+    this.config.afterHistoryBackCallBack?.(isUrlChange);
   }
 }
 

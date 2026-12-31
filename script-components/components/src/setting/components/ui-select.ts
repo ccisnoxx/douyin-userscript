@@ -1,6 +1,5 @@
 import type { PopsPanelSelectConfig, PopsPanelSelectDataOption } from "../../types/compat";
 import { log } from "../../env.base";
-import { Panel } from "../panel";
 import { PanelComponents, type PanelComponentsStorageApiValue } from "../panel-components";
 import { ATTRIBUTE_DEFAULT_VALUE, ATTRIBUTE_KEY, PROPS_STORAGE_API } from "../panel-config";
 
@@ -52,24 +51,13 @@ export const UISelect = function <T extends any>(
       const storageApiValue = this.props![
         PROPS_STORAGE_API as keyof typeof this.props
       ] as PanelComponentsStorageApiValue;
-      storageApiValue.set(key, value);
-
-      if (typeof valueChangeCallBack === "function") {
-        valueChangeCallBack(isSelectedInfo);
-      }
+      void PanelComponents.save(storageApiValue, key, value, () => valueChangeCallBack?.(isSelectedInfo));
     },
     data: data,
   };
   Reflect.set(result.attributes!, ATTRIBUTE_KEY, key);
   Reflect.set(result.attributes!, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
 
-  PanelComponents.initComponentsStorageApi("select", result as Required<PopsPanelSelectConfig<T>>, {
-    get<T>(key: string, defaultValue: T) {
-      return Panel.getValue(key, defaultValue);
-    },
-    set(key: string, value: any) {
-      Panel.setValue(key, value);
-    },
-  });
+  PanelComponents.initComponentsStorageApi("select", result as Required<PopsPanelSelectConfig<T>>);
   return result;
 };

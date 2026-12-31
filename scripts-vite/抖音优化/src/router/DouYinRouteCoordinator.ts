@@ -1,3 +1,5 @@
+import { runRouteCallback } from "@components/setting/runRouteCallback";
+
 /**
  * Latest-route-wins SPA route transition coordinator.
  *
@@ -45,118 +47,49 @@ export const createRouteTransitionCoordinator = (options: RouteCoordinatorOption
   let currentGeneration = 0;
   let activeController: AbortController | null = null;
 
-  const transition = (beforeUrl: string, url: string): Promise<boolean> => {
-    const generation = ++currentGeneration;
-    if (activeController && !activeController.signal.aborted) {
-      activeController.abort();
-    }
+  const transition = async (beforeUrl: string, url: string): Promise<boolean> => {
+    const previous = activeController;
     const controller = new AbortController();
+    const context: RouteChangeContext = { beforeUrl, url, generation: ++currentGeneration, signal: controller.signal };
+    // abort 会同步调用监听器。先交接所有权，嵌套导航才能取消本轮而不会被外层覆盖。
     activeController = controller;
+    previous?.abort();
+    if (controller.signal.aborted) return false;
 
-    const context: RouteChangeContext = {
-      beforeUrl,
-      url,
-      generation,
-      signal: controller.signal,
-    };
-
-    // Phase 1: Abort in-flight old-route async tasks immediately (invoked strictly once).
-    const abortOldRoute = options.abortOldRoute ?? options.cleanupRoute;
     try {
-      abortOldRoute?.(context);
+      (options.abortOldRoute ?? options.cleanupRoute)?.(context);
     } catch (error) {
       options.onError?.(context, error);
     }
 
-    return (async () => {
-      const emitController = new AbortController();
-      let timerId: ReturnType<typeof setTimeout> | undefined;
-      let onRouteAbort: (() => void) | undefined;
-      const abortEmit = (reason?: unknown) => {
-        if (!emitController.signal.aborted) {
-          emitController.abort(reason);
-        }
-      };
-      if (controller.signal.aborted) {
-        abortEmit(controller.signal.reason);
-      } else {
-        onRouteAbort = () => abortEmit(controller.signal.reason);
-        controller.signal.addEventListener("abort", onRouteAbort, { once: true });
-      }
-      try {
-        const emitPromise = Promise.resolve()
-          .then(() => {
-            if (generation !== currentGeneration || controller.signal.aborted || emitController.signal.aborted) {
-              return;
-            }
-            return options.emitUrlChange({
-              ...context,
-              signal: emitController.signal,
-              callbackTimeoutMs,
-            });
-          })
-          .catch((error) => {
-            options.onError?.(context, error);
-          });
+    try {
+      await runRouteCallback(
+        controller.signal,
+        callbackTimeoutMs,
+        (signal) => options.emitUrlChange({ ...context, signal, callbackTimeoutMs }),
+        () => new Error(`[DouYinRouteCoordinator] emitUrlChange timed out after ${callbackTimeoutMs}ms`)
+      );
+    } catch (error) {
+      options.onError?.(context, error);
+    }
 
-        const racers: Promise<unknown>[] = [emitPromise];
-        if (Number.isFinite(callbackTimeoutMs) && callbackTimeoutMs > 0) {
-          racers.push(
-            new Promise<void>((resolve) => {
-              timerId = setTimeout(() => {
-                abortEmit(new Error(`[DouYinRouteCoordinator] emitUrlChange timed out after ${callbackTimeoutMs}ms`));
-                resolve();
-              }, callbackTimeoutMs);
-            })
-          );
-        }
-        racers.push(
-          new Promise<void>((resolve) => {
-            if (emitController.signal.aborted) {
-              resolve();
-              return;
-            }
-            emitController.signal.addEventListener("abort", () => resolve(), { once: true });
-          })
-        );
-
-        await Promise.race(racers);
-      } finally {
-        if (timerId !== undefined) {
-          clearTimeout(timerId);
-        }
-        if (onRouteAbort) {
-          controller.signal.removeEventListener("abort", onRouteAbort);
-        }
-      }
-
-      if (generation !== currentGeneration || controller.signal.aborted) {
-        return false;
-      }
-
-      try {
-        // Phase 2: Optional post-reload finalization (invoked strictly once before init).
-        if (options.finalizeOldRoute) {
-          options.finalizeOldRoute(context);
-        }
-        if (generation !== currentGeneration || controller.signal.aborted) {
-          return false;
-        }
-        options.initRoute(context);
-        return true;
-      } catch (error) {
-        options.onError?.(context, error);
-        return false;
-      }
-    })();
+    if (controller.signal.aborted) return false;
+    try {
+      options.finalizeOldRoute?.(context);
+      if (controller.signal.aborted) return false;
+      options.initRoute(context);
+      return !controller.signal.aborted;
+    } catch (error) {
+      options.onError?.(context, error);
+      return false;
+    }
   };
 
   const dispose = () => {
     currentGeneration++;
-    if (activeController && !activeController.signal.aborted) {
-      activeController.abort();
-    }
+    const previous = activeController;
     activeController = null;
+    previous?.abort();
   };
 
   return {

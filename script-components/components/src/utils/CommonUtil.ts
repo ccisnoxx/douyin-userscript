@@ -337,7 +337,7 @@ const CommonUtil = {
       .replace(/\t/g, "&nbsp;&nbsp;&nbsp;&nbsp;"); // 转义制表符，用四个空格表示
   },
   /**
-   * (Worker实现，CSP页面下会失效)在规定时间内循环，如果超时或返回false则取消循环
+   * (Worker实现，CSP页面下会失效)在规定时间内循环，超时、返回 true 或取消后结束
    * @param fn 循环的函数
    * @param intervalTime 循环间隔时间
    * @param [timeout=5000] 循环超时时间
@@ -354,34 +354,38 @@ const CommonUtil = {
       isTimeout: boolean
     ) => void | boolean | Promise<void | boolean>,
     intervalTime: number,
-    timeout: number = 5000
+    timeout: number = 5000,
+    signal?: AbortSignal
   ) {
-    let timeId: number;
-    /**
-     * 循环的超时时间
-     */
-    let maxTimeout = timeout - intervalTime;
-    /**
-     * 累计的循环时间
-     */
-    let intervalTimeCount = intervalTime;
-    let loop = async (isTimeout: boolean) => {
-      const result = await fn(isTimeout);
-      if ((typeof result === "boolean" && result) || isTimeout) {
-        utils.workerClearTimeout(timeId);
-        return;
-      }
-      intervalTimeCount += intervalTime;
-      if (intervalTimeCount > maxTimeout) {
-        // 超时了
-        loop(true);
-        return;
-      }
-      timeId = utils.workerSetTimeout(() => {
-        loop(false);
-      }, intervalTime);
+    if (signal?.aborted) return;
+    let timeId: number | undefined;
+    const stop = () => {
+      signal?.removeEventListener("abort", stop);
+      if (timeId !== undefined) utils.workerClearTimeout(timeId);
+      timeId = undefined;
     };
-    loop(false);
+    signal?.addEventListener("abort", stop, { once: true });
+    let elapsed = intervalTime;
+    const loop = async (isTimeout: boolean) => {
+      timeId = undefined;
+      if (signal?.aborted) return;
+      try {
+        if ((await fn(isTimeout)) || isTimeout || signal?.aborted) {
+          stop();
+          return;
+        }
+        elapsed += intervalTime;
+        if (elapsed > timeout - intervalTime) {
+          void loop(true);
+          return;
+        }
+        timeId = utils.workerSetTimeout(() => void loop(false), intervalTime);
+      } catch (error) {
+        stop();
+        throw error;
+      }
+    };
+    void loop(false);
   },
   /**
    * 找到对应的上层元素

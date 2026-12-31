@@ -1,7 +1,7 @@
 import type { PopsButtonStyleType } from "../../types/compat";
 import Qmsg from "qmsg";
-import { DOMUtils, log } from "../../env.base";
-import { ATTRIBUTE_INIT } from "../panel-config";
+import { log } from "../../env.base";
+import { ATTRIBUTE_INIT, bindConfigControl } from "../panel-config";
 import { ShortCut, type ShortCutKeyboardOption } from "./../../utils/ShortCut";
 import { UIButton } from "./ui-button";
 
@@ -62,9 +62,18 @@ export const UIButtonShortCut = function (
       Qmsg.warning("请先执行当前的录入操作");
       return;
     }
-    if (shortCut.hasOptionValue(key)) {
+    const current = shortCut.getOption(key);
+    if ($btn.textContent !== getButtonText()) {
+      $btn.textContent = getButtonText();
+      Qmsg.warning("快捷键已变化，请核对后重试");
+      return;
+    }
+    if (current?.value != null) {
       // 存在快捷键
-      shortCut.emptyOption(key);
+      if (!(await shortCut.emptyOption(key, current))) {
+        Qmsg.warning("快捷键未清空，请核对配置后重试");
+        return;
+      }
       Qmsg.success("清空快捷键");
     } else {
       // 不存在快捷键
@@ -84,20 +93,32 @@ export const UIButtonShortCut = function (
         if (typeof afterEnterShortCutCallBack === "function") {
           const flag = await afterEnterShortCutCallBack(option, shortCut);
           if (typeof flag === "boolean" && !flag) {
-            shortCut.deleteOption(key);
+            if (!(await shortCut.deleteOption(key, { key, value: option })))
+              Qmsg.warning("快捷键已变化，请核对最新配置");
             return;
           }
         }
         log.success("录入快捷键", option);
         Qmsg.success("录入成功");
       } else {
+        if (!localConflictOptions.length) {
+          Qmsg.warning("快捷键未保存，请核对配置后重试");
+          return;
+        }
         const conflictKeyText = localConflictOptions.map((item) => item.key).join("、") || isUsedKey;
         Qmsg.error(`快捷键 ${shortCut.translateKeyboardValueToButtonText(option)} 已被 ${conflictKeyText} 占用`);
       }
     }
     // 更新按钮文字
-    DOMUtils.html($btn, getButtonText());
+    $btn.textContent = getButtonText();
   });
+  result.afterAddToUListCallBack = (_, { target }) => {
+    const label = target?.querySelector(".pops-panel-button span");
+    if (label)
+      bindConfigControl(label, shortCut.getStorageKey(), () => {
+        label.textContent = getButtonText();
+      });
+  };
   result.attributes = {};
   Reflect.set(result.attributes, ATTRIBUTE_INIT, () => {
     return false;

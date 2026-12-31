@@ -22,11 +22,15 @@ function start() {
     },
   };
   const stop = registerNetworkAwemeConsumer("counts", { ajaxHooker, awemeStore: store });
-  for (let i = 0; i < 750; i++) {
-    const req = { url: "https://www.douyin.com/aweme/v1/web/tab/feed/", response: () => upstream.promise };
+  for (let i = 0; i < 1500; i++) {
+    const req = {
+      type: i % 2 ? "fetch" : "xhr",
+      url: "https://www.douyin.com/aweme/v1/web/tab/feed/",
+      response: () => upstream.promise,
+    };
     hook(req);
-    const response = { responseText: '{"aweme_list":[]}' };
-    refs.push(new WeakRef(response));
+    const response = req.type === "fetch" ? { json: { aweme_list: [] } } : { responseText: '{"aweme_list":[]}' };
+    refs.push(new WeakRef(response.json ?? response));
     req.response(response);
   }
   assert.equal(store.waiting.size, 250);

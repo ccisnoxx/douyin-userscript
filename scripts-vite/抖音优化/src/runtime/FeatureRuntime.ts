@@ -11,6 +11,7 @@
  *   leaving/remounting features while keeping surviving features mounted.
  * - Integrates abortable `waitDomReady` gating and stale async mount teardown.
  */
+import { MountResources, type Cleanup, type MountResult, type SyncMountResult } from "./MountResources";
 import { log } from "@/env";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { DouYinRouter, type DouYinRouteSnapshot } from "@/router/DouYinRouter";
@@ -27,17 +28,9 @@ export type FeatureLease = {
 
 export type FeatureUnregister = (() => void) & FeatureLease;
 
-export type FeatureCleanup = () => void;
-
-export type FeatureSyncCleanupResult =
-  | FeatureCleanup
-  | Element
-  | null
-  | undefined
-  | void
-  | (FeatureCleanup | Element | null | undefined | void)[];
-
-export type FeatureCleanupResult = FeatureSyncCleanupResult | Promise<FeatureSyncCleanupResult>;
+export type FeatureCleanup = Cleanup;
+export type FeatureSyncCleanupResult = SyncMountResult;
+export type FeatureCleanupResult = MountResult;
 
 export type FeatureSettingsAdapter = {
   getValue<T = unknown>(key: string, defaultValue?: T): T;
@@ -165,6 +158,7 @@ export type FeatureRuntime = {
   start(options?: { route?: DouYinRouteSnapshot; beforeUrl?: string | null }): void;
   prepareRouteTransition(nextRoute: DouYinRouteSnapshot, beforeUrl?: string | null): void;
   commitRouteTransition(nextRoute: DouYinRouteSnapshot, beforeUrl?: string | null): void;
+  skipRouteTransition(route: DouYinRouteSnapshot): void;
   reconcileRoute(nextRoute: DouYinRouteSnapshot, beforeUrl?: string | null): void;
   reconcileFeature(id: string): void;
   reconcileAll(): void;
@@ -174,7 +168,17 @@ export type FeatureRuntime = {
   getDiagnostics(): FeatureDiagnostic[];
   getActiveIds(): string[];
   isStarted(): boolean;
+  isRoutePending(): boolean;
   getCurrentRoute(): DouYinRouteSnapshot;
+};
+
+type RouteListener = Parameters<FeatureContext["onRouteChange"]>[0];
+
+type FeatureInstance = {
+  resources: MountResources;
+  listeners: Set<RouteListener>;
+  stateKey: string;
+  waitingDomReady: boolean;
 };
 
 type FeatureEntry = {
@@ -183,17 +187,16 @@ type FeatureEntry = {
   definition: FeatureDefinition;
   leases: Set<symbol>;
   subscribedKeys: Set<string>;
-  routeChangeListeners: Set<(nextRoute: DouYinRouteSnapshot, beforeUrl: string | null) => void>;
-  active: boolean;
-  waitingDomReady: boolean;
-  stateKey: string | null;
+  instance: FeatureInstance | null;
   generation: number;
-  abortController: AbortController | null;
-  cleanups: FeatureCleanup[];
   mountCount: number;
   unmountCount: number;
   lastError?: unknown;
 };
+
+type RouteWork =
+  | { phase: "prepare"; route: DouYinRouteSnapshot }
+  | { phase: "commit"; route: DouYinRouteSnapshot; survivors?: Map<FeatureEntry, FeatureInstance> };
 
 type WaitDomOptions = {
   timeoutMs?: number;
@@ -350,47 +353,6 @@ export const serializeFeatureStateKey = (value: unknown): string => {
   }
 };
 
-const isThenable = (value: unknown): value is PromiseLike<FeatureSyncCleanupResult> => {
-  return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
-};
-
-const toCleanupList = (result: FeatureSyncCleanupResult): FeatureCleanup[] => {
-  const cleanups: FeatureCleanup[] = [];
-  const append = (value: FeatureSyncCleanupResult) => {
-    if (value == null) {
-      return;
-    }
-    if (typeof value === "function") {
-      cleanups.push(value);
-      return;
-    }
-    if (typeof Element !== "undefined" && value instanceof Element) {
-      cleanups.push(() => {
-        value.remove();
-      });
-      return;
-    }
-    if (
-      typeof value === "object" &&
-      "remove" in value &&
-      typeof (value as { remove?: unknown }).remove === "function"
-    ) {
-      cleanups.push(() => {
-        (value as { remove: () => void }).remove();
-      });
-      return;
-    }
-    if (Array.isArray(value)) {
-      for (let index = 0; index < value.length; index++) {
-        append(value[index]);
-      }
-    }
-  };
-
-  append(result);
-  return cleanups;
-};
-
 const createDefaultPanelSettingsAdapter = (): FeatureSettingsAdapter => {
   return {
     getValue<T = unknown>(key: string, defaultValue?: T): T {
@@ -460,95 +422,31 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
   const customWaitDomReady = options.waitDomReady;
 
   const entries = new Map<string, FeatureEntry>();
-  const keySubscribers = new Map<string, Set<string>>();
-  const keyListenerIds = new Map<string, number>();
-
+  const subscriptions = new Map<string, { ids: Set<string>; listenerId: number }>();
+  const dirtyIds = new Set<string>();
   let nextSeq = 0;
   let started = false;
   let batchDepth = 0;
-  let reconcilingDepth = 0;
-  let activeRouteOverride: DouYinRouteSnapshot | null = null;
-  let deferredRouteOverride: { previous: DouYinRouteSnapshot | null } | null = null;
+  let reconciling = false;
+  let routeWork: RouteWork | undefined;
   let currentBeforeUrl: string | null = null;
 
-  const flushDeferredRouteOverride = () => {
-    if (batchDepth === 0 && reconcilingDepth === 0 && deferredRouteOverride != null) {
-      activeRouteOverride = deferredRouteOverride.previous;
-      deferredRouteOverride = null;
-    }
-  };
-  const dirtyIds = new Set<string>();
-
-  const getCurrentRoute = (): DouYinRouteSnapshot => {
-    if (activeRouteOverride) {
-      return activeRouteOverride;
-    }
-    if (options.getRouteSnapshot) {
-      return options.getRouteSnapshot();
-    }
-    return DouYinRouter.getSnapshot();
-  };
-
-  const runCleanups = (entry: FeatureEntry, cleanups: FeatureCleanup[]) => {
-    for (let index = cleanups.length - 1; index >= 0; index--) {
-      try {
-        cleanups[index]();
-      } catch (error) {
-        entry.lastError = error;
-        log.error(`[FeatureRuntime:${runtimeName}] cleanup failed`, {
-          id: entry.id,
-          scope: entry.definition.scope,
-          error,
-        });
-      }
-    }
-  };
+  const getCurrentRoute = () =>
+    routeWork?.phase === "commit" ? routeWork.route : (options.getRouteSnapshot?.() ?? DouYinRouter.getSnapshot());
 
   const unmountEntry = (entry: FeatureEntry) => {
-    if (!entry.active && !entry.waitingDomReady && entry.cleanups.length === 0 && !entry.abortController) {
-      return;
-    }
-    const wasActive = entry.active;
-    entry.active = false;
-    entry.waitingDomReady = false;
-    entry.stateKey = null;
+    const instance = entry.instance;
+    if (!instance) return;
+    // 先摘除实例，再执行可能同步重入的 abort 和业务清理。
+    entry.instance = null;
     entry.generation++;
-    if (wasActive) {
-      entry.unmountCount++;
-    }
-
-    const pendingCleanups = entry.cleanups;
-    entry.cleanups = [];
-    entry.routeChangeListeners.clear();
-
-    const controller = entry.abortController;
-    entry.abortController = null;
-    if (controller && !controller.signal.aborted) {
-      try {
-        controller.abort();
-      } catch (error) {
-        entry.lastError = error;
-        log.error(`[FeatureRuntime:${runtimeName}] abort failed`, {
-          id: entry.id,
-          scope: entry.definition.scope,
-          error,
-        });
-      }
-    }
-
-    if (pendingCleanups.length > 0) {
-      DouYinPerformance.measure(
-        `douyin.feature.unmount.${entry.definition.scope}`,
-        () => {
-          runCleanups(entry, pendingCleanups);
-        },
-        {
-          id: entry.id,
-          scope: entry.definition.scope,
-          cleanupCount: pendingCleanups.length,
-        }
-      );
-    }
+    entry.unmountCount++;
+    instance.listeners.clear();
+    DouYinPerformance.measure(`douyin.feature.unmount.${entry.definition.scope}`, () => instance.resources.release(), {
+      id: entry.id,
+      scope: entry.definition.scope,
+      cleanupCount: instance.resources.cleanups.length,
+    });
   };
 
   const evaluateDesiredStateKey = (
@@ -578,329 +476,81 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
     }
   };
 
-  const mountEntry = (
-    entry: FeatureEntry,
-    desiredStateKey: string,
-    route: DouYinRouteSnapshot,
-    beforeUrl: string | null
-  ) => {
-    const controller = new AbortController();
-    const currentGeneration = ++entry.generation;
-
-    entry.active = true;
-    entry.waitingDomReady = false;
-    entry.stateKey = desiredStateKey;
-    entry.abortController = controller;
-    entry.cleanups = [];
+  const mountEntry = (entry: FeatureEntry, stateKey: string, route: DouYinRouteSnapshot, beforeUrl: string | null) => {
+    const { id, definition } = entry;
+    const { scope } = definition;
+    const generation = ++entry.generation;
+    const resources = new MountResources((phase, error) => {
+      if (!entry.instance || entry.instance.resources === resources) entry.lastError = error;
+      log.error(`[FeatureRuntime:${runtimeName}] ${phase} failed`, { id, scope, error });
+    });
+    const instance: FeatureInstance = {
+      resources,
+      listeners: new Set(),
+      stateKey,
+      waitingDomReady: Boolean(definition.waitDomReady),
+    };
+    entry.instance = instance;
     entry.lastError = undefined;
     entry.mountCount++;
 
-    const executeMount = () => {
-      if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
-        return;
+    const fail = (error: unknown) => {
+      if (entry.instance === instance) {
+        entry.lastError = error;
+        unmountEntry(entry);
       }
-      entry.waitingDomReady = false;
-
+      log.error(`[FeatureRuntime:${runtimeName}] mount failed`, { id, scope, error });
+    };
+    const executeMount = () => {
+      if (entry.instance !== instance) return;
+      instance.waitingDomReady = false;
       const context: FeatureContext = {
-        id: entry.id,
-        scope: entry.definition.scope,
+        id,
+        scope,
         route,
         beforeUrl,
-        generation: currentGeneration,
-        signal: controller.signal,
+        generation,
+        signal: resources.signal,
         settings: settingsSnapshot,
-        getRoute() {
-          return getCurrentRoute();
-        },
+        getRoute: getCurrentRoute,
         onRouteChange(callback) {
-          if (typeof callback !== "function") {
-            return () => {};
-          }
-          if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
-            return () => {};
-          }
-          entry.routeChangeListeners.add(callback);
-          let removed = false;
-          const unsubscribe = () => {
-            if (removed) {
-              return;
-            }
-            removed = true;
-            entry.routeChangeListeners.delete(callback);
+          if (typeof callback !== "function" || resources.signal.aborted) return () => {};
+          instance.listeners.add(callback);
+          return () => {
+            instance.listeners.delete(callback);
           };
-          entry.cleanups.push(unsubscribe);
-          return unsubscribe;
         },
-        onCleanup(fn: FeatureCleanup) {
-          if (typeof fn !== "function") {
-            return;
-          }
-          if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
-            runCleanups(entry, [fn]);
-            return;
-          }
-          entry.cleanups.push(fn);
+        onCleanup(fn) {
+          if (typeof fn === "function") resources.add(fn);
         },
       };
-
       try {
-        const rawResult = DouYinPerformance.measure(
-          `douyin.feature.mount.${entry.definition.scope}`,
-          () => entry.definition.mount(context),
-          () => ({
-            id: entry.id,
-            scope: entry.definition.scope,
-            activeCleanupCount: entry.cleanups.length,
-          })
+        const result = DouYinPerformance.measure(
+          `douyin.feature.mount.${scope}`,
+          () => definition.mount(context),
+          () => ({ id, scope, activeCleanupCount: resources.cleanups.length })
         );
-
-        if (isThenable(rawResult)) {
-          Promise.resolve(rawResult).then(
-            (resolvedResult) => {
-              const resolvedCleanups = toCleanupList(resolvedResult);
-              if (!resolvedCleanups.length) {
-                return;
-              }
-              if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
-                runCleanups(entry, resolvedCleanups);
-                return;
-              }
-              entry.cleanups.push(...resolvedCleanups);
-            },
-            (error) => {
-              if (entry.generation === currentGeneration) {
-                entry.lastError = error;
-                const registeredCleanups = entry.cleanups;
-                entry.cleanups = [];
-                entry.active = false;
-                entry.waitingDomReady = false;
-                entry.stateKey = null;
-                entry.abortController = null;
-                if (!controller.signal.aborted) {
-                  controller.abort();
-                }
-                if (registeredCleanups.length > 0) {
-                  runCleanups(entry, registeredCleanups);
-                }
-              }
-              log.error(`[FeatureRuntime:${runtimeName}] async mount failed`, {
-                id: entry.id,
-                scope: entry.definition.scope,
-                error,
-              });
-            }
-          );
-        } else {
-          const syncCleanups = toCleanupList(rawResult);
-          if (!syncCleanups.length) {
-            return;
-          }
-          if (!entry.active || entry.generation !== currentGeneration || controller.signal.aborted) {
-            runCleanups(entry, syncCleanups);
-          } else {
-            entry.cleanups.push(...syncCleanups);
-          }
-        }
+        resources.adopt(result, fail);
       } catch (error) {
-        entry.lastError = error;
-        const registeredCleanups = entry.cleanups;
-        entry.cleanups = [];
-        entry.active = false;
-        entry.waitingDomReady = false;
-        entry.stateKey = null;
-        entry.abortController = null;
-        if (!controller.signal.aborted) {
-          controller.abort();
-        }
-        if (registeredCleanups.length > 0) {
-          runCleanups(entry, registeredCleanups);
-        }
-        log.error(`[FeatureRuntime:${runtimeName}] mount failed`, {
-          id: entry.id,
-          scope: entry.definition.scope,
-          error,
-        });
+        fail(error);
       }
     };
 
-    if (!entry.definition.waitDomReady) {
+    if (!instance.waitingDomReady) {
       executeMount();
       return;
     }
-
-    if (customWaitDomReady) {
-      let ranSync = false;
-      entry.waitingDomReady = true;
-      const cancelWait = customWaitDomReady(controller.signal, () => {
-        ranSync = true;
-        executeMount();
-      });
-      if (
-        typeof cancelWait === "function" &&
-        !ranSync &&
-        entry.waitingDomReady &&
-        entry.generation === currentGeneration
-      ) {
-        entry.cleanups.push(cancelWait);
-      }
-      return;
-    }
-
-    if (typeof document === "undefined" || document.readyState !== "loading") {
-      executeMount();
-      return;
-    }
-
-    entry.waitingDomReady = true;
-    const cancelReady = onDomReady(executeMount, controller.signal);
-    if (entry.waitingDomReady && entry.generation === currentGeneration) {
-      entry.cleanups.push(cancelReady);
-    }
-  };
-
-  const reconcileEntrySet = (targetEntries: FeatureEntry[], route: DouYinRouteSnapshot, beforeUrl: string | null) => {
-    if (targetEntries.length === 0) {
-      return;
-    }
-    const sortedAsc = [...targetEntries].sort(compareEntriesAsc);
-    const desiredMap = new Map<FeatureEntry, string | null>();
-    for (let index = 0; index < sortedAsc.length; index++) {
-      const entry = sortedAsc[index];
-      desiredMap.set(entry, evaluateDesiredStateKey(entry, route, beforeUrl));
-    }
-
-    // Phase 1: unmount mismatched or state-changing features in reverse order (LIFO).
-    for (let index = sortedAsc.length - 1; index >= 0; index--) {
-      const entry = sortedAsc[index];
-      const desired = desiredMap.get(entry) ?? null;
-      if (entry.active && (desired === null || desired !== entry.stateKey)) {
-        unmountEntry(entry);
-      }
-    }
-
-    // Phase 2: mount newly active or state-changed features in ascending order (FIFO).
-    for (let index = 0; index < sortedAsc.length; index++) {
-      const entry = sortedAsc[index];
-      // Entry might have been unregistered or replaced during Phase 1 cleanup.
-      if (entries.get(entry.id) !== entry) {
-        continue;
-      }
-      const desired = desiredMap.get(entry) ?? null;
-      if (desired !== null && (!entry.active || entry.stateKey !== desired)) {
-        mountEntry(entry, desired, route, beforeUrl);
-      }
-    }
-  };
-
-  const drainDirtyQueue = () => {
-    if (batchDepth > 0 || !started) {
-      return;
-    }
-    if (reconcilingDepth > 0) {
-      return;
-    }
-    reconcilingDepth++;
+    const ready = () => {
+      if (instance.waitingDomReady) executeMount();
+    };
     try {
-      let guard = 0;
-      while (dirtyIds.size > 0) {
-        if (++guard > 32) {
-          log.error(`[FeatureRuntime:${runtimeName}] reconciliation loop limit exceeded`, {
-            pendingIds: Array.from(dirtyIds),
-          });
-          dirtyIds.clear();
-          break;
-        }
-        const batchIds = Array.from(dirtyIds);
-        dirtyIds.clear();
-        const targetEntries: FeatureEntry[] = [];
-        for (let index = 0; index < batchIds.length; index++) {
-          const entry = entries.get(batchIds[index]);
-          if (entry) {
-            targetEntries.push(entry);
-          }
-        }
-        if (targetEntries.length > 0) {
-          reconcileEntrySet(targetEntries, getCurrentRoute(), currentBeforeUrl);
-        }
-      }
-    } finally {
-      reconcilingDepth--;
-      flushDeferredRouteOverride();
+      const cancel = customWaitDomReady
+        ? customWaitDomReady(resources.signal, ready)
+        : onDomReady(ready, resources.signal);
+      if (cancel && instance.waitingDomReady) resources.add(cancel);
+    } catch (error) {
+      fail(error);
     }
-  };
-
-  const markDirty = (ids: Iterable<string>) => {
-    for (const id of ids) {
-      if (entries.has(id)) {
-        dirtyIds.add(id);
-      }
-    }
-    drainDirtyQueue();
-  };
-
-  const subscribeKeyForEntry = (entry: FeatureEntry, key: string) => {
-    entry.subscribedKeys.add(key);
-    let subscribers = keySubscribers.get(key);
-    if (!subscribers) {
-      subscribers = new Set<string>();
-      keySubscribers.set(key, subscribers);
-      const listenerId = adapter.addValueChangeListener(key, () => {
-        const currentSubscribers = keySubscribers.get(key);
-        if (!currentSubscribers || currentSubscribers.size === 0) {
-          return;
-        }
-        markDirty(currentSubscribers);
-      });
-      keyListenerIds.set(key, listenerId);
-    }
-    subscribers.add(entry.id);
-  };
-
-  const unsubscribeAllKeysForEntry = (entry: FeatureEntry) => {
-    entry.subscribedKeys.forEach((key) => {
-      const subscribers = keySubscribers.get(key);
-      if (!subscribers) {
-        return;
-      }
-      subscribers.delete(entry.id);
-      if (subscribers.size === 0) {
-        keySubscribers.delete(key);
-        const listenerId = keyListenerIds.get(key);
-        keyListenerIds.delete(key);
-        if (listenerId !== undefined) {
-          adapter.removeValueChangeListener(listenerId);
-        }
-      }
-    });
-    entry.subscribedKeys.clear();
-  };
-
-  const syncEntrySubscriptions = (entry: FeatureEntry, nextKeys: readonly string[] | undefined) => {
-    const desiredKeys = new Set(nextKeys ?? []);
-    // Remove keys no longer needed
-    entry.subscribedKeys.forEach((key) => {
-      if (!desiredKeys.has(key)) {
-        const subscribers = keySubscribers.get(key);
-        if (subscribers) {
-          subscribers.delete(entry.id);
-          if (subscribers.size === 0) {
-            keySubscribers.delete(key);
-            const listenerId = keyListenerIds.get(key);
-            keyListenerIds.delete(key);
-            if (listenerId !== undefined) {
-              adapter.removeValueChangeListener(listenerId);
-            }
-          }
-        }
-        entry.subscribedKeys.delete(key);
-      }
-    });
-    // Add newly requested keys
-    desiredKeys.forEach((key) => {
-      if (!entry.subscribedKeys.has(key)) {
-        subscribeKeyForEntry(entry, key);
-      }
-    });
   };
 
   const isRouteScope = (scope: FeatureScope) =>
@@ -914,93 +564,179 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
     );
   };
 
-  const createLeaseCleanup = (entry: FeatureEntry, token: symbol): FeatureUnregister => {
-    let released = false;
-    const release = () => {
-      if (released) {
-        return;
+  const reconcileDirtyEntries = () => {
+    const work = routeWork;
+    const route = getCurrentRoute();
+    const beforeUrl = currentBeforeUrl;
+    const targets: FeatureEntry[] = [];
+    for (const id of dirtyIds) {
+      const entry = entries.get(id);
+      if (entry) targets.push(entry);
+    }
+    dirtyIds.clear();
+    const changes = targets.sort(compareEntriesAsc).map((entry) => ({
+      entry,
+      desired: evaluateDesiredStateKey(entry, route, beforeUrl),
+    }));
+
+    // 逆序卸载、正序挂载。业务回调改写的定义或设置留到下一轮重新求值。
+    const isCurrent = (entry: FeatureEntry) =>
+      entries.get(entry.id) === entry &&
+      !dirtyIds.has(entry.id) &&
+      (routeWork === work || !isRouteAffectedEntry(entry));
+    for (let index = changes.length - 1; index >= 0; index--) {
+      const { entry, desired } = changes[index];
+      if (isCurrent(entry) && entry.instance && entry.instance.stateKey !== desired) unmountEntry(entry);
+    }
+    for (const { entry, desired } of changes) {
+      if (desired === null || entry.instance || !isCurrent(entry)) continue;
+      if (work?.phase === "prepare" && isRouteAffectedEntry(entry)) continue;
+      mountEntry(entry, desired, route, beforeUrl);
+    }
+  };
+
+  const notifySurvivors = (work: Extract<RouteWork, { phase: "commit" }>) => {
+    const { survivors } = work;
+    if (!survivors) return;
+    work.survivors = undefined;
+    for (const [entry, instance] of survivors) {
+      for (const listener of Array.from(instance.listeners)) {
+        if (routeWork !== work) return;
+        if (entry.instance !== instance || !instance.listeners.has(listener)) continue;
+        try {
+          listener(work.route, currentBeforeUrl);
+        } catch (error) {
+          if (entry.instance === instance) entry.lastError = error;
+          log.error(`[FeatureRuntime:${runtimeName}] onRouteChange failed`, {
+            id: entry.id,
+            scope: entry.definition.scope,
+            error,
+          });
+        }
       }
-      released = true;
-      if (!entry.leases.delete(token)) {
-        return;
+    }
+  };
+
+  const drainDirtyQueue = () => {
+    if (batchDepth || !started || reconciling) return;
+    reconciling = true;
+    try {
+      let guard = 0;
+      while (dirtyIds.size || (routeWork?.phase === "commit" && routeWork.survivors)) {
+        if (++guard > 32) {
+          log.error(`[FeatureRuntime:${runtimeName}] reconciliation loop limit exceeded`, {
+            pendingIds: Array.from(dirtyIds),
+          });
+          dirtyIds.clear();
+          break;
+        }
+        if (dirtyIds.size) reconcileDirtyEntries();
+        else if (routeWork?.phase === "commit") notifySurvivors(routeWork);
       }
-      if (entry.leases.size === 0 && entries.get(entry.id) === entry) {
-        runtime.unregister(entry.id);
+    } finally {
+      reconciling = false;
+      if (routeWork?.phase === "commit") routeWork = undefined;
+    }
+  };
+
+  const markDirty = (ids: Iterable<string>) => {
+    for (const id of ids) {
+      if (entries.has(id)) dirtyIds.add(id);
+    }
+    drainDirtyQueue();
+  };
+
+  const syncEntrySubscriptions = (entry: FeatureEntry, keys?: readonly string[]) => {
+    const next = new Set(keys);
+    for (const key of entry.subscribedKeys) {
+      if (next.has(key)) continue;
+      const subscription = subscriptions.get(key)!;
+      subscription.ids.delete(entry.id);
+      if (!subscription.ids.size) {
+        subscriptions.delete(key);
+        adapter.removeValueChangeListener(subscription.listenerId);
       }
-    };
-    return Object.assign(release, {
-      token,
-      featureId: entry.id,
-      release,
-    });
+    }
+    for (const key of next) {
+      if (entry.subscribedKeys.has(key)) continue;
+      let subscription = subscriptions.get(key);
+      if (!subscription) {
+        const ids = new Set<string>();
+        const listenerId = adapter.addValueChangeListener(key, () => markDirty(ids));
+        subscription = { ids, listenerId };
+        subscriptions.set(key, subscription);
+      }
+      subscription.ids.add(entry.id);
+    }
+    entry.subscribedKeys = next;
+  };
+
+  const prepareRoute = (route: DouYinRouteSnapshot, beforeUrl: string | null) => {
+    currentBeforeUrl = beforeUrl;
+    started = true;
+    const work: RouteWork = { phase: "prepare", route };
+    routeWork = work;
+    const affected = Array.from(entries.values())
+      .filter((entry) => entry.instance && isRouteAffectedEntry(entry))
+      .sort(compareEntriesAsc);
+    for (let i = affected.length - 1; i >= 0 && routeWork === work; i--) {
+      const entry = affected[i];
+      const instance = entry.instance;
+      if (!instance) continue;
+      const { scope, remountOnRouteChange } = entry.definition;
+      if (
+        scope === "route-instance" ||
+        (isRouteScope(scope) && remountOnRouteChange) ||
+        evaluateDesiredStateKey(entry, route, beforeUrl) !== instance.stateKey
+      ) {
+        if (entry.instance === instance && routeWork === work) unmountEntry(entry);
+      }
+    }
+    return routeWork === work;
   };
 
   const runtime: FeatureRuntime = {
     register(definition: FeatureDefinition, registerOptions: RegisterFeatureOptions = {}) {
-      const token = Symbol(definition.id);
-      const existing = entries.get(definition.id);
-      if (existing) {
-        if (registerOptions.replace) {
-          unmountEntry(existing);
-          existing.leases.clear();
-          existing.leases.add(token);
-          existing.definition = definition;
-          syncEntrySubscriptions(existing, definition.settings);
-        } else if (!existing.active) {
-          existing.leases.add(token);
-          existing.definition = definition;
-          syncEntrySubscriptions(existing, definition.settings);
-        } else {
-          if (existing.definition !== definition) {
-            if (options.strictDuplicateCheck) {
-              throw new Error(
-                `[FeatureRuntime:${runtimeName}] duplicate registration with different definition for active feature "${definition.id}"`
-              );
-            }
-            if (import.meta.env.DEV) {
-              log.warn(`[FeatureRuntime:${runtimeName}] duplicate registration kept active definition`, {
-                id: definition.id,
-              });
-            }
-          }
-          existing.leases.add(token);
-        }
-        if (!started && autoStart) {
-          started = true;
-        }
-        if (started) {
-          markDirty([existing.id]);
-        }
-        return createLeaseCleanup(existing, token);
-      }
-
-      const entry: FeatureEntry = {
-        id: definition.id,
+      const { id } = definition;
+      const token = Symbol(id);
+      const existing = entries.get(id);
+      const entry: FeatureEntry = existing ?? {
+        id,
         seq: ++nextSeq,
         definition,
-        leases: new Set<symbol>([token]),
-        subscribedKeys: new Set<string>(),
-        routeChangeListeners: new Set(),
-        active: false,
-        waitingDomReady: false,
-        stateKey: null,
+        leases: new Set(),
+        subscribedKeys: new Set(),
+        instance: null,
         generation: 0,
-        abortController: null,
-        cleanups: [],
         mountCount: 0,
         unmountCount: 0,
       };
-      entries.set(definition.id, entry);
-      syncEntrySubscriptions(entry, definition.settings);
-
-      if (!started && autoStart) {
-        started = true;
+      if (entry.instance && !registerOptions.replace && entry.definition !== definition) {
+        if (options.strictDuplicateCheck) {
+          throw new Error(
+            `[FeatureRuntime:${runtimeName}] duplicate registration with different definition for active feature "${id}"`
+          );
+        }
+        if (import.meta.env.DEV) {
+          log.warn(`[FeatureRuntime:${runtimeName}] duplicate registration kept active definition`, { id });
+        }
       }
-      if (started) {
-        markDirty([entry.id]);
-      }
-
-      return createLeaseCleanup(entry, token);
+      runtime.batch(() => {
+        if (!existing) entries.set(id, entry);
+        if (registerOptions.replace) entry.leases.clear();
+        entry.leases.add(token);
+        if (!entry.instance || registerOptions.replace) {
+          syncEntrySubscriptions(entry, definition.settings);
+          entry.definition = definition;
+        }
+        if (autoStart) started = true;
+        if (started) dirtyIds.add(id);
+        if (registerOptions.replace) unmountEntry(entry);
+      });
+      const release = () => {
+        if (entry.leases.delete(token) && !entry.leases.size && entries.get(id) === entry) runtime.unregister(id);
+      };
+      return Object.assign(release, { token, featureId: id, release });
     },
 
     registerMany(definitions: readonly FeatureDefinition[], registerOptions: RegisterFeatureOptions = {}) {
@@ -1023,126 +759,51 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
 
     unregister(id: string) {
       const entry = entries.get(id);
-      if (!entry) {
-        return;
-      }
+      if (!entry) return;
+      entries.delete(id);
       entry.leases.clear();
       dirtyIds.delete(id);
-      unmountEntry(entry);
-      unsubscribeAllKeysForEntry(entry);
-      entries.delete(id);
+      syncEntrySubscriptions(entry);
+      runtime.batch(() => unmountEntry(entry));
     },
 
     start(startOptions = {}) {
-      if (startOptions.beforeUrl !== undefined) {
-        currentBeforeUrl = startOptions.beforeUrl;
-      }
-      started = true;
-      const previousOverride = activeRouteOverride;
-      if (startOptions.route) {
-        activeRouteOverride = startOptions.route;
-      }
-      try {
-        markDirty(entries.keys());
-      } finally {
-        if (batchDepth === 0) {
-          activeRouteOverride = previousOverride;
-          flushDeferredRouteOverride();
-        } else if (startOptions.route) {
-          deferredRouteOverride ??= { previous: previousOverride };
-        }
-      }
+      if (startOptions.beforeUrl !== undefined) currentBeforeUrl = startOptions.beforeUrl;
+      if (startOptions.route) routeWork = { phase: "commit", route: startOptions.route };
+      runtime.reconcileAll();
     },
 
-    prepareRouteTransition(nextRoute: DouYinRouteSnapshot, beforeUrl: string | null = null) {
+    prepareRouteTransition(nextRoute, beforeUrl = null) {
+      prepareRoute(nextRoute, beforeUrl);
+    },
+
+    skipRouteTransition(route) {
+      if (routeWork?.phase === "prepare" && routeWork.route.href === route.href) routeWork = undefined;
+    },
+
+    commitRouteTransition(route, beforeUrl = null) {
       currentBeforeUrl = beforeUrl;
       started = true;
-      const routeAffected = Array.from(entries.values())
-        .filter((entry) => entry.active && isRouteAffectedEntry(entry))
-        .sort(compareEntriesAsc);
-
-      // Unmount in reverse order (LIFO) any feature that will not survive this transition.
-      for (let index = routeAffected.length - 1; index >= 0; index--) {
-        const entry = routeAffected[index];
-        const mustRemount =
-          entry.definition.scope === "route-instance" ||
-          (isRouteScope(entry.definition.scope) && Boolean(entry.definition.remountOnRouteChange));
-        if (mustRemount) {
-          unmountEntry(entry);
-          continue;
-        }
-        const desired = evaluateDesiredStateKey(entry, nextRoute, beforeUrl);
-        if (desired === null || desired !== entry.stateKey) {
-          unmountEntry(entry);
-        }
+      const survivors = new Map<FeatureEntry, FeatureInstance>();
+      for (const entry of entries.values()) {
+        if (entry.instance?.listeners.size) survivors.set(entry, entry.instance);
+        if (isRouteAffectedEntry(entry)) dirtyIds.add(entry.id);
       }
+      routeWork = { phase: "commit", route, survivors };
+      drainDirtyQueue();
     },
 
-    commitRouteTransition(nextRoute: DouYinRouteSnapshot, beforeUrl: string | null = null) {
-      currentBeforeUrl = beforeUrl;
-      started = true;
-      const survivingGenerationById = new Map<string, number>();
-      const affectedIds: string[] = [];
-      entries.forEach((entry) => {
-        if (entry.active && entry.routeChangeListeners.size > 0) {
-          survivingGenerationById.set(entry.id, entry.generation);
-        }
-        if (isRouteAffectedEntry(entry)) {
-          affectedIds.push(entry.id);
-        }
-      });
-      const previousOverride = activeRouteOverride;
-      activeRouteOverride = nextRoute;
-      try {
-        markDirty(affectedIds);
-        // Notify surviving mounted features (whose generation did not change during commit).
-        survivingGenerationById.forEach((prevGen, id) => {
-          const entry = entries.get(id);
-          if (!entry || !entry.active || entry.generation !== prevGen || entry.routeChangeListeners.size === 0) {
-            return;
-          }
-          for (const listener of Array.from(entry.routeChangeListeners)) {
-            if (!entry.active || entry.generation !== prevGen) {
-              break;
-            }
-            try {
-              listener(nextRoute, beforeUrl);
-            } catch (error) {
-              entry.lastError = error;
-              log.error(`[FeatureRuntime:${runtimeName}] onRouteChange failed`, {
-                id: entry.id,
-                scope: entry.definition.scope,
-                error,
-              });
-            }
-          }
-        });
-      } finally {
-        if (batchDepth === 0) {
-          activeRouteOverride = previousOverride;
-          flushDeferredRouteOverride();
-        } else {
-          deferredRouteOverride ??= { previous: previousOverride };
-        }
-      }
-    },
-
-    reconcileRoute(nextRoute: DouYinRouteSnapshot, beforeUrl: string | null = null) {
-      runtime.prepareRouteTransition(nextRoute, beforeUrl);
-      runtime.commitRouteTransition(nextRoute, beforeUrl);
+    reconcileRoute(nextRoute, beforeUrl = null) {
+      if (prepareRoute(nextRoute, beforeUrl)) runtime.commitRouteTransition(nextRoute, beforeUrl);
     },
 
     reconcileFeature(id: string) {
-      if (!started) {
-        started = true;
-      }
+      started = true;
       markDirty([id]);
     },
 
     reconcileAll() {
-      if (!started) {
-        started = true;
-      }
+      started = true;
       markDirty(entries.keys());
     },
 
@@ -1152,13 +813,7 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
         return fn();
       } finally {
         batchDepth--;
-        if (batchDepth === 0) {
-          try {
-            drainDirtyQueue();
-          } finally {
-            flushDeferredRouteOverride();
-          }
-        }
+        drainDirtyQueue();
       }
     },
 
@@ -1168,30 +823,33 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
           scope === "route" ? isRouteScope(entry.definition.scope) : entry.definition.scope === scope
         )
         .sort(compareEntriesAsc);
-      for (let index = scopedEntries.length - 1; index >= 0; index--) {
-        dirtyIds.delete(scopedEntries[index].id);
-        unmountEntry(scopedEntries[index]);
-      }
+      const oldLeases = new Set(scopedEntries.flatMap((entry) => Array.from(entry.leases)));
+      runtime.batch(() => {
+        for (let i = scopedEntries.length - 1; i >= 0; i--) unmountEntry(scopedEntries[i]);
+        // 旧实例的清理写回不能使其复活，新注册取得的租期仍需协调。
+        for (const entry of scopedEntries) {
+          if (entries.get(entry.id) === entry && Array.from(entry.leases).every((token) => oldLeases.has(token))) {
+            dirtyIds.delete(entry.id);
+          }
+        }
+      });
     },
 
     dispose() {
-      dirtyIds.clear();
-      const allEntries = Array.from(entries.values()).sort(compareEntriesAsc);
-      for (let index = allEntries.length - 1; index >= 0; index--) {
-        const entry = allEntries[index];
-        unmountEntry(entry);
-        unsubscribeAllKeysForEntry(entry);
-      }
-      entries.clear();
-      keySubscribers.clear();
-      keyListenerIds.forEach((listenerId) => {
-        adapter.removeValueChangeListener(listenerId);
+      // 清理回调可能写设置或注册功能。保持批处理，退出前统一丢弃这些未挂载的请求。
+      runtime.batch(() => {
+        const allEntries = Array.from(entries.values()).sort(compareEntriesAsc);
+        for (let i = allEntries.length - 1; i >= 0; i--) unmountEntry(allEntries[i]);
+        for (const entry of entries.values()) {
+          entry.leases.clear();
+          syncEntrySubscriptions(entry);
+        }
+        entries.clear();
+        dirtyIds.clear();
+        routeWork = undefined;
+        currentBeforeUrl = null;
+        started = false;
       });
-      keyListenerIds.clear();
-      activeRouteOverride = null;
-      deferredRouteOverride = null;
-      currentBeforeUrl = null;
-      started = false;
     },
 
     getDiagnostics(): FeatureDiagnostic[] {
@@ -1201,23 +859,27 @@ export const createFeatureRuntime = (options: FeatureRuntimeOptions = {}): Featu
           id: entry.id,
           scope: entry.definition.scope,
           order: entry.definition.order ?? 0,
-          active: entry.active,
-          waitingDomReady: entry.waitingDomReady,
-          stateKey: entry.stateKey,
+          active: entry.instance !== null,
+          waitingDomReady: entry.instance?.waitingDomReady ?? false,
+          stateKey: entry.instance?.stateKey ?? null,
           generation: entry.generation,
           leaseCount: entry.leases.size,
           mountCount: entry.mountCount,
           unmountCount: entry.unmountCount,
-          activeCleanupCount: entry.cleanups.length,
+          activeCleanupCount: entry.instance?.resources.cleanups.length ?? 0,
           lastError: entry.lastError,
         }));
     },
 
     getActiveIds(): string[] {
       return Array.from(entries.values())
-        .filter((entry) => entry.active)
+        .filter((entry) => entry.instance)
         .sort(compareEntriesAsc)
         .map((entry) => entry.id);
+    },
+
+    isRoutePending() {
+      return routeWork?.phase === "prepare";
     },
 
     isStarted() {

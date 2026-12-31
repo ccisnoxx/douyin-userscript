@@ -266,6 +266,20 @@ describe("FeatureRuntime core contracts", () => {
         release();
       }
       assert.equal(mounts.length, 13);
+
+      [release] = owner.listenRouterChange();
+      visit("https://live.douyin.com/ucenter/123");
+      await flush();
+      const completed = changes.length;
+      release();
+      [release] = owner.listenRouterChange();
+      await flush();
+      assert.equal(changes.length, completed, "已跳过的路由同址重启不得再次派发");
+      assert.equal(fr.isRoutePending(), false);
+      visit(profile);
+      await flush();
+      assert.equal(mounts.at(-1).id, "video");
+      assert.equal(mounts.at(-1).signal.aborted, false);
     } finally {
       pending.resolve();
       release();
@@ -914,4 +928,213 @@ it("keeps optional collection and navigation controls off and respects route and
   fr.dispose();
   check();
   assert.equal(mock.getStats().activeListeners, 0);
+});
+
+describe("FeatureRuntime 交接与重入", () => {
+  it("末次释放中重新注册同名功能，保留新租期及其设置订阅", () => {
+    const mock = createMockSettingsAdapter({ enabled: true });
+    const fr = createFeatureRuntime({ settingsAdapter: mock.adapter });
+    const active = [];
+    const replacement = defineMenuFeature({
+      id: "same",
+      keys: "enabled",
+      mount: ({ signal }) => {
+        active.push(signal);
+      },
+    });
+    const release = fr.register({
+      ...replacement,
+      mount: () => () => fr.register(replacement),
+    });
+    release();
+    release();
+    assert.deepEqual(fr.getActiveIds(), ["same"]);
+    assert.equal(mock.getStats().activeListeners, 1);
+    mock.setValue("enabled", false);
+    assert.equal(active[0].aborted, true);
+    fr.dispose();
+    assert.equal(mock.getStats().activeListeners, 0);
+  });
+
+  it("清理阶段直接替换定义时，禁止用旧的启用条件挂载新功能", () => {
+    const mock = createMockSettingsAdapter({ swap: "a", enabled: false });
+    const fr = createFeatureRuntime({ settingsAdapter: mock.adapter });
+    const events = [];
+    fr.registerMany([
+      defineMenuFeature({
+        id: "replace",
+        order: 1,
+        keys: "swap",
+        mount: () => () =>
+          fr.register(
+            defineMenuFeature({
+              id: "target",
+              keys: "enabled",
+              mount: () => events.push("new"),
+            }),
+            { replace: true }
+          ),
+      }),
+      defineMenuFeature({ id: "target", keys: "swap", mount: () => events.push("old") }),
+    ]);
+    mock.setValue("swap", "b");
+    assert.deepEqual(events, ["old"]);
+    mock.setValue("enabled", true);
+    assert.deepEqual(events, ["old", "new"]);
+    fr.dispose();
+    assert.equal(mock.getStats().activeListeners, 0);
+  });
+
+  it("清理时写回设置不提前重挂路由实例，批量提交仅通知仍存活的原实例", () => {
+    const mock = createMockSettingsAdapter({ mode: "a" });
+    const fr = createFeatureRuntime({ settingsAdapter: mock.adapter });
+    const events = [];
+    const next = DouYinRouter.getSnapshot("https://www.douyin.com/video/1");
+    fr.registerMany([
+      defineMenuFeature({
+        id: "once",
+        keys: "mode",
+        scope: "route-instance",
+        mount: ({ value, route }) => {
+          events.push(["mount", value, route.href]);
+          return () => mock.setValue("mode", "b");
+        },
+      }),
+      defineMenuFeature({
+        id: "changed",
+        keys: "mode",
+        mount: ({ onRouteChange, value }) => onRouteChange(() => events.push(["changed", value])),
+      }),
+      defineActionFeature({
+        id: "survivor",
+        mount: ({ onRouteChange }) => onRouteChange((route) => events.push(["survivor", route.href])),
+      }),
+    ]);
+    events.length = 0;
+    fr.prepareRouteTransition(next);
+    assert.deepEqual(events, []);
+    fr.batch(() => {
+      fr.commitRouteTransition(next);
+      assert.deepEqual(events, []);
+    });
+    assert.deepEqual(events, [
+      ["mount", "b", next.href],
+      ["survivor", next.href],
+    ]);
+    fr.dispose();
+  });
+
+  it("嵌套导航中止上一轮通知，已取消订阅的回调不再派发", () => {
+    const fr = createFeatureRuntime();
+    const a = DouYinRouter.getSnapshot("https://www.douyin.com/search/a");
+    const b = DouYinRouter.getSnapshot("https://www.douyin.com/user/b");
+    const seen = [];
+    fr.register(
+      defineActionFeature({
+        id: "survivor",
+        mount: ({ onRouteChange }) => {
+          onRouteChange((route) => {
+            off();
+            if (route === a) fr.reconcileRoute(b);
+          });
+          const off = onRouteChange(() => seen.push("removed"));
+          onRouteChange((route) => seen.push(route.href));
+        },
+      })
+    );
+    fr.reconcileRoute(a);
+    assert.deepEqual(seen, [b.href]);
+    fr.dispose();
+  });
+
+  it("DOM 就绪钩子重复触发只挂一次，过期同步异常不撤销新实例", () => {
+    let ready;
+    const fr = createFeatureRuntime({
+      waitDomReady: (_, cb) => {
+        ready = cb;
+      },
+    });
+    let mounts = 0;
+    let signal;
+    fr.register(
+      defineActionFeature({
+        id: "late",
+        waitDomReady: true,
+        mount() {
+          mounts++;
+          fr.register(
+            defineActionFeature({
+              id: "late",
+              mount(ctx) {
+                signal = ctx.signal;
+              },
+            }),
+            { replace: true }
+          );
+          throw new Error("旧挂载失败");
+        },
+      })
+    );
+    ready();
+    ready();
+    assert.equal(mounts, 1);
+    assert.deepEqual(fr.getActiveIds(), ["late"]);
+    assert.equal(fr.getDiagnostics()[0].lastError, undefined);
+    fr.dispose();
+    assert.equal(signal.aborted, true);
+  });
+
+  it("全量释放中写回设置不能复活已清理的功能", () => {
+    const mock = createMockSettingsAdapter({ mode: "a" });
+    const fr = createFeatureRuntime({ settingsAdapter: mock.adapter });
+    const signals = [];
+    fr.register(
+      defineMenuFeature({
+        id: "disposing",
+        keys: "mode",
+        mount: ({ signal }) => {
+          signals.push(signal);
+          return () => mock.setValue("mode", "b");
+        },
+      })
+    );
+    fr.dispose();
+    assert.equal(signals.length, 1);
+    assert.equal(signals[0].aborted, true);
+    assert.equal(mock.getStats().activeListeners, 0);
+  });
+});
+
+it("作用域清理只抑制旧注册的设置写回，清理期间同名接管立即生效", () => {
+  const mock = createMockSettingsAdapter({ mode: "old" });
+  const fr = createFeatureRuntime({ settingsAdapter: mock.adapter });
+  const events = [];
+  const next = defineActionFeature({
+    id: "owner",
+    scope: "global",
+    mount() {
+      events.push("global");
+      return () => events.push("release-global");
+    },
+  });
+  const old = fr.register(
+    defineMenuFeature({
+      id: "owner",
+      keys: "mode",
+      mount: () => () => fr.register(next, { replace: true }),
+    })
+  );
+  fr.register(
+    defineMenuFeature({
+      id: "writer",
+      keys: "mode",
+      mount: () => () => mock.setValue("mode", "changed"),
+    })
+  );
+  fr.cleanupScope("route");
+  old();
+  assert.deepEqual(fr.getActiveIds(), ["owner"]);
+  assert.deepEqual(events, ["global"]);
+  fr.dispose();
+  assert.deepEqual(events, ["global", "release-global"]);
 });

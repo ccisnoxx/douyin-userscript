@@ -9,6 +9,7 @@
  * backward-compatible with zero-argument callbacks. Incremental node lists are
  * extracted lazily so legacy callers pay no extraction overhead.
  */
+import { isThenable } from "@/utils/isThenable";
 import { log } from "@/env";
 import { DouYinPerformance, type DouYinPerformanceMeta } from "@/performance/DouYinPerformance";
 
@@ -136,37 +137,30 @@ type RequestIdleCallbackFn = (callback: (deadline: IdleDeadlineLike) => void, op
 type CancelIdleCallbackFn = (handle: number) => void;
 
 type QueueFlushState = {
-  callbackId?: number;
-  timerId?: ReturnType<typeof setTimeout>;
-  timerDueAt?: number;
+  cancel?: () => void;
+  /** 仅限节流等待。已排入帧或空闲队列的扫描不能因后续变更而推迟。 */
+  dueAt?: number;
 };
 
+type PendingBatch =
+  | { reason: "immediate" | "overflow"; recordCount: number }
+  | { reason: "mutation" | "dirty"; recordCount: number; chunks: (readonly MutationRecord[])[]; removal: boolean };
+
 type ScheduledTask = DouYinMutationSchedulerTask & {
-  token: symbol;
   group: ObserverGroup;
-  cleanup: DouYinMutationSchedulerCleanup;
   effectiveWakeSelectors: readonly string[] | undefined;
   errorPolicy: DouYinMutationSchedulerErrorPolicy;
   maxConsecutiveErrors: number;
-  cleaned: boolean;
-  disabled: boolean;
+  phase: "idle" | "running" | "disabled" | "removed";
   disabledReason?: string;
   consecutiveErrorCount: number;
   totalErrorCount: number;
   lastError?: unknown;
   lastSuccessfulRun?: number;
-  pending: boolean;
-  running: boolean;
-  dirty: boolean;
+  pending?: PendingBatch;
   lastRunAt: number;
   minIntervalMs: number;
   priority: DouYinMutationSchedulerPriority;
-  pendingFullScan: boolean;
-  pendingRemoval?: boolean;
-  pendingReason?: DouYinMutationBatchReason;
-  pendingChunks: (readonly MutationRecord[])[];
-  pendingChunkRecordTotal: number;
-  pendingRecordCount: number;
 };
 
 type ObserverGroup = {
@@ -175,7 +169,6 @@ type ObserverGroup = {
   observer: MutationObserver;
   tasks: Map<string, ScheduledTask>;
   cachedTasks: ScheduledTask[];
-  cachedScopes: DouYinMutationSchedulerScope[];
   cachedScopesJoined: string;
   cachedCallbackKey: string;
   cachedSingleScope: DouYinMutationSchedulerScope | "common";
@@ -252,10 +245,6 @@ const getCancelIdleCallback = (): CancelIdleCallbackFn | undefined => {
   return typeof fn === "function" ? fn : undefined;
 };
 
-const isThenable = (value: unknown): value is PromiseLike<unknown> => {
-  return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
-};
-
 const isElement = (node: unknown): node is Element => {
   return typeof Element !== "undefined" && node instanceof Element;
 };
@@ -292,7 +281,6 @@ const refreshGroupCache = (group: ObserverGroup) => {
   }
   const scopes = Array.from(scopeSet).sort();
   group.cachedTasks = tasks;
-  group.cachedScopes = scopes;
   group.cachedScopesJoined = scopes.join(",");
   group.cachedSingleScope = scopes.length === 1 ? scopes[0] : "common";
   group.cachedCallbackKey = `observer.scheduler.${group.cachedSingleScope}.callback`;
@@ -429,15 +417,6 @@ const createMutationBatch = (
   };
 };
 
-const clearTaskBatch = (task: ScheduledTask) => {
-  task.pendingFullScan = false;
-  task.pendingRemoval = false;
-  task.pendingReason = undefined;
-  task.pendingChunks = [];
-  task.pendingChunkRecordTotal = 0;
-  task.pendingRecordCount = 0;
-};
-
 const flattenRecordChunks = (chunks: readonly (readonly MutationRecord[])[]): readonly MutationRecord[] => {
   if (chunks.length === 0) {
     return EMPTY_RECORDS;
@@ -456,79 +435,48 @@ const flattenRecordChunks = (chunks: readonly (readonly MutationRecord[])[]): re
 };
 
 const takeTaskBatch = (task: ScheduledTask): DouYinMutationBatch => {
-  const isFullScan = task.pendingFullScan;
-  const reason = task.pendingReason ?? (isFullScan ? "immediate" : "mutation");
-  const recordCount = task.pendingRecordCount;
-  const records = isFullScan ? EMPTY_RECORDS : flattenRecordChunks(task.pendingChunks);
-  const removed = task.pendingRemoval;
-  clearTaskBatch(task);
-  return createMutationBatch(isFullScan, reason, recordCount, records, task.group.target, removed);
+  const pending = task.pending!;
+  task.pending = undefined;
+  const { reason, recordCount } = pending;
+  if ("chunks" in pending) {
+    return createMutationBatch(
+      false,
+      reason,
+      recordCount,
+      flattenRecordChunks(pending.chunks),
+      task.group.target,
+      pending.removal
+    );
+  }
+  return createMutationBatch(true, reason, recordCount, EMPTY_RECORDS, task.group.target, undefined);
 };
 
-const markTaskQueued = (task: ScheduledTask, reason: "immediate" | "mutation") => {
-  if (task.cleaned || task.disabled) {
-    return false;
-  }
-  if (task.running) {
-    if (task.dirty) {
-      DouYinPerformance.increment(`observer.scheduler.${task.scope}.coalesced`, 1, {
-        taskId: task.id,
-        priority: task.priority,
-        reason,
-      });
-    } else {
-      task.dirty = true;
-    }
-    if (reason === "immediate") {
-      task.pendingFullScan = true;
-      task.pendingReason = "immediate";
-      task.pendingChunks = [];
-      task.pendingChunkRecordTotal = 0;
-    } else if (!task.pendingFullScan) {
-      task.pendingReason = "dirty";
-    }
-    return false;
-  }
+const enqueueTaskMutations = (task: ScheduledTask, mutations: readonly MutationRecord[], bypass: boolean) => {
+  const shouldSchedule = task.phase === "idle";
   if (task.pending) {
     DouYinPerformance.increment(`observer.scheduler.${task.scope}.coalesced`, 1, {
       taskId: task.id,
       priority: task.priority,
-      reason,
+      reason: "mutation",
     });
-  } else {
-    task.pending = true;
   }
-  if (reason === "immediate") {
-    task.pendingFullScan = true;
-    task.pendingReason = "immediate";
-    task.pendingChunks = [];
-    task.pendingChunkRecordTotal = 0;
-  } else if (task.pendingReason == null) {
-    task.pendingReason = "mutation";
+  const pending = (task.pending ??= {
+    reason: shouldSchedule ? "mutation" : "dirty",
+    recordCount: 0,
+    chunks: [],
+    removal: false,
+  });
+  pending.recordCount += mutations.length;
+  if (!("chunks" in pending)) return shouldSchedule;
+  if (pending.recordCount > MAX_PENDING_RECORDS_PER_TASK) {
+    task.pending = { reason: "overflow", recordCount: pending.recordCount };
+    return shouldSchedule;
   }
-  return true;
-};
 
-const enqueueTaskMutations = (task: ScheduledTask, mutations: readonly MutationRecord[], bypass: boolean) => {
-  const shouldSchedule = markTaskQueued(task, "mutation");
-  if (task.cleaned || mutations.length === 0) {
-    return shouldSchedule;
-  }
-  task.pendingRecordCount += mutations.length;
-  if (task.pendingFullScan) {
-    return shouldSchedule;
-  }
-  if (task.pendingChunkRecordTotal + mutations.length > MAX_PENDING_RECORDS_PER_TASK) {
-    task.pendingFullScan = true;
-    task.pendingReason = "overflow";
-    task.pendingChunks = [];
-    task.pendingChunkRecordTotal = 0;
-    return shouldSchedule;
-  }
   // 只在入队时判断移除。idle 执行前，脱离文档的包装层可能已失去全部子节点。
   const selector = task.removalSelector;
-  if (selector && !task.pendingRemoval) {
-    task.pendingRemoval = mutations.some(({ removedNodes }) => {
+  if (selector && !pending.removal) {
+    pending.removal = mutations.some(({ removedNodes }) => {
       if (!removedNodes?.length) return false;
       if (bypass) return true;
       return Array.from(removedNodes).some(
@@ -537,9 +485,7 @@ const enqueueTaskMutations = (task: ScheduledTask, mutations: readonly MutationR
       );
     });
   }
-  // Store shared chunk reference instead of cloning MutationRecord entries per task.
-  task.pendingChunks.push(mutations);
-  task.pendingChunkRecordTotal += mutations.length;
+  pending.chunks.push(mutations);
   return shouldSchedule;
 };
 
@@ -591,22 +537,9 @@ const getQueueFlushState = (group: ObserverGroup, priority: DouYinMutationSchedu
 
 const cancelQueueFlush = (group: ObserverGroup, priority: DouYinMutationSchedulerPriority) => {
   const state = getQueueFlushState(group, priority);
-  if (state.callbackId != null) {
-    if (priority === "idle") {
-      const cancelIdle = getCancelIdleCallback();
-      if (cancelIdle) {
-        cancelIdle(state.callbackId);
-      }
-    } else if (typeof cancelAnimationFrame === "function") {
-      cancelAnimationFrame(state.callbackId);
-    }
-    state.callbackId = undefined;
-  }
-  if (state.timerId != null) {
-    clearTimeout(state.timerId);
-    state.timerId = undefined;
-    state.timerDueAt = undefined;
-  }
+  state.cancel?.();
+  state.cancel = undefined;
+  state.dueAt = undefined;
 };
 
 const cancelFlush = (group: ObserverGroup) => {
@@ -614,9 +547,12 @@ const cancelFlush = (group: ObserverGroup) => {
   cancelQueueFlush(group, "idle");
 };
 
+const isQueued = (task: ScheduledTask, priority: DouYinMutationSchedulerPriority) =>
+  task.priority === priority && task.phase === "idle" && task.pending !== undefined;
+
 const hasPendingTasks = (group: ObserverGroup, priority: DouYinMutationSchedulerPriority) => {
   for (const task of group.tasks.values()) {
-    if (task.priority === priority && task.pending && !task.cleaned && !task.disabled && !task.running) {
+    if (isQueued(task, priority)) {
       return true;
     }
   }
@@ -626,8 +562,8 @@ const hasPendingTasks = (group: ObserverGroup, priority: DouYinMutationScheduler
 const toTaskDiagnostic = (task: ScheduledTask): DouYinMutationSchedulerTaskDiagnostic => ({
   id: task.id,
   scope: task.scope,
-  active: !task.cleaned && !task.disabled,
-  disabled: task.disabled,
+  active: task.phase === "idle" || task.phase === "running",
+  disabled: task.phase === "disabled",
   disabledReason: task.disabledReason,
   consecutiveErrorCount: task.consecutiveErrorCount,
   totalErrorCount: task.totalErrorCount,
@@ -653,11 +589,9 @@ const reportTaskError = (task: ScheduledTask, error: unknown) => {
 
   const policy = task.errorPolicy;
   if (policy === "disable-task" && task.consecutiveErrorCount >= task.maxConsecutiveErrors) {
-    task.disabled = true;
+    task.phase = "disabled";
     task.disabledReason = `连续失败 ${task.consecutiveErrorCount} 次，已熔断暂停`;
-    task.pending = false;
-    task.dirty = false;
-    clearTaskBatch(task);
+    task.pending = undefined;
     log.warn(`[DouYinMutationScheduler] task "${task.id}" circuit-broken`, {
       scope: task.scope,
       consecutiveErrorCount: task.consecutiveErrorCount,
@@ -849,98 +783,52 @@ const scheduleFlush = (group: ObserverGroup, priority: DouYinMutationSchedulerPr
     return;
   }
   const state = getQueueFlushState(group, priority);
-  if (delayMs <= 0) {
-    if (state.timerId != null) {
-      clearTimeout(state.timerId);
-      state.timerId = undefined;
-      state.timerDueAt = undefined;
-    }
-    if (state.callbackId != null) {
-      return;
-    }
-    if (priority === "idle") {
-      const requestIdle = getRequestIdleCallback();
-      if (requestIdle) {
-        state.callbackId = requestIdle(
-          (deadline) => {
-            state.callbackId = undefined;
-            flushQueue(group, "idle", deadline);
-          },
-          { timeout: IDLE_CALLBACK_TIMEOUT_MS }
-        );
-        return;
-      }
-      state.timerDueAt = performance.now() + IDLE_FALLBACK_DELAY_MS;
-      state.timerId = setTimeout(() => {
-        state.timerId = undefined;
-        state.timerDueAt = undefined;
-        flushQueue(group, "idle");
-      }, IDLE_FALLBACK_DELAY_MS);
-      return;
-    }
-    if (typeof requestAnimationFrame === "function") {
-      state.callbackId = requestAnimationFrame(() => {
-        state.callbackId = undefined;
-        flushQueue(group, "frame");
-      });
-      return;
-    }
-    state.timerDueAt = performance.now() + 16;
-    state.timerId = setTimeout(() => {
-      state.timerId = undefined;
-      state.timerDueAt = undefined;
-      flushQueue(group, "frame");
-    }, 16);
-    return;
+  if (state.cancel) {
+    if (state.dueAt === undefined || state.dueAt <= performance.now() + delayMs) return;
+    cancelQueueFlush(group, priority);
   }
 
-  if (state.callbackId != null) {
-    return;
-  }
-  const dueAt = performance.now() + delayMs;
-  if (state.timerId != null) {
-    if (state.timerDueAt != null && state.timerDueAt <= dueAt) {
+  const flush = (deadline?: IdleDeadlineLike) => {
+    state.cancel = undefined;
+    state.dueAt = undefined;
+    if (delayMs > 0) scheduleFlush(group, priority);
+    else flushQueue(group, priority, deadline);
+  };
+  if (delayMs > 0) {
+    state.dueAt = performance.now() + delayMs;
+  } else if (priority === "idle") {
+    const requestIdle = getRequestIdleCallback();
+    if (requestIdle) {
+      const id = requestIdle(flush, { timeout: IDLE_CALLBACK_TIMEOUT_MS });
+      state.cancel = () => getCancelIdleCallback()?.(id);
       return;
     }
-    clearTimeout(state.timerId);
-    state.timerId = undefined;
-    state.timerDueAt = undefined;
+  } else if (typeof requestAnimationFrame === "function") {
+    const id = requestAnimationFrame(() => flush());
+    state.cancel = () => globalThis.cancelAnimationFrame?.(id);
+    return;
   }
-  state.timerDueAt = dueAt;
-  state.timerId = setTimeout(() => {
-    state.timerId = undefined;
-    state.timerDueAt = undefined;
-    scheduleFlush(group, priority);
-  }, delayMs);
+  const timer = setTimeout(flush, delayMs || (priority === "idle" ? IDLE_FALLBACK_DELAY_MS : 16));
+  state.cancel = () => clearTimeout(timer);
 };
 
-const finishTaskRun = (task: ScheduledTask) => {
-  task.running = false;
-  if (task.cleaned || task.disabled) {
-    task.dirty = false;
-    task.pending = false;
-    clearTaskBatch(task);
-    return;
+const finishTaskRun = (task: ScheduledTask, failure?: { error: unknown }) => {
+  // 释放或同名替换后，旧任务不再拥有错误回调、统计或补跑资格。
+  if (task.phase !== "running") return;
+  if (failure) reportTaskError(task, failure.error);
+  else handleTaskSuccess(task);
+  if (task.phase !== "running") return;
+  task.phase = "idle";
+  if (task.pending) {
+    const remaining = task.lastRunAt + task.minIntervalMs - performance.now();
+    scheduleFlush(task.group, task.priority, Math.max(0, Math.ceil(remaining)));
   }
-  if (!task.dirty) {
-    return;
-  }
-  task.dirty = false;
-  task.pending = true;
-  if (task.pendingReason == null) {
-    task.pendingReason = task.pendingFullScan ? "overflow" : "dirty";
-  }
-  const now = performance.now();
-  const remainingWaitMs = task.lastRunAt + task.minIntervalMs - now;
-  scheduleFlush(task.group, task.priority, remainingWaitMs > 0 ? Math.ceil(remainingWaitMs) : 0);
 };
 
 const executeTask = (task: ScheduledTask, pendingTaskCount: number) => {
   const batch = takeTaskBatch(task);
-  task.pending = false;
-  task.running = true;
+  task.phase = "running";
   task.lastRunAt = performance.now();
-
   try {
     const result = DouYinPerformance.measure(
       `observer.scheduler.${task.scope}.taskRun`,
@@ -948,24 +836,17 @@ const executeTask = (task: ScheduledTask, pendingTaskCount: number) => {
       () => getTaskRunMeta(task, pendingTaskCount, batch)
     );
     if (isThenable(result)) {
-      result.then(
-        () => {
-          handleTaskSuccess(task);
-          finishTaskRun(task);
-        },
-        (error) => {
-          reportTaskError(task, error);
-          finishTaskRun(task);
-        }
+      Promise.resolve(result).then(
+        () => finishTaskRun(task),
+        (error) => finishTaskRun(task, { error })
       );
       return;
     }
-    handleTaskSuccess(task);
-    finishTaskRun(task);
   } catch (error) {
-    reportTaskError(task, error);
-    finishTaskRun(task);
+    finishTaskRun(task, { error });
+    return;
   }
+  finishTaskRun(task);
 };
 
 const shouldYieldSlice = (sliceStartedAt: number, sliceBudgetMs: number, deadline?: IdleDeadlineLike) => {
@@ -987,7 +868,7 @@ const rescheduleQueueAfterFlush = (
   const now = performance.now();
   let minWaitMs: number | undefined;
   for (const task of group.tasks.values()) {
-    if (task.priority !== priority || !task.pending || task.cleaned || task.disabled || task.running) {
+    if (!isQueued(task, priority)) {
       continue;
     }
     const waitMs = task.lastRunAt + task.minIntervalMs - now;
@@ -1010,7 +891,7 @@ const flushQueue = (group: ObserverGroup, priority: DouYinMutationSchedulerPrior
   let pendingTaskCount = 0;
   for (let index = 0; index < taskCount; index++) {
     const task = tasksSnapshot[index];
-    if (task.priority === priority && task.pending && !task.cleaned && !task.disabled && !task.running) {
+    if (isQueued(task, priority)) {
       pendingTaskCount++;
     }
   }
@@ -1026,7 +907,7 @@ const flushQueue = (group: ObserverGroup, priority: DouYinMutationSchedulerPrior
   for (let offset = 0; offset < taskCount; offset++) {
     const index = (startCursor + offset) % taskCount;
     const task = tasksSnapshot[index];
-    if (task.priority !== priority || !task.pending || task.cleaned || task.disabled || task.running) {
+    if (!isQueued(task, priority)) {
       continue;
     }
     const now = performance.now();
@@ -1105,7 +986,7 @@ const handleMutationRecords = (group: ObserverGroup, mutations: MutationRecord[]
       for (let offset = 0; offset < taskCount; offset++) {
         const taskIndex = (gateStartIndex + offset) % taskCount;
         const task = tasks[taskIndex];
-        if (task.cleaned || task.disabled) {
+        if (task.phase === "removed" || task.phase === "disabled") {
           continue;
         }
         let taskMutations: readonly MutationRecord[];
@@ -1317,7 +1198,6 @@ const getOrCreateGroup = (target: Node | Document, config: MutationObserverInit)
     observer,
     tasks: new Map<string, ScheduledTask>(),
     cachedTasks: [],
-    cachedScopes: [],
     cachedScopesJoined: "",
     cachedCallbackKey: "observer.scheduler.common.callback",
     cachedSingleScope: "common",
@@ -1332,13 +1212,9 @@ const getOrCreateGroup = (target: Node | Document, config: MutationObserverInit)
 };
 
 const removeTask = (task: ScheduledTask) => {
-  if (task.cleaned) {
-    return;
-  }
-  task.cleaned = true;
-  task.pending = false;
-  task.dirty = false;
-  clearTaskBatch(task);
+  if (task.phase === "removed") return;
+  task.phase = "removed";
+  task.pending = undefined;
   if (tasksById.get(task.id) === task) {
     tasksById.delete(task.id);
   }
@@ -1370,40 +1246,26 @@ const register = (task: DouYinMutationSchedulerTask): DouYinMutationSchedulerCle
   const effectiveWakeSelectors = task.wakeSelectors ?? task.mutationSelectors;
   validateMutationSelectors(task.id, effectiveWakeSelectors);
   if (typeof task.removalSelector === "string") validateMutationSelectors(task.id, [task.removalSelector]);
-  tasksById.get(task.id)?.cleanup();
+  const previous = tasksById.get(task.id);
+  if (previous) removeTask(previous);
   const group = getOrCreateGroup(task.target, task.config);
   const priority = task.priority ?? DEFAULT_PRIORITY;
-  const token = Symbol(task.id);
   const scheduledTask: ScheduledTask = {
     ...task,
-    token,
     group,
     effectiveWakeSelectors,
     errorPolicy: task.errorPolicy ?? DEFAULT_ERROR_POLICY,
     maxConsecutiveErrors: Math.max(1, task.maxConsecutiveErrors ?? DEFAULT_MAX_CONSECUTIVE_ERRORS),
     priority,
-    cleaned: false,
-    disabled: false,
+    phase: "idle",
     disabledReason: undefined,
     consecutiveErrorCount: 0,
     totalErrorCount: 0,
     lastError: undefined,
     lastSuccessfulRun: undefined,
-    pending: false,
-    running: false,
-    dirty: false,
+    pending: task.immediate ? { reason: "immediate", recordCount: 0 } : undefined,
     lastRunAt: Number.NEGATIVE_INFINITY,
     minIntervalMs: Math.max(0, task.minIntervalMs ?? DEFAULT_MIN_INTERVAL_MS),
-    pendingFullScan: false,
-    pendingReason: undefined,
-    pendingChunks: [],
-    pendingChunkRecordTotal: 0,
-    pendingRecordCount: 0,
-    cleanup: () => {
-      if (scheduledTask.token === token) {
-        removeTask(scheduledTask);
-      }
-    },
   };
 
   group.tasks.set(task.id, scheduledTask);
@@ -1411,13 +1273,8 @@ const register = (task: DouYinMutationSchedulerTask): DouYinMutationSchedulerCle
   refreshGroupCache(group);
   updateActiveTaskGauge(group);
 
-  if (task.immediate) {
-    if (markTaskQueued(scheduledTask, "immediate")) {
-      scheduleFlush(group, priority);
-    }
-  }
-
-  return scheduledTask.cleanup;
+  if (scheduledTask.pending) scheduleFlush(group, priority);
+  return () => removeTask(scheduledTask);
 };
 
 const isWithinRoot = (element: Element, root: ParentNode, includeRoot: boolean = true) => {

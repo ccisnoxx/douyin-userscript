@@ -128,6 +128,15 @@ describe("DouYinRouter href handling & snapshot caching", () => {
 });
 
 describe("Player video boundary lookup", () => {
+  it("播放器内排在主视频前的控件预览不能接收倍速操作", () => {
+    const preview = createTreeNode("xg-right-grid", [], [createTreeNode("video")]);
+    const button = createTreeNode("xg-icon", ["xgplayer-playback-setting"]);
+    const main = createTreeNode("video");
+    createTreeNode("div", ["xgplayer"], [preview, button, main]);
+    assert.equal(findPlayerVideoForElement(button), main);
+    createTreeNode("div", ["xgplayer"], [preview, button]);
+    assert.equal(findPlayerVideoForElement(button), null);
+  });
   it("does not cross player root boundary to grab a sibling player's <video>", () => {
     const siblingVideo = createTreeNode("video");
     const siblingPlayer = createTreeNode(

@@ -5,6 +5,7 @@
  * frequency paths only update aggregate counters while enabled; callers should
  * use `table()` or `snapshot()` manually instead of logging every event.
  */
+import { isThenable } from "@/utils/isThenable";
 import { unsafeWindow } from "ViteGM";
 
 export type DouYinPerformanceMeta = Record<string, unknown>;
@@ -333,10 +334,6 @@ const formatDurationEntry = (entry: DurationEntry): FormattedDurationEntry => ({
   maxMs: roundMs(entry.maxMs),
   lastMs: roundMs(entry.lastMs),
 });
-
-const isThenable = <T>(value: T | PromiseLike<T>): value is PromiseLike<T> => {
-  return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
-};
 
 const pushPerfEvent = (
   kind: PerfEventKind,

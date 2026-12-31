@@ -5,11 +5,13 @@
  * adapter-driven pipeline with in-place write-pointer compaction so filter
  * semantics, caching, and performance metrics stay unified.
  */
+import { awemeBody, awemeResponseStages } from "@/hook/AwemeResponse";
+import { hookFetchBody } from "./FetchResponseBody";
+import { isThenable } from "@/utils/isThenable";
 import { log, utils } from "@/env";
 import { DouYinNetWorkHook } from "@/hook/DouYinNetWorkHook";
 import { DouYinPerformance } from "@/performance/DouYinPerformance";
 import { CommonUtil } from "@components/utils/CommonUtil";
-import type { UtilsAjaxHookRequestOptions } from "@components/types/compat";
 import type { DouYinVideoAwemeInfoWithNetWork, DouYinVideoConversionInfo } from "../../../../types/DouYinVideoType";
 import { DouYinVideoFilterBase } from "./DouYinVideoFilterBase";
 import { DouYinVideoFilterState } from "./DouYinVideoFilterState";
@@ -25,12 +27,12 @@ import {
   createFilterBatchPerfMetrics,
   flushFilterBatchPerfMetrics,
   type CompiledRulePlan,
-  type FilterBatchPerfMetrics,
   type FilterRuleExecOptions,
 } from "./FilterRuleEngine";
 import type { DouYinVideoFilterRuleOptionScope, FilterResponseProcessResult } from "./DouYinVideoFilterTypes";
 
 import {
+  FILTER_RESPONSE_ADAPTERS,
   isObjectRecord,
   RESPONSE_ROUTE_LIST,
   type FilterResponseAdapter,
@@ -44,10 +46,6 @@ export {
 } from "./FilterResponseAdapters";
 export { DEFAULT_RESPONSE_FILTER_BUDGET_MS, type NetworkAwemeConsumerNeed } from "./NetworkAwemeConsumers";
 
-const isThenable = (value: unknown): value is PromiseLike<unknown> => {
-  return typeof value === "object" && value != null && typeof Reflect.get(value, "then") === "function";
-};
-
 type AjaxHookerLike = Pick<typeof DouYinNetWorkHook.ajaxHooker, "hook">;
 
 type NetworkAwemePipelineHost = {
@@ -55,6 +53,7 @@ type NetworkAwemePipelineHost = {
   readonly awemeStore: AwemeStore;
   readonly lifetime: AbortController;
   hookResult: { remove: () => void } | null;
+  stopFetchBody?: () => void;
 };
 
 const pipelineHostsByHooker = new WeakMap<AjaxHookerLike, NetworkAwemePipelineHost>();
@@ -100,45 +99,15 @@ function compactEntries(
 }
 
 const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
-  type NetworkAwemeInfoBatch = {
-    recordedCount: number;
-  };
-  const createNetworkAwemeInfoBatch = (): NetworkAwemeInfoBatch => ({
-    recordedCount: 0,
-  });
-  const flushNetworkAwemeInfoBatch = (batch: NetworkAwemeInfoBatch) => {
-    if (batch.recordedCount === 0) {
-      return;
-    }
+  const finishCollection = (recordedCount: number) => {
+    if (!recordedCount) return;
     const maxLength = getNetworkAwemeInfoMaxLength();
     host.awemeStore.trim(maxLength, DEFAULT_HOT_AWEME_CACHE_MAX);
     DouYinPerformance.gauge("filter.cache.networkAwemeInfoMap.size", host.awemeStore.coldSize, {
       maxLength,
       hotSize: host.awemeStore.hotSize,
-      recordedCount: batch.recordedCount,
+      recordedCount,
     });
-  };
-  const parseResponseData = (scopeName: DouYinVideoFilterRuleOptionScope, response: { responseText: string }) => {
-    return DouYinPerformance.measure(
-      `filter.response.${scopeName}.jsonParse`,
-      () => utils.toJSON(response.responseText),
-      {
-        responseLength: typeof response.responseText === "string" ? response.responseText.length : 0,
-      }
-    );
-  };
-  const stringifyResponseData = (scopeName: DouYinVideoFilterRuleOptionScope, data: unknown) => {
-    return DouYinPerformance.measure(`filter.response.${scopeName}.jsonStringify`, () => JSON.stringify(data));
-  };
-  const writeResponseDataIfChanged = (
-    scopeName: DouYinVideoFilterRuleOptionScope,
-    response: { responseText: string },
-    data: unknown,
-    changed: boolean
-  ) => {
-    if (changed) {
-      response.responseText = stringifyResponseData(scopeName, data);
-    }
   };
   const getSafeResponseMeta = (scopeName: DouYinVideoFilterRuleOptionScope, finalUrl: string | undefined) => {
     // Performance snapshots are copied from DevTools, so response URLs
@@ -174,57 +143,35 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
       count: result.count,
     });
   };
-  const finalizeResponseBatch = (
-    scopeName: DouYinVideoFilterRuleOptionScope,
-    response: { responseText: string },
-    data: unknown,
-    batch: NetworkAwemeInfoBatch,
-    filterInfo: FilterResponseProcessResult,
-    batchPerfMetrics: FilterBatchPerfMetrics | undefined,
-    logPrefix?: string,
-    shouldWriteResponse: boolean = true
-  ) => {
-    flushFilterBatchPerfMetrics(batchPerfMetrics);
-    if (logPrefix && filterInfo.filter) {
-      log.info(`${logPrefix} ${scopeName}: 本次请求共计${filterInfo.count}个视频，成功过滤${filterInfo.filter}个`);
-    }
-    flushNetworkAwemeInfoBatch(batch);
-    recordFilterResponseResult(scopeName, filterInfo);
-    if (shouldWriteResponse) {
-      writeResponseDataIfChanged(scopeName, response, data, filterInfo.filter > 0);
-    }
-  };
-
   const collect = (
     specs: FilterResponseEntrySpec[],
     transaction: AwemeResponse,
     scope: DouYinVideoFilterRuleOptionScope
   ) => {
-    const batch = createNetworkAwemeInfoBatch();
+    let recordedCount = 0;
     const recordMode = host.consumers.recordMode;
     for (const aweme of iterateAwemes(specs)) {
-      if (host.awemeStore.recordNetworkAweme(aweme, { recordMode, response: transaction, scope }))
-        batch.recordedCount++;
+      if (host.awemeStore.recordNetworkAweme(aweme, { recordMode, response: transaction, scope })) recordedCount++;
     }
-    flushNetworkAwemeInfoBatch(batch);
+    finishCollection(recordedCount);
   };
 
   const processAdapterResponse = (
-    filterState: typeof DouYinVideoFilterState,
+    onlyMatched: boolean,
+    version: number | undefined,
     adapter: FilterResponseAdapter,
     scopeName: DouYinVideoFilterRuleOptionScope,
-    response: { responseText: string },
+    writeText: ((text: string) => void) | undefined,
     data: unknown,
     entries: any[],
     compiledPlan: CompiledRulePlan,
     epoch: NetworkFilterEpoch,
     transaction: AwemeResponse,
-    startedAt: number
+    startedAt: number,
+    streamSignal?: AbortSignal
   ): void | Promise<void> => {
+    const filterState = epoch.state;
     const filterBase = filterState.filterBase;
-
-    const onlyMatched = Boolean(filterState.onlyShowFilteredVideo?.value);
-    const version = filterState.ruleVersion;
     const diagnosticRevision = filterBase.diagnosticRevision;
     const budgetMs = epoch.responseBudgetMs;
     const deadlineMs =
@@ -246,7 +193,7 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
       ? createFilterBatchPerfMetrics(scopeName, compiledPlan.sourceRules.length, entries.length)
       : undefined;
     const commit = () => {
-      const batch = createNetworkAwemeInfoBatch();
+      let recordedCount = 0;
       const recordMode = host.consumers.recordMode;
       let cursor = 0;
       let filtered = 0;
@@ -263,7 +210,7 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
             fullConversion: result.isFullProjection ? (transformAwemeInfo as DouYinVideoConversionInfo) : undefined,
           });
           if (accepted) {
-            batch.recordedCount++;
+            recordedCount++;
             if (onlyMatched) {
               filterState.recordOnlyShowFilteredRule(
                 awemeId,
@@ -276,22 +223,21 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
           }
         }
         const remove = onlyMatched ? !result.isFilter : result.isFilter;
-        if (remove) {
+        if (adapter.mutateResponse && remove) {
           filtered++;
           if (matchedFilterRule) filterBase.sendDislikeVideo(matchedFilterRule, aweme);
         }
         return remove;
       });
-      finalizeResponseBatch(
-        scopeName,
-        response,
-        data,
-        batch,
-        { count: results.length, filter: filtered },
-        batchPerfMetrics,
-        adapter.mutateResponse ? adapter.id : undefined,
-        adapter.mutateResponse
-      );
+      flushFilterBatchPerfMetrics(batchPerfMetrics);
+      finishCollection(recordedCount);
+      recordFilterResponseResult(scopeName, { count: results.length, filter: filtered });
+      if (filtered) {
+        log.info(`${adapter.id} ${scopeName}: 本次请求共计${results.length}个视频，成功过滤${filtered}个`);
+        writeText?.(
+          DouYinPerformance.measure(`filter.response.${scopeName}.jsonStringify`, () => JSON.stringify(data))
+        );
+      }
     };
 
     // 计算阶段不发布命中、缓存或列表变化。同步规则保持无 Promise 路径。
@@ -304,10 +250,13 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
         collect(specs, transaction, scopeName);
       }
     };
-    const signal =
-      compiledPlan.hasAsyncHandler && filterState.resetSignal
-        ? AbortSignal.any([epoch.controller.signal, filterState.resetSignal])
-        : epoch.controller.signal;
+    let signal = epoch.controller.signal;
+    if (compiledPlan.hasAsyncHandler) {
+      const signals = [signal];
+      if (filterState.resetSignal) signals.push(filterState.resetSignal);
+      if (streamSignal) signals.push(streamSignal);
+      if (signals.length > 1) signal = AbortSignal.any(signals);
+    }
     const stale = () =>
       !host.awemeStore.isResponseActive(transaction) ||
       transaction.changedStats.size > 0 ||
@@ -404,13 +353,19 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
     })();
   };
 
+  // 同一条搜索流的多个数据帧共享到达时的过滤归属，逐帧建立事务，不等待整条流结束。
   return (
     adapter: FilterResponseAdapter,
     scopeName: DouYinVideoFilterRuleOptionScope,
-    request: UtilsAjaxHookRequestOptions
+    finalUrl?: string,
+    streamSignal?: AbortSignal
   ) => {
-    const originResponse = request.response;
-    request.response = (response) =>
+    const initial = host.consumers.filter;
+    const activation = initial?.controller.signal;
+    const version = initial?.state.ruleVersion;
+    const onlyMatched = Boolean(initial?.state.onlyShowFilteredVideo?.value);
+    const lifetime = streamSignal ? AbortSignal.any([host.lifetime.signal, streamSignal]) : host.lifetime.signal;
+    return (readBody: () => { value: unknown; write?: (text: string) => void } | undefined, upstream?: () => unknown) =>
       host.awemeStore.processResponse((transaction) => {
         const processResponse = () =>
           DouYinPerformance.measure(
@@ -419,26 +374,38 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
               if (!host.awemeStore.isResponseActive(transaction)) return;
               const startedAt = performance.now();
               const filterEpoch = host.consumers.filter;
-              const filterState = filterEpoch?.state;
-              const compiledPlan = filterState?.getCompiledPlan(scopeName);
+              const compiledPlan =
+                filterEpoch && filterEpoch.controller.signal === activation && filterEpoch.state.ruleVersion === version
+                  ? filterEpoch.state.getCompiledPlan(scopeName)
+                  : null;
               if (!compiledPlan && !host.consumers.hasCollector) return;
-              const data = parseResponseData(scopeName, response);
+              const body = readBody();
+              if (!body) return;
+              const { value } = body;
+              const data =
+                typeof value === "string"
+                  ? DouYinPerformance.measure(`filter.response.${scopeName}.jsonParse`, () => utils.toJSON(value), {
+                      responseLength: value.length,
+                    })
+                  : value;
               const entries = adapter.getEntries(data);
               if (!entries) {
                 return;
               }
-              if (filterState && filterEpoch && compiledPlan) {
+              if (filterEpoch && compiledPlan) {
                 return processAdapterResponse(
-                  filterState,
+                  onlyMatched,
+                  version,
                   adapter,
                   scopeName,
-                  response,
+                  body.write,
                   data,
                   entries,
                   compiledPlan,
                   filterEpoch,
                   transaction,
-                  startedAt
+                  startedAt,
+                  streamSignal
                 );
               }
               collect(
@@ -447,11 +414,11 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
                 scopeName
               );
             },
-            () => getSafeResponseMeta(scopeName, response.finalUrl)
+            () => getSafeResponseMeta(scopeName, finalUrl)
           );
 
-        if (typeof originResponse === "function") {
-          const originResult = originResponse(response) as unknown;
+        if (upstream) {
+          const originResult = upstream();
           if (isThenable(originResult)) {
             return host.awemeStore.waitForUpstream(
               transaction,
@@ -462,7 +429,7 @@ const createPipelineRunner = (host: NetworkAwemePipelineHost) => {
           }
         }
         return processResponse();
-      }, host.lifetime.signal);
+      }, lifetime);
   };
 };
 
@@ -491,7 +458,7 @@ export function registerNetworkAwemeConsumer(
       awemeStore: options?.awemeStore ?? douYinAwemeStore,
       hookResult: null,
     };
-    const registerAdapterResponse = createPipelineRunner(host);
+    const onArrival = createPipelineRunner(host);
     host.hookResult = ajaxHooker.hook((request) => {
       if (host!.consumers.size === 0) {
         return;
@@ -508,8 +475,28 @@ export function registerNetworkAwemeConsumer(
       if (!responseRoute) {
         return;
       }
-      registerAdapterResponse(responseRoute.adapter, responseRoute.scopeName, request);
+      awemeResponseStages(request).filter = (response, upstream) => {
+        const process = onArrival(responseRoute.adapter, responseRoute.scopeName, response.finalUrl);
+        return process(() => awemeBody(response), upstream ? () => upstream(response) : undefined);
+      };
     });
+    if (ajaxHooker === DouYinNetWorkHook.__ajaxHooker) {
+      host.stopFetchBody = hookFetchBody((scope, url, signal) => {
+        const adapter =
+          scope === "xhr-search" ? FILTER_RESPONSE_ADAPTERS.searchData : FILTER_RESPONSE_ADAPTERS.awemeList;
+        const processFrame = onArrival(adapter, scope, url, signal);
+        return async (text) => {
+          let changed: string | undefined;
+          await processFrame(() => ({
+            value: text,
+            write: (value) => {
+              changed = value;
+            },
+          }));
+          return changed;
+        };
+      });
+    }
     pipelineHostsByHooker.set(ajaxHooker, host);
   } else if (options?.awemeStore && options.awemeStore !== host.awemeStore) {
     throw new Error(`NetworkAwemePipelineHost already bound to a different AwemeStore (consumer: ${consumerId})`);
@@ -522,6 +509,7 @@ export function registerNetworkAwemeConsumer(
       pipelineHostsByHooker.delete(ajaxHooker);
       host.lifetime.abort();
       host.hookResult?.remove();
+      host.stopFetchBody?.();
     });
 }
 

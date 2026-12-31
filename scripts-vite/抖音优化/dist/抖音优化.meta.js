@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         抖音优化
 // @namespace    https://github.com/ccisnoxx/douyin-userscript
-// @version      2026.12.30
+// @version      2027.1.1.4
 // @author       ccisnoxx
 // @description  视频过滤，包括广告、直播或自定义规则，屏蔽登录弹窗、自定义视频清晰度、禁止自动播放、自动进入全屏、双击进入全屏、屏蔽弹幕和礼物特效、手机模式、自定义视频和评论区背景色等
 // @license      GPL-3.0-only
@@ -20,13 +20,15 @@
 // @grant        GM_deleteValue
 // @grant        GM_download
 // @grant        GM_getResourceText
+// @grant        GM_getTab
+// @grant        GM_getTabs
 // @grant        GM_getValue
 // @grant        GM_info
 // @grant        GM_listValues
 // @grant        GM_registerMenuCommand
 // @grant        GM_removeValueChangeListener
+// @grant        GM_saveTab
 // @grant        GM_setValue
-// @grant        GM_setValues
 // @grant        GM_unregisterMenuCommand
 // @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow

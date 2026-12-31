@@ -1255,41 +1255,44 @@ for (const path of ["network", "parse"])
     assert.equal(h.state.resetSignal.aborted, false);
   });
 
-for (const path of ["network", "parse"])
-  it("BD RESET 完整重置终止在途 Worker 并释放对象 URL " + path, async (t) => {
-    const { default: Qmsg } = await import("qmsg");
-    t.mock.method(Qmsg, "info", () => {});
-    const f = activeRule("pending", "awemeId", "return new Promise(()=>{});");
-    f.data.isFunctionHandler = true;
-    const h = await fixture(t, { customRules: [f] });
-    const worker = globalThis.Worker,
-      started = Promise.withResolvers();
-    const revoked = t.mock.method(URL, "revokeObjectURL");
-    let terminated = 0;
-    globalThis.Worker = class {
-      postMessage({ id }) {
-        started.resolve([this, id]);
-      }
-      terminate() {
-        terminated++;
-      }
-    };
-    t.after(() => {
-      if (worker === undefined) delete globalThis.Worker;
-      else globalThis.Worker = worker;
+for (const action of ["完整重置", "替换规则"])
+  for (const path of ["network", "parse"])
+    it(action + "终止在途 Worker 并释放对象 URL " + path, async (t) => {
+      const { default: Qmsg } = await import("qmsg");
+      t.mock.method(Qmsg, "info", () => {});
+      const f = activeRule("pending", "awemeId", "return new Promise(()=>{});");
+      f.data.isFunctionHandler = true;
+      const h = await fixture(t, { customRules: [f] });
+      const worker = globalThis.Worker,
+        started = Promise.withResolvers();
+      const revoked = t.mock.method(URL, "revokeObjectURL");
+      let terminated = 0;
+      globalThis.Worker = class {
+        postMessage({ id }) {
+          started.resolve([this, id]);
+        }
+        terminate() {
+          terminated++;
+        }
+      };
+      t.after(() => {
+        if (worker === undefined) delete globalThis.Worker;
+        else globalThis.Worker = worker;
+      });
+      const work = path === "network" ? h.feed([{ aweme_id: "X", desc: "a" }]) : h.press();
+      const [instance, id] = await started.promise;
+      if (action === "完整重置") h.state.resetDiagnosticsAndCaches({ clearSharedStore: true });
+      else h.state.videoFilterRuleStorage.setAllRule([activeRule("new", "desc", "ok")]);
+      const released = [terminated, revoked.mock.callCount(), instance.onmessage === null, instance.onerror === null];
+      instance.onmessage?.({ data: { id, status: "resolved", value: true } });
+      await work;
+      assert.deepEqual(released, [1, 1, true, true]);
+      assert.equal(terminated, 1);
+      assert.equal(h.store.has("X"), action === "替换规则" && path === "network");
+      assert.equal(h.dialogs.length, 0);
+      assert.ok(!h.state.filterBase.getRuleDiagnostics(f));
+      if (action === "替换规则") assert.deepEqual(await h.feed([{ aweme_id: "Y", desc: "no" }]), []);
     });
-    const work = path === "network" ? h.feed([{ aweme_id: "X", desc: "a" }]) : h.press();
-    const [instance, id] = await started.promise;
-    h.state.resetDiagnosticsAndCaches({ clearSharedStore: true });
-    const released = [terminated, revoked.mock.callCount(), instance.onmessage === null, instance.onerror === null];
-    instance.onmessage?.({ data: { id, status: "resolved", value: true } });
-    await work;
-    assert.deepEqual(released, [1, 1, true, true]);
-    assert.equal(terminated, 1);
-    assert.equal(h.store.has("X"), false);
-    assert.equal(h.dialogs.length, 0);
-    assert.ok(!h.state.filterBase.getRuleDiagnostics(f));
-  });
 
 for (const sibling of [false, true])
   it("BH P2-03 共享结束后两棵子树仍指向同一父节点 " + sibling, async (t) => {

@@ -1,9 +1,9 @@
 import type { PopsPanelRightAsideContainerConfig, PopsPanelSwitchConfig } from "../../types/compat";
 import Qmsg from "qmsg";
 import { DOMUtils, log, pops } from "../../env.base";
-import { Panel } from "../panel";
 import { PanelComponents, type PanelComponentsStorageApiValue } from "../panel-components";
-import { ATTRIBUTE_DEFAULT_VALUE, ATTRIBUTE_KEY, PROPS_STORAGE_API } from "../panel-config";
+import { ATTRIBUTE_DEFAULT_VALUE, ATTRIBUTE_KEY, bindConfigControl, KEY, PROPS_STORAGE_API } from "../panel-config";
+import { isPanelWritePending } from "../panel-storage";
 import { type ShortCutKeyboardOption } from "./../../utils/ShortCut";
 import { type SwitchShortCut } from "./../../utils/SwitchShortCut";
 
@@ -84,14 +84,17 @@ export const UISwitch = function (
       const storageApiValue = this.props![
         PROPS_STORAGE_API as keyof typeof this.props
       ] as PanelComponentsStorageApiValue;
-      storageApiValue.set(key, value);
-
-      if (typeof valueChangeCallBack === "function") {
-        valueChangeCallBack(event, value);
-      }
+      return PanelComponents.save(storageApiValue, key, value, () => valueChangeCallBack?.(event, value));
     },
     afterAddToUListCallBack: (...args) => {
       afterAddToUListCallBack?.(...args);
+      const [view, { target }] = args;
+      const control = target && Reflect.get(target, "data-switch");
+      if (target && control && PanelComponents.usesPanelStorage(view)) {
+        bindConfigControl(target, KEY, () => {
+          if (!isPanelWritePending(key)) control.setStatus(view.getValue());
+        });
+      }
       // 如果存在快捷键，则在text前面显示一个快捷键图标，鼠标悬浮则显示具体的快捷键
       // 点击则清除该快捷键
       // 右击文字，显示右键菜单，用于设置快捷键
@@ -123,20 +126,16 @@ export const UISwitch = function (
           );
           const $icon = $wrapper.querySelector<HTMLElement>(".pops-bottom-icon")!;
           // 清除该快捷键
-          DOMUtils.on(
-            $icon,
-            "click",
-            function (evt) {
-              shortCutOption.handler.shortCut.deleteOption(shortCutKey);
-              $tooltip.toolTip.offEvent();
-              $tooltip.toolTip.close();
-              $tooltip.toolTip.destory();
-              $wrapper.remove();
-            },
-            {
-              once: true,
+          DOMUtils.on($icon, "click", async () => {
+            if (!(await shortCut.deleteOption(shortCutKey))) {
+              Qmsg.warning("快捷键未删除，请核对配置后重试");
+              return;
             }
-          );
+            $tooltip.toolTip.offEvent();
+            $tooltip.toolTip.close();
+            $tooltip.toolTip.destory();
+            $wrapper.remove();
+          });
           const $tooltip = pops.tooltip({
             $target: $icon,
             content: () => {
@@ -189,6 +188,10 @@ export const UISwitch = function (
                       // 添加快捷键图标
                       renderKeyboard();
                     } else {
+                      if (!localConflictOptions.length) {
+                        Qmsg.warning("快捷键未保存，请核对配置后重试");
+                        return;
+                      }
                       const conflictKeyText = localConflictOptions.map((item) => item.key).join("、") || isUsedKey;
                       Qmsg.error(
                         `快捷键 ${shortCut.translateKeyboardValueToButtonText(option)} 已被 ${conflictKeyText} 占用`
@@ -208,13 +211,6 @@ export const UISwitch = function (
   Reflect.set(result.attributes!, ATTRIBUTE_KEY, key);
   Reflect.set(result.attributes!, ATTRIBUTE_DEFAULT_VALUE, defaultValue);
 
-  PanelComponents.initComponentsStorageApi("switch", result as Required<PopsPanelSwitchConfig>, {
-    get<T>(key: string, defaultValue: T) {
-      return Panel.getValue(key, defaultValue);
-    },
-    set(key: string, value: boolean) {
-      Panel.setValue(key, value);
-    },
-  });
+  PanelComponents.initComponentsStorageApi("switch", result as Required<PopsPanelSwitchConfig>);
   return result;
 };

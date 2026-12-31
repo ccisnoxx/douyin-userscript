@@ -1,3 +1,4 @@
+import Qmsg from "qmsg";
 import { DOMUtils, log, utils } from "@/env";
 import { VideoQualityMap } from "@/main/live/DouYinLive";
 import { DouYinLiveMessageFilter } from "@/main/live/DouYinLiveMessageFilter";
@@ -6,9 +7,40 @@ import { UIButtonShortCut } from "@components/setting/components/ui-button-short
 import { UIOwn } from "@components/setting/components/ui-own";
 import { UISelect } from "@components/setting/components/ui-select";
 import { UISwitch } from "@components/setting/components/ui-switch";
+import { bindConfigControl } from "@components/setting/panel-config";
 import { Panel } from "@components/setting/panel";
 import type { PopsPanelContentConfig } from "@components/types/compat";
 import { AutoOpenOrClose } from "../all-open-or-close";
+
+export function bindLiveRuleInput(textarea: HTMLTextAreaElement) {
+  let displayed = DouYinLiveMessageFilter.get();
+  textarea.value = displayed;
+  // 改回原文也算一次新编辑。旧保存的本地通知不能覆盖仍在防抖的草稿。
+  let draft: symbol | undefined;
+  const refresh = () => {
+    if (draft) return;
+    displayed = DouYinLiveMessageFilter.get();
+    textarea.value = displayed;
+  };
+  bindConfigControl(textarea, DouYinLiveMessageFilter.key, refresh);
+  const save = utils.debounce(async () => {
+    const owner = draft;
+    const next = textarea.value;
+    const saved = await DouYinLiveMessageFilter.set(next, displayed, () => draft === owner);
+    if (saved) displayed = next;
+    if (draft !== owner) return;
+    if (!saved) {
+      Qmsg.warning("弹幕规则未保存，请重新打开面板核对");
+      return;
+    }
+    draft = undefined;
+    refresh();
+  }, 1000);
+  DOMUtils.on(textarea, ["input", "propertychange"], () => {
+    draft = Symbol();
+    save();
+  });
+}
 
 export const PanelLiveConfig: PopsPanelContentConfig = {
   id: "panel-config-live",
@@ -268,15 +300,7 @@ export const PanelLiveConfig: PopsPanelContentConfig = {
                     }
                   );
                   const textarea = $textareaWrapper.querySelector("textarea")!;
-                  textarea.value = DouYinLiveMessageFilter.get();
-                  DOMUtils.on(
-                    textarea,
-                    ["input", "propertychange"],
-                    utils.debounce(function () {
-                      DouYinLiveMessageFilter.set(textarea.value);
-                      DouYinLiveMessageFilter.initRule();
-                    }, 1000)
-                  );
+                  bindLiveRuleInput(textarea);
                   $li.appendChild($textareaWrapper);
                   return $li;
                 }),

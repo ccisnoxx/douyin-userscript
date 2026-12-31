@@ -413,3 +413,128 @@ describe("PatchScope & DouYinNetWorkHook.hookVideoQuality", () => {
     assert.deepEqual(restoredAb.data.page_runtime_flag, { val: 42, vid: "live" });
   });
 });
+
+for (const mode of ["stop", "swap", "reject"])
+  it("画质 Hook 释放后保留上游响应与拒绝结果 " + mode, async (t) => {
+    const { win, mockAjaxHooker } = createMockVideoQualityEnv();
+    let intercept;
+    const options = {
+      targetWindow: win,
+      ajaxHooker: {
+        hook(fn) {
+          intercept = fn;
+          return mockAjaxHooker.hook(fn);
+        },
+      },
+    };
+    const stop = DouYinNetWorkHook.hookVideoQuality(options);
+    t.after(stop);
+    const gate = Promise.withResolvers();
+    const req = {
+      url: "https://www.douyin.com/service/2/abtest_config/",
+      async response(res) {
+        await gate.promise;
+        res.responseText = '{"data":{"fromUpstream":true}}';
+      },
+    };
+    intercept(req);
+    const res = { responseText: "{}" };
+    if (mode === "stop") stop();
+    const pending = req.response(res);
+    if (mode === "swap") t.after(DouYinNetWorkHook.hookVideoQuality(options));
+    else stop();
+    if (mode === "reject") {
+      const error = new Error("original");
+      gate.reject(error);
+      await assert.rejects(pending, error);
+      assert.equal(res.responseText, "{}");
+    } else {
+      gate.resolve();
+      await pending;
+      assert.deepEqual(JSON.parse(res.responseText), { data: { fromUpstream: true } });
+    }
+  });
+
+it("推荐替换只接受列表响应，异常结构不能覆盖原列表或阻断后续过滤", async (t) => {
+  const { httpx } = await runtime.load("/src/env.ts");
+  const { ApiConfig } = await runtime.load("/src/api/ApiConfig.ts");
+  t.mock.method(ApiConfig, "getTtwid", async () => "fixture");
+  let responseText;
+  t.mock.method(httpx, "get", async () => ({ status: true, data: { responseText } }));
+  let intercept;
+  const original = DouYinNetWorkHook.__ajaxHooker;
+  DouYinNetWorkHook.__ajaxHooker = {
+    hook(fn) {
+      intercept = fn;
+      return { remove() {} };
+    },
+  };
+  const stop = DouYinNetWorkHook.hookRecommendNoUserProfile();
+  t.after(() => {
+    stop();
+    DouYinNetWorkHook.__ajaxHooker = original;
+  });
+  const originalText = JSON.stringify({ status_code: 0, aweme_list: [{ aweme_id: "original" }] });
+  for (const list of [{}, "invalid", [], [{ aweme_id: "new" }]]) {
+    responseText = JSON.stringify({ status_code: 0, aweme_list: list });
+    const downstream = [];
+    const req = {
+      url: "https://www.douyin.com/aweme/v1/web/tab/feed/",
+      response: (res) => downstream.push(res.responseText),
+    };
+    await intercept(req);
+    await req.response({ responseText: originalText });
+    assert.deepEqual(downstream, [Array.isArray(list) ? responseText : originalText]);
+  }
+});
+
+for (const phase of ["queued", "opening", "pending", "late"])
+  it("停用推荐替换后旧请求保留原响应，原回调仅执行一次 " + phase, async (t) => {
+    const { httpx } = await runtime.load("/src/env.ts");
+    const { ApiConfig } = await runtime.load("/src/api/ApiConfig.ts");
+    const gate = Promise.withResolvers();
+    const opening = Promise.withResolvers();
+    const start = t.mock.method(ApiConfig, "getTtwid", () => opening.promise);
+    const get = t.mock.method(httpx, "get", () => gate.promise);
+    let intercept;
+    const original = DouYinNetWorkHook.__ajaxHooker;
+    DouYinNetWorkHook.__ajaxHooker = {
+      hook(fn) {
+        intercept = fn;
+        return { remove() {} };
+      },
+    };
+    const stop = DouYinNetWorkHook.hookRecommendNoUserProfile();
+    t.after(() => {
+      stop();
+      DouYinNetWorkHook.__ajaxHooker = original;
+    });
+    const previous = t.mock.fn();
+    const req = { url: "https://www.douyin.com/aweme/v1/web/tab/feed/", response: previous };
+    const response = { responseText: "original" };
+    const prepare = intercept(req);
+    const duringSetup = phase === "queued" || phase === "opening";
+    if (duringSetup) {
+      if (phase === "opening") await Promise.resolve();
+      stop();
+      // 只排空当前轮微任务，原请求不能依赖被取消的远端响应。
+      const returned = await Promise.race([
+        prepare.then(() => true),
+        new Promise((resolve) => setImmediate(resolve, false)),
+      ]);
+      assert.equal(returned, true);
+      assert.equal(start.mock.callCount(), Number(phase === "opening"));
+    }
+    opening.resolve("fixture");
+    await prepare;
+    if (phase === "late") stop();
+    const work = req.response(response);
+    if (phase === "pending") stop();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(previous.mock.callCount(), 1);
+    gate.resolve({ status: true, data: { responseText: '{"status_code":0,"aweme_list":[]}' } });
+    await work;
+    assert.equal(get.mock.callCount(), Number(!duringSetup));
+    assert.equal(response.responseText, "original");
+    assert.equal(previous.mock.callCount(), 1);
+  });

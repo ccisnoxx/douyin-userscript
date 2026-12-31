@@ -7,7 +7,7 @@ import {
   defineMenuFeature,
   douYinFeatureRuntime,
   isDouYinNonLiveIndexRoute,
-  onDomReady,
+  waitNodeWithSignal,
 } from "@/runtime/FeatureRuntime";
 import { DouYinUtils } from "@/utils/DouYinUtils";
 import { ViewportMetaManager } from "@/utils/ViewportMetaManager";
@@ -349,15 +349,24 @@ export const DouYinVideoMobileMode = {
       }
     }
 
-    let cleaned = false;
+    let pending: AbortController | undefined;
+    const cancelOpen = () => {
+      pending?.abort();
+      pending = undefined;
+    };
     const result1 = DOMUtils.on(
       document,
       "click",
       `.xgplayer div[data-e2e="feed-comment-icon"]`,
       () => {
         log.info(`手势 => 打开评论区`);
-        DOMUtils.waitNode($closeSelector, 10000).then(($el) => {
-          if (cleaned || !$el || DouYinRouter.isLive()) {
+        cancelOpen();
+        const request = (pending = new AbortController());
+        const href = location.href;
+        void waitNodeWithSignal($closeSelector, { signal: request.signal }).then(($el) => {
+          if (pending !== request) return;
+          pending = undefined;
+          if (!$el || location.href !== href || DouYinRouter.isLive()) {
             return;
           }
           log.info(`手势 => 评论区出现`);
@@ -375,7 +384,8 @@ export const DouYinVideoMobileMode = {
       $closeSelector,
       () => {
         log.info(`手势 => 关闭评论区`);
-        gestureback.quitGestureBackMode();
+        cancelOpen();
+        void gestureback.quitGestureBackMode();
       },
       {
         capture: true,
@@ -384,7 +394,7 @@ export const DouYinVideoMobileMode = {
     );
     return [
       () => {
-        cleaned = true;
+        cancelOpen();
         result1.off();
         result2.off();
         gestureback.removePopStateEvent();
@@ -395,85 +405,52 @@ export const DouYinVideoMobileMode = {
    * 修复进度条按钮
    */
   repairVideoProgressBar(signal?: AbortSignal) {
+    if (signal?.aborted) return;
     log.info("修复进度条按钮");
-    const result: any[] = [
-      addStyle(/*css*/ `
-          /* 禁止触发touch事件，因为会影响到按钮点击不到 */
-          @media screen and (max-width: 600px) and (orientation: portrait),
-            screen and (max-height: 600px) and (orientation: landscape) {
-            xg-outer,
-            xg-inners {
-              pointer-events: none;
-            }
-          }
-          `),
-    ];
-    let cleaned = false;
-    let touchStartOff: (() => void) | undefined;
-    let touchEndOff: (() => void) | undefined;
-    let cancelDomReady: (() => void) | undefined;
-    result.push(() => {
-      cleaned = true;
-      cancelDomReady?.();
-      cancelDomReady = undefined;
-      touchStartOff?.();
-      touchEndOff?.();
-      touchStartOff = undefined;
-      touchEndOff = undefined;
-    });
-    const isMobile = () => {
-      if (DouYinUtils.isVerticalScreen()) {
-        // 竖屏
-        return window.innerWidth <= 600;
-      } else {
-        // 横屏
-        return window.innerHeight <= 600;
+    const dragging = "data-dy-progress-dragging";
+    // 由同一个媒体查询决定触摸命中和拖动高度。屏幕方向不一定和当前窗口一致。
+    const style = addStyle(/*css*/ `
+      @media screen and (max-width: 600px) and (orientation: portrait),
+        screen and (max-height: 600px) and (orientation: landscape) {
+        xg-outer,
+        xg-inners {
+          pointer-events: none;
+        }
+        xg-progress[${dragging}] xg-outer {
+          height: 6px !important;
+        }
       }
+    `);
+    let active: WeakRef<HTMLElement> | undefined;
+    const clear = () => {
+      active?.deref()?.removeAttribute(dragging);
+      active = undefined;
     };
-    cancelDomReady = onDomReady(() => {
-      if (cleaned || signal?.aborted) {
-        return;
-      }
-      // 让拖拽进度条的按钮拖拽时修改进度条高度
-      const touchStartListener = DOMUtils.on(
-        document.body,
-        "touchstart",
-        "xg-progress",
-        (_event, $click) => {
-          if (cleaned || !isMobile()) return;
-          const $xg_outer = $click.querySelector<HTMLElement>("xg-outer");
-          if ($xg_outer) {
-            $xg_outer.style.height = "6px";
-          }
-        },
-        {
-          capture: true,
-          passive: true,
-          overrideTarget: false,
-        }
-      );
-      // 让拖拽进度条的按钮拖拽时修改进度条高度
-      const touchEndListener = DOMUtils.on(
-        document.body,
-        "touchend",
-        "xg-progress",
-        (_event, $click) => {
-          if (cleaned || !isMobile()) return;
-          const $xg_outer = $click.querySelector<HTMLElement>("xg-outer");
-          if ($xg_outer) {
-            $xg_outer.style.height = "";
-          }
-        },
-        {
-          capture: true,
-          passive: true,
-          overrideTarget: false,
-        }
-      );
-      touchStartOff = touchStartListener.off;
-      touchEndOff = touchEndListener.off;
-    });
-
-    return result;
+    const options = { capture: true, passive: true, overrideTarget: false } as const;
+    const start = DOMUtils.on(
+      document,
+      "touchstart",
+      "xg-progress",
+      (_event, bar) => {
+        clear();
+        active = new WeakRef(bar);
+        bar.setAttribute(dragging, "");
+      },
+      options
+    );
+    const finish = (event: TouchEvent, bar: HTMLElement) => {
+      if (active?.deref() === bar && !event.targetTouches?.length) clear();
+    };
+    const end = DOMUtils.on(document, "touchend", "xg-progress", finish, options);
+    const cancel = DOMUtils.on(document, "touchcancel", "xg-progress", finish, options);
+    return [
+      style,
+      () => {
+        start.off();
+        end.off();
+        cancel.off();
+        clear();
+      },
+    ];
   },
 };

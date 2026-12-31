@@ -918,9 +918,9 @@ describe("Batch 5 Step 4: Mobile progress bar AND contract, passive touch, real 
 
   it("keeps Space resume active after pressing a non-Space key in pauseVideo, and scopes live detection to active container", async () => {
     const originalHref = globalThis.location.href;
-    const originalWaitAnyNode = DOMUtils.waitAnyNode;
+    const originalQuery = document.querySelector;
     const originalDOMOn = DOMUtils.on;
-    const originalDOMOff = DOMUtils.off;
+
     const originalIgnore = DouYinUtils.isIgnoreKeyboardTarget;
 
     globalThis.location.href = "https://www.douyin.com/?recommend=1";
@@ -941,8 +941,8 @@ describe("Batch 5 Step 4: Mobile progress bar AND contract, passive touch, real 
     let keydownHandler = null;
     let keydownOption = null;
     let keydownRemoved = false;
-    DOMUtils.waitAnyNode = async () => mockVideo;
-    DOMUtils.off = () => {};
+    document.querySelector = () => mockVideo;
+
     DOMUtils.on = (_target, eventName, cb, option) => {
       if (eventName === "keydown") {
         keydownHandler = cb;
@@ -974,9 +974,9 @@ describe("Batch 5 Step 4: Mobile progress bar AND contract, passive touch, real 
       assert.equal(keydownRemoved, true);
     } finally {
       cleanups.forEach((fn) => fn());
-      DOMUtils.waitAnyNode = originalWaitAnyNode;
+      document.querySelector = originalQuery;
       DOMUtils.on = originalDOMOn;
-      DOMUtils.off = originalDOMOff;
+
       DouYinUtils.isIgnoreKeyboardTarget = originalIgnore;
       globalThis.location.href = originalHref;
       DouYinRouter.refreshSnapshot(originalHref);
@@ -1022,6 +1022,14 @@ describe("Batch 5 Step 4: Mobile progress bar AND contract, passive touch, real 
       recommendRoot.appendChild(normalSlide);
       recommendRoot.appendChild(liveSlide);
 
+      const preview = normalSlide
+        .appendChild(new MockMiniElement("xg-right-grid"))
+        .appendChild(new MockMiniElement("video"));
+      const previewEnded = new Event("ended", { cancelable: true });
+      Object.defineProperty(previewEnded, "target", { value: preview });
+      await endedHandler(previewEnded);
+      assert.equal(previewEnded.defaultPrevented, false);
+
       // Ended on live slide must be ignored (defaultPrevented stays false)
       const liveEnded = new Event("ended", { cancelable: true });
       Object.defineProperty(liveEnded, "target", { value: liveVideo });
@@ -1034,7 +1042,7 @@ describe("Batch 5 Step 4: Mobile progress bar AND contract, passive touch, real 
       await endedHandler(normalEnded);
       assert.equal(normalEnded.defaultPrevented, true);
 
-      // Cleanup bumps switchGeneration so pending intervals stop cleanly
+      // Cleanup cancels the current switch and its retries.
       playbackCleanups.forEach((fn) => fn());
       playbackCleanups = [];
     } finally {
@@ -1044,7 +1052,7 @@ describe("Batch 5 Step 4: Mobile progress bar AND contract, passive touch, real 
       globalThis.location.href = originalHref;
       DouYinRouter.refreshSnapshot(originalHref);
     }
-    assert.ok(nextButtonClicks >= 0);
+    assert.equal(nextButtonClicks, 0);
   });
 });
 
@@ -1515,4 +1523,179 @@ describe("Batch 5 Step 6: FeatureRuntime nested batch override restoration, shor
       DouYinRouter.refreshSnapshot(originalHref);
     }
   });
+});
+
+it("推荐页连播在原节点换源后停止翻页，停用和后续 ended 立即回收旧重试", async (t) => {
+  const originalHref = location.href;
+  location.href = "https://www.douyin.com/?recommend=1";
+  DouYinRouter.refreshSnapshot();
+  const root = new MockMiniElement("div", { class: "page-recommend-container" });
+  const slide = root.appendChild(new MockMiniElement("div", { "data-e2e": "feed-active-video" }));
+  const live = slide.appendChild(new MockMiniElement("div", { "data-e2e": "feed-live", class: "isSmallWindow" }));
+  const preview = live.appendChild(new MockMiniElement("video"));
+  const video = slide.appendChild(new MockMiniElement("video"));
+  video.src = "first";
+  let ended;
+  let clicks = 0;
+  const timers = new Set();
+  t.mock.method(utils, "workerSetTimeout", (fn) => {
+    timers.add(fn);
+    return fn;
+  });
+  t.mock.method(utils, "workerClearTimeout", (id) => timers.delete(id));
+  t.mock.method(DOMUtils, "on", (_, name, callback) => {
+    if (name === "ended") ended = callback;
+    return { off() {} };
+  });
+  t.mock.method(document, "querySelector", (selector) =>
+    selector === ".xgplayer-playswitch-next" ? { click: () => clicks++ } : preview
+  );
+  t.mock.method(document, "querySelectorAll", (selector) =>
+    selector === ".xgplayer-playswitch-next" ? [{ click: () => clicks++ }] : [preview, video]
+  );
+  const cleanups = DouYinRecommend.automaticContinuousPlayback(false);
+  t.after(() => {
+    cleanups.forEach((fn) => fn());
+    location.href = originalHref;
+    DouYinRouter.refreshSnapshot();
+  });
+  const finish = async (target = video) => {
+    const event = new Event("ended", { cancelable: true });
+    Object.defineProperty(event, "target", { value: target });
+    await ended(event);
+    await Promise.resolve();
+  };
+  await finish(preview);
+  assert.equal(clicks, 0);
+  assert.equal(timers.size, 0);
+  await finish();
+  assert.equal(clicks, 1);
+  assert.equal(timers.size, 1);
+  video.src = "second";
+  const [retry] = timers;
+  timers.delete(retry);
+  await retry();
+  await Promise.resolve();
+  assert.equal(clicks, 1);
+  assert.equal(timers.size, 0);
+  video.currentSrc = "old-source";
+  await finish();
+  video.currentSrc = "new-source";
+  const [sourceRetry] = timers;
+  timers.delete(sourceRetry);
+  await sourceRetry();
+  assert.equal(clicks, 2);
+  assert.equal(timers.size, 0);
+  await finish();
+  await finish();
+  assert.equal(timers.size, 1);
+  cleanups.splice(0).forEach((fn) => fn());
+  assert.equal(timers.size, 0);
+});
+
+it("直播禁止自动播放按视频交接，恢复后每次暂停只重载一次，换房即释放", async (t) => {
+  const originalHref = location.href;
+  location.href = "https://live.douyin.com/123";
+  DouYinRouter.refreshSnapshot();
+  t.after(() => {
+    location.href = originalHref;
+    DouYinRouter.refreshSnapshot();
+  });
+  const video = new MockMiniElement("div").appendChild(new MockMiniElement("video"));
+  video.pause = () => {
+    video.paused = true;
+  };
+  video.play = () => {
+    video.paused = false;
+  };
+  let current = video;
+  let reloads = 0;
+  const listeners = new Map();
+  t.mock.method(document, "querySelector", () => current);
+  t.mock.method(DouYinLivePlayer, "reloadVideo", () => {
+    reloads++;
+  });
+  t.mock.method(DOMUtils, "on", (_, name, cb) => {
+    listeners.set(name, cb);
+    return { off: () => listeners.delete(name) };
+  });
+  const controller = new AbortController();
+  const release = DouYinLive.disableVideoAutoPlay(controller.signal);
+  t.after(release);
+  await Promise.resolve();
+  const click = listeners.get("click");
+  click(new Event("click"));
+  assert.equal(video.paused, false);
+  click(new Event("click"));
+  assert.equal(video.paused, false);
+  const play = listeners.get("play");
+  play();
+  play();
+  listeners.get("pause")();
+  play();
+  assert.equal(reloads, 2);
+  current = null;
+  listeners.get("pause")();
+  play();
+  assert.equal(reloads, 2);
+  controller.abort();
+  assert.equal(listeners.size, 0);
+  release();
+});
+
+it("关闭评论区使排队中的打开失效，重复点击只进入一次手势模式", async (t) => {
+  const { GestureBack } = await runtime.load("@components/utils/GestureBack");
+  const handlers = [];
+  let enters = 0;
+  t.mock.method(DOMUtils, "on", (_, name, selector, callback) => {
+    if (name === "click") handlers.push(callback);
+    return { off() {} };
+  });
+  t.mock.method(GestureBack.prototype, "enterGestureBackMode", () => {
+    enters++;
+  });
+  t.mock.method(GestureBack.prototype, "quitGestureBackMode", () => {});
+  t.mock.method(GestureBack.prototype, "removePopStateEvent", () => {});
+  const close = new MockMiniElement("svg");
+  t.mock.method(document, "querySelector", () => close);
+  const [stop] = DouYinVideoMobileMode.gestureBackCloseComment();
+  t.after(stop);
+  const [openDrawer, closeDrawer] = handlers;
+  openDrawer();
+  closeDrawer();
+  await Promise.resolve();
+  assert.equal(enters, 0);
+  openDrawer();
+  openDrawer();
+  await Promise.resolve();
+  assert.equal(enters, 1);
+  openDrawer();
+  stop();
+  await Promise.resolve();
+  assert.equal(enters, 1);
+});
+
+it("退出手势期间重新打开或停用，旧退出流程不能继续后退或卸载新监听", async (t) => {
+  const { GestureBack } = await runtime.load("@components/utils/GestureBack");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const calls = [];
+  const win = {
+    location: { hash: "#/drawer" },
+    history: { back: () => calls.push("back"), pushState: () => calls.push("push") },
+  };
+  t.mock.method(DOMUtils, "on", () => calls.push("on"));
+  t.mock.method(DOMUtils, "off", () => calls.push("off"));
+  const gesture = new GestureBack({ win, hash: "drawer" });
+  const previous = gesture.quitGestureBackMode();
+  const duplicate = gesture.quitGestureBackMode();
+  gesture.enterGestureBackMode();
+  t.mock.timers.tick(150);
+  await Promise.resolve();
+  assert.deepEqual(calls, ["back", "push", "off", "on"]);
+  const last = gesture.quitGestureBackMode();
+  gesture.removePopStateEvent();
+  t.mock.timers.tick(150);
+  await Promise.all([previous, duplicate, last]);
+  assert.deepEqual(calls, ["back", "push", "off", "on", "back", "off"]);
+  assert.equal(gesture.isBacking, false);
 });

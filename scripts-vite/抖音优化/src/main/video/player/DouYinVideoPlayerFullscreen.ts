@@ -7,12 +7,18 @@ import { DouYinRouter } from "@/router/DouYinRouter";
 import { onDomReady } from "@/runtime/FeatureRuntime";
 import { addBlockCSS } from "@components/env.base";
 import { ReactUtils } from "@components/utils/ReactUtils";
-import Qmsg from "qmsg";
 import { DouYinVideoBlock } from "../block/DouYinVideoBlock";
 import { DouYinVideoBlock_BottomToolbar_PlayerComponents } from "../block/DouYinVideoBlock_BottomToolbar_PlayerComponents";
 import { DouYinVideoBlock_BottomToolbar_videoInfo } from "../block/DouYinVideoBlock_BottomToolbar_videoInfo";
 import { DouYinVideoBlock_RightToolbar } from "../block/DouYinVideoBlock_RightToolbar";
 import { DouYinVideoPlayerState } from "./DouYinVideoPlayerState";
+import {
+  feedTrack,
+  findPlaybackVideo,
+  isFeedTrackMoving,
+  isLivePreview,
+  PLAYER_CONTROLS_SELECTOR,
+} from "@/utils/PlayerMedia";
 import { PLAYER_INACTIVE_ATTR, POINTER_IDLE_ATTR, startPlayerInactiveStateSync } from "./PlayerStateAttributeSync";
 import type { VideoPlayerDoubleClickAction, VideoPlayerFullScreenMode } from "./DouYinVideoPlayerTypes";
 
@@ -128,142 +134,63 @@ export function autoEnterElementFullScreen(
     return () => {};
   }
   if (userKeyBoard) {
-    // 使用键盘事件触发全屏（同步触发，不受异步按钮等待锁阻塞）
-    // 优点：只要抖音不修改触发全屏的快捷键，则此方案可以一直使用
-    const keyboardEventDict: KeyboardEventInit = isWebSiteFullScreen
-      ? {
-          bubbles: true,
-          cancelable: true,
-          key: "Y",
-          code: "KeyY",
-        }
-      : {
-          bubbles: true,
-          cancelable: true,
-          key: "H",
-          code: "KeyH",
-        };
-    const keydownEvent = new KeyboardEvent("keydown", keyboardEventDict);
+    // 用户已主动切换，迟到的自动点击会把全屏再次关掉。
+    DouYinVideoPlayerState.cancelFullscreenWait();
+    const key = isWebSiteFullScreen ? "Y" : "H";
+    const keydownEvent = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key, code: "Key" + key });
     DOMUtils.emit(document.body || document, keydownEvent, {
       disableHook: true,
     });
     log.success(`成功自动进入${isWebSiteFullScreen ? "网页" : ""}全屏:使用快捷键触发的方式`);
     return () => {};
   }
-  if (DouYinVideoPlayerState.isWaitEnterFullScreen) {
-    log.warn(`已存在等待进入全屏...`);
+  if (document.fullscreenElement) return () => {};
+  const wait = DouYinVideoPlayerState.beginFullscreenWait(options?.signal);
+  if (!wait) {
+    log.warn("已存在等待进入全屏...");
     return () => {};
   }
-  DouYinVideoPlayerState.isWaitEnterFullScreen = true;
-
-  const controller = new AbortController();
-  const externalSignal = options?.signal;
-  const startRouteSnapshot = DouYinRouter.getSnapshot();
-  let ownsWaitFlag = true;
-
-  const releaseWaitFlag = () => {
-    if (!ownsWaitFlag) {
-      return;
+  const start = DouYinRouter.getSnapshot();
+  const findButton = () => {
+    if (start.isLive) {
+      return isWebSiteFullScreen ? $(DouYinElement.liveWebsiteFullScreen()) : $(DouYinElement.liveFullScreen());
     }
-    ownsWaitFlag = false;
-    DouYinVideoPlayerState.isWaitEnterFullScreen = false;
+    if (!isWebSiteFullScreen) return $(DouYinElement.activeVideoFullScreen());
+    // 预加载的前一条视频可能仍然连在文档中，不能取整个列表的第一个按钮。
+    const active = '[data-e2e="feed-active-video"]';
+    const selector = DouYinElement.videoFullScreen();
+    const button = $(active + " " + selector) || $(DouYinElement.searchPageActiveVideoFullScreen());
+    if (button || $(active)) return button ?? null;
+    // 推荐流处于直播卡片或正在换片时没有 active 标志，仍保留相邻视频的按钮。
+    const standalone = $(selector);
+    return standalone?.closest('[data-e2e="feed-video"], [data-e2e="feed-live"]') ? null : standalone;
   };
-
-  const onExternalAbort = () => {
-    cancel();
-  };
-
-  const cancel = () => {
-    externalSignal?.removeEventListener("abort", onExternalAbort);
-    if (!controller.signal.aborted) {
-      controller.abort();
-    }
-    releaseWaitFlag();
-  };
-
-  externalSignal?.addEventListener("abort", onExternalAbort, { once: true });
-
-  // 点击全屏按钮来触发全屏
   onDomReady(() => {
-    if (controller.signal.aborted) {
-      releaseWaitFlag();
-      return;
-    }
     void ReactUtils.waitReactPropsToSet(
-      () => {
-        if (controller.signal.aborted) {
-          return null;
-        }
-        if (isWebSiteFullScreen) {
-          if (DouYinRouter.isLive()) {
-            // 直播的网页全屏按钮
-            return $(DouYinElement.liveWebsiteFullScreen());
-          } else {
-            return (
-              // 普通视频的网页全屏按钮
-              $(DouYinElement.videoFullScreen()) ||
-              // 搜索页面的网页全屏按钮↓
-              $(DouYinElement.searchPageActiveVideoFullScreen())
-            );
-          }
-        } else {
-          if (DouYinRouter.isLive()) {
-            // 直播的进入全屏按钮
-            return (
-              $(DouYinElement.liveFullScreen()) ||
-              // 直播的退出全屏按钮
-              $(DouYinElement.liveQuitFullScreen())
-            );
-          } else {
-            // 普通视频的全屏按钮
-            return $(DouYinElement.activeVideoFullScreen());
-          }
-        }
-      },
+      findButton,
       "reactProps",
       {
-        check(reactInstance) {
-          return typeof reactInstance?.onClick === "function";
-        },
-        set: (_reactInstance, $target) => {
-          externalSignal?.removeEventListener("abort", onExternalAbort);
-          releaseWaitFlag();
-          if (controller.signal.aborted || !$target.isConnected) {
-            return;
-          }
-          const currentSnapshot = DouYinRouter.getSnapshot();
+        check: (props, target) => typeof props?.onClick === "function" && !isFeedTrackMoving(feedTrack(target)),
+        set: (_, target) => {
+          if (wait.signal.aborted || !target.isConnected) return;
+          const current = DouYinRouter.getSnapshot();
+          if (current.href !== start.href || current.isLive !== start.isLive) return;
+          // 等待期间站点原生快捷键也可能已经完成切换。只检查目标所属的全屏容器。
           if (
-            currentSnapshot.href !== startRouteSnapshot.href ||
-            currentSnapshot.isLive !== startRouteSnapshot.isLive
-          ) {
+            document.fullscreenElement ||
+            (isWebSiteFullScreen && target.closest('.isCssFullScreen, #slidelist[class*="isCssFullScreen"]'))
+          )
             return;
-          }
-          const $targetPlayerRoot = $target.closest<HTMLElement>(".basePlayerContainer, .xgplayer, .douyin-player");
-          if ($targetPlayerRoot && !$targetPlayerRoot.isConnected) {
-            return;
-          }
+          target.click();
           log.success(`成功自动进入${isWebSiteFullScreen ? "网页" : ""}全屏：通过点击按钮触发的方式`);
-          $target.click();
-        },
-        failWait: () => {
-          externalSignal?.removeEventListener("abort", onExternalAbort);
-          releaseWaitFlag();
         },
       },
-      {
-        signal: controller.signal,
-      }
+      { signal: wait.signal }
     )
-      .catch((error) => {
-        log.error("自动进入全屏等待失败", error);
-      })
-      .finally(() => {
-        externalSignal?.removeEventListener("abort", onExternalAbort);
-        releaseWaitFlag();
-      });
-  }, controller.signal);
-
-  return cancel;
+      .catch((error) => log.error("自动进入全屏等待失败", error))
+      .finally(wait.finish);
+  }, wait.signal);
+  return wait.cancel;
 }
 
 /**
@@ -273,39 +200,42 @@ export function autoEnterElementFullScreen(
 export function doubleClickAction(action: VideoPlayerDoubleClickAction) {
   const isWebSiteFullScreen = action === "website-fullscreen";
   log.info("双击video动作：" + action);
-  const pausedBeforeClick = new WeakMap<HTMLVideoElement, boolean>();
-  const listener = DOMUtils.onOneOrDouble(
+  // 捕获第一次点击时的状态，站点随后就会切换播放。只合并同一个媒体源的相邻点击。
+  let first:
+    | { target: WeakRef<Element>; src?: string; currentSrc?: string; paused?: boolean; time: number }
+    | undefined;
+  const listener = DOMUtils.on(
     document,
+    "click",
     [".newVideoPlayer", ".slider-video"],
-    (evt, $selector, options) => {
-      if (options.isDouble) {
-        // 双击
-        DOMUtils.preventEvent(evt);
-        autoEnterElementFullScreen(true, isWebSiteFullScreen);
-      }
-      const $video = $selector.querySelector("video");
-      if (!$video) {
-        Qmsg.error("未找到video元素");
+    (evt, $selector) => {
+      const previous = first;
+      first = undefined;
+      if (evt.target instanceof Element && (evt.target.closest(PLAYER_CONTROLS_SELECTOR) || isLivePreview(evt.target)))
+        return;
+      const video = findPlaybackVideo($selector);
+      const target = video ?? $selector;
+      const sameSource = () => previous?.src === video?.src && previous?.currentSrc === video?.currentSrc;
+      if (previous?.target.deref() !== target || !sameSource() || evt.timeStamp - previous.time > 288) {
+        first = {
+          target: new WeakRef(target),
+          src: video?.src,
+          currentSrc: video?.currentSrc,
+          paused: video?.paused,
+          time: evt.timeStamp,
+        };
         return;
       }
-      if (options.isDouble) {
-        // 按当前 video 自身双击前的播放状态恢复，避免跨视频/多播放器互相串状态
-        const wasPaused = pausedBeforeClick.get($video) ?? false;
-        if (wasPaused) {
-          log.info(`双击动作：${$video.paused ? "保持暂停" : "由播放恢复到双击前的暂停"}`);
-          $video.pause();
-        } else {
-          log.info(`双击动作：${$video.paused ? "由暂停恢复到双击前的播放" : "保持播放"}`);
-          $video.play();
-        }
-      } else {
-        // 单击
-        pausedBeforeClick.set($video, $video.paused);
-      }
+      DOMUtils.preventEvent(evt);
+      autoEnterElementFullScreen(true, isWebSiteFullScreen);
+      if (!video?.isConnected || !sameSource() || video.paused === previous.paused) return;
+      if (previous.paused) video.pause();
+      else
+        void video.play().catch((error) => {
+          if (error?.name !== "AbortError") log.error("双击全屏后恢复播放失败", error);
+        });
     },
     {
-      eventType: "click",
-      checkClickTime: 288,
       capture: true,
       overrideTarget: false,
     }

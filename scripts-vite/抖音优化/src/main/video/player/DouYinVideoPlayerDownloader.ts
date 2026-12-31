@@ -342,6 +342,63 @@ export const buildParseInfoDialogHTML = (data: ParseInfoDialogData): string => {
   return showHTML;
 };
 
+/** 每次下载独占进度提示。只有用户关闭仍在进行的下载时才调用脚本管理器的 abort。 */
+export function startVideoDownload(url: string, fileName: string, download: typeof GM_download) {
+  let request: ReturnType<typeof GM_download> | undefined;
+  let status: "active" | "transferred" | "cancelled" | "settled" = "active";
+  const pending = () => status === "active" || status === "transferred";
+  const abortIfCancelled = () => {
+    if (status === "cancelled" && typeof request?.abort === "function") request.abort();
+  };
+  const progress = Qmsg.loading("下载中...", {
+    // Qmsg 合并相同配置时会忽略回调。即使文件同名也要分开取消。
+    customClass: "dy-download-" + utils.generateUUID(),
+    showClose: true,
+    onClose() {
+      if (!pending()) return;
+      status = "cancelled";
+      abortIfCancelled();
+    },
+  });
+  const finish = (error?: string) => {
+    if (!pending()) return;
+    status = "settled";
+    progress.close();
+    if (error) Qmsg.error(error, { timeout: 6000 });
+    else Qmsg.success(`下载 ${fileName} 已完成`);
+  };
+  try {
+    request = download({
+      url,
+      name: fileName,
+      headers: { Referer: window.location.href },
+      onload: () => finish(),
+      onprogress(details) {
+        if (status !== "active" || !Number.isFinite(details?.loaded) || details.loaded < 0) return;
+        const { loaded, total } = details;
+        if (Number.isFinite(total) && total > 0) {
+          if (loaded >= total) status = "transferred";
+          progress.setText(`下载中...${(Math.min(1, loaded / total) * 100).toFixed(2)}%`);
+        } else {
+          progress.setText(`下载中...${utils.formatByteToSize(loaded)}`);
+        }
+      },
+      onerror(error) {
+        if (!pending()) return;
+        log.error("下载失败", error);
+        finish(`下载 ${fileName} 失败或已取消${error?.error ? " 原因：" + error.error : ""}`);
+      },
+      ontimeout: () => finish(`下载 ${fileName} 请求超时`),
+    });
+  } catch (error) {
+    log.error("启动下载失败", error);
+    finish(`下载 ${fileName} 失败，请检查下载权限或稍后重试`);
+    return;
+  }
+  // 下载管理器可以在返回句柄前同步回调进度，期间用户界面可能已关闭。
+  abortIfCancelled();
+}
+
 /**
  * 视频下载支持
  * @param $parseNode 需要解析的元素
@@ -500,19 +557,7 @@ export function supportVideoDownloader($parseNode?: Element) {
           Qmsg.error("无效的下载地址");
           return;
         }
-        // const format = $click.getAttribute("data-format");
         let fileName = $click.getAttribute("data-file-name") || "download";
-        /**
-         * 测试是否支持GM_download
-         */
-        const isSupport_GM_download = function () {
-          try {
-            return typeof GM_download === "function";
-          } catch (error) {
-            log.error(error);
-            return false;
-          }
-        };
         const popupDownloadRenameFileName = Panel.getValue("dy-video-popupDownloadRenameFileName");
         if (popupDownloadRenameFileName) {
           const renameFileName = globalThis.prompt("请确认下载的文件名", fileName);
@@ -524,75 +569,12 @@ export function supportVideoDownloader($parseNode?: Element) {
             return;
           }
         }
-        if (!isSupport_GM_download()) {
+        if (typeof GM_download !== "function") {
           log.error("当前脚本环境不支持API 【GM_download】");
           window.open(url, "_blank", "noopener,noreferrer");
           return;
         }
-        /** 取消下载函数 */
-        let abortDownload: null | Function = null;
-        /** 是否成功下载 */
-        let isSuccessDownload = false;
-        /** 是否下载完成 */
-        let isDownloadEnd = false;
-        let downloadingQmsg = Qmsg.loading("下载中...", {
-          showClose: true,
-          onClose() {
-            if (!isSuccessDownload && typeof abortDownload === "function") {
-              abortDownload();
-            }
-          },
-        });
-        let result = GM_download({
-          url: url,
-          name: fileName,
-          headers: {
-            Referer: window.location.href,
-          },
-          onload() {
-            isSuccessDownload = true;
-            downloadingQmsg.close();
-            Qmsg.success(`下载 ${fileName} 已完成`);
-          },
-          onprogress(details) {
-            if (
-              typeof details === "object" &&
-              details != null &&
-              "loaded" in details &&
-              "total" in details &&
-              !isDownloadEnd
-            ) {
-              if (typeof details.total === "number" && details.total > 0) {
-                const progressNum = Math.min(1, Math.max(0, details.loaded / details.total));
-                const formatProgressNum = (progressNum * 100).toFixed(2);
-                downloadingQmsg.setText(`下载中...${formatProgressNum}%`);
-                if (details.loaded >= details.total) {
-                  isDownloadEnd = true;
-                }
-              } else if (typeof details.loaded === "number" && details.loaded >= 0) {
-                downloadingQmsg.setText(`下载中...${utils.formatByteToSize(details.loaded)}`);
-              }
-            }
-          },
-          onerror(error) {
-            downloadingQmsg.close();
-            log.error("下载失败error👉", error);
-            if (typeof error === "object" && error["error"]) {
-              Qmsg.error(`下载 ${fileName} 失败或已取消 原因：${error["error"]}`, {
-                timeout: 6000,
-              });
-            } else {
-              Qmsg.error(`下载 ${fileName} 失败或已取消`);
-            }
-          },
-          ontimeout() {
-            downloadingQmsg.close();
-            Qmsg.error(`下载 ${fileName} 请求超时`);
-          },
-        });
-        if (typeof result === "object" && result != null && "abort" in result) {
-          abortDownload = result.abort;
-        }
+        startVideoDownload(url, fileName, GM_download);
       },
       {
         capture: true,
@@ -741,9 +723,7 @@ export function supportVideoDownloader($parseNode?: Element) {
         awemeId: transformAwemeInfo.awemeId,
         originDesc: transformAwemeInfo.originDesc,
       };
-      const videoDownloadFileName = transformDownloadFileName(videoOrPictureTransformOption);
-      // 图片下载的文件名
-      const pictureDownloadFileName = transformDownloadFileName(videoOrPictureTransformOption);
+      const mediaFileName = transformDownloadFileName(videoOrPictureTransformOption);
       // 音乐下载的文件名
       const musicDownloadFileName = transformDownloadFileName(
         {
@@ -762,7 +742,7 @@ export function supportVideoDownloader($parseNode?: Element) {
           desc,
         },
         videoDownloadInfo: {
-          fileName: videoDownloadFileName,
+          fileName: mediaFileName,
           urlInfoList: videoDownloadUrlList,
         },
         musicDownloadInfo: {
@@ -770,7 +750,7 @@ export function supportVideoDownloader($parseNode?: Element) {
           urlInfoList: musicDownloadUrlList,
         },
         pictureDownloadInfo: {
-          fileName: pictureDownloadFileName,
+          fileName: mediaFileName,
           urlInfoList: pictureDownloadUrlList,
         },
       });

@@ -11,7 +11,6 @@ export const DouYinLiveMessage = {
     log.info("消息过滤");
     const observerTarget = document.body || document.documentElement;
     const chatItemSelector = "#chatroom .webcast-chatroom .webcast-chatroom___item:not([data-is-filter])";
-    DouYinLiveMessageFilter.init();
     const stopObserver = DouYinMutationScheduler.register({
       id: "live.messageFilter",
       scope: "live",
@@ -45,10 +44,7 @@ export const DouYinLiveMessage = {
 					height: 100% !important;
 				}
 			`),
-      () => {
-        stopObserver();
-        DouYinLiveMessageFilter.cleanup();
-      },
+      stopObserver,
     ];
   },
   /**
