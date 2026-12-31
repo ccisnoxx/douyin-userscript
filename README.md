@@ -5,7 +5,6 @@
 [![DouYin Check](https://github.com/ccisnoxx/douyin-userscript/actions/workflows/douyin-check.yml/badge.svg)](https://github.com/ccisnoxx/douyin-userscript/actions/workflows/douyin-check.yml)
 [![GitHub 直连安装](https://img.shields.io/badge/%E6%B2%B9%E7%8C%B4%E4%B8%80%E9%94%AE%E5%AE%89%E8%A3%85-GitHub%20Raw-brightgreen?style=for-the-badge&logo=tampermonkey)](https://raw.githubusercontent.com/ccisnoxx/douyin-userscript/main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js)
 [![国内镜像安装 jsDelivr](https://img.shields.io/badge/%E5%9B%BD%E5%86%85%E9%95%9C%E5%83%8F%E5%AE%89%E8%A3%85-jsDelivr%20Fastly-orange?style=for-the-badge&logo=jsdelivr)](https://fastly.jsdelivr.net/gh/ccisnoxx/douyin-userscript@main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js)
-[![国内镜像安装 ghfast](https://img.shields.io/badge/%E5%9B%BD%E5%86%85%E9%95%9C%E5%83%8F%E5%AE%89%E8%A3%85-ghfast%20%E4%BB%A3%E7%90%86-teal?style=for-the-badge&logo=cloudflare)](https://ghfast.top/https://raw.githubusercontent.com/ccisnoxx/douyin-userscript/main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0--only-blue?style=for-the-badge)](LICENSE)
 
 ## 快速安装
@@ -20,14 +19,13 @@
 
 ### 2. 安装「抖音优化」脚本
 
-- **一键安装（推荐）**：点击顶部安装徽章或下方任一线路的 **安装抖音优化** 链接（国内网络优先选择 **jsDelivr Fastly** 或 **ghfast 代理**），在脚本管理器页面点击 **安装**。
+- **一键安装（推荐）**：点击顶部安装徽章或下方任一线路的 **安装抖音优化** 链接（国内网络优先选择 **jsDelivr Fastly**），在脚本管理器页面点击 **安装**。
 - **通过 URL 安装**：右键复制下方任一 **安装抖音优化** 链接地址，打开脚本管理器 -> **实用工具** -> **从 URL 安装** 并粘贴安装。
 
 | 线路                        | 安装链接                                                                                                                                                                                                 | 说明                                   |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
 | GitHub Raw（官方源）        | [安装抖音优化](https://raw.githubusercontent.com/ccisnoxx/douyin-userscript/main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js)                    | 实时同步，需直连 GitHub                |
 | jsDelivr Fastly（国内镜像） | [安装抖音优化](https://fastly.jsdelivr.net/gh/ccisnoxx/douyin-userscript@main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js)                       | 国内访问稳定，CDN 缓存可能有数小时延迟 |
-| ghfast 代理（国内实时镜像） | [安装抖音优化](https://ghfast.top/https://raw.githubusercontent.com/ccisnoxx/douyin-userscript/main/scripts-vite/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96/dist/%E6%8A%96%E9%9F%B3%E4%BC%98%E5%8C%96.user.js) | 实时拉取最新版（第三方公共代理）       |
 
 ### 3. 自动更新
 
